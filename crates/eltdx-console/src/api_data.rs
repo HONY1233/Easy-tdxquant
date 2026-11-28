@@ -1,4 +1,4 @@
-//! Read-only data browsing, exports, audit log and the MCP catalog.
+//! Data browsing, exports, audit log, the MCP catalog and the专业财报 sync.
 //!
 //! Every route is session-gated. CSV exports reuse the same query parameters as
 //! their JSON counterparts so the console UI can offer one "导出" button.
@@ -24,6 +24,19 @@ pub fn routes() -> Router<Arc<ConsoleState>> {
         .route("/api/data/payloads/{id}", get(payload_one))
         .route("/api/data/klines", get(klines))
         .route("/api/data/quotes", get(quotes))
+        .route("/api/data/minutes", get(minutes))
+        .route("/api/data/ticks", get(ticks))
+        .route("/api/data/f10", get(f10_list))
+        .route("/api/data/f10/document", get(f10_document))
+        .route("/api/data/financials", get(financials))
+        .route("/api/data/capital-changes", get(capital_changes))
+        .route("/api/data/financial-reports", get(financial_reports))
+        .route(
+            "/api/data/financial-reports/fields",
+            get(financial_report_fields),
+        )
+        .route("/api/financial/archives", get(financial_archives))
+        .route("/api/financial/sync", post(financial_sync))
         .route("/api/data/news", get(news))
         .route("/api/mcp/tools", get(mcp_tools))
         .route("/api/mcp/tools/{name}/toggle", post(toggle_mcp_tool))
@@ -50,6 +63,19 @@ struct PayloadQuery {
 struct RangeQuery {
     code: Option<String>,
     period: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+    format: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TypedQuery {
+    code: Option<String>,
+    trade_date: Option<String>,
+    /// Explicit alias so report lookups can read naturally as `report_date`.
+    report_date: Option<String>,
+    entry: Option<String>,
+    section: Option<String>,
     limit: Option<i64>,
     offset: Option<i64>,
     format: Option<String>,
@@ -304,6 +330,510 @@ async fn quotes(
             Json(json!({ "items": rows, "limit": limit, "offset": offset })).into_response()
         }
         Ok(Err(error)) => store_error(error),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn minutes(
+    State(state): State<Arc<ConsoleState>>,
+    headers: HeaderMap,
+    Query(query): Query<TypedQuery>,
+) -> Response {
+    if let Err(error) = require_actor(&state, &headers) {
+        return error.into_response();
+    }
+    let limit = limit_of(query.limit, 500, 5000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let code = query.code.clone();
+    let trade_date = query.trade_date.clone();
+    let store = state.store_handle();
+    let rows = tokio::task::spawn_blocking(move || {
+        store.list_minutes(code.as_deref(), trade_date.as_deref(), limit, offset)
+    })
+    .await;
+    match rows {
+        Ok(Ok(rows)) => {
+            if wants_csv(&query.format) {
+                let body = to_csv(
+                    &[
+                        "code",
+                        "trade_date",
+                        "minute",
+                        "price",
+                        "volume",
+                        "amount",
+                        "avg_price",
+                    ],
+                    &rows
+                        .iter()
+                        .map(|row| {
+                            vec![
+                                row.code.clone(),
+                                row.trade_date.clone(),
+                                row.minute.clone(),
+                                cell(row.price),
+                                cell(row.volume),
+                                cell(row.amount),
+                                cell(row.avg_price),
+                            ]
+                        })
+                        .collect::<Vec<_>>(),
+                );
+                return csv_response("minutes.csv", body);
+            }
+            Json(json!({ "items": rows, "limit": limit, "offset": offset })).into_response()
+        }
+        Ok(Err(error)) => store_error(error),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn ticks(
+    State(state): State<Arc<ConsoleState>>,
+    headers: HeaderMap,
+    Query(query): Query<TypedQuery>,
+) -> Response {
+    if let Err(error) = require_actor(&state, &headers) {
+        return error.into_response();
+    }
+    let limit = limit_of(query.limit, 500, 5000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let code = query.code.clone();
+    let trade_date = query.trade_date.clone();
+    let store = state.store_handle();
+    let rows = tokio::task::spawn_blocking(move || {
+        store.list_ticks(code.as_deref(), trade_date.as_deref(), limit, offset)
+    })
+    .await;
+    match rows {
+        Ok(Ok(rows)) => {
+            if wants_csv(&query.format) {
+                let body = to_csv(
+                    &[
+                        "code",
+                        "trade_date",
+                        "seq",
+                        "time",
+                        "price",
+                        "volume",
+                        "side",
+                    ],
+                    &rows
+                        .iter()
+                        .map(|row| {
+                            vec![
+                                row.code.clone(),
+                                row.trade_date.clone(),
+                                row.seq.to_string(),
+                                cell(row.time.clone()),
+                                cell(row.price),
+                                cell(row.volume),
+                                cell(row.side.clone()),
+                            ]
+                        })
+                        .collect::<Vec<_>>(),
+                );
+                return csv_response("ticks.csv", body);
+            }
+            Json(json!({ "items": rows, "limit": limit, "offset": offset })).into_response()
+        }
+        Ok(Err(error)) => store_error(error),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn f10_list(
+    State(state): State<Arc<ConsoleState>>,
+    headers: HeaderMap,
+    Query(query): Query<TypedQuery>,
+) -> Response {
+    if let Err(error) = require_actor(&state, &headers) {
+        return error.into_response();
+    }
+    let limit = limit_of(query.limit, 100, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let code = query.code.clone();
+    let entry = query.entry.clone();
+    let store = state.store_handle();
+    let rows = tokio::task::spawn_blocking(move || {
+        store.list_f10(code.as_deref(), entry.as_deref(), limit, offset)
+    })
+    .await;
+    match rows {
+        Ok(Ok(rows)) => {
+            if wants_csv(&query.format) {
+                let body = to_csv(
+                    &["code", "entry", "section", "fetched_at"],
+                    &rows
+                        .iter()
+                        .map(|row| {
+                            vec![
+                                row.code.clone(),
+                                row.entry.clone(),
+                                row.section.clone(),
+                                row.fetched_at.clone(),
+                            ]
+                        })
+                        .collect::<Vec<_>>(),
+                );
+                return csv_response("f10.csv", body);
+            }
+            Json(json!({ "items": rows, "limit": limit, "offset": offset })).into_response()
+        }
+        Ok(Err(error)) => store_error(error),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+/// One stored F10 document; `code`, `entry` and `section` all identify it.
+async fn f10_document(
+    State(state): State<Arc<ConsoleState>>,
+    headers: HeaderMap,
+    Query(query): Query<TypedQuery>,
+) -> Response {
+    if let Err(error) = require_actor(&state, &headers) {
+        return error.into_response();
+    }
+    let (Some(code), Some(entry)) = (query.code.clone(), query.entry.clone()) else {
+        return ApiError::bad_request("code and entry are required").into_response();
+    };
+    let section = query
+        .section
+        .clone()
+        .unwrap_or_else(|| "default".to_owned());
+    let lookup_section = section.clone();
+    let store = state.store_handle();
+    match tokio::task::spawn_blocking(move || {
+        store.get_f10_document(&code, &entry, &lookup_section)
+    })
+    .await
+    {
+        Ok(Ok(Some(document))) => Json(json!({
+            "code": query.code,
+            "entry": query.entry,
+            "section": section,
+            "document": document,
+        }))
+        .into_response(),
+        Ok(Ok(None)) => ApiError::new(
+            StatusCode::NOT_FOUND,
+            "document_not_found",
+            "no stored document matches that code, entry and section",
+        )
+        .into_response(),
+        Ok(Err(error)) => store_error(error),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn financials(
+    State(state): State<Arc<ConsoleState>>,
+    headers: HeaderMap,
+    Query(query): Query<TypedQuery>,
+) -> Response {
+    if let Err(error) = require_actor(&state, &headers) {
+        return error.into_response();
+    }
+    let limit = limit_of(query.limit, 100, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let code = query.code.clone();
+    let store = state.store_handle();
+    let rows = tokio::task::spawn_blocking(move || {
+        store.list_financial_snapshots(code.as_deref(), limit, offset)
+    })
+    .await;
+    match rows {
+        Ok(Ok(rows)) => {
+            if wants_csv(&query.format) {
+                let body = to_csv(
+                    &[
+                        "code",
+                        "updated_date",
+                        "ipo_date",
+                        "eps",
+                        "bvps",
+                        "total_assets",
+                        "net_assets",
+                        "revenue",
+                        "net_profit",
+                        "operating_profit",
+                        "total_shares",
+                        "float_shares",
+                        "shareholders",
+                        "industry_code",
+                        "province_code",
+                    ],
+                    &rows
+                        .iter()
+                        .map(|row| {
+                            vec![
+                                row.code.clone(),
+                                row.updated_date.clone(),
+                                cell(row.ipo_date.clone()),
+                                cell(row.eps),
+                                cell(row.bvps),
+                                cell(row.total_assets),
+                                cell(row.net_assets),
+                                cell(row.revenue),
+                                cell(row.net_profit),
+                                cell(row.operating_profit),
+                                cell(row.total_shares),
+                                cell(row.float_shares),
+                                cell(row.shareholders),
+                                cell(row.industry_code),
+                                cell(row.province_code),
+                            ]
+                        })
+                        .collect::<Vec<_>>(),
+                );
+                return csv_response("financials.csv", body);
+            }
+            Json(json!({ "items": rows, "limit": limit, "offset": offset })).into_response()
+        }
+        Ok(Err(error)) => store_error(error),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn capital_changes(
+    State(state): State<Arc<ConsoleState>>,
+    headers: HeaderMap,
+    Query(query): Query<TypedQuery>,
+) -> Response {
+    if let Err(error) = require_actor(&state, &headers) {
+        return error.into_response();
+    }
+    let limit = limit_of(query.limit, 200, 5000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let code = query.code.clone();
+    let store = state.store_handle();
+    let rows = tokio::task::spawn_blocking(move || {
+        store.list_capital_changes(code.as_deref(), limit, offset)
+    })
+    .await;
+    match rows {
+        Ok(Ok(rows)) => {
+            if wants_csv(&query.format) {
+                let body = to_csv(
+                    &[
+                        "code",
+                        "change_date",
+                        "category",
+                        "category_name",
+                        "c1",
+                        "c2",
+                        "c3",
+                        "c4",
+                    ],
+                    &rows
+                        .iter()
+                        .map(|row| {
+                            vec![
+                                row.code.clone(),
+                                row.change_date.clone(),
+                                row.category.to_string(),
+                                cell(row.category_name.clone()),
+                                cell(row.c1),
+                                cell(row.c2),
+                                cell(row.c3),
+                                cell(row.c4),
+                            ]
+                        })
+                        .collect::<Vec<_>>(),
+                );
+                return csv_response("capital-changes.csv", body);
+            }
+            Json(json!({ "items": rows, "limit": limit, "offset": offset })).into_response()
+        }
+        Ok(Err(error)) => store_error(error),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn financial_reports(
+    State(state): State<Arc<ConsoleState>>,
+    headers: HeaderMap,
+    Query(query): Query<TypedQuery>,
+) -> Response {
+    if let Err(error) = require_actor(&state, &headers) {
+        return error.into_response();
+    }
+    let limit = limit_of(query.limit, 200, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let code = query.code.clone();
+    let report_date = query
+        .report_date
+        .clone()
+        .or_else(|| query.trade_date.clone());
+    let store = state.store_handle();
+    let rows = tokio::task::spawn_blocking(move || {
+        store.list_financial_reports(code.as_deref(), report_date.as_deref(), limit, offset)
+    })
+    .await;
+    match rows {
+        Ok(Ok(rows)) => {
+            if wants_csv(&query.format) {
+                let body = to_csv(
+                    &[
+                        "code",
+                        "market_id",
+                        "report_date",
+                        "field_count",
+                        "source_file",
+                        "fetched_at",
+                    ],
+                    &rows
+                        .iter()
+                        .map(|row| {
+                            vec![
+                                row.code.clone(),
+                                row.market_id.to_string(),
+                                row.report_date.clone(),
+                                row.field_count.to_string(),
+                                row.source_file.clone(),
+                                row.fetched_at.clone(),
+                            ]
+                        })
+                        .collect::<Vec<_>>(),
+                );
+                return csv_response("financial-reports.csv", body);
+            }
+            Json(json!({
+                "items": rows,
+                "limit": limit,
+                "offset": offset,
+                "note": "fields are positional; the SDK exposes no field names",
+            }))
+            .into_response()
+        }
+        Ok(Err(error)) => store_error(error),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+/// Positional field array of one report row (`code` + `report_date` + `source_file`).
+async fn financial_report_fields(
+    State(state): State<Arc<ConsoleState>>,
+    headers: HeaderMap,
+    Query(query): Query<TypedQuery>,
+) -> Response {
+    if let Err(error) = require_actor(&state, &headers) {
+        return error.into_response();
+    }
+    let (Some(code), Some(source_file)) = (query.code.clone(), query.entry.clone()) else {
+        return ApiError::bad_request("code, report_date and entry (source file) are required")
+            .into_response();
+    };
+    let Some(report_date) = query
+        .report_date
+        .clone()
+        .or_else(|| query.trade_date.clone())
+    else {
+        return ApiError::bad_request("code, report_date and entry (source file) are required")
+            .into_response();
+    };
+    let store = state.store_handle();
+    let lookup = (code.clone(), report_date.clone(), source_file.clone());
+    match tokio::task::spawn_blocking(move || {
+        store.get_financial_report_fields(&lookup.0, &lookup.1, &lookup.2)
+    })
+    .await
+    {
+        Ok(Ok(Some(fields))) => Json(json!({
+            "code": code,
+            "report_date": report_date,
+            "source_file": source_file,
+            "field_count": fields.len(),
+            "fields": fields,
+        }))
+        .into_response(),
+        Ok(Ok(None)) => ApiError::new(
+            StatusCode::NOT_FOUND,
+            "report_not_found",
+            "no stored report matches that code, date and archive",
+        )
+        .into_response(),
+        Ok(Err(error)) => store_error(error),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn financial_archives(
+    State(state): State<Arc<ConsoleState>>,
+    headers: HeaderMap,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    if let Err(error) = require_actor(&state, &headers) {
+        return error.into_response();
+    }
+    let limit = limit_of(query.limit, 50, 200);
+    let store = state.store_handle();
+    match tokio::task::spawn_blocking(move || store.list_financial_archives(limit)).await {
+        Ok(Ok(items)) => Json(json!({ "items": items })).into_response(),
+        Ok(Err(error)) => store_error(error),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct SyncRequest {
+    /// Archive leaf such as `gpcw20260331.zip`; newest when omitted.
+    file: Option<String>,
+}
+
+/// Downloads one professional financial archive and stores every record.
+///
+/// Blocking on purpose: the caller sees the real count or the real error instead
+/// of a fire-and-forget job whose failure lands nowhere.
+async fn financial_sync(
+    State(state): State<Arc<ConsoleState>>,
+    headers: HeaderMap,
+    body: Option<Json<SyncRequest>>,
+) -> Response {
+    let actor = match require_actor(&state, &headers) {
+        Ok(session) => session,
+        Err(error) => return error.into_response(),
+    };
+    let file = body.and_then(|Json(body)| body.file);
+    let store = state.store_handle();
+    let requested = file.clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        crate::financial_sync::sync_archive(&store, None, requested.as_deref())
+    })
+    .await;
+    match outcome {
+        Ok(Ok(report)) => {
+            audit(
+                &state,
+                &actor,
+                "financial.sync",
+                &format!("financial_archives/{}", report.file),
+                json!({
+                    "records": report.records,
+                    "reports": report.reports,
+                    "field_count": report.field_count,
+                    "duration_ms": report.duration_ms,
+                }),
+                None,
+            );
+            Json(json!(report)).into_response()
+        }
+        Ok(Err(error)) => {
+            audit(
+                &state,
+                &actor,
+                "financial.sync_failed",
+                "financial_archives",
+                json!({ "error": error.to_string() }),
+                None,
+            );
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "financial_sync_failed",
+                error.to_string(),
+            )
+            .into_response()
+        }
         Err(error) => ApiError::internal(error.to_string()).into_response(),
     }
 }

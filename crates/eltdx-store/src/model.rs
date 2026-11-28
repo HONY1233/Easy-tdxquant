@@ -236,6 +236,102 @@ pub struct QuoteSnapshotRow {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct MinuteRow {
+    pub code: String,
+    pub trade_date: String,
+    pub minute: String,
+    pub price: Option<f64>,
+    pub volume: Option<f64>,
+    pub amount: Option<f64>,
+    pub avg_price: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TickRow {
+    pub code: String,
+    pub trade_date: String,
+    pub seq: i64,
+    pub time: Option<String>,
+    pub price: Option<f64>,
+    pub volume: Option<f64>,
+    pub side: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct F10Row {
+    pub code: String,
+    pub entry: String,
+    pub section: String,
+    pub fetched_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FinancialSnapshotRow {
+    pub code: String,
+    pub updated_date: String,
+    pub ipo_date: Option<String>,
+    /// 元/股
+    pub eps: Option<f64>,
+    /// 元/股
+    pub bvps: Option<f64>,
+    /// 元
+    pub total_assets: Option<f64>,
+    /// 元
+    pub net_assets: Option<f64>,
+    /// 元
+    pub revenue: Option<f64>,
+    /// 元
+    pub net_profit: Option<f64>,
+    /// 元
+    pub operating_profit: Option<f64>,
+    /// 股
+    pub total_shares: Option<f64>,
+    /// 股
+    pub float_shares: Option<f64>,
+    pub shareholders: Option<i64>,
+    pub province_code: Option<i64>,
+    pub industry_code: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CapitalChangeRow {
+    pub code: String,
+    pub change_date: String,
+    pub category: i64,
+    pub category_name: Option<String>,
+    /// 四个业务值，含义随 `category` 变化（见文档「股本变迁」类别表）。
+    pub c1: Option<f64>,
+    pub c2: Option<f64>,
+    pub c3: Option<f64>,
+    pub c4: Option<f64>,
+}
+
+/// 专业财报（gpcw 归档）的一条记录。
+///
+/// `fields` 是归档里的位置化字段数组：SDK 只暴露 `Vec<WireFloat>`，没有字段名，
+/// 因此这里原样保存，不构造列名。
+#[derive(Debug, Clone, Serialize)]
+pub struct FinancialReportRow {
+    pub code: String,
+    pub market_id: i64,
+    pub report_date: String,
+    pub field_count: i64,
+    pub source_file: String,
+    pub fetched_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FinancialArchiveRow {
+    pub filename: String,
+    pub records: i64,
+    pub reports: i64,
+    pub field_count: Option<i64>,
+    pub status: String,
+    pub error: Option<String>,
+    pub fetched_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct McpToolState {
     pub tool_name: String,
     pub enabled: bool,

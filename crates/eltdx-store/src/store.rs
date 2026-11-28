@@ -12,11 +12,13 @@ use serde_json::Value;
 
 use crate::error::StoreError;
 use crate::model::{
-    AdminSession, AdminUser, AuditEntry, ChangeEntry, Checkpoint, CollectionMode, CollectionTask,
-    DatasetState, KlineRow, McpCallRow, McpToolState, NewTask, NewsArticle, NewsArticleInput,
-    NewsBody, NewsChannel, PayloadRow, QuoteSnapshotRow, RunStatus, RunSummary,
+    AdminSession, AdminUser, AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, CollectionMode,
+    CollectionTask, DatasetState, F10Row, FinancialArchiveRow, FinancialReportRow,
+    FinancialSnapshotRow, KlineRow, McpCallRow, McpToolState, MinuteRow, NewTask, NewsArticle,
+    NewsArticleInput, NewsBody, NewsChannel, PayloadRow, QuoteSnapshotRow, RunStatus, RunSummary,
+    TickRow,
 };
-use crate::schema::{MIGRATION_1, MIGRATION_2, SCHEMA_VERSION};
+use crate::schema::{MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, SCHEMA_VERSION};
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
@@ -101,6 +103,22 @@ impl Store {
                 "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
                  VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
                 params![2],
+            )?;
+        }
+        if version < 3 {
+            tx.execute_batch(MIGRATION_3)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![3],
+            )?;
+        }
+        if version < 4 {
+            tx.execute_batch(MIGRATION_4)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![4],
             )?;
         }
         tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -464,6 +482,531 @@ impl Store {
             .optional()?)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_minute(
+        &self,
+        code: &str,
+        trade_date: &str,
+        minute: &str,
+        price: Option<f64>,
+        volume: Option<f64>,
+        amount: Option<f64>,
+        avg_price: Option<f64>,
+        run_id: Option<i64>,
+    ) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            "INSERT INTO minute_bars(code, trade_date, minute, price, volume, amount, avg_price, \
+             run_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+             ON CONFLICT(code, trade_date, minute) DO UPDATE SET price = excluded.price, \
+             volume = excluded.volume, amount = excluded.amount, \
+             avg_price = excluded.avg_price, run_id = excluded.run_id",
+            params![code, trade_date, minute, price, volume, amount, avg_price, run_id],
+        )?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_tick(
+        &self,
+        code: &str,
+        trade_date: &str,
+        seq: i64,
+        time: Option<&str>,
+        price: Option<f64>,
+        volume: Option<f64>,
+        side: Option<&str>,
+        run_id: Option<i64>,
+    ) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            "INSERT INTO trade_ticks(code, trade_date, seq, time, price, volume, side, run_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+             ON CONFLICT(code, trade_date, seq) DO UPDATE SET time = excluded.time, \
+             price = excluded.price, volume = excluded.volume, side = excluded.side, \
+             run_id = excluded.run_id",
+            params![code, trade_date, seq, time, price, volume, side, run_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn upsert_f10_document(
+        &self,
+        code: &str,
+        entry: &str,
+        section: &str,
+        payload: &Value,
+        fetched_at: &str,
+        run_id: Option<i64>,
+    ) -> Result<()> {
+        let conn = self.conn()?;
+        let body = serde_json::to_string(payload)
+            .map_err(|error| StoreError::Invalid(error.to_string()))?;
+        conn.execute(
+            "INSERT INTO f10_documents(code, entry, section, payload_json, fetched_at, run_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+             ON CONFLICT(code, entry, section) DO UPDATE SET payload_json = excluded.payload_json, \
+             fetched_at = excluded.fetched_at, run_id = excluded.run_id",
+            params![code, entry, section, body, fetched_at, run_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_minutes(
+        &self,
+        code: Option<&str>,
+        trade_date: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<MinuteRow>> {
+        let conn = self.conn()?;
+        let mut statement = conn.prepare(
+            "SELECT code, trade_date, minute, price, volume, amount, avg_price \
+             FROM minute_bars WHERE (?1 IS NULL OR code = ?1) \
+             AND (?2 IS NULL OR trade_date = ?2) \
+             ORDER BY trade_date DESC, minute ASC LIMIT ?3 OFFSET ?4",
+        )?;
+        let mut rows = statement.query(params![
+            code,
+            trade_date,
+            limit.clamp(1, 5000),
+            offset.max(0)
+        ])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(MinuteRow {
+                code: row.get(0)?,
+                trade_date: row.get(1)?,
+                minute: row.get(2)?,
+                price: row.get(3)?,
+                volume: row.get(4)?,
+                amount: row.get(5)?,
+                avg_price: row.get(6)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_ticks(
+        &self,
+        code: Option<&str>,
+        trade_date: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<TickRow>> {
+        let conn = self.conn()?;
+        let mut statement = conn.prepare(
+            "SELECT code, trade_date, seq, time, price, volume, side FROM trade_ticks \
+             WHERE (?1 IS NULL OR code = ?1) AND (?2 IS NULL OR trade_date = ?2) \
+             ORDER BY trade_date DESC, seq ASC LIMIT ?3 OFFSET ?4",
+        )?;
+        let mut rows = statement.query(params![
+            code,
+            trade_date,
+            limit.clamp(1, 5000),
+            offset.max(0)
+        ])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(TickRow {
+                code: row.get(0)?,
+                trade_date: row.get(1)?,
+                seq: row.get(2)?,
+                time: row.get(3)?,
+                price: row.get(4)?,
+                volume: row.get(5)?,
+                side: row.get(6)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_f10(
+        &self,
+        code: Option<&str>,
+        entry: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<F10Row>> {
+        let conn = self.conn()?;
+        let mut statement = conn.prepare(
+            "SELECT code, entry, section, fetched_at FROM f10_documents \
+             WHERE (?1 IS NULL OR code = ?1) AND (?2 IS NULL OR entry = ?2) \
+             ORDER BY fetched_at DESC, code LIMIT ?3 OFFSET ?4",
+        )?;
+        let mut rows =
+            statement.query(params![code, entry, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(F10Row {
+                code: row.get(0)?,
+                entry: row.get(1)?,
+                section: row.get(2)?,
+                fetched_at: row.get(3)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn get_f10_document(
+        &self,
+        code: &str,
+        entry: &str,
+        section: &str,
+    ) -> Result<Option<Value>> {
+        let conn = self.conn()?;
+        let mut statement = conn.prepare(
+            "SELECT payload_json FROM f10_documents WHERE code = ?1 AND entry = ?2 \
+             AND section = ?3",
+        )?;
+        let mut rows = statement.query(params![code, entry, section])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let body: String = row.get(0)?;
+        Ok(Some(
+            serde_json::from_str(&body).map_err(|error| StoreError::Invalid(error.to_string()))?,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_financial_snapshot(
+        &self,
+        code: &str,
+        updated_date: &str,
+        ipo_date: Option<&str>,
+        eps: Option<f64>,
+        bvps: Option<f64>,
+        total_assets: Option<f64>,
+        net_assets: Option<f64>,
+        revenue: Option<f64>,
+        net_profit: Option<f64>,
+        operating_profit: Option<f64>,
+        total_shares: Option<f64>,
+        float_shares: Option<f64>,
+        shareholders: Option<i64>,
+        province_code: Option<i64>,
+        industry_code: Option<i64>,
+        run_id: Option<i64>,
+    ) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            "INSERT INTO financial_snapshots(code, updated_date, ipo_date, eps, bvps, total_assets, \
+             net_assets, revenue, net_profit, operating_profit, total_shares, float_shares, \
+             shareholders, province_code, industry_code, run_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) \
+             ON CONFLICT(code, updated_date) DO UPDATE SET ipo_date = excluded.ipo_date, \
+             eps = excluded.eps, bvps = excluded.bvps, total_assets = excluded.total_assets, \
+             net_assets = excluded.net_assets, revenue = excluded.revenue, \
+             net_profit = excluded.net_profit, operating_profit = excluded.operating_profit, \
+             total_shares = excluded.total_shares, float_shares = excluded.float_shares, \
+             shareholders = excluded.shareholders, province_code = excluded.province_code, \
+             industry_code = excluded.industry_code, run_id = excluded.run_id",
+            params![
+                code,
+                updated_date,
+                ipo_date,
+                eps,
+                bvps,
+                total_assets,
+                net_assets,
+                revenue,
+                net_profit,
+                operating_profit,
+                total_shares,
+                float_shares,
+                shareholders,
+                province_code,
+                industry_code,
+                run_id
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_financial_snapshots(
+        &self,
+        code: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<FinancialSnapshotRow>> {
+        let conn = self.conn()?;
+        let mut statement = conn.prepare(
+            "SELECT code, updated_date, ipo_date, eps, bvps, total_assets, net_assets, revenue, \
+             net_profit, operating_profit, total_shares, float_shares, shareholders, \
+             province_code, industry_code FROM financial_snapshots \
+             WHERE (?1 IS NULL OR code = ?1) \
+             ORDER BY updated_date DESC, code LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(FinancialSnapshotRow {
+                code: row.get(0)?,
+                updated_date: row.get(1)?,
+                ipo_date: row.get(2)?,
+                eps: row.get(3)?,
+                bvps: row.get(4)?,
+                total_assets: row.get(5)?,
+                net_assets: row.get(6)?,
+                revenue: row.get(7)?,
+                net_profit: row.get(8)?,
+                operating_profit: row.get(9)?,
+                total_shares: row.get(10)?,
+                float_shares: row.get(11)?,
+                shareholders: row.get(12)?,
+                province_code: row.get(13)?,
+                industry_code: row.get(14)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn count_financial_snapshots(&self) -> Result<i64> {
+        let conn = self.conn()?;
+        Ok(
+            conn.query_row("SELECT COUNT(*) FROM financial_snapshots", [], |row| {
+                row.get(0)
+            })?,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_capital_change(
+        &self,
+        code: &str,
+        change_date: &str,
+        category: i64,
+        category_name: Option<&str>,
+        c1: Option<f64>,
+        c2: Option<f64>,
+        c3: Option<f64>,
+        c4: Option<f64>,
+        run_id: Option<i64>,
+    ) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            "INSERT INTO capital_changes(code, change_date, category, category_name, c1, c2, c3, \
+             c4, run_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+             ON CONFLICT(code, change_date, category) DO UPDATE SET \
+             category_name = excluded.category_name, c1 = excluded.c1, c2 = excluded.c2, \
+             c3 = excluded.c3, c4 = excluded.c4, run_id = excluded.run_id",
+            params![
+                code,
+                change_date,
+                category,
+                category_name,
+                c1,
+                c2,
+                c3,
+                c4,
+                run_id
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_capital_changes(
+        &self,
+        code: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<CapitalChangeRow>> {
+        let conn = self.conn()?;
+        let mut statement = conn.prepare(
+            "SELECT code, change_date, category, category_name, c1, c2, c3, c4 FROM capital_changes \
+             WHERE (?1 IS NULL OR code = ?1) \
+             ORDER BY change_date DESC, code LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 5000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(CapitalChangeRow {
+                code: row.get(0)?,
+                change_date: row.get(1)?,
+                category: row.get(2)?,
+                category_name: row.get(3)?,
+                c1: row.get(4)?,
+                c2: row.get(5)?,
+                c3: row.get(6)?,
+                c4: row.get(7)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn count_capital_changes(&self) -> Result<i64> {
+        let conn = self.conn()?;
+        Ok(conn.query_row("SELECT COUNT(*) FROM capital_changes", [], |row| row.get(0))?)
+    }
+
+    /// `started_at` of the newest run of a task, used to derive its next due time.
+    pub fn last_run_started(&self, task_id: i64) -> Result<Option<String>> {
+        let conn = self.conn()?;
+        let mut statement = conn.prepare(
+            "SELECT started_at FROM collection_runs WHERE task_id = ?1 ORDER BY id DESC LIMIT 1",
+        )?;
+        let mut rows = statement.query(params![task_id])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(row.get(0)?)),
+            None => Ok(None),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_financial_report(
+        &self,
+        code: &str,
+        market_id: i64,
+        report_date: &str,
+        field_count: i64,
+        fields: &[f64],
+        source_file: &str,
+        fetched_at: &str,
+        run_id: Option<i64>,
+    ) -> Result<()> {
+        let body = serde_json::to_string(fields)
+            .map_err(|error| StoreError::Invalid(error.to_string()))?;
+        let conn = self.conn()?;
+        conn.execute(
+            "INSERT INTO financial_reports(code, market_id, report_date, field_count, \
+             fields_json, source_file, fetched_at, run_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+             ON CONFLICT(code, market_id, report_date, source_file) DO UPDATE SET \
+             field_count = excluded.field_count, fields_json = excluded.fields_json, \
+             fetched_at = excluded.fetched_at, run_id = excluded.run_id",
+            params![
+                code,
+                market_id,
+                report_date,
+                field_count,
+                body,
+                source_file,
+                fetched_at,
+                run_id
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_financial_reports(
+        &self,
+        code: Option<&str>,
+        report_date: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<FinancialReportRow>> {
+        let conn = self.conn()?;
+        let mut statement = conn.prepare(
+            "SELECT code, market_id, report_date, field_count, source_file, fetched_at \
+             FROM financial_reports WHERE (?1 IS NULL OR code = ?1) \
+             AND (?2 IS NULL OR report_date = ?2) \
+             ORDER BY report_date DESC, code LIMIT ?3 OFFSET ?4",
+        )?;
+        let mut rows = statement.query(params![
+            code,
+            report_date,
+            limit.clamp(1, 2000),
+            offset.max(0)
+        ])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(FinancialReportRow {
+                code: row.get(0)?,
+                market_id: row.get(1)?,
+                report_date: row.get(2)?,
+                field_count: row.get(3)?,
+                source_file: row.get(4)?,
+                fetched_at: row.get(5)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The positional field array of one report row.
+    pub fn get_financial_report_fields(
+        &self,
+        code: &str,
+        report_date: &str,
+        source_file: &str,
+    ) -> Result<Option<Vec<f64>>> {
+        let conn = self.conn()?;
+        let mut statement = conn.prepare(
+            "SELECT fields_json FROM financial_reports WHERE code = ?1 AND report_date = ?2 \
+             AND source_file = ?3",
+        )?;
+        let mut rows = statement.query(params![code, report_date, source_file])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let body: String = row.get(0)?;
+        let fields: Vec<f64> =
+            serde_json::from_str(&body).map_err(|error| StoreError::Invalid(error.to_string()))?;
+        Ok(Some(fields))
+    }
+
+    pub fn count_financial_reports(&self) -> Result<i64> {
+        let conn = self.conn()?;
+        Ok(
+            conn.query_row("SELECT COUNT(*) FROM financial_reports", [], |row| {
+                row.get(0)
+            })?,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_financial_archive(
+        &self,
+        filename: &str,
+        records: i64,
+        reports: i64,
+        field_count: Option<i64>,
+        status: &str,
+        error: Option<&str>,
+        fetched_at: &str,
+    ) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            "INSERT INTO financial_archives(filename, records, reports, field_count, status, \
+             error, fetched_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+             ON CONFLICT(filename) DO UPDATE SET records = excluded.records, \
+             reports = excluded.reports, field_count = excluded.field_count, \
+             status = excluded.status, error = excluded.error, fetched_at = excluded.fetched_at",
+            params![
+                filename,
+                records,
+                reports,
+                field_count,
+                status,
+                error,
+                fetched_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_financial_archives(&self, limit: i64) -> Result<Vec<FinancialArchiveRow>> {
+        let conn = self.conn()?;
+        let mut statement = conn.prepare(
+            "SELECT filename, records, reports, field_count, status, error, fetched_at \
+             FROM financial_archives ORDER BY fetched_at DESC LIMIT ?1",
+        )?;
+        let mut rows = statement.query(params![limit.clamp(1, 200)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(FinancialArchiveRow {
+                filename: row.get(0)?,
+                records: row.get(1)?,
+                reports: row.get(2)?,
+                field_count: row.get(3)?,
+                status: row.get(4)?,
+                error: row.get(5)?,
+                fetched_at: row.get(6)?,
+            });
+        }
+        Ok(out)
+    }
+
     /// Most recent runs across all tasks, newest first.
     pub fn recent_runs(&self, limit: i64) -> Result<Vec<RunSummary>> {
         let conn = self.conn()?;
@@ -686,12 +1229,12 @@ impl Store {
         period: &str,
         adjust: &str,
         trade_date: &str,
-        open: f64,
-        high: f64,
-        low: f64,
-        close: f64,
-        volume: f64,
-        amount: f64,
+        open: Option<f64>,
+        high: Option<f64>,
+        low: Option<f64>,
+        close: Option<f64>,
+        volume: Option<f64>,
+        amount: Option<f64>,
         run_id: Option<i64>,
     ) -> Result<()> {
         let conn = self.conn()?;
@@ -719,13 +1262,13 @@ impl Store {
         &self,
         code: &str,
         ts: &str,
-        price: f64,
-        pre_close: f64,
-        open: f64,
-        high: f64,
-        low: f64,
-        volume: f64,
-        amount: f64,
+        price: Option<f64>,
+        pre_close: Option<f64>,
+        open: Option<f64>,
+        high: Option<f64>,
+        low: Option<f64>,
+        volume: Option<f64>,
+        amount: Option<f64>,
         depth: Option<&Value>,
         run_id: Option<i64>,
     ) -> Result<()> {
@@ -747,6 +1290,21 @@ impl Store {
     pub fn count_quote_snapshots(&self) -> Result<i64> {
         let conn = self.conn()?;
         Ok(conn.query_row("SELECT COUNT(*) FROM quote_snapshots", [], |row| row.get(0))?)
+    }
+
+    pub fn count_minutes(&self) -> Result<i64> {
+        let conn = self.conn()?;
+        Ok(conn.query_row("SELECT COUNT(*) FROM minute_bars", [], |row| row.get(0))?)
+    }
+
+    pub fn count_ticks(&self) -> Result<i64> {
+        let conn = self.conn()?;
+        Ok(conn.query_row("SELECT COUNT(*) FROM trade_ticks", [], |row| row.get(0))?)
+    }
+
+    pub fn count_f10_documents(&self) -> Result<i64> {
+        let conn = self.conn()?;
+        Ok(conn.query_row("SELECT COUNT(*) FROM f10_documents", [], |row| row.get(0))?)
     }
 
     pub fn append_change(

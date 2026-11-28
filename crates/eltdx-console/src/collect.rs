@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::clock::{format_iso_utc, now_epoch, shanghai_date as shanghai_date_at};
+use crate::datasets::TypedOutcome;
 
 /// Boxed RPC future so the engine can stay object-safe and spawnable.
 pub type RpcFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
@@ -66,6 +67,7 @@ pub struct RunReport {
     pub failed: usize,
     pub cancelled: bool,
     pub rows: i64,
+    pub typed_rows: i64,
     pub bytes: i64,
     pub retries: u32,
     pub duration_ms: u64,
@@ -74,6 +76,8 @@ pub struct RunReport {
 
 struct ShardOutcome {
     rows: i64,
+    typed_rows: i64,
+    watermark: Option<String>,
     bytes: i64,
     retries: u32,
 }
@@ -187,6 +191,8 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
     let mut succeeded = 0_usize;
     let mut failed = 0_usize;
     let mut rows = 0_i64;
+    let mut typed_rows = 0_i64;
+    let mut watermark: Option<String> = None;
     let mut bytes = 0_i64;
     let mut retries = 0_u32;
     let mut first_error: Option<String> = None;
@@ -211,6 +217,15 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
                 Ok(Ok(outcome)) => {
                     succeeded += 1;
                     rows += outcome.rows;
+                    typed_rows += outcome.typed_rows;
+                    if let Some(value) = outcome.watermark {
+                        if watermark
+                            .as_deref()
+                            .is_none_or(|current| value.as_str() > current)
+                        {
+                            watermark = Some(value);
+                        }
+                    }
                     bytes += outcome.bytes;
                     retries += outcome.retries;
                 }
@@ -261,16 +276,26 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
     let shard_total = shards.len();
     let success = succeeded;
     let error_for_run = error.clone();
+    let advance = task.watermark_type.is_some() && failed == 0 && !cancelled;
+    let watermark_after = if advance { watermark.clone() } else { None };
     tokio::task::spawn_blocking(move || -> Result<(), StoreError> {
-        store_write.finish_run(run_id, status, rows, bytes, error_for_run.as_deref(), None)?;
+        store_write.finish_run(
+            run_id,
+            status,
+            rows,
+            bytes,
+            error_for_run.as_deref(),
+            watermark_after.as_deref(),
+        )?;
         if failed == 0 && !cancelled {
+            let scope_key = format!("port:{port}");
             if mode == CollectionMode::Full {
-                store_write.mark_full(&dataset, &format!("port:{port}"), run_id, rows)?;
+                store_write.mark_full(&dataset, &scope_key, run_id, rows)?;
             } else {
                 let state = eltdx_store::DatasetState {
                     dataset: dataset.clone(),
-                    scope_key: format!("port:{port}"),
-                    watermark: None,
+                    scope_key: scope_key.clone(),
+                    watermark: watermark_after.clone(),
                     last_full_at: None,
                     last_incremental_at: Some(now_iso()),
                     last_run_id: Some(run_id),
@@ -279,6 +304,9 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
                     updated_at: now_iso(),
                 };
                 store_write.upsert_dataset_state(&state)?;
+            }
+            if let Some(value) = watermark_after.as_deref() {
+                store_write.advance_watermark(&dataset, &scope_key, value, run_id)?;
             }
         }
         Ok(())
@@ -295,11 +323,82 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
         failed,
         cancelled,
         rows,
+        typed_rows,
         bytes,
         retries,
         duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         error,
     })
+}
+
+/// Explicit paging declaration carried in `params.page`.
+///
+/// ```json
+/// {"page": {"param": "start", "size_param": "count", "size": 800, "start": 0}}
+/// ```
+///
+/// Paging only activates when `max_pages > 1`: the runner never guesses a
+/// method's cursor parameter, so a task without this block stays single-page.
+struct PagePlan {
+    param: String,
+    size_param: Option<String>,
+    size: i64,
+    start: i64,
+    max_pages: i64,
+}
+
+fn page_plan(task: &CollectionTask) -> Option<PagePlan> {
+    let config = task.params.get("page")?;
+    let param = config
+        .get("param")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())?
+        .to_owned();
+    let size = config
+        .get("size")
+        .and_then(Value::as_i64)
+        .filter(|value| *value > 0)
+        .unwrap_or(800);
+    let size_param = config
+        .get("size_param")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    let start = config.get("start").and_then(Value::as_i64).unwrap_or(0);
+    let max_pages = task.max_pages.unwrap_or(1).max(1);
+    if max_pages <= 1 {
+        return None;
+    }
+    Some(PagePlan {
+        param,
+        size_param,
+        size,
+        start,
+        max_pages,
+    })
+}
+
+/// Task params minus the console-only `page` block.
+fn gateway_params(params: &Value) -> Value {
+    let mut params = params.clone();
+    if let Some(map) = params.as_object_mut() {
+        map.remove("page");
+    }
+    params
+}
+
+/// A historical request names its date; without one the payload belongs to the
+/// current Shanghai trading day.
+fn requested_trade_date(params: &Value) -> Option<String> {
+    ["trading_date", "trade_date", "date"]
+        .iter()
+        .find_map(|key| {
+            params
+                .get(*key)
+                .and_then(Value::as_str)
+                .filter(|value| value.len() >= 10)
+                .map(|value| value[..10].to_owned())
+        })
 }
 
 async fn run_shard<R: Rpc>(
@@ -310,6 +409,70 @@ async fn run_shard<R: Rpc>(
     shard_key: &str,
     params: Value,
 ) -> Result<ShardOutcome, String> {
+    let plan = page_plan(task);
+    let pages = plan.as_ref().map(|plan| plan.max_pages).unwrap_or(1);
+    let base = gateway_params(&params);
+    let mut total = ShardOutcome {
+        rows: 0,
+        typed_rows: 0,
+        watermark: None,
+        bytes: 0,
+        retries: 0,
+    };
+
+    for page in 0..pages {
+        let mut page_params = base.clone();
+        if let Some(plan) = plan.as_ref() {
+            if let Some(map) = page_params.as_object_mut() {
+                let offset = plan.start + page * plan.size;
+                map.insert(plan.param.clone(), json!(offset));
+                if let Some(size_param) = plan.size_param.as_ref() {
+                    map.insert(size_param.clone(), json!(plan.size));
+                }
+            }
+        }
+        let key = if pages > 1 {
+            format!("{shard_key}#{}", page + 1)
+        } else {
+            shard_key.to_owned()
+        };
+        let (value, retries) =
+            call_with_retry(store, rpc, task, run_id, &key, &page_params).await?;
+        let outcome = persist(store, task, run_id, &key, &page_params, &value).await?;
+        total.rows += outcome.rows;
+        total.typed_rows += outcome.typed_rows;
+        total.bytes += outcome.bytes;
+        total.retries += retries + outcome.retries;
+        if let Some(value) = outcome.watermark {
+            if total
+                .watermark
+                .as_deref()
+                .is_none_or(|current| value.as_str() > current)
+            {
+                total.watermark = Some(value);
+            }
+        }
+        if let Some(plan) = plan.as_ref() {
+            // A short page means the cursor ran out; stop instead of asking for
+            // empty pages until max_pages.
+            if outcome.rows < plan.size {
+                break;
+            }
+        }
+    }
+    Ok(total)
+}
+
+/// One gateway call with timeout and bounded retries; failures land in the
+/// checkpoint so a resume can see which shard page broke.
+async fn call_with_retry<R: Rpc>(
+    store: &Arc<Store>,
+    rpc: &R,
+    task: &CollectionTask,
+    run_id: i64,
+    shard_key: &str,
+    params: &Value,
+) -> Result<(Value, u32), String> {
     let timeout = Duration::from_millis(u64::try_from(task.timeout_ms.max(1)).unwrap_or(8000));
     let attempts = u32::try_from(task.retry.max(0))
         .unwrap_or(0)
@@ -319,13 +482,7 @@ async fn run_shard<R: Rpc>(
     for attempt in 0..attempts {
         let call = rpc.call(&task.method, params.clone());
         match tokio::time::timeout(timeout, call).await {
-            Ok(Ok(value)) => {
-                let outcome = persist(store, task, run_id, shard_key, &params, &value).await?;
-                return Ok(ShardOutcome {
-                    retries: attempt,
-                    ..outcome
-                });
-            }
+            Ok(Ok(value)) => return Ok((value, attempt)),
             Ok(Err(message)) => last_error = message,
             Err(_) => last_error = format!("timed out after {} ms", timeout.as_millis()),
         }
@@ -370,7 +527,7 @@ async fn persist(
         .and_then(Value::as_str)
         .unwrap_or(shard_key)
         .to_owned();
-    let trade_date = shanghai_date();
+    let trade_date = requested_trade_date(params).unwrap_or_else(shanghai_date);
 
     let store = Arc::clone(store);
     let dataset = task.dataset.clone();
@@ -378,7 +535,9 @@ async fn persist(
     let payload = value.clone();
     let shard = shard_key.to_owned();
     let hash = params_hash.clone();
-    tokio::task::spawn_blocking(move || -> Result<(), StoreError> {
+    let call_params = params.clone();
+    let typed_date = trade_date.clone();
+    let typed = tokio::task::spawn_blocking(move || -> Result<TypedOutcome, StoreError> {
         store.upsert_payload(
             Some(run_id),
             port,
@@ -388,13 +547,27 @@ async fn persist(
             &hash,
             &payload,
         )?;
+        let typed = crate::datasets::persist_typed(
+            &store,
+            &dataset,
+            &payload,
+            &call_params,
+            &typed_date,
+            run_id,
+        )?;
         store.save_checkpoint(
             run_id,
             &shard,
-            &json!({ "params_hash": hash, "rows": rows, "bytes": bytes }),
+            &json!({
+                "params_hash": hash,
+                "rows": rows,
+                "typed_rows": typed.rows,
+                "bytes": bytes,
+            }),
             "success",
             rows,
-        )
+        )?;
+        Ok(typed)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -402,6 +575,8 @@ async fn persist(
 
     Ok(ShardOutcome {
         rows,
+        typed_rows: typed.rows,
+        watermark: typed.watermark,
         bytes,
         retries: 0,
     })
@@ -507,6 +682,10 @@ mod tests {
                 fail_first: Arc::new(AtomicU32::new(fail_first)),
             }
         }
+
+        fn calls(&self) -> u32 {
+            self.calls.load(Ordering::SeqCst)
+        }
     }
 
     impl Rpc for MockRpc {
@@ -518,12 +697,19 @@ mod tests {
                 .and_then(Value::as_array)
                 .map(Vec::len)
                 .unwrap_or(1);
+            let start = params.get("start").and_then(Value::as_i64);
             Box::pin(async move {
                 if index < fail_first {
                     return Err("synthetic transport failure".to_owned());
                 }
+                // Paged mock: a full page for start=0, then a short page.
+                let rows = match start {
+                    Some(0) => 2,
+                    Some(_) => 1,
+                    None => count,
+                };
                 Ok(Value::Array(
-                    (0..count)
+                    (0..rows)
                         .map(|index| json!({ "ok": true, "index": index }))
                         .collect(),
                 ))
@@ -670,6 +856,89 @@ mod tests {
             runs.first().map(|run| run.status.as_str()),
             Some("cancelled")
         );
+    }
+
+    #[test]
+    fn page_plan_requires_an_explicit_declaration() {
+        let store = store();
+        let persist = |new_task: &NewTask| -> CollectionTask {
+            let id = match store.create_task(new_task) {
+                Ok(id) => id,
+                Err(error) => panic!("create task: {error}"),
+            };
+            match store.get_task(id) {
+                Ok(Some(task)) => task,
+                _ => panic!("task must exist"),
+            }
+        };
+
+        let plain = {
+            let mut new_task = task(json!({"codes": ["sz000001"]}));
+            new_task.max_pages = Some(5);
+            persist(&new_task)
+        };
+        assert!(page_plan(&plain).is_none());
+
+        let single = {
+            let mut new_task = task(json!({
+                "codes": ["sz000001"],
+                "page": {"param": "start", "size_param": "count", "size": 800}
+            }));
+            new_task.max_pages = Some(1);
+            persist(&new_task)
+        };
+        assert!(page_plan(&single).is_none(), "single page means no paging");
+
+        let declared = {
+            let mut new_task = task(json!({
+                "codes": ["sz000001"],
+                "page": {"param": "start", "size_param": "count", "size": 800}
+            }));
+            new_task.max_pages = Some(4);
+            persist(&new_task)
+        };
+        let plan = match page_plan(&declared) {
+            Some(plan) => plan,
+            None => panic!("paging must activate"),
+        };
+        assert_eq!(plan.param, "start");
+        assert_eq!(plan.size_param.as_deref(), Some("count"));
+        assert_eq!(plan.size, 800);
+        assert_eq!(plan.max_pages, 4);
+
+        let cleaned = gateway_params(&declared.params);
+        assert!(cleaned.get("page").is_none());
+        assert!(cleaned.get("codes").is_some());
+    }
+
+    #[tokio::test]
+    async fn explicit_paging_stops_on_a_short_page() {
+        let store = store();
+        let mut new_task = task(json!({
+            "codes": ["sz000001"],
+            "page": {"param": "start", "size": 2}
+        }));
+        new_task.max_pages = Some(5);
+        let id = match store.create_task(&new_task) {
+            Ok(id) => id,
+            Err(error) => panic!("create task: {error}"),
+        };
+        let rpc = MockRpc::new(0);
+        let report =
+            match run_task(Arc::clone(&store), rpc.clone(), id, RunOptions::default()).await {
+                Ok(report) => report,
+                Err(error) => panic!("run failed: {error}"),
+            };
+        assert_eq!(report.status, "success");
+        assert_eq!(
+            report.rows, 3,
+            "2 from the full page, 1 from the short page"
+        );
+        assert_eq!(rpc.calls(), 2, "a short page must stop the loop");
+        let checkpoints = store.list_checkpoints(report.run_id).unwrap_or_default();
+        assert_eq!(checkpoints.len(), 2);
+        assert!(checkpoints[0].shard_key.ends_with("#1"));
+        assert!(checkpoints[1].shard_key.ends_with("#2"));
     }
 
     #[tokio::test]

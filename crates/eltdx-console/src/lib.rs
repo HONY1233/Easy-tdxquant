@@ -10,7 +10,9 @@ pub mod api_data;
 pub mod auth;
 pub mod clock;
 pub mod collect;
+pub mod datasets;
 pub mod export;
+pub mod financial_sync;
 pub mod news;
 pub mod news_collect;
 pub mod news_gateway;
@@ -30,6 +32,7 @@ pub use collect::{
     build_shards, count_rows, execute_run, execute_run_cancellable, run_task, start_run,
     CollectError, Rpc, RunOptions, RunReport,
 };
+pub use datasets::{persist_typed, TypedOutcome};
 pub use news::{
     channel_scopes, decide_page, home_scopes, parse_news_page, NewsPage, NewsScope, PageDecision,
     StopReason, HOME_TABS,

@@ -1,6 +1,6 @@
 //! Forward-only SQLite schema for the local console.
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 4;
 
 pub const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -330,4 +330,73 @@ INSERT OR IGNORE INTO settings(key, value, updated_at) VALUES
     ('data.retention.news_days', '365', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     ('data.retention.news_body_days', '90', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     ('news.max_pages', '20', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+"#;
+
+pub const MIGRATION_3: &str = r#"
+CREATE TABLE IF NOT EXISTS financial_snapshots (
+    code TEXT NOT NULL,
+    updated_date TEXT NOT NULL,
+    ipo_date TEXT,
+    eps REAL,
+    bvps REAL,
+    total_assets REAL,
+    net_assets REAL,
+    revenue REAL,
+    net_profit REAL,
+    operating_profit REAL,
+    total_shares REAL,
+    float_shares REAL,
+    shareholders INTEGER,
+    province_code INTEGER,
+    industry_code INTEGER,
+    run_id INTEGER,
+    PRIMARY KEY (code, updated_date)
+);
+
+CREATE TABLE IF NOT EXISTS capital_changes (
+    code TEXT NOT NULL,
+    change_date TEXT NOT NULL,
+    category INTEGER NOT NULL,
+    category_name TEXT,
+    c1 REAL,
+    c2 REAL,
+    c3 REAL,
+    c4 REAL,
+    run_id INTEGER,
+    PRIMARY KEY (code, change_date, category)
+);
+
+CREATE INDEX IF NOT EXISTS idx_financial_snapshots_code
+    ON financial_snapshots(code, updated_date DESC);
+CREATE INDEX IF NOT EXISTS idx_capital_changes_code
+    ON capital_changes(code, change_date DESC);
+"#;
+
+pub const MIGRATION_4: &str = r#"
+CREATE TABLE IF NOT EXISTS financial_reports (
+    code TEXT NOT NULL,
+    market_id INTEGER NOT NULL,
+    report_date TEXT NOT NULL DEFAULT '',
+    field_count INTEGER NOT NULL,
+    fields_json TEXT NOT NULL,
+    source_file TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    run_id INTEGER,
+    PRIMARY KEY (code, market_id, report_date, source_file)
+);
+
+CREATE TABLE IF NOT EXISTS financial_archives (
+    filename TEXT PRIMARY KEY,
+    records INTEGER NOT NULL DEFAULT 0,
+    reports INTEGER NOT NULL DEFAULT 0,
+    field_count INTEGER,
+    status TEXT NOT NULL,
+    error TEXT,
+    fetched_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_financial_reports_code
+    ON financial_reports(code, report_date DESC);
+CREATE INDEX IF NOT EXISTS idx_financial_reports_file
+    ON financial_reports(source_file);
 "#;

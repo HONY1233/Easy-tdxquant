@@ -10,9 +10,11 @@ mod store;
 
 pub use error::StoreError;
 pub use model::{
-    AdminSession, AdminUser, AuditEntry, ChangeEntry, Checkpoint, CollectionMode, CollectionTask,
-    DatasetState, KlineRow, McpCallRow, McpToolState, NewTask, NewsArticle, NewsArticleInput,
-    NewsBody, NewsChannel, PayloadRow, QuoteSnapshotRow, RunStatus, RunSummary,
+    AdminSession, AdminUser, AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, CollectionMode,
+    CollectionTask, DatasetState, F10Row, FinancialArchiveRow, FinancialReportRow,
+    FinancialSnapshotRow, KlineRow, McpCallRow, McpToolState, MinuteRow, NewTask, NewsArticle,
+    NewsArticleInput, NewsBody, NewsChannel, PayloadRow, QuoteSnapshotRow, RunStatus, RunSummary,
+    TickRow,
 };
 pub use store::{Result, Store};
 
@@ -44,7 +46,7 @@ mod tests {
     #[test]
     fn migration_is_idempotent_and_seeds_settings() -> Result<()> {
         let store = store();
-        assert_eq!(store.schema_version()?, 2);
+        assert_eq!(store.schema_version()?, 4);
         assert_eq!(store.get_setting("console.port")?, Some("8787".to_owned()));
         assert_eq!(
             store.get_setting("data.retention.raw_days")?,
@@ -58,7 +60,175 @@ mod tests {
         store.set_setting("console.port", "8790")?;
         assert_eq!(store.get_setting("console.port")?, Some("8790".to_owned()));
         store.migrate()?;
-        assert_eq!(store.schema_version()?, 2);
+        assert_eq!(store.schema_version()?, 4);
+        Ok(())
+    }
+
+    #[test]
+    fn financial_and_capital_tables_upsert_idempotently() -> Result<()> {
+        let store = store();
+        store.upsert_financial_snapshot(
+            "sz000001",
+            "2026-08-15",
+            Some("1991-04-03"),
+            Some(1.24),
+            Some(24.56),
+            Some(6_028_785_152_000.0),
+            Some(556_700_992_000.0),
+            Some(103_100_000_000.0),
+            Some(39_186_000_000.0),
+            Some(46_847_000_000.0),
+            Some(19_405_918_750.0),
+            Some(19_405_685_000.0),
+            Some(406_492),
+            Some(18),
+            Some(1),
+            None,
+        )?;
+        store.upsert_financial_snapshot(
+            "sz000001",
+            "2026-08-15",
+            Some("1991-04-03"),
+            Some(1.30),
+            Some(24.56),
+            Some(6_028_785_152_000.0),
+            Some(556_700_992_000.0),
+            Some(103_100_000_000.0),
+            Some(39_186_000_000.0),
+            Some(46_847_000_000.0),
+            Some(19_405_918_750.0),
+            Some(19_405_685_000.0),
+            Some(406_492),
+            Some(18),
+            Some(1),
+            None,
+        )?;
+        assert_eq!(store.count_financial_snapshots()?, 1);
+        let snapshots = store.list_financial_snapshots(Some("sz000001"), 10, 0)?;
+        assert_eq!(snapshots[0].eps, Some(1.30));
+
+        store.upsert_capital_change(
+            "sz000001",
+            "1990-03-01",
+            1,
+            Some("除权除息"),
+            Some(0.0),
+            Some(3.56),
+            Some(0.0),
+            Some(1.0),
+            None,
+        )?;
+        store.upsert_capital_change(
+            "sz000001",
+            "1990-03-01",
+            1,
+            Some("除权除息"),
+            Some(0.0),
+            Some(3.60),
+            Some(0.0),
+            Some(1.0),
+            None,
+        )?;
+        assert_eq!(store.count_capital_changes()?, 1);
+        let changes = store.list_capital_changes(Some("sz000001"), 10, 0)?;
+        assert_eq!(changes[0].c2, Some(3.60));
+        Ok(())
+    }
+
+    #[test]
+    fn last_run_started_reports_the_newest_run() -> Result<()> {
+        let store = store();
+        let task = NewTask::new(
+            "probe",
+            7709,
+            "quote.snapshot",
+            "quotes.get_snapshots",
+            json!({"codes": ["sz000001"]}),
+            CollectionMode::Incremental,
+        );
+        let task_id = store.create_task(&task)?;
+        assert_eq!(store.last_run_started(task_id)?, None);
+        let first = store.start_run(
+            task_id,
+            "console",
+            CollectionMode::Incremental,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        store.finish_run(first, RunStatus::Success, 1, 10, None, None)?;
+        let second = store.start_run(
+            task_id,
+            "schedule",
+            CollectionMode::Incremental,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        store.finish_run(second, RunStatus::Success, 2, 20, None, None)?;
+        let latest = store.last_run_started(task_id)?;
+        assert!(latest.is_some(), "started_at must be recorded");
+        assert_eq!(store.last_run_started(task_id + 1)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn financial_reports_and_archives_round_trip() -> Result<()> {
+        let store = store();
+        let fields = [1.5_f64, 2.5, 3.5];
+        store.upsert_financial_report(
+            "000001",
+            0,
+            "2026-09-30",
+            3,
+            &fields,
+            "gpcw20260930.zip",
+            "2026-11-29T00:00:00.000Z",
+            None,
+        )?;
+        store.upsert_financial_report(
+            "000001",
+            0,
+            "2026-09-30",
+            3,
+            &[9.5_f64, 2.5, 3.5],
+            "gpcw20260930.zip",
+            "2026-11-29T00:00:00.000Z",
+            None,
+        )?;
+        assert_eq!(store.count_financial_reports()?, 1);
+        let rows = store.list_financial_reports(Some("000001"), None, 10, 0)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].report_date, "2026-09-30");
+        assert_eq!(rows[0].field_count, 3);
+        let stored =
+            store.get_financial_report_fields("000001", "2026-09-30", "gpcw20260930.zip")?;
+        assert_eq!(stored, Some(vec![9.5, 2.5, 3.5]));
+
+        store.record_financial_archive(
+            "gpcw20260930.zip",
+            1,
+            1,
+            Some(3),
+            "success",
+            None,
+            "2026-11-29T00:00:00.000Z",
+        )?;
+        store.record_financial_archive(
+            "gpcw20260930.zip",
+            1,
+            1,
+            Some(3),
+            "failed",
+            Some("synthetic"),
+            "2026-11-29T01:00:00.000Z",
+        )?;
+        let archives = store.list_financial_archives(10)?;
+        assert_eq!(archives.len(), 1);
+        assert_eq!(archives[0].status, "failed");
+        assert_eq!(archives[0].error.as_deref(), Some("synthetic"));
         Ok(())
     }
 
@@ -233,12 +403,12 @@ mod tests {
             "day",
             "qfq",
             "2026-11-28",
-            10.0,
-            11.0,
-            9.5,
-            10.5,
-            100.0,
-            1000.0,
+            Some(10.0),
+            Some(11.0),
+            Some(9.5),
+            Some(10.5),
+            Some(100.0),
+            Some(1000.0),
             None,
         )?;
         store.upsert_kline(
@@ -247,12 +417,12 @@ mod tests {
             "day",
             "qfq",
             "2026-11-28",
-            10.0,
-            11.2,
-            9.5,
-            10.8,
-            120.0,
-            1200.0,
+            Some(10.0),
+            Some(11.2),
+            Some(9.5),
+            Some(10.8),
+            Some(120.0),
+            Some(1200.0),
             None,
         )?;
         assert_eq!(store.count_klines()?, 1);
@@ -260,26 +430,26 @@ mod tests {
         store.upsert_quote_snapshot(
             "sz000001",
             "2026-11-28T09:30:00Z",
-            10.5,
-            10.0,
-            10.1,
-            10.8,
-            10.0,
-            1000.0,
-            10500.0,
+            Some(10.5),
+            Some(10.0),
+            Some(10.1),
+            Some(10.8),
+            Some(10.0),
+            Some(1000.0),
+            Some(10500.0),
             Some(&json!({"bid": [[10.49, 100]]})),
             None,
         )?;
         store.upsert_quote_snapshot(
             "sz000001",
             "2026-11-28T09:30:00Z",
-            10.6,
-            10.0,
-            10.1,
-            10.8,
-            10.0,
-            1100.0,
-            11660.0,
+            Some(10.6),
+            Some(10.0),
+            Some(10.1),
+            Some(10.8),
+            Some(10.0),
+            Some(1100.0),
+            Some(11660.0),
             None,
             None,
         )?;

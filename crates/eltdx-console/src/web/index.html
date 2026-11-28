@@ -115,11 +115,19 @@
           <option value="payloads">原始载荷</option>
           <option value="klines">K 线</option>
           <option value="quotes">快照</option>
+          <option value="minutes">分时</option>
+          <option value="ticks">逐笔</option>
+          <option value="f10">F10</option>
+          <option value="financials">财务快照</option>
+          <option value="capital-changes">股本变迁</option>
+          <option value="financial-reports">专业财报</option>
           <option value="news">新闻</option>
         </select>
         <input id="d-code" placeholder="代码，如 sz000001" style="max-width:180px">
+        <input id="d-date" placeholder="交易日 YYYY-MM-DD" style="max-width:170px">
         <input id="d-dataset" placeholder="dataset（仅载荷）" style="max-width:220px">
         <button class="act" id="d-load" type="button">查询</button>
+        <button class="act ghost" id="d-sync" type="button">同步最新财报</button>
         <a class="act ghost small" id="d-export" href="#" style="text-decoration:none">导出 CSV</a>
       </div>
       <div class="muted" style="margin-top:8px" id="d-msg"></div>
@@ -150,6 +158,7 @@ const api = async (path, options = {}) => {
   return body;
 };
 const show = (id, on) => $(id).classList.toggle('hidden', !on);
+const yi = (value) => (value === null || value === undefined ? '' : (Number(value) / 1e8).toFixed(2));
 const table = (head, rows) => {
   if (!rows.length) return '<div class="muted">暂无数据</div>';
   return '<table><thead><tr>' + head.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
@@ -195,7 +204,11 @@ async function loadOverview() {
     ['采集任务', data.tasks.total + '（启用 ' + data.tasks.enabled + '）'],
     ['新闻文章', data.news.articles], ['新闻正文', data.news.bodies],
     ['K 线行数', data.storage.klines], ['原始载荷', data.storage.payloads],
-    ['快照', data.storage.quotes], ['活跃会话', data.sessions.active],
+    ['快照', data.storage.quotes], ['分时点', data.storage.minutes],
+    ['逐笔', data.storage.ticks], ['F10 文档', data.storage.f10],
+    ['财务快照', data.storage.financials], ['股本变迁', data.storage.capital_changes],
+    ['专业财报', data.storage.financial_reports],
+    ['活跃会话', data.sessions.active],
     ['变更序号', data.changes.latest_seq],
   ];
   $('stats').innerHTML = stats.map(([k, v]) => '<div class="stat"><b>' + esc(v) + '</b><span>' + esc(k) + '</span></div>').join('');
@@ -206,11 +219,12 @@ async function loadOverview() {
 
 async function loadTasks() {
   const data = await api('/api/tasks');
-  $('tasks').innerHTML = table(['#', '名称', 'dataset', 'method', 'mode', '调度', '分片/并发', '状态', '操作'], (data.tasks || []).map((task) => [
+  $('tasks').innerHTML = table(['#', '名称', 'dataset', 'method', 'mode', '调度', '下次运行', '分片/并发', '状态', '操作'], (data.tasks || []).map((task) => [
     '#' + task.id, esc(task.name), '<span class="mono">' + esc(task.dataset) + '</span>', '<span class="mono">' + esc(task.method) + '</span>',
     esc(task.mode), esc(task.schedule_kind) + (task.schedule_expr ? ' ' + esc(task.schedule_expr) : ''),
+    esc((task.next_run_at || '—').replace('T', ' ').replace('.000Z', '').replace('Z', '')),
     esc(task.shard_size) + '/' + esc(task.concurrency),
-    task.enabled ? '<span class="ok">启用</span>' : '<span class="muted">停用</span>',
+    task.running ? '<span class="ok">运行中</span>' : (task.enabled ? '<span class="ok">启用</span>' : '<span class="muted">停用</span>'),
     '<button class="act small ghost" data-run="' + task.id + '">运行</button> <button class="act small ghost" data-toggle="' + task.id + '" data-enabled="' + task.enabled + '">' + (task.enabled ? '停用' : '启用') + '</button>'
   ]));
   document.querySelectorAll('[data-run]').forEach((button) => button.addEventListener('click', async () => {
@@ -261,6 +275,20 @@ const dataRenderers = {
     [esc(row.code), esc(row.period), esc(row.adjust), esc(row.trade_date), esc(row.open), esc(row.high), esc(row.low), esc(row.close), esc(row.volume), esc(row.amount)])),
   quotes: (rows) => table(['代码', '时间', '现价', '昨收', '开', '高', '低', '量', '额'], rows.map((row) =>
     [esc(row.code), esc(row.ts), esc(row.price), esc(row.pre_close), esc(row.open), esc(row.high), esc(row.low), esc(row.volume), esc(row.amount)])),
+  minutes: (rows) => table(['代码', '交易日', '分钟', '价格', '均价', '量', '额'], rows.map((row) =>
+    [esc(row.code), esc(row.trade_date), esc(row.minute), esc(row.price), esc(row.avg_price), esc(row.volume), esc(row.amount)])),
+  ticks: (rows) => table(['代码', '交易日', '序号', '时间', '价格', '量', '方向'], rows.map((row) =>
+    [esc(row.code), esc(row.trade_date), esc(row.seq), esc(row.time), esc(row.price), esc(row.volume), esc(row.side)])),
+  f10: (rows) => table(['代码', '条目', '分节', '抓取时间', ''], rows.map((row) =>
+    ['<span class="mono">' + esc(row.code) + '</span>', '<span class="mono">' + esc(row.entry) + '</span>', esc(row.section), esc(row.fetched_at),
+     '<button class="act small ghost" data-f10="' + esc(row.code) + '|' + esc(row.entry) + '|' + esc(row.section) + '">查看</button>'])),
+  financials: (rows) => table(['代码', '更新日', 'EPS', '每股净资产', '总资产(亿)', '净资产(亿)', '营收(亿)', '净利(亿)', '总股本(亿股)', '股东数'], rows.map((row) =>
+    [esc(row.code), esc(row.updated_date), esc(row.eps), esc(row.bvps), yi(row.total_assets), yi(row.net_assets), yi(row.revenue), yi(row.net_profit), yi(row.total_shares), esc(row.shareholders)])),
+  'capital-changes': (rows) => table(['代码', '日期', '类别', '名称', 'c1', 'c2', 'c3', 'c4'], rows.map((row) =>
+    [esc(row.code), esc(row.change_date), esc(row.category), esc(row.category_name), esc(row.c1), esc(row.c2), esc(row.c3), esc(row.c4)])),
+  'financial-reports': (rows) => table(['代码', '报告期', '市场', '字段数', '来源归档', ''], rows.map((row) =>
+    [esc(row.code), esc(row.report_date || '—'), esc(row.market_id), esc(row.field_count), '<span class="mono">' + esc(row.source_file) + '</span>',
+     '<button class="act small ghost" data-report="' + esc(row.code) + '|' + esc(row.report_date) + '|' + esc(row.source_file) + '">字段</button>'])),
   news: (rows) => table(['#', '时间', '来源', '范围', '标题'], rows.map((row) =>
     ['#' + row.id, esc(row.published_at || row.first_seen_at), esc(row.source), esc(row.scope_key), esc(row.title)])),
 };
@@ -270,7 +298,8 @@ async function loadData() {
   const query = new URLSearchParams({ limit: '50' });
   if ($('d-code').value) query.set('code', $('d-code').value.trim());
   if (kind === 'payloads' && $('d-dataset').value) query.set('dataset', $('d-dataset').value.trim());
-  if (kind === 'klines') { /* period filter left to API defaults */ }
+  if ((kind === 'minutes' || kind === 'ticks') && $('d-date').value) query.set('trade_date', $('d-date').value.trim());
+  if (kind === 'financial-reports' && $('d-date').value) query.set('trade_date', $('d-date').value.trim());
   $('d-export').href = '/api/data/' + kind + '?' + query.toString() + '&format=csv';
   try {
     const data = await api('/api/data/' + kind + '?' + query.toString());
@@ -281,10 +310,32 @@ async function loadData() {
       $('d-detail').textContent = JSON.stringify(detail.payload, null, 2);
       show('d-detail-card', true);
     }));
+    document.querySelectorAll('[data-report]').forEach((button) => button.addEventListener('click', async () => {
+      const [code, reportDate, file] = button.dataset.report.split('|');
+      const lookup = new URLSearchParams({ code, report_date: reportDate, entry: file });
+      const detail = await api('/api/data/financial-reports/fields?' + lookup.toString());
+      $('d-detail').textContent = JSON.stringify(detail, null, 2);
+      show('d-detail-card', true);
+    }));
+    document.querySelectorAll('[data-f10]').forEach((button) => button.addEventListener('click', async () => {
+      const [code, entry, section] = button.dataset.f10.split('|');
+      const lookup = new URLSearchParams({ code, entry, section });
+      const detail = await api('/api/data/f10/document?' + lookup.toString());
+      $('d-detail').textContent = JSON.stringify(detail.document, null, 2);
+      show('d-detail-card', true);
+    }));
   } catch (error) { $('d-msg').textContent = error.message; }
 }
 $('d-load').addEventListener('click', loadData);
 $('d-kind').addEventListener('change', loadData);
+$('d-sync').addEventListener('click', async () => {
+  $('d-msg').textContent = '正在下载并解析最新财报归档…';
+  try {
+    const report = await api('/api/financial/sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    $('d-msg').textContent = '已同步 ' + report.file + '：' + report.reports + ' 条（字段数 ' + (report.field_count || 0) + '，耗时 ' + report.duration_ms + 'ms）';
+    loadData();
+  } catch (error) { $('d-msg').textContent = error.message; }
+});
 
 async function loadMcp() {
   const data = await api('/api/mcp/tools');

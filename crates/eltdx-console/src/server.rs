@@ -28,9 +28,11 @@ use crate::auth::{
     clear_cookie, hash_token, new_token, read_cookie, session_cookie, validate_password,
     validate_username, LoginThrottle, SESSION_COOKIE,
 };
+use crate::clock::{format_iso_utc, now_epoch};
 use crate::collect::{execute_run_cancellable, start_run, CollectError, RunOptions};
 use crate::retention::{prune, RetentionPolicy, RetentionReport};
 use crate::runs::RunRegistry;
+use crate::schedule::{next_due, Schedule};
 
 const SERVICE: &str = "eltdx-console";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -363,6 +365,12 @@ async fn overview(State(state): State<Arc<ConsoleState>>, headers: HeaderMap) ->
                 "payloads": store.count_payloads()?,
                 "klines": store.count_klines()?,
                 "quotes": store.count_quote_snapshots()?,
+                "minutes": store.count_minutes()?,
+                "ticks": store.count_ticks()?,
+                "f10": store.count_f10_documents()?,
+                "financials": store.count_financial_snapshots()?,
+                "capital_changes": store.count_capital_changes()?,
+                "financial_reports": store.count_financial_reports()?,
             },
             "changes": { "latest_seq": store.latest_change_seq()? },
             "runs": store.recent_runs(5)?.into_iter().map(run_summary_json).collect::<Vec<_>>(),
@@ -518,7 +526,47 @@ async fn list_tasks(State(state): State<Arc<ConsoleState>>, headers: HeaderMap) 
         return error.into_response();
     }
     let store = Arc::clone(&state.store);
-    match tokio::task::spawn_blocking(move || store.list_tasks()).await {
+    match tokio::task::spawn_blocking(move || {
+        let tasks = store.list_tasks()?;
+        let now = now_epoch();
+        let mut enriched = Vec::with_capacity(tasks.len());
+        for task in tasks {
+            let last_started = store.last_run_started(task.id)?;
+            let next_run_at = Schedule::parse(&task.schedule_kind, task.schedule_expr.as_deref())
+                .ok()
+                .and_then(|schedule| next_due(&schedule, last_started.as_deref(), now))
+                .map(format_iso_utc);
+            enriched.push(json!({
+                "id": task.id,
+                "name": task.name,
+                "port": task.port,
+                "dataset": task.dataset,
+                "method": task.method,
+                "params": task.params,
+                "mode": task.mode,
+                "watermark_type": task.watermark_type,
+                "overlap_days": task.overlap_days,
+                "shard_size": task.shard_size,
+                "max_pages": task.max_pages,
+                "max_records": task.max_records,
+                "schedule_kind": task.schedule_kind,
+                "schedule_expr": task.schedule_expr,
+                "enabled": task.enabled,
+                "timeout_ms": task.timeout_ms,
+                "retry": task.retry,
+                "concurrency": task.concurrency,
+                "retention_days": task.retention_days,
+                "created_at": task.created_at,
+                "updated_at": task.updated_at,
+                "last_run_at": last_started,
+                "next_run_at": next_run_at,
+                "running": state.runs.is_task_running(task.id),
+            }));
+        }
+        Ok::<_, StoreError>(enriched)
+    })
+    .await
+    {
         Ok(Ok(tasks)) => Json(json!({ "tasks": tasks })).into_response(),
         Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
         Err(error) => ApiError::internal(error.to_string()).into_response(),
@@ -970,7 +1018,7 @@ impl ApiError {
         }
     }
 
-    fn bad_request(message: impl Into<String>) -> Self {
+    pub(crate) fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "invalid_request", message)
     }
 
