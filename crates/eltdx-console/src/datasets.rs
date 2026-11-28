@@ -1,0 +1,953 @@
+//! Dataset adapters that project gateway payloads into typed tables.
+//!
+//! Raw payloads are always kept; these projections make the typed tables
+//! (`kline_bars`, `quote_snapshots`, `minute_bars`, `trade_ticks`,
+//! `f10_documents`) queryable without re-parsing JSON.
+//!
+//! Field shapes are taken from real gateway responses:
+//! - `bars.get` → `{ code, period_name, adjust_mode, bars: [{ time, open, high,
+//!   low, close, volume_lots, amount }] }`
+//! - `quotes.get_snapshots` → `[{ exchange, code, last_price, pre_close_price,
+//!   open_price, high_price, low_price, total_hand, amount, time_raw,
+//!   buy_levels, sell_levels }]`
+//! - `minutes.*` → `{ exchange, code, points: [{ index, price, avg_price,
+//!   volume, time_label }] }`
+//! - `trades.*` → `{ exchange, code, ticks: [{ index, absolute_index,
+//!   time_label, time_minutes, price, volume, side }] }`
+//! - `f10.*` → `{ entry, error_code, raw: { ResultSets: [...] } }`
+//!
+//! Missing numeric fields are stored as `None`; the untouched value stays in
+//! `collected_payloads` so nothing is lost.
+
+use eltdx_store::{Store, StoreError};
+use serde_json::{json, Value};
+
+use crate::clock::{format_iso_utc, now_epoch, shanghai_date};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypedOutcome {
+    pub kind: &'static str,
+    pub rows: i64,
+    /// Highest date/timestamp written, used to advance the dataset watermark.
+    pub watermark: Option<String>,
+}
+
+impl TypedOutcome {
+    fn none() -> Self {
+        Self {
+            kind: "raw",
+            rows: 0,
+            watermark: None,
+        }
+    }
+}
+
+/// Projects one payload into its typed table when the dataset is known.
+///
+/// `params` and `trade_date` come from the collection task: F10 responses carry
+/// no code of their own, and minute/tick payloads only carry a time label, so
+/// both need the request context to key their rows correctly.
+pub fn persist_typed(
+    store: &Store,
+    dataset: &str,
+    payload: &Value,
+    params: &Value,
+    trade_date: &str,
+    run_id: i64,
+) -> Result<TypedOutcome, StoreError> {
+    if dataset.starts_with("quote.snapshot") {
+        persist_quotes(store, payload, run_id)
+    } else if dataset.starts_with("kline") {
+        persist_klines(store, payload, run_id)
+    } else if dataset.starts_with("minute") {
+        persist_minutes(store, payload, trade_date, run_id)
+    } else if dataset.starts_with("tick") || dataset.starts_with("trade.tick") {
+        persist_ticks(store, payload, trade_date, run_id)
+    } else if dataset.starts_with("f10") || dataset.starts_with("hy") || dataset.contains("board") {
+        persist_f10(store, payload, params, run_id)
+    } else if dataset.contains("finance") {
+        persist_financials(store, payload, run_id)
+    } else if dataset.contains("capital") {
+        persist_capital_changes(store, payload, run_id)
+    } else {
+        Ok(TypedOutcome::none())
+    }
+}
+
+fn persist_minutes(
+    store: &Store,
+    payload: &Value,
+    trade_date: &str,
+    run_id: i64,
+) -> Result<TypedOutcome, StoreError> {
+    let Some(points) = payload.get("points").and_then(Value::as_array) else {
+        return Ok(TypedOutcome::none());
+    };
+    let exchange = payload
+        .get("exchange")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let raw_code = payload.get("code").and_then(Value::as_str).unwrap_or("");
+    if raw_code.is_empty() {
+        return Ok(TypedOutcome::none());
+    }
+    let code = prefixed_code(exchange, raw_code);
+    let mut rows = 0_i64;
+    for point in points {
+        let Some(minute) = point
+            .get("time_label")
+            .and_then(Value::as_str)
+            .filter(|label| is_clock_label(label))
+        else {
+            continue;
+        };
+        store.upsert_minute(
+            &code,
+            trade_date,
+            minute,
+            number_opt(point, "price"),
+            number_opt(point, "volume"),
+            number_opt(point, "amount"),
+            number_opt(point, "avg_price"),
+            Some(run_id),
+        )?;
+        rows += 1;
+    }
+    Ok(TypedOutcome {
+        kind: "minute",
+        rows,
+        watermark: Some(trade_date.to_owned()),
+    })
+}
+
+fn persist_ticks(
+    store: &Store,
+    payload: &Value,
+    trade_date: &str,
+    run_id: i64,
+) -> Result<TypedOutcome, StoreError> {
+    let Some(ticks) = payload.get("ticks").and_then(Value::as_array) else {
+        return Ok(TypedOutcome::none());
+    };
+    let exchange = payload
+        .get("exchange")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let raw_code = payload.get("code").and_then(Value::as_str).unwrap_or("");
+    if raw_code.is_empty() {
+        return Ok(TypedOutcome::none());
+    }
+    let code = prefixed_code(exchange, raw_code);
+    let mut rows = 0_i64;
+    for tick in ticks {
+        // `absolute_index` is stable across paged requests; `index` restarts at
+        // zero per page, so it would collide when several pages are stored.
+        let Some(seq) = tick
+            .get("absolute_index")
+            .and_then(Value::as_i64)
+            .or_else(|| tick.get("index").and_then(Value::as_i64))
+        else {
+            continue;
+        };
+        let time = tick
+            .get("time_label")
+            .and_then(Value::as_str)
+            .filter(|label| is_clock_label(label))
+            .map(str::to_owned)
+            .or_else(|| {
+                tick.get("time_minutes")
+                    .and_then(Value::as_i64)
+                    .and_then(minutes_to_clock)
+            });
+        store.upsert_tick(
+            &code,
+            trade_date,
+            seq,
+            time.as_deref(),
+            number_opt(tick, "price"),
+            number_opt(tick, "volume"),
+            tick.get("side").and_then(Value::as_str),
+            Some(run_id),
+        )?;
+        rows += 1;
+    }
+    Ok(TypedOutcome {
+        kind: "tick",
+        rows,
+        watermark: Some(trade_date.to_owned()),
+    })
+}
+
+/// F10 answers arrive as an opaque `ResultSets` envelope, so the whole payload
+/// is stored as one document keyed by entry + section instead of being forced
+/// into invented columns.
+fn persist_f10(
+    store: &Store,
+    payload: &Value,
+    params: &Value,
+    run_id: i64,
+) -> Result<TypedOutcome, StoreError> {
+    let code = params
+        .get("code")
+        .and_then(Value::as_str)
+        // 板块类 F10 方法（hy_*）用 `hy` 承载板块代码，没有 `code`
+        .or_else(|| params.get("hy").and_then(Value::as_str))
+        .map(str::to_owned)
+        .or_else(|| {
+            payload
+                .get("code")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+    let Some(code) = code else {
+        return Ok(TypedOutcome::none());
+    };
+    let entry = payload
+        .get("entry")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| {
+            params
+                .get("entry")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "unknown".to_owned());
+    let section = params
+        .get("section")
+        .and_then(Value::as_str)
+        .unwrap_or("default")
+        .to_owned();
+    store.upsert_f10_document(
+        &code,
+        &entry,
+        &section,
+        payload,
+        &format_iso_utc(now_epoch()),
+        Some(run_id),
+    )?;
+    Ok(TypedOutcome {
+        kind: "f10",
+        rows: 1,
+        watermark: None,
+    })
+}
+
+fn persist_quotes(store: &Store, payload: &Value, run_id: i64) -> Result<TypedOutcome, StoreError> {
+    let Some(items) = payload.as_array() else {
+        return Ok(TypedOutcome::none());
+    };
+    let collected_on = shanghai_date(now_epoch());
+    let fallback_ts = format_iso_utc(now_epoch());
+    let mut rows = 0_i64;
+    let mut watermark: Option<String> = None;
+    for item in items {
+        let exchange = item.get("exchange").and_then(Value::as_str).unwrap_or("");
+        let raw_code = item.get("code").and_then(Value::as_str).unwrap_or("");
+        if raw_code.is_empty() {
+            continue;
+        }
+        let code = prefixed_code(exchange, raw_code);
+        let ts = item
+            .get("time_raw")
+            .and_then(Value::as_i64)
+            .and_then(|raw| market_timestamp(&collected_on, raw))
+            .unwrap_or_else(|| fallback_ts.clone());
+        let depth = json!({
+            "buy": item.get("buy_levels").cloned().unwrap_or(Value::Null),
+            "sell": item.get("sell_levels").cloned().unwrap_or(Value::Null),
+        });
+        store.upsert_quote_snapshot(
+            &code,
+            &ts,
+            number_opt(item, "last_price"),
+            number_opt(item, "pre_close_price"),
+            number_opt(item, "open_price"),
+            number_opt(item, "high_price"),
+            number_opt(item, "low_price"),
+            number_opt(item, "total_hand"),
+            number_opt(item, "amount"),
+            Some(&depth),
+            Some(run_id),
+        )?;
+        rows += 1;
+        if watermark
+            .as_deref()
+            .is_none_or(|current| ts.as_str() > current)
+        {
+            watermark = Some(ts);
+        }
+    }
+    Ok(TypedOutcome {
+        kind: "quote_snapshot",
+        rows,
+        watermark,
+    })
+}
+
+fn persist_klines(store: &Store, payload: &Value, run_id: i64) -> Result<TypedOutcome, StoreError> {
+    let Some(bars) = payload.get("bars").and_then(Value::as_array) else {
+        return Ok(TypedOutcome::none());
+    };
+    let raw_code = payload.get("code").and_then(Value::as_str).unwrap_or("");
+    if raw_code.is_empty() {
+        return Ok(TypedOutcome::none());
+    }
+    let exchange = payload
+        .get("exchange")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let code = prefixed_code(exchange, raw_code);
+    let period = payload
+        .get("period_name")
+        .and_then(Value::as_str)
+        .unwrap_or("day");
+    let adjust = payload
+        .get("adjust_mode")
+        .and_then(Value::as_str)
+        .unwrap_or("none");
+    let mut rows = 0_i64;
+    let mut watermark: Option<String> = None;
+    for bar in bars {
+        let Some(stamp) = bar.get("time").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(trade_date) = stamp.get(..10) else {
+            continue;
+        };
+        store.upsert_kline(
+            &code,
+            "tdx",
+            period,
+            adjust,
+            trade_date,
+            number_opt(bar, "open"),
+            number_opt(bar, "high"),
+            number_opt(bar, "low"),
+            number_opt(bar, "close"),
+            number_opt(bar, "volume_lots"),
+            number_opt(bar, "amount"),
+            Some(run_id),
+        )?;
+        rows += 1;
+        if watermark
+            .as_deref()
+            .is_none_or(|current| trade_date > current)
+        {
+            watermark = Some(trade_date.to_owned());
+        }
+    }
+    Ok(TypedOutcome {
+        kind: "kline",
+        rows,
+        watermark,
+    })
+}
+
+/// 财务快照：一次 `corporate.finance_batch` 的每条记录是一份"数据更新日"截面，
+/// 不是某一报告期的报表，因此主键是 `(code, updated_date)`。
+///
+/// 单位按 `docs/methods/7709-财务基础信息.md` 的口径统一换算成元与股：
+/// 股本类原始单位为万股，资产/收入/利润类原始单位为千元，EPS/BVPS 已是元。
+fn persist_financials(
+    store: &Store,
+    payload: &Value,
+    run_id: i64,
+) -> Result<TypedOutcome, StoreError> {
+    let Some(records) = payload.get("records").and_then(Value::as_array) else {
+        return Ok(TypedOutcome::none());
+    };
+    let mut rows = 0_i64;
+    let mut watermark: Option<String> = None;
+    for record in records {
+        let exchange = record.get("exchange").and_then(Value::as_str).unwrap_or("");
+        let raw_code = record.get("code").and_then(Value::as_str).unwrap_or("");
+        let Some(updated) = record
+            .get("updated_date")
+            .and_then(Value::as_str)
+            .filter(|value| value.len() >= 10)
+        else {
+            continue;
+        };
+        if raw_code.is_empty() {
+            continue;
+        }
+        let code = prefixed_code(exchange, raw_code);
+        let updated = &updated[..10];
+        let ipo = record
+            .get("ipo_date")
+            .and_then(Value::as_str)
+            .filter(|value| value.len() >= 10)
+            .map(|value| value[..10].to_owned());
+        store.upsert_financial_snapshot(
+            &code,
+            updated,
+            ipo.as_deref(),
+            number_opt(record, "eps_raw"),
+            number_opt(record, "mei_gu_jing_zi_chan_raw_float"),
+            scaled(record, "zong_zi_chan_raw_float", 1_000.0),
+            scaled(record, "jing_zi_chan_raw_float", 1_000.0),
+            scaled(record, "zhu_ying_shou_ru_raw_float", 1_000.0),
+            scaled(record, "jing_li_run_raw_float", 1_000.0),
+            scaled(record, "ying_ye_li_run_raw_float", 1_000.0),
+            scaled(record, "zong_gu_ben_raw_float", 10_000.0),
+            scaled(record, "liu_tong_gu_ben_raw_float", 10_000.0),
+            number_opt(record, "gu_dong_ren_shu_raw_float").map(|value| value as i64),
+            number_opt(record, "province_raw").map(|value| value as i64),
+            number_opt(record, "industry_raw").map(|value| value as i64),
+            Some(run_id),
+        )?;
+        rows += 1;
+        if watermark.as_deref().is_none_or(|current| updated > current) {
+            watermark = Some(updated.to_owned());
+        }
+    }
+    Ok(TypedOutcome {
+        kind: "financial_snapshot",
+        rows,
+        watermark,
+    })
+}
+
+/// 股本变迁：`c1..c4` 的含义随 `category` 变化（除权除息 / 送转 / 增发 …），
+/// 因此按类别原样保存业务值，具体口径见 `docs/methods/7709-股本变迁GBBQ.md`。
+fn persist_capital_changes(
+    store: &Store,
+    payload: &Value,
+    run_id: i64,
+) -> Result<TypedOutcome, StoreError> {
+    let Some(records) = payload.get("records").and_then(Value::as_array) else {
+        return Ok(TypedOutcome::none());
+    };
+    let exchange = payload
+        .get("exchange")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let raw_code = payload.get("code").and_then(Value::as_str).unwrap_or("");
+    if raw_code.is_empty() {
+        return Ok(TypedOutcome::none());
+    }
+    let code = prefixed_code(exchange, raw_code);
+    let mut rows = 0_i64;
+    let mut watermark: Option<String> = None;
+    for record in records {
+        let Some(change_date) = record
+            .get("date")
+            .and_then(Value::as_str)
+            .filter(|value| value.len() >= 10)
+        else {
+            continue;
+        };
+        let Some(category) = record.get("category_raw").and_then(Value::as_i64) else {
+            continue;
+        };
+        let change_date = &change_date[..10];
+        store.upsert_capital_change(
+            &code,
+            change_date,
+            category,
+            record.get("category_name").and_then(Value::as_str),
+            number_opt(record, "c1_value"),
+            number_opt(record, "c2_value"),
+            number_opt(record, "c3_value"),
+            number_opt(record, "c4_value"),
+            Some(run_id),
+        )?;
+        rows += 1;
+        if watermark
+            .as_deref()
+            .is_none_or(|current| change_date > current)
+        {
+            watermark = Some(change_date.to_owned());
+        }
+    }
+    Ok(TypedOutcome {
+        kind: "capital_change",
+        rows,
+        watermark,
+    })
+}
+
+fn scaled(value: &Value, key: &str, factor: f64) -> Option<f64> {
+    number_opt(value, key).map(|raw| raw * factor)
+}
+
+fn number_opt(value: &Value, key: &str) -> Option<f64> {
+    value.get(key).and_then(Value::as_f64)
+}
+
+/// Minute/tick rows are keyed by `HH:MM`; anything else would poison the key.
+fn is_clock_label(label: &str) -> bool {
+    let bytes = label.as_bytes();
+    if bytes.len() != 5 || bytes[2] != b':' {
+        return false;
+    }
+    matches!((label.get(..2), label.get(3..)), (Some(h), Some(m))
+        if h.parse::<u32>().is_ok_and(|h| h < 24) && m.parse::<u32>().is_ok_and(|m| m < 60))
+}
+
+/// `808` → `13:28` (minutes since midnight).
+fn minutes_to_clock(total: i64) -> Option<String> {
+    if !(0..1440).contains(&total) {
+        return None;
+    }
+    Some(format!("{:02}:{:02}", total / 60, total % 60))
+}
+
+/// Gateway payloads carry the bare code plus an exchange (`000001` + `sz`);
+/// typed tables key on the prefixed form (`sz000001`).
+fn prefixed_code(exchange: &str, code: &str) -> String {
+    if exchange.is_empty() || code.starts_with(exchange) {
+        code.to_owned()
+    } else {
+        format!("{exchange}{code}")
+    }
+}
+
+/// `HHMMSSss` market time (for example `15331478` → 15:33:14) on `date`.
+fn market_timestamp(date: &str, raw: i64) -> Option<String> {
+    if !(0..100_000_000).contains(&raw) {
+        return None;
+    }
+    let hour = raw / 1_000_000;
+    let minute = (raw / 10_000) % 100;
+    let second = (raw / 100) % 100;
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    Some(format!("{date}T{hour:02}:{minute:02}:{second:02}+08:00"))
+}
+
+#[cfg(test)]
+mod tests {
+    use eltdx_store::Store;
+    use serde_json::json;
+
+    use super::*;
+
+    fn store() -> Store {
+        match Store::open_in_memory() {
+            Ok(store) => store,
+            Err(error) => panic!("open store: {error}"),
+        }
+    }
+
+    #[test]
+    fn snapshots_project_exchange_prefixed_codes_and_depth() {
+        let store = store();
+        let payload = json!([{
+            "exchange": "sz",
+            "code": "000001",
+            "last_price": 12.23,
+            "pre_close_price": 12.45,
+            "open_price": 12.45,
+            "high_price": 12.47,
+            "low_price": 12.13,
+            "total_hand": 2_122_407,
+            "amount": 2_605_535_232.0,
+            "time_raw": 15_331_478,
+            "buy_levels": [{"price": 12.23, "volume": 1446}],
+            "sell_levels": [{"price": 12.24, "volume": 1451}]
+        }]);
+        let outcome = match persist_typed(
+            &store,
+            "quote.snapshot",
+            &payload,
+            &json!({}),
+            "2026-11-28",
+            7,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("persist: {error}"),
+        };
+        assert_eq!(outcome.kind, "quote_snapshot");
+        assert_eq!(outcome.rows, 1);
+        let ts = match outcome.watermark {
+            Some(ts) => ts,
+            None => panic!("watermark must exist"),
+        };
+        assert!(ts.ends_with("T15:33:14+08:00"));
+        let rows = match store.list_quote_snapshots(Some("sz000001"), 10, 0) {
+            Ok(rows) => rows,
+            Err(error) => panic!("list: {error}"),
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].price, Some(12.23));
+        assert_eq!(rows[0].volume, Some(2_122_407.0));
+    }
+
+    #[test]
+    fn klines_project_trade_date_and_keep_watermark() {
+        let store = store();
+        let payload = json!({
+            "code": "000001",
+            "exchange": "sz",
+            "period_name": "day",
+            "adjust_mode": "qfq",
+            "bars": [
+                {"time": "2026-11-25T15:00:00+08:00", "open": 12.29, "high": 12.47, "low": 12.13, "close": 12.4, "volume_lots": 1_667_966.56, "amount": 2_057_867_008.0},
+                {"time": "2026-11-27T15:00:00+08:00", "open": 12.45, "high": 12.47, "low": 12.13, "close": 12.23, "volume_lots": 2_122_407.68, "amount": 2_605_535_232.0}
+            ]
+        });
+        let outcome =
+            match persist_typed(&store, "kline.daily", &payload, &json!({}), "2026-11-28", 9) {
+                Ok(outcome) => outcome,
+                Err(error) => panic!("persist: {error}"),
+            };
+        assert_eq!(outcome.kind, "kline");
+        assert_eq!(outcome.rows, 2);
+        assert_eq!(outcome.watermark.as_deref(), Some("2026-11-27"));
+        let rows = match store.list_klines(Some("sz000001"), Some("day"), 10, 0) {
+            Ok(rows) => rows,
+            Err(error) => panic!("list: {error}"),
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].trade_date, "2026-11-27");
+        assert_eq!(rows[0].adjust, "qfq");
+        assert_eq!(rows[0].close, Some(12.23));
+    }
+
+    #[test]
+    fn unknown_datasets_and_odd_payloads_are_ignored() {
+        let store = store();
+        let outcome = match persist_typed(
+            &store,
+            "unmapped.dataset",
+            &json!({"a": 1}),
+            &json!({}),
+            "2026-11-28",
+            1,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("persist: {error}"),
+        };
+        assert_eq!(outcome.rows, 0);
+        assert_eq!(outcome.kind, "raw");
+        let mismatched = match persist_typed(
+            &store,
+            "quote.snapshot",
+            &json!({"a": 1}),
+            &json!({}),
+            "2026-11-28",
+            1,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("persist: {error}"),
+        };
+        assert_eq!(mismatched.rows, 0);
+        let no_bars = match persist_typed(
+            &store,
+            "kline.daily",
+            &json!({"code": "sz000001"}),
+            &json!({}),
+            "2026-11-28",
+            1,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("persist: {error}"),
+        };
+        assert_eq!(no_bars.rows, 0);
+    }
+
+    #[test]
+    fn minutes_project_time_labels_and_keep_requested_date() {
+        let store = store();
+        let payload = json!({
+            "code": "000001",
+            "exchange": "sz",
+            "points": [
+                {"index": 0, "price": 12.45, "avg_price": 12.4391, "volume": 37_878.0, "time_label": "09:31"},
+                {"index": 1, "price": 12.4, "avg_price": 12.4352, "volume": 13_511.0, "time_label": "09:32"},
+                {"index": 2, "price": 12.4, "avg_price": 12.4352, "volume": 0.0, "time_label": "bogus"}
+            ]
+        });
+        let outcome = match persist_typed(
+            &store,
+            "minute.history",
+            &payload,
+            &json!({"code": "sz000001", "trading_date": "2026-11-27"}),
+            "2026-11-27",
+            5,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("persist: {error}"),
+        };
+        assert_eq!(outcome.kind, "minute");
+        assert_eq!(outcome.rows, 2, "garbage time labels are skipped");
+        let rows = match store.list_minutes(Some("sz000001"), Some("2026-11-27"), 10, 0) {
+            Ok(rows) => rows,
+            Err(error) => panic!("list: {error}"),
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].minute, "09:31");
+        assert_eq!(rows[0].price, Some(12.45));
+        assert_eq!(rows[0].avg_price, Some(12.4391));
+    }
+
+    #[test]
+    fn ticks_use_absolute_index_so_pages_do_not_collide() {
+        let store = store();
+        let page_one = json!({
+            "code": "000001",
+            "exchange": "sz",
+            "ticks": [
+                {"index": 0, "absolute_index": 0, "time_label": "13:28", "price": 12.26, "volume": 107.0, "side": "sell"},
+                {"index": 1, "absolute_index": 1, "time_label": "13:28", "price": 12.27, "volume": 200.0, "side": "buy"}
+            ]
+        });
+        let page_two = json!({
+            "code": "000001",
+            "exchange": "sz",
+            "ticks": [
+                {"index": 0, "absolute_index": 1800, "time_label": "14:56", "price": 12.3, "volume": 55.0, "side": "buy"}
+            ]
+        });
+        for page in [&page_one, &page_two] {
+            if let Err(error) = persist_typed(
+                &store,
+                "tick.today",
+                page,
+                &json!({"code": "sz000001"}),
+                "2026-11-28",
+                3,
+            ) {
+                panic!("persist: {error}");
+            }
+        }
+        let rows = match store.list_ticks(Some("sz000001"), Some("2026-11-28"), 10, 0) {
+            Ok(rows) => rows,
+            Err(error) => panic!("list: {error}"),
+        };
+        assert_eq!(rows.len(), 3, "both pages coexist");
+        assert_eq!(rows[0].seq, 0);
+        assert_eq!(rows[2].seq, 1800);
+        assert_eq!(rows[2].time.as_deref(), Some("14:56"));
+        assert_eq!(rows[0].side.as_deref(), Some("sell"));
+    }
+
+    #[test]
+    fn f10_documents_are_keyed_by_entry_and_section() {
+        let store = store();
+        let payload = json!({
+            "entry": "CWServ.tdxf10_gg_gsgk",
+            "error_code": 0,
+            "raw": {"ResultSets": [{"ColName": ["T035"], "Content": [["A股"]]}]}
+        });
+        let outcome = match persist_typed(
+            &store,
+            "f10.company_profile",
+            &payload,
+            &json!({"code": "sz000001", "section": "8"}),
+            "2026-11-28",
+            11,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("persist: {error}"),
+        };
+        assert_eq!(outcome.kind, "f10");
+        assert_eq!(outcome.rows, 1);
+        let rows = match store.list_f10(Some("sz000001"), None, 10, 0) {
+            Ok(rows) => rows,
+            Err(error) => panic!("list: {error}"),
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].entry, "CWServ.tdxf10_gg_gsgk");
+        assert_eq!(rows[0].section, "8");
+        let document = match store.get_f10_document("sz000001", "CWServ.tdxf10_gg_gsgk", "8") {
+            Ok(Some(document)) => document,
+            Ok(None) => panic!("document must exist"),
+            Err(error) => panic!("get: {error}"),
+        };
+        assert_eq!(document["error_code"], json!(0));
+        assert_eq!(
+            document["raw"]["ResultSets"][0]["ColName"][0],
+            json!("T035")
+        );
+    }
+
+    #[test]
+    fn f10_without_a_code_or_board_is_skipped() {
+        let store = store();
+        let outcome = match persist_typed(
+            &store,
+            "f10.hy_summary",
+            &json!({"entry": "CWServ.skef10_hy_hqtj"}),
+            &json!({"section": "hqtj"}),
+            "2026-11-28",
+            2,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("persist: {error}"),
+        };
+        assert_eq!(outcome.rows, 0);
+    }
+
+    #[test]
+    fn clock_helpers_reject_garbage() {
+        assert!(is_clock_label("09:31"));
+        assert!(!is_clock_label("9:31"));
+        assert!(!is_clock_label("24:00"));
+        assert!(!is_clock_label("09:60"));
+        assert_eq!(minutes_to_clock(808).as_deref(), Some("13:28"));
+        assert_eq!(minutes_to_clock(570).as_deref(), Some("09:30"));
+        assert_eq!(minutes_to_clock(-1), None);
+        assert_eq!(minutes_to_clock(1440), None);
+    }
+
+    #[test]
+    fn financials_convert_documented_units() {
+        let store = store();
+        let payload = json!({
+            "records": [{
+                "exchange": "sz",
+                "code": "000001",
+                "updated_date": "2026-08-15",
+                "ipo_date": "1991-04-03",
+                "eps_raw": 1.2400000095367432,
+                "mei_gu_jing_zi_chan_raw_float": 24.559999465942383,
+                "zong_zi_chan_raw_float": 6_028_785_152.0,
+                "jing_zi_chan_raw_float": 556_700_992.0,
+                "zhu_ying_shou_ru_raw_float": 103_100_000.0,
+                "jing_li_run_raw_float": 39_186_000.0,
+                "ying_ye_li_run_raw_float": 46_847_000.0,
+                "zong_gu_ben_raw_float": 1_940_591.875,
+                "liu_tong_gu_ben_raw_float": 1_940_568.5,
+                "gu_dong_ren_shu_raw_float": 406_492.0,
+                "province_raw": 18,
+                "industry_raw": 1
+            }],
+            "raw_payload": ""
+        });
+        let outcome = match persist_typed(
+            &store,
+            "finance.snapshot",
+            &payload,
+            &json!({"codes": ["sz000001"]}),
+            "2026-11-28",
+            4,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("persist: {error}"),
+        };
+        assert_eq!(outcome.kind, "financial_snapshot");
+        assert_eq!(outcome.rows, 1);
+        assert_eq!(outcome.watermark.as_deref(), Some("2026-08-15"));
+        let rows = match store.list_financial_snapshots(Some("sz000001"), 10, 0) {
+            Ok(rows) => rows,
+            Err(error) => panic!("list: {error}"),
+        };
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.updated_date, "2026-08-15");
+        assert_eq!(row.ipo_date.as_deref(), Some("1991-04-03"));
+        assert_eq!(row.eps, Some(1.2400000095367432));
+        // 千元 → 元
+        assert_eq!(row.total_assets, Some(6_028_785_152_000.0));
+        assert_eq!(row.net_profit, Some(39_186_000_000.0));
+        // 万股 → 股
+        assert_eq!(row.total_shares, Some(19_405_918_750.0));
+        assert_eq!(row.float_shares, Some(19_405_685_000.0));
+        assert_eq!(row.shareholders, Some(406_492));
+        assert_eq!(row.industry_code, Some(1));
+    }
+
+    #[test]
+    fn financial_records_without_a_date_are_skipped() {
+        let store = store();
+        let payload = json!({"records": [{"exchange": "sz", "code": "000001", "eps_raw": 1.0}]});
+        let outcome = match persist_typed(
+            &store,
+            "corporate.finance_batch",
+            &payload,
+            &json!({}),
+            "2026-11-28",
+            1,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("persist: {error}"),
+        };
+        assert_eq!(outcome.rows, 0);
+        assert_eq!(outcome.watermark, None);
+    }
+
+    #[test]
+    fn capital_changes_keep_category_and_values() {
+        let store = store();
+        let payload = json!({
+            "code": "000001",
+            "exchange": "sz",
+            "records": [
+                {"date": "1990-03-01", "category_raw": 1, "category_name": "除权除息",
+                 "c1_value": 0.0, "c2_value": 3.56, "c3_value": 0.0, "c4_value": 1.0},
+                {"date": "1991-04-03", "category_raw": 5, "category_name": "股本变化",
+                 "c1_value": 0.0, "c2_value": 0.0, "c3_value": 2650.0, "c4_value": 4850.017}
+            ]
+        });
+        let outcome = match persist_typed(
+            &store,
+            "capital.changes",
+            &payload,
+            &json!({"code": "sz000001"}),
+            "2026-11-28",
+            6,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("persist: {error}"),
+        };
+        assert_eq!(outcome.kind, "capital_change");
+        assert_eq!(outcome.rows, 2);
+        let rows = match store.list_capital_changes(Some("sz000001"), 10, 0) {
+            Ok(rows) => rows,
+            Err(error) => panic!("list: {error}"),
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].change_date, "1991-04-03");
+        assert_eq!(rows[0].category, 5);
+        assert_eq!(rows[0].category_name.as_deref(), Some("股本变化"));
+        assert_eq!(rows[1].c2, Some(3.56));
+    }
+
+    #[test]
+    fn board_f10_documents_key_on_the_hy_parameter() {
+        let store = store();
+        let payload = json!({
+            "entry": "CWServ.skef10_hy_hqtj",
+            "error_code": 0,
+            "result_sets": [{"ColName": ["T001", "T002"], "Content": [["2026-11-27", 1303.35]]}]
+        });
+        let outcome = match persist_typed(
+            &store,
+            "f10.hy_summary",
+            &payload,
+            &json!({"hy": "881319"}),
+            "2026-11-28",
+            8,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("persist: {error}"),
+        };
+        assert_eq!(outcome.kind, "f10");
+        assert_eq!(outcome.rows, 1);
+        let rows = match store.list_f10(Some("881319"), None, 10, 0) {
+            Ok(rows) => rows,
+            Err(error) => panic!("list: {error}"),
+        };
+        assert_eq!(rows.len(), 1, "board code is stored as the document key");
+        assert_eq!(rows[0].entry, "CWServ.skef10_hy_hqtj");
+        assert_eq!(rows[0].section, "default");
+    }
+
+    #[test]
+    fn market_timestamps_reject_garbage() {
+        assert_eq!(
+            market_timestamp("2026-11-28", 9_300_000),
+            Some("2026-11-28T09:30:00+08:00".to_owned())
+        );
+        assert_eq!(
+            market_timestamp("2026-11-28", 15_331_478),
+            Some("2026-11-28T15:33:14+08:00".to_owned())
+        );
+        assert_eq!(market_timestamp("2026-11-28", -1), None);
+        assert_eq!(market_timestamp("2026-11-28", 250_000_000), None);
+    }
+}
