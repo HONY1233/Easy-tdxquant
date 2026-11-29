@@ -1,6 +1,6 @@
 //! Forward-only SQLite schema for the local console.
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 6;
 
 pub const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -399,4 +399,56 @@ CREATE INDEX IF NOT EXISTS idx_financial_reports_code
     ON financial_reports(code, report_date DESC);
 CREATE INDEX IF NOT EXISTS idx_financial_reports_file
     ON financial_reports(source_file);
+"#;
+
+/// v5: retention-friendly index.
+///
+/// `prune_payloads_before` filters on `fetched_at` alone, but the only payload
+/// index was `(dataset, fetched_at)`, so the leftmost-prefix rule made that
+/// delete a full scan. Nothing is dropped here; this migration is index-only.
+/// (The news retention columns are already indexed in v2.)
+pub const MIGRATION_5: &str = r#"
+CREATE INDEX IF NOT EXISTS idx_payloads_fetched ON collected_payloads(fetched_at);
+"#;
+/// v6 step 1: the shard snapshot column.
+///
+/// `ALTER TABLE ... ADD COLUMN` is not idempotent, so `Store::migrate` checks
+/// `pragma_table_info` first and runs this only when the column is missing.
+pub const MIGRATION_6_ADD_SHARDS: &str = r#"
+ALTER TABLE collection_runs ADD COLUMN total_shards INTEGER;
+"#;
+
+/// v6 step 2: run snapshot, status guard, and removal of the pre-3.4.8 login
+/// tables.
+///
+/// `total_shards` is a snapshot, not a derived value: the shard count used to be
+/// recomputed from the task definition at read time, so editing a task rewrote
+/// the denominator of every historical run. Old rows keep `NULL` and the reader
+/// falls back to the derivation for them.
+///
+/// The status guard is a trigger rather than a `CHECK` because SQLite cannot add
+/// a constraint to an existing table. Rebuilding `collection_runs` would mean
+/// dropping the self-referencing `resumed_from` foreign key and the incoming
+/// `collection_checkpoints` key, which is a far larger risk than one ABORT.
+///
+/// `admin_sessions` is dropped before `admin_users` because it may carry the
+/// foreign key. Both were unreachable from code since 3.4.8; this migration runs
+/// only after `Store` has written a pre-migration backup next to the database.
+pub const MIGRATION_6: &str = r#"
+CREATE TRIGGER IF NOT EXISTS trg_runs_status_insert
+BEFORE INSERT ON collection_runs
+WHEN NEW.status NOT IN ('running', 'success', 'failed', 'cancelled', 'paused')
+BEGIN
+    SELECT RAISE(ABORT, 'collection_runs.status must be running/success/failed/cancelled/paused');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_runs_status_update
+BEFORE UPDATE OF status ON collection_runs
+WHEN NEW.status NOT IN ('running', 'success', 'failed', 'cancelled', 'paused')
+BEGIN
+    SELECT RAISE(ABORT, 'collection_runs.status must be running/success/failed/cancelled/paused');
+END;
+
+DROP TABLE IF EXISTS admin_sessions;
+DROP TABLE IF EXISTS admin_users;
 "#;

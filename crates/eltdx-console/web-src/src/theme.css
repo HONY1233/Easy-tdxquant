@@ -150,6 +150,34 @@ body {
   animation: spin-ring 0.9s linear infinite;
 }
 
+/* 采集链：整条母线一直在流——通道是常驻的，不是历史轨迹。
+   状态靠亮度、厚度、速度区分，不靠"动或不动"。
+   短划 9px 实 / 7px 空：间隙再大就读成虚线，读不成流。 */
+@keyframes rail-flow {
+  from { background-position-x: 0; }
+  to { background-position-x: 16px; }
+}
+.rail-flow {
+  background-image: linear-gradient(90deg, var(--color-primary) 0 9px, transparent 9px 16px);
+  background-repeat: repeat-x;
+  background-size: 16px 100%;
+  animation: rail-flow 0.9s linear infinite;
+}
+/* 当前段：最亮最快，并发几条就有几条 */
+.rail-live .rail-flow { animation-duration: 0.55s; }
+/* 已过段：慢一档、压半档亮度 */
+.rail-done { opacity: 0.72; }
+.rail-done .rail-flow { animation-duration: 1.1s; }
+/* 未到段：最暗最慢，但仍在流 */
+.rail-wait { opacity: 0.34; }
+.rail-wait .rail-flow { animation-duration: 1.5s; }
+
+/* 浅底上同样亮度会糊掉，链的三段各自提一档，保持层次不变 */
+@media (prefers-color-scheme: light) {
+  .rail-done { opacity: 0.9; }
+  .rail-wait { opacity: 0.52; }
+}
+
 /* 结果行渐入（已出库） */
 /* 结果行渐入只用位移，不碰透明度：任何时刻首帧都可见，
    截图、后台标签页或动画被跳过时也不会出现"表格空白"。 */
@@ -171,5 +199,11 @@ body {
   }
   .row-in {
     animation: none;
+  }
+  /* 静止后短划降为实线：活跃段仍与已过段、未到段区分得开 */
+  .rail-flow {
+    animation: none;
+    background-image: none;
+    background-color: var(--color-primary);
   }
 }

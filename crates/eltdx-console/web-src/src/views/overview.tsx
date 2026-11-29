@@ -66,7 +66,7 @@ export function OverviewView() {
       <PageHeader
         eyebrow="01 / 驾驶舱"
         title="底座状态"
-        note="管线计数每 15 秒刷新；失败运行在这里就能看到原因，不用翻库。"
+        note="计数每 30 秒统计一次，面板标注了实际测量时间；运行记录 10 秒刷新，有运行中任务时收紧。"
         actions={
           <Button variant="ghost" size="sm" onClick={() => void client.invalidateQueries({ queryKey: ["overview"] })}>
             刷新
@@ -78,7 +78,11 @@ export function OverviewView() {
 
       <Panel
         title="数据水位"
-        hint={data ? `变更序列 ${data.changes.latest_seq}` : undefined}
+        hint={
+          data
+            ? `计数于 ${formatClock(data.counted_at)}（30 秒缓存）· 变更序列 ${data.changes.latest_seq}`
+            : undefined
+        }
         bodyClassName="p-0"
       >
         <div className="grid grid-cols-3 divide-x divide-line-soft max-xl:grid-cols-1 max-xl:divide-x-0 max-xl:divide-y">

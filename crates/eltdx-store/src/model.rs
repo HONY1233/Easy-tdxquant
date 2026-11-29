@@ -188,6 +188,9 @@ pub struct RunSummary {
     pub rows: i64,
     pub bytes: i64,
     pub pages: i64,
+    /// Shard count captured when the run opened. `None` on rows written before
+    /// schema v6; readers fall back to deriving it from the task definition.
+    pub total_shards: Option<i64>,
     pub watermark_before: Option<String>,
     pub watermark_after: Option<String>,
     pub started_at: String,
@@ -350,23 +353,6 @@ pub struct McpCallRow {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct AdminUser {
-    pub id: i64,
-    pub username: String,
-    pub role: String,
-    pub created_at: String,
-}
-
-/// A resolved console session: the owning administrator plus its timestamps.
-#[derive(Debug, Clone)]
-pub struct AdminSession {
-    pub user: AdminUser,
-    pub expires_at: String,
-    pub created_at: String,
-    pub last_seen: String,
-}
-
-#[derive(Debug, Clone)]
 pub struct AuditEntry {
     pub id: i64,
     pub ts: String,

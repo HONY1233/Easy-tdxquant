@@ -25,6 +25,8 @@ export interface Overview {
   changes: { latest_seq: number };
   runs: RunSummary[];
   audit: AuditEntry[];
+  /** 计数实际测量时间（ISO）；计数按 30 秒缓存，不是实时值。 */
+  counted_at: string;
 }
 
 export type TaskMode = "full" | "incremental" | "backfill" | "refresh";
@@ -65,7 +67,7 @@ export interface RunSummary {
   rows: number;
   bytes: number;
   pages: number;
-  /** 分片总数：由任务定义推导，用于确定型进度条 */
+  /** 分片总数：运行开启时写入的快照；v6 之前的老数据回退为按任务定义推导 */
   total_shards?: number;
   started_at: string;
   finished_at: string | null;

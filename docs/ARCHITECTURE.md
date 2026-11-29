@@ -4,6 +4,9 @@
 
 本文描述当前3.0候选架构。160条以上 TCP 连接、多线程 Tokio runtime、服务器连接分布和 Engine 全局内存预算已经进入实现，设计边界见 [线程层扩容方案](THREADING_SCALE_PLAN.md)。本机统一验证已经完成，跨平台结果以候选提交的 CI 为准。
 
+> 本文以下章节描述 Python 客户端库。控制台、采集编排与 SQLite 数据层的分层、写入原子性和
+> 读写分离见文末「控制台与数据层（3.4.x）」。`docs/CONSOLE.md` 只保留接口与运维细节。
+
 ## 分层
 
 | 层 | 目录 | 职责 |
@@ -77,3 +80,38 @@ PyO3 网络等待每 25 ms 重新取得 GIL 并检查 Python signal。`KeyboardI
 Python 期望 ABI 常量与 `_native.ABI_VERSION` 不一致时立即抛 `ImportError`。版本权威来源是 Cargo workspace；安装后的 `eltdx.__version__` 读取 distribution metadata。
 
 首发产物是 Windows x64、manylinux x64/ARM64、macOS x64/ARM64 五个 `cp310-abi3` wheel 和一个 sdist。CPython 3.10 到 3.14 共用 ABI3 wheel。没有匹配 wheel 的平台需要 Rust 工具链从 sdist 构建，或继续使用最后一个 2.x；3.0 不提供纯 Python fallback。
+
+## 控制台与数据层（3.4.x）
+
+3.4.x 在同一个 workspace 里增加了采集编排与本地控制台。它们与 Python 产品层共用协议与运行核心，但**不共用存储路径**：网络核心不打开数据库。
+
+| 层 | crate / 目录 | 职责 |
+| --- | --- | --- |
+| 交付形态 | 单个 Windows exe（内嵌 WebView2 + 单文件 HTML）、wheel、CLI | 三种入口同一份 Rust 核心 |
+| 前端 | `crates/eltdx-console/web-src` | Vite + React，构建产物由 `build.rs` 内嵌进二进制 |
+| 接入层 | `eltdx-console/src/server.rs` | axum 路由；只接受回环绑定，不设登录层 |
+| 编排层 | `collect.rs`、`news_collect.rs`、`scheduler.rs`、`retention.rs` | 分片、并发、水位、断点、调度、清理 |
+| 数据层 | `eltdx-store` | **唯一写者**；schema 迁移、水位、审计、保留策略 |
+| 只读旁路 | `api_ops.rs` 的 SQL 探索台、`Store` 的读连接池 | `SQLITE_OPEN_READ_ONLY`，由引擎拒绝写入 |
+
+### 写入是一个原子单元
+
+一次分片落库包含三件事：原始载荷 `collected_payloads`、结构化投影（`kline_bars` / `minute_bars` / `trade_ticks` / `quote_snapshots` / `f10_documents` …）、完成标记 `collection_checkpoints`。
+三者通过 `Store::write_batch` 共享一个事务：闭包返回错误即整体回滚。
+
+这条约束不是性能优化，是恢复语义的前提——只写了原始载荷却留下半批结构化行、又没有 checkpoint 的分片，事后无法判断它到底完成没有。批内用 `Batch` 的方法，不能回头调用 `Store::upsert_*`，那会二次加锁并死锁。
+
+### 读写分离与 WAL
+
+写连接是唯一写者，被一把互斥锁串行化；读走两条独立的只读连接（内存库没有第二条连接，自动回退到写连接）。
+WAL 允许读写并发，但前提是不同连接：把 `SELECT` 留在写连接上会让前端轮询与采集互相等待。
+
+概览接口的 11 个 `COUNT(*)` 另加 30 秒缓存，响应里的 `counted_at` 是实际测量时间，不是请求时间——缓存值不允许被读成实时值。
+
+### 迁移、保留与备份
+
+- 迁移 forward-only：`PRAGMA user_version` 与 `schema_migrations` 双记录，版本高于程序支持的库直接拒绝打开。
+- 迁移前自动快照：版本落后时先写 `<库名>.pre-vN.bak`，写不成就不升级。v6 会删除历史登录表，而迁移没有回退路径，所以这一步是前置条件而不是提示。
+- 加法迁移幂等：`ALTER TABLE ADD COLUMN` 不能重复执行，v6 先查 `pragma_table_info` 再决定是否加列，版本号落后于实际结构的库也能升级。
+- 保留策略按类别（原始载荷、快照、新闻、审计、change_log）分别配置天数；大表删除按 2000 行分块，块间释放写锁，避免一次清理长时间独占写入。
+- `Store::backup_to` 用 SQLite online backup 生成一致性副本；恢复是整库覆盖，不是合并。

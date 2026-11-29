@@ -8,8 +8,6 @@ pub enum StoreError {
     Json(#[from] serde_json::Error),
     #[error("invalid data: {0}")]
     Invalid(String),
-    #[error("password: {0}")]
-    Password(String),
     #[error("backup: {0}")]
     Backup(String),
 }

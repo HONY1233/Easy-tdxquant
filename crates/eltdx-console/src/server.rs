@@ -5,8 +5,8 @@
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::extract::{Json, Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -53,6 +53,48 @@ pub struct ConsoleState {
     gateway: GatewayHandle,
     runs: RunRegistry,
     started: Instant,
+    counts: Mutex<CountCache>,
+}
+
+/// Table counters are full scans; the console polls the overview every 15 s.
+/// Recompute at most once per [`COUNTS_TTL`] and always report the time the
+/// numbers were measured, so a cached figure is never read as realtime.
+const COUNTS_TTL: Duration = Duration::from_secs(30);
+
+#[derive(Clone)]
+struct Counts {
+    articles: i64,
+    bodies: i64,
+    payloads: i64,
+    klines: i64,
+    quotes: i64,
+    minutes: i64,
+    ticks: i64,
+    f10: i64,
+    financials: i64,
+    capital_changes: i64,
+    financial_reports: i64,
+    counted_at: String,
+}
+
+#[derive(Default)]
+struct CountCache {
+    entry: Option<(Instant, Counts)>,
+}
+
+impl CountCache {
+    /// Fresh copy of the last measurement, or `None` once it is older than the
+    /// TTL (or never taken).
+    fn fresh(&self) -> Option<Counts> {
+        self.entry
+            .as_ref()
+            .filter(|(taken_at, _)| taken_at.elapsed() < COUNTS_TTL)
+            .map(|(_, counts)| counts.clone())
+    }
+
+    fn store(&mut self, counts: Counts) {
+        self.entry = Some((Instant::now(), counts));
+    }
 }
 
 impl ConsoleState {
@@ -62,6 +104,7 @@ impl ConsoleState {
             gateway,
             runs: RunRegistry::default(),
             started: Instant::now(),
+            counts: Mutex::new(CountCache::default()),
         }
     }
 
@@ -156,28 +199,47 @@ async fn health(State(state): State<Arc<ConsoleState>>) -> Response {
 }
 
 async fn overview(State(state): State<Arc<ConsoleState>>) -> Response {
+    let cached = state.counts.lock().ok().and_then(|cache| cache.fresh());
+    let measured = cached.is_none();
     let store = Arc::clone(&state.store);
-    let snapshot = tokio::task::spawn_blocking(move || -> Result<Value, StoreError> {
+    let snapshot = tokio::task::spawn_blocking(move || -> Result<(Value, Counts), StoreError> {
         let tasks = store.list_tasks()?;
         let enabled = tasks.iter().filter(|task| task.enabled).count();
         let channels = store.list_news_channels(false)?.len();
-        Ok(json!({
+        let counts = match cached {
+            Some(counts) => counts,
+            None => Counts {
+                articles: store.count_news_articles()?,
+                bodies: store.count_news_bodies()?,
+                payloads: store.count_payloads()?,
+                klines: store.count_klines()?,
+                quotes: store.count_quote_snapshots()?,
+                minutes: store.count_minutes()?,
+                ticks: store.count_ticks()?,
+                f10: store.count_f10_documents()?,
+                financials: store.count_financial_snapshots()?,
+                capital_changes: store.count_capital_changes()?,
+                financial_reports: store.count_financial_reports()?,
+                counted_at: format_iso_utc(now_epoch()),
+            },
+        };
+        let payload = json!({
             "tasks": { "total": tasks.len(), "enabled": enabled },
             "news": {
                 "channels": channels,
-                "articles": store.count_news_articles()?,
-                "bodies": store.count_news_bodies()?,
+                "articles": counts.articles,
+                "bodies": counts.bodies,
             },
             "storage": {
-                "payloads": store.count_payloads()?,
-                "klines": store.count_klines()?,
-                "quotes": store.count_quote_snapshots()?,
-                "minutes": store.count_minutes()?,
-                "ticks": store.count_ticks()?,
-                "f10": store.count_f10_documents()?,
-                "financials": store.count_financial_snapshots()?,
-                "capital_changes": store.count_capital_changes()?,
-                "financial_reports": store.count_financial_reports()?,
+                "payloads": counts.payloads,
+                "klines": counts.klines,
+                "quotes": counts.quotes,
+                "minutes": counts.minutes,
+                "ticks": counts.ticks,
+                "f10": counts.f10,
+                "financials": counts.financials,
+                "capital_changes": counts.capital_changes,
+                "financial_reports": counts.financial_reports,
             },
             "changes": { "latest_seq": store.latest_change_seq()? },
             "runs": store.recent_runs(5)?.into_iter().map(run_summary_json).collect::<Vec<_>>(),
@@ -188,11 +250,20 @@ async fn overview(State(state): State<Arc<ConsoleState>>) -> Response {
                 "action": entry.action,
                 "target": entry.target,
             })).collect::<Vec<_>>(),
-        }))
+            "counted_at": counts.counted_at,
+        });
+        Ok((payload, counts))
     })
     .await;
     match snapshot {
-        Ok(Ok(payload)) => Json(payload).into_response(),
+        Ok(Ok((payload, counts))) => {
+            if measured {
+                if let Ok(mut cache) = state.counts.lock() {
+                    cache.store(counts);
+                }
+            }
+            Json(payload).into_response()
+        }
         Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
         Err(error) => ApiError::internal(error.to_string()).into_response(),
     }
@@ -650,9 +721,10 @@ async fn list_runs(
     let store = Arc::clone(&state.store);
     let runs = tokio::task::spawn_blocking(move || {
         let runs = store.recent_runs(limit)?;
-        // Total shards is a pure function of the task definition. Exposing it
-        // lets the console turn the heartbeat's completed-shard count into a
-        // determinate "x / y" bar instead of an endless shimmer.
+        // Preferred source is the snapshot written when the run opened, so the
+        // denominator of a finished run cannot move when its task is edited.
+        // Rows from before schema v6 carry NULL, so derive a value for those
+        // only — a current-task derivation is better than showing no bar at all.
         let totals: std::collections::HashMap<i64, i64> = store
             .list_tasks()?
             .iter()
@@ -666,7 +738,9 @@ async fn list_runs(
             let enriched: Vec<Value> = runs
                 .into_iter()
                 .map(|run| {
-                    let total = totals.get(&run.task_id).copied().unwrap_or(0);
+                    let total = run
+                        .total_shards
+                        .unwrap_or_else(|| totals.get(&run.task_id).copied().unwrap_or(0));
                     let mut value = serde_json::to_value(&run).unwrap_or_else(|_| json!({}));
                     value["total_shards"] = json!(total);
                     value
@@ -769,6 +843,8 @@ fn run_summary_json(run: RunSummary) -> Value {
         "status": run.status,
         "rows": run.rows,
         "bytes": run.bytes,
+        "pages": run.pages,
+        "total_shards": run.total_shards,
         "started_at": run.started_at,
         "finished_at": run.finished_at,
         "duration_ms": run.duration_ms,

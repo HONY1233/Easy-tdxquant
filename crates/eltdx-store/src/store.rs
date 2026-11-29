@@ -1,24 +1,26 @@
 use std::fs;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use argon2::password_hash::phc::PasswordHash;
-use argon2::password_hash::{PasswordHasher, PasswordVerifier};
-use argon2::Argon2;
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
 use serde_json::Value;
 
+use crate::batch::{self, Batch};
 use crate::error::StoreError;
 use crate::model::{
-    AdminSession, AdminUser, AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, CollectionMode,
-    CollectionTask, DatasetState, F10Row, FinancialArchiveRow, FinancialReportRow,
-    FinancialSnapshotRow, KlineRow, McpCallRow, McpToolState, MinuteRow, NewTask, NewsArticle,
-    NewsArticleInput, NewsBody, NewsChannel, PayloadRow, QuoteSnapshotRow, RunStatus, RunSummary,
-    TickRow,
+    AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, CollectionMode, CollectionTask,
+    DatasetState, F10Row, FinancialArchiveRow, FinancialReportRow, FinancialSnapshotRow, KlineRow,
+    McpCallRow, McpToolState, MinuteRow, NewTask, NewsArticle, NewsArticleInput, NewsBody,
+    NewsChannel, PayloadRow, QuoteSnapshotRow, RunStatus, RunSummary, TickRow,
 };
-use crate::schema::{MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, SCHEMA_VERSION};
+use crate::schema::{
+    MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6,
+    MIGRATION_6_ADD_SHARDS, SCHEMA_VERSION,
+};
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
@@ -33,6 +35,75 @@ const NEWS_COLUMNS: &str = "id, dataset, source, scope_type, scope_key, code, ch
 pub struct Store {
     path: PathBuf,
     conn: Mutex<Connection>,
+    reads: Option<ReadSlots>,
+}
+
+/// How many read-only connections a file-backed store keeps warm.
+///
+/// Two is enough to cover the console's polling (overview counters and one
+/// data table) without letting a burst of tabs turn into a connection storm.
+const READ_SLOTS: usize = 2;
+
+/// Fixed pool of read-only connections.
+///
+/// WAL lets a reader run while the writer holds its lock, but only on a
+/// *different* connection. Every `SELECT` used to queue behind the single
+/// writer mutex, so a 15s overview poll collided with collection writes. These
+/// slots are opened read-only, so the separation is enforced by SQLite rather
+/// than by convention.
+struct ReadSlots {
+    slots: Vec<Mutex<Connection>>,
+    next: AtomicUsize,
+}
+
+impl ReadSlots {
+    fn open(path: &Path) -> Result<Self> {
+        let mut slots = Vec::with_capacity(READ_SLOTS);
+        for _ in 0..READ_SLOTS {
+            slots.push(Mutex::new(open_read_only(path)?));
+        }
+        Ok(Self {
+            slots,
+            next: AtomicUsize::new(0),
+        })
+    }
+
+    /// Takes the next free slot, falling back to blocking on the round-robin
+    /// one when every slot is busy.
+    fn acquire(&self) -> Result<MutexGuard<'_, Connection>> {
+        let count = self.slots.len();
+        let start = self.next.fetch_add(1, Ordering::Relaxed) % count;
+        for offset in 0..count {
+            let slot = &self.slots[(start + offset) % count];
+            if let Ok(guard) = slot.try_lock() {
+                return Ok(guard);
+            }
+        }
+        self.slots[start]
+            .lock()
+            .map_err(|_| StoreError::Invalid("read lock poisoned".to_owned()))
+    }
+}
+
+/// A borrowed read connection; dereferences to [`Connection`].
+pub struct ReadConn<'a> {
+    guard: MutexGuard<'a, Connection>,
+}
+
+impl Deref for ReadConn<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.guard
+    }
+}
+
+fn open_read_only(path: &Path) -> Result<Connection> {
+    // The open flags make writes impossible at the engine level; there is no
+    // string-level guard to bypass.
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    Ok(conn)
 }
 
 impl Store {
@@ -53,11 +124,17 @@ impl Store {
 
     fn from_connection(conn: Connection, path: PathBuf) -> Result<Self> {
         configure(&conn)?;
-        let store = Self {
+        let mut store = Self {
             path,
             conn: Mutex::new(conn),
+            reads: None,
         };
+        // Read slots must open after migration: a read-only connection cannot
+        // create the file or the tables.
         store.migrate()?;
+        if store.path != Path::new(":memory:") {
+            store.reads = Some(ReadSlots::open(&store.path)?);
+        }
         Ok(store)
     }
 
@@ -71,14 +148,50 @@ impl Store {
             .map_err(|_| StoreError::Invalid("store lock poisoned".to_owned()))
     }
 
+    /// Borrows a read connection: a pooled read-only one when the store is
+    /// file backed, otherwise the writer connection (in-memory databases cannot
+    /// be shared between connections).
+    fn read(&self) -> Result<ReadConn<'_>> {
+        match &self.reads {
+            Some(slots) => Ok(ReadConn {
+                guard: slots.acquire()?,
+            }),
+            None => Ok(ReadConn {
+                guard: self.conn()?,
+            }),
+        }
+    }
+
+    /// Runs `f` inside one write transaction on the writer connection.
+    ///
+    /// Every statement issued through the [`Batch`] commits together or not at
+    /// all: returning `Err` from the closure drops the transaction, which
+    /// rolls back. Use this whenever two or more tables must agree — a raw
+    /// payload plus its typed rows plus the checkpoint, for example.
+    ///
+    /// The closure holds the writer lock, so it must stay short and must not
+    /// call back into `Store`; that would take the same lock twice and deadlock.
+    pub fn write_batch<T>(&self, f: impl FnOnce(&Batch<'_>) -> Result<T>) -> Result<T> {
+        let mut guard = self.conn()?;
+        let tx = guard.transaction()?;
+        let outcome = {
+            let batch = Batch::new(&tx);
+            f(&batch)
+        };
+        let value = outcome?;
+        tx.commit()?;
+        Ok(value)
+    }
+
     pub fn schema_version(&self) -> Result<i64> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?)
     }
 
     pub fn migrate(&self) -> Result<()> {
-        let mut conn = self.conn()?;
-        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        // Read the version on a read connection first: the snapshot below needs
+        // the writer, and taking it twice would deadlock.
+        let version = self.schema_version()?;
         if version > SCHEMA_VERSION {
             return Err(StoreError::Invalid(format!(
                 "database schema {version} is newer than supported {SCHEMA_VERSION}"
@@ -87,7 +200,11 @@ impl Store {
         if version == SCHEMA_VERSION {
             return Ok(());
         }
+        if version > 0 {
+            self.snapshot_before_migration(version)?;
+        }
 
+        let mut conn = self.conn()?;
         let tx = conn.transaction()?;
         if version < 1 {
             tx.execute_batch(MIGRATION_1)?;
@@ -121,9 +238,50 @@ impl Store {
                 params![4],
             )?;
         }
+        if version < 5 {
+            tx.execute_batch(MIGRATION_5)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![5],
+            )?;
+        }
+        if version < 6 {
+            // Split because ADD COLUMN is not idempotent: a database whose
+            // user_version lags its actual structure must still upgrade.
+            if !column_exists(&tx, "collection_runs", "total_shards")? {
+                tx.execute_batch(MIGRATION_6_ADD_SHARDS)?;
+            }
+            tx.execute_batch(MIGRATION_6)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![6],
+            )?;
+        }
         tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Copies the database to `<path>.pre-vN.bak` before a migration runs.
+    ///
+    /// Migrations are forward-only, and v6 is not purely additive — it drops the
+    /// legacy login tables. A backup that cannot be written therefore blocks the
+    /// upgrade on purpose: opening a database that has no way back is worse than
+    /// refusing to open it. An existing snapshot is reused rather than rewritten,
+    /// so a retry after a partial failure does not overwrite the last good copy.
+    fn snapshot_before_migration(&self, from: i64) -> Result<()> {
+        if self.path.as_os_str() == ":memory:" {
+            return Ok(());
+        }
+        let mut name = self.path.clone().into_os_string();
+        name.push(format!(".pre-v{from}.bak"));
+        let target = PathBuf::from(name);
+        if target.exists() {
+            return Ok(());
+        }
+        self.backup_to(&target)
     }
 
     pub fn backup_to(&self, path: impl AsRef<Path>) -> Result<()> {
@@ -167,7 +325,7 @@ impl Store {
     }
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         Ok(conn
             .query_row(
                 "SELECT value FROM settings WHERE key = ?1",
@@ -175,171 +333,6 @@ impl Store {
                 |row| row.get(0),
             )
             .optional()?)
-    }
-
-    pub fn has_admin(&self) -> Result<bool> {
-        let conn = self.conn()?;
-        let count: i64 =
-            conn.query_row("SELECT COUNT(*) FROM admin_users", [], |row| row.get(0))?;
-        Ok(count > 0)
-    }
-
-    pub fn create_admin(&self, username: &str, password: &str) -> Result<i64> {
-        if username.trim().is_empty() {
-            return Err(StoreError::Invalid("username must not be empty".to_owned()));
-        }
-        if password.len() < 8 {
-            return Err(StoreError::Invalid(
-                "password must contain at least 8 characters".to_owned(),
-            ));
-        }
-        let hash = hash_password(password)?;
-        let conn = self.conn()?;
-        conn.execute(
-            &format!(
-                "INSERT INTO admin_users(username, password_hash, role, created_at, updated_at) \
-                 VALUES (?1, ?2, 'admin', {NOW}, {NOW})"
-            ),
-            params![username.trim(), hash],
-        )?;
-        Ok(conn.last_insert_rowid())
-    }
-
-    pub fn verify_admin(&self, username: &str, password: &str) -> Result<Option<AdminUser>> {
-        let conn = self.conn()?;
-        let row = conn
-            .query_row(
-                "SELECT id, username, password_hash, role, created_at \
-                 FROM admin_users WHERE username = ?1",
-                params![username.trim()],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                    ))
-                },
-            )
-            .optional()?;
-        let Some((id, username, hash, role, created_at)) = row else {
-            return Ok(None);
-        };
-        if verify_password(password, &hash)? {
-            Ok(Some(AdminUser {
-                id,
-                username,
-                role,
-                created_at,
-            }))
-        } else {
-            Ok(None)
-        }
-    }
-
-    /// Creates a console session for `user_id` and returns its ISO-8601 expiry.
-    ///
-    /// `token_hash` is the hex SHA-256 of the bearer token; the store never sees
-    /// the raw token. `ttl_minutes` is clamped to 1..=10080 (7 days).
-    pub fn create_session(
-        &self,
-        user_id: i64,
-        token_hash: &str,
-        ttl_minutes: i64,
-    ) -> Result<String> {
-        if token_hash.trim().is_empty() {
-            return Err(StoreError::Invalid(
-                "session token hash must not be empty".to_owned(),
-            ));
-        }
-        let modifier = ttl_modifier(ttl_minutes);
-        let conn = self.conn()?;
-        let expires_at: String = conn.query_row(
-            "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?1)",
-            params![modifier],
-            |row| row.get(0),
-        )?;
-        conn.execute(
-            &format!(
-                "INSERT INTO admin_sessions(token_hash, user_id, expires_at, last_seen, created_at) \
-                 VALUES (?1, ?2, ?3, {NOW}, {NOW})"
-            ),
-            params![token_hash, user_id, expires_at],
-        )?;
-        Ok(expires_at)
-    }
-
-    /// Looks up a live session by token hash; expired rows are treated as absent.
-    pub fn resolve_session(&self, token_hash: &str) -> Result<Option<AdminSession>> {
-        let conn = self.conn()?;
-        let session = conn
-            .query_row(
-                &format!(
-                    "SELECT u.id, u.username, u.role, u.created_at, s.expires_at, s.created_at, \
-                     s.last_seen FROM admin_sessions s \
-                     JOIN admin_users u ON u.id = s.user_id \
-                     WHERE s.token_hash = ?1 AND s.expires_at > {NOW}"
-                ),
-                params![token_hash],
-                |row| {
-                    Ok(AdminSession {
-                        user: AdminUser {
-                            id: row.get(0)?,
-                            username: row.get(1)?,
-                            role: row.get(2)?,
-                            created_at: row.get(3)?,
-                        },
-                        expires_at: row.get(4)?,
-                        created_at: row.get(5)?,
-                        last_seen: row.get(6)?,
-                    })
-                },
-            )
-            .optional()?;
-        Ok(session)
-    }
-
-    /// Extends a live session's idle window. Returns `false` when it is gone.
-    pub fn touch_session(&self, token_hash: &str, ttl_minutes: i64) -> Result<bool> {
-        let modifier = ttl_modifier(ttl_minutes);
-        let conn = self.conn()?;
-        let changed = conn.execute(
-            &format!(
-                "UPDATE admin_sessions SET last_seen = {NOW}, \
-                 expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?2) \
-                 WHERE token_hash = ?1 AND expires_at > {NOW}"
-            ),
-            params![token_hash, modifier],
-        )?;
-        Ok(changed > 0)
-    }
-
-    pub fn delete_session(&self, token_hash: &str) -> Result<bool> {
-        let conn = self.conn()?;
-        let changed = conn.execute(
-            "DELETE FROM admin_sessions WHERE token_hash = ?1",
-            params![token_hash],
-        )?;
-        Ok(changed > 0)
-    }
-
-    pub fn purge_expired_sessions(&self) -> Result<usize> {
-        let conn = self.conn()?;
-        let changed = conn.execute(
-            &format!("DELETE FROM admin_sessions WHERE expires_at <= {NOW}"),
-            [],
-        )?;
-        Ok(changed)
-    }
-
-    pub fn count_active_sessions(&self) -> Result<i64> {
-        let conn = self.conn()?;
-        Ok(conn.query_row(
-            &format!("SELECT COUNT(*) FROM admin_sessions WHERE expires_at > {NOW}"),
-            [],
-            |row| row.get(0),
-        )?)
     }
 
     pub fn create_task(&self, task: &NewTask) -> Result<i64> {
@@ -428,7 +421,7 @@ impl Store {
     }
 
     pub fn get_task(&self, id: i64) -> Result<Option<CollectionTask>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(&format!(
             "SELECT {TASK_COLUMNS} FROM collection_tasks WHERE id = ?1"
         ))?;
@@ -440,7 +433,7 @@ impl Store {
     }
 
     pub fn list_tasks(&self) -> Result<Vec<CollectionTask>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(&format!(
             "SELECT {TASK_COLUMNS} FROM collection_tasks ORDER BY id"
         ))?;
@@ -475,12 +468,41 @@ impl Store {
         watermark_before: Option<&str>,
         resumed_from: Option<i64>,
     ) -> Result<i64> {
+        self.begin_run(
+            task_id,
+            trigger,
+            mode,
+            range_start,
+            range_end,
+            watermark_before,
+            resumed_from,
+            None,
+        )
+    }
+
+    /// Opens a run row and snapshots the shard count it is about to work through.
+    ///
+    /// The count is stored rather than derived on read: the console used to
+    /// recompute it from the task definition every time, so editing a task
+    /// rewrote the progress denominator of runs that had already finished.
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_run(
+        &self,
+        task_id: i64,
+        trigger: &str,
+        mode: CollectionMode,
+        range_start: Option<&str>,
+        range_end: Option<&str>,
+        watermark_before: Option<&str>,
+        resumed_from: Option<i64>,
+        total_shards: Option<i64>,
+    ) -> Result<i64> {
         let conn = self.conn()?;
         conn.execute(
             &format!(
                 "INSERT INTO collection_runs(task_id, \"trigger\", mode, range_start, range_end, \
-                 watermark_before, resumed_from, started_at, status) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, {NOW}, 'running')"
+                 watermark_before, resumed_from, started_at, status, total_shards) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, {NOW}, 'running', ?8)"
             ),
             params![
                 task_id,
@@ -490,6 +512,7 @@ impl Store {
                 range_end,
                 watermark_before,
                 resumed_from,
+                total_shards,
             ],
         )?;
         Ok(conn.last_insert_rowid())
@@ -536,7 +559,7 @@ impl Store {
 
     /// Start time of the newest run for a task, used by the scheduler.
     pub fn latest_run_started_at(&self, task_id: i64) -> Result<Option<String>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         Ok(conn
             .query_row(
                 "SELECT started_at FROM collection_runs WHERE task_id = ?1 \
@@ -560,13 +583,18 @@ impl Store {
         run_id: Option<i64>,
     ) -> Result<()> {
         let conn = self.conn()?;
-        conn.execute(
-            "INSERT INTO minute_bars(code, trade_date, minute, price, volume, amount, avg_price, \
-             run_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
-             ON CONFLICT(code, trade_date, minute) DO UPDATE SET price = excluded.price, \
-             volume = excluded.volume, amount = excluded.amount, \
-             avg_price = excluded.avg_price, run_id = excluded.run_id",
-            params![code, trade_date, minute, price, volume, amount, avg_price, run_id],
+        batch::write_minutes(
+            &conn,
+            &[MinuteRow {
+                code: code.to_owned(),
+                trade_date: trade_date.to_owned(),
+                minute: minute.to_owned(),
+                price,
+                volume,
+                amount,
+                avg_price,
+            }],
+            run_id,
         )?;
         Ok(())
     }
@@ -584,13 +612,18 @@ impl Store {
         run_id: Option<i64>,
     ) -> Result<()> {
         let conn = self.conn()?;
-        conn.execute(
-            "INSERT INTO trade_ticks(code, trade_date, seq, time, price, volume, side, run_id) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
-             ON CONFLICT(code, trade_date, seq) DO UPDATE SET time = excluded.time, \
-             price = excluded.price, volume = excluded.volume, side = excluded.side, \
-             run_id = excluded.run_id",
-            params![code, trade_date, seq, time, price, volume, side, run_id],
+        batch::write_ticks(
+            &conn,
+            &[TickRow {
+                code: code.to_owned(),
+                trade_date: trade_date.to_owned(),
+                seq,
+                time: time.map(str::to_owned),
+                price,
+                volume,
+                side: side.map(str::to_owned),
+            }],
+            run_id,
         )?;
         Ok(())
     }
@@ -605,16 +638,7 @@ impl Store {
         run_id: Option<i64>,
     ) -> Result<()> {
         let conn = self.conn()?;
-        let body = serde_json::to_string(payload)
-            .map_err(|error| StoreError::Invalid(error.to_string()))?;
-        conn.execute(
-            "INSERT INTO f10_documents(code, entry, section, payload_json, fetched_at, run_id) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
-             ON CONFLICT(code, entry, section) DO UPDATE SET payload_json = excluded.payload_json, \
-             fetched_at = excluded.fetched_at, run_id = excluded.run_id",
-            params![code, entry, section, body, fetched_at, run_id],
-        )?;
-        Ok(())
+        batch::write_f10_document(&conn, code, entry, section, payload, fetched_at, run_id)
     }
 
     pub fn list_minutes(
@@ -624,7 +648,7 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<MinuteRow>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT code, trade_date, minute, price, volume, amount, avg_price \
              FROM minute_bars WHERE (?1 IS NULL OR code = ?1) \
@@ -659,7 +683,7 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<TickRow>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT code, trade_date, seq, time, price, volume, side FROM trade_ticks \
              WHERE (?1 IS NULL OR code = ?1) AND (?2 IS NULL OR trade_date = ?2) \
@@ -693,7 +717,7 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<F10Row>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT code, entry, section, fetched_at FROM f10_documents \
              WHERE (?1 IS NULL OR code = ?1) AND (?2 IS NULL OR entry = ?2) \
@@ -719,7 +743,7 @@ impl Store {
         entry: &str,
         section: &str,
     ) -> Result<Option<Value>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT payload_json FROM f10_documents WHERE code = ?1 AND entry = ?2 \
              AND section = ?3",
@@ -755,19 +779,9 @@ impl Store {
         run_id: Option<i64>,
     ) -> Result<()> {
         let conn = self.conn()?;
-        conn.execute(
-            "INSERT INTO financial_snapshots(code, updated_date, ipo_date, eps, bvps, total_assets, \
-             net_assets, revenue, net_profit, operating_profit, total_shares, float_shares, \
-             shareholders, province_code, industry_code, run_id) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) \
-             ON CONFLICT(code, updated_date) DO UPDATE SET ipo_date = excluded.ipo_date, \
-             eps = excluded.eps, bvps = excluded.bvps, total_assets = excluded.total_assets, \
-             net_assets = excluded.net_assets, revenue = excluded.revenue, \
-             net_profit = excluded.net_profit, operating_profit = excluded.operating_profit, \
-             total_shares = excluded.total_shares, float_shares = excluded.float_shares, \
-             shareholders = excluded.shareholders, province_code = excluded.province_code, \
-             industry_code = excluded.industry_code, run_id = excluded.run_id",
-            params![
+        batch::write_financial_snapshot(
+            &conn,
+            &batch::FinancialSnapshot {
                 code,
                 updated_date,
                 ipo_date,
@@ -783,10 +797,9 @@ impl Store {
                 shareholders,
                 province_code,
                 industry_code,
-                run_id
-            ],
-        )?;
-        Ok(())
+            },
+            run_id,
+        )
     }
 
     pub fn list_financial_snapshots(
@@ -795,7 +808,7 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<FinancialSnapshotRow>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT code, updated_date, ipo_date, eps, bvps, total_assets, net_assets, revenue, \
              net_profit, operating_profit, total_shares, float_shares, shareholders, \
@@ -828,7 +841,7 @@ impl Store {
     }
 
     pub fn count_financial_snapshots(&self) -> Result<i64> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         Ok(
             conn.query_row("SELECT COUNT(*) FROM financial_snapshots", [], |row| {
                 row.get(0)
@@ -850,25 +863,20 @@ impl Store {
         run_id: Option<i64>,
     ) -> Result<()> {
         let conn = self.conn()?;
-        conn.execute(
-            "INSERT INTO capital_changes(code, change_date, category, category_name, c1, c2, c3, \
-             c4, run_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
-             ON CONFLICT(code, change_date, category) DO UPDATE SET \
-             category_name = excluded.category_name, c1 = excluded.c1, c2 = excluded.c2, \
-             c3 = excluded.c3, c4 = excluded.c4, run_id = excluded.run_id",
-            params![
-                code,
-                change_date,
+        batch::write_capital_change(
+            &conn,
+            &CapitalChangeRow {
+                code: code.to_owned(),
+                change_date: change_date.to_owned(),
                 category,
-                category_name,
+                category_name: category_name.map(str::to_owned),
                 c1,
                 c2,
                 c3,
                 c4,
-                run_id
-            ],
-        )?;
-        Ok(())
+            },
+            run_id,
+        )
     }
 
     pub fn list_capital_changes(
@@ -877,7 +885,7 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<CapitalChangeRow>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT code, change_date, category, category_name, c1, c2, c3, c4 FROM capital_changes \
              WHERE (?1 IS NULL OR code = ?1) \
@@ -901,13 +909,13 @@ impl Store {
     }
 
     pub fn count_capital_changes(&self) -> Result<i64> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         Ok(conn.query_row("SELECT COUNT(*) FROM capital_changes", [], |row| row.get(0))?)
     }
 
     /// `started_at` of the newest run of a task, used to derive its next due time.
     pub fn last_run_started(&self, task_id: i64) -> Result<Option<String>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT started_at FROM collection_runs WHERE task_id = ?1 ORDER BY id DESC LIMIT 1",
         )?;
@@ -961,7 +969,7 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<FinancialReportRow>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT code, market_id, report_date, field_count, source_file, fetched_at \
              FROM financial_reports WHERE (?1 IS NULL OR code = ?1) \
@@ -995,7 +1003,7 @@ impl Store {
         report_date: &str,
         source_file: &str,
     ) -> Result<Option<Vec<f64>>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT fields_json FROM financial_reports WHERE code = ?1 AND report_date = ?2 \
              AND source_file = ?3",
@@ -1011,7 +1019,7 @@ impl Store {
     }
 
     pub fn count_financial_reports(&self) -> Result<i64> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         Ok(
             conn.query_row("SELECT COUNT(*) FROM financial_reports", [], |row| {
                 row.get(0)
@@ -1051,7 +1059,7 @@ impl Store {
     }
 
     pub fn list_financial_archives(&self, limit: i64) -> Result<Vec<FinancialArchiveRow>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT filename, records, reports, field_count, status, error, fetched_at \
              FROM financial_archives ORDER BY fetched_at DESC LIMIT ?1",
@@ -1074,9 +1082,9 @@ impl Store {
 
     /// Most recent runs across all tasks, newest first.
     pub fn recent_runs(&self, limit: i64) -> Result<Vec<RunSummary>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
-            "SELECT id, task_id, \"trigger\", mode, status, rows, bytes, pages, \
+            "SELECT id, task_id, \"trigger\", mode, status, rows, bytes, pages, total_shards, \
              watermark_before, watermark_after, started_at, finished_at, duration_ms, error \
              FROM collection_runs ORDER BY id DESC LIMIT ?1",
         )?;
@@ -1092,12 +1100,13 @@ impl Store {
                 rows: row.get(5)?,
                 bytes: row.get(6)?,
                 pages: row.get(7)?,
-                watermark_before: row.get(8)?,
-                watermark_after: row.get(9)?,
-                started_at: row.get(10)?,
-                finished_at: row.get(11)?,
-                duration_ms: row.get(12)?,
-                error: row.get(13)?,
+                total_shards: row.get(8)?,
+                watermark_before: row.get(9)?,
+                watermark_after: row.get(10)?,
+                started_at: row.get(11)?,
+                finished_at: row.get(12)?,
+                duration_ms: row.get(13)?,
+                error: row.get(14)?,
             });
         }
         Ok(runs)
@@ -1108,7 +1117,7 @@ impl Store {
         dataset: &str,
         scope_key: &str,
     ) -> Result<Option<DatasetState>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let row = conn
             .query_row(
                 "SELECT dataset, scope_key, watermark, last_full_at, last_incremental_at, \
@@ -1206,23 +1215,11 @@ impl Store {
         status: &str,
         rows: i64,
     ) -> Result<()> {
-        let cursor_json = serde_json::to_string(cursor)?;
-        let conn = self.conn()?;
-        conn.execute(
-            &format!(
-                "INSERT INTO collection_checkpoints(run_id, shard_key, cursor_json, status, rows, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, {NOW}) \
-                 ON CONFLICT(run_id, shard_key) DO UPDATE SET \
-                 cursor_json = excluded.cursor_json, status = excluded.status, \
-                 rows = excluded.rows, updated_at = excluded.updated_at"
-            ),
-            params![run_id, shard_key, cursor_json, status, rows],
-        )?;
-        Ok(())
+        self.write_batch(|batch| batch.save_checkpoint(run_id, shard_key, cursor, status, rows))
     }
 
     pub fn list_checkpoints(&self, run_id: i64) -> Result<Vec<Checkpoint>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT run_id, shard_key, cursor_json, status, rows, updated_at \
              FROM collection_checkpoints WHERE run_id = ?1 ORDER BY shard_key",
@@ -1254,31 +1251,21 @@ impl Store {
         params_hash: &str,
         payload: &Value,
     ) -> Result<()> {
-        let payload_json = serde_json::to_string(payload)?;
-        let conn = self.conn()?;
-        conn.execute(
-            &format!(
-                "INSERT INTO collected_payloads(run_id, port, dataset, code, trade_date, params_hash, \
-                 payload_json, fetched_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, {NOW}) \
-                 ON CONFLICT(dataset, code, trade_date, params_hash) DO UPDATE SET \
-                 run_id = excluded.run_id, port = excluded.port, payload_json = excluded.payload_json, \
-                 fetched_at = excluded.fetched_at"
-            ),
-            params![
+        self.write_batch(|batch| {
+            batch.upsert_payload(
                 run_id,
-                i64::from(port),
+                port,
                 dataset,
                 code,
                 trade_date,
                 params_hash,
-                payload_json,
-            ],
-        )?;
-        Ok(())
+                payload,
+            )
+        })
     }
 
     pub fn count_payloads(&self) -> Result<i64> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         Ok(
             conn.query_row("SELECT COUNT(*) FROM collected_payloads", [], |row| {
                 row.get(0)
@@ -1302,23 +1289,29 @@ impl Store {
         amount: Option<f64>,
         run_id: Option<i64>,
     ) -> Result<()> {
-        let conn = self.conn()?;
-        conn.execute(
-            "INSERT INTO kline_bars(code, source, period, adjust, trade_date, open, high, low, close, \
-             volume, amount, run_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
-             ON CONFLICT(code, source, period, adjust, trade_date) DO UPDATE SET \
-             open = excluded.open, high = excluded.high, low = excluded.low, close = excluded.close, \
-             volume = excluded.volume, amount = excluded.amount, run_id = excluded.run_id",
-            params![
-                code, source, period, adjust, trade_date, open, high, low, close, volume, amount,
-                run_id
-            ],
-        )?;
-        Ok(())
+        self.write_batch(|batch| {
+            batch.upsert_klines(
+                &[KlineRow {
+                    code: code.to_owned(),
+                    source: source.to_owned(),
+                    period: period.to_owned(),
+                    adjust: adjust.to_owned(),
+                    trade_date: trade_date.to_owned(),
+                    open,
+                    high,
+                    low,
+                    close,
+                    volume,
+                    amount,
+                }],
+                run_id,
+            )?;
+            Ok(())
+        })
     }
 
     pub fn count_klines(&self) -> Result<i64> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         Ok(conn.query_row("SELECT COUNT(*) FROM kline_bars", [], |row| row.get(0))?)
     }
 
@@ -1337,38 +1330,30 @@ impl Store {
         depth: Option<&Value>,
         run_id: Option<i64>,
     ) -> Result<()> {
-        let depth_json = depth.map(serde_json::to_string).transpose()?;
-        let conn = self.conn()?;
-        conn.execute(
-            "INSERT INTO quote_snapshots(code, ts, price, pre_close, open, high, low, volume, amount, \
-             depth_json, run_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
-             ON CONFLICT(code, ts) DO UPDATE SET price = excluded.price, pre_close = excluded.pre_close, \
-             open = excluded.open, high = excluded.high, low = excluded.low, volume = excluded.volume, \
-             amount = excluded.amount, depth_json = excluded.depth_json, run_id = excluded.run_id",
-            params![
-                code, ts, price, pre_close, open, high, low, volume, amount, depth_json, run_id
-            ],
-        )?;
-        Ok(())
+        self.write_batch(|batch| {
+            batch.upsert_quote_snapshot(
+                code, ts, price, pre_close, open, high, low, volume, amount, depth, run_id,
+            )
+        })
     }
 
     pub fn count_quote_snapshots(&self) -> Result<i64> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         Ok(conn.query_row("SELECT COUNT(*) FROM quote_snapshots", [], |row| row.get(0))?)
     }
 
     pub fn count_minutes(&self) -> Result<i64> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         Ok(conn.query_row("SELECT COUNT(*) FROM minute_bars", [], |row| row.get(0))?)
     }
 
     pub fn count_ticks(&self) -> Result<i64> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         Ok(conn.query_row("SELECT COUNT(*) FROM trade_ticks", [], |row| row.get(0))?)
     }
 
     pub fn count_f10_documents(&self) -> Result<i64> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         Ok(conn.query_row("SELECT COUNT(*) FROM f10_documents", [], |row| row.get(0))?)
     }
 
@@ -1393,7 +1378,7 @@ impl Store {
     }
 
     pub fn recent_changes(&self, after_seq: i64, limit: i64) -> Result<Vec<ChangeEntry>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT seq, dataset, scope_key, op, row_key, payload_json, created_at \
              FROM change_log WHERE seq > ?1 ORDER BY seq LIMIT ?2",
@@ -1416,7 +1401,7 @@ impl Store {
     }
 
     pub fn latest_change_seq(&self) -> Result<i64> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         Ok(
             conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM change_log", [], |row| {
                 row.get(0)
@@ -1445,7 +1430,7 @@ impl Store {
     }
 
     pub fn recent_audit(&self, limit: i64) -> Result<Vec<AuditEntry>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT id, ts, actor, action, target, detail_json, ip \
              FROM audit_log ORDER BY id DESC LIMIT ?1",
@@ -1505,7 +1490,7 @@ impl Store {
     }
 
     pub fn list_news_channels(&self, enabled_only: bool) -> Result<Vec<NewsChannel>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT source, channel_id, name, group_name, enabled, updated_at \
              FROM news_channels WHERE (?1 = 0 OR enabled = 1) \
@@ -1634,7 +1619,7 @@ impl Store {
         scope_key: &str,
         article_key: &str,
     ) -> Result<Option<NewsArticle>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(&format!(
             "SELECT {NEWS_COLUMNS} FROM news_articles \
              WHERE source = ?1 AND scope_key = ?2 AND article_key = ?3"
@@ -1649,7 +1634,7 @@ impl Store {
     /// Existing dedupe keys for one scope, used to stop pagination on a fully
     /// seen page without loading article bodies.
     pub fn list_news_keys(&self, source: &str, scope_key: &str) -> Result<Vec<String>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT article_key FROM news_articles WHERE source = ?1 AND scope_key = ?2",
         )?;
@@ -1677,7 +1662,7 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<NewsArticle>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(&format!(
             "SELECT {NEWS_COLUMNS} FROM news_articles \
              WHERE (?1 IS NULL OR dataset = ?1) AND (?2 IS NULL OR scope_key = ?2) \
@@ -1697,7 +1682,7 @@ impl Store {
     }
 
     pub fn count_news_articles(&self) -> Result<i64> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         Ok(conn.query_row("SELECT COUNT(*) FROM news_articles", [], |row| row.get(0))?)
     }
 
@@ -1729,7 +1714,7 @@ impl Store {
     }
 
     pub fn get_news_body(&self, article_id: i64, detail_type: &str) -> Result<Option<NewsBody>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let body = conn
             .query_row(
                 "SELECT article_id, detail_type, content, content_hash, fetched_at, run_id \
@@ -1751,51 +1736,85 @@ impl Store {
     }
 
     pub fn count_news_bodies(&self) -> Result<i64> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         Ok(conn.query_row("SELECT COUNT(*) FROM news_bodies", [], |row| row.get(0))?)
     }
 
     pub fn prune_news_before(&self, before: &str) -> Result<usize> {
-        let conn = self.conn()?;
-        Ok(conn.execute(
-            "DELETE FROM news_articles WHERE last_seen_at < ?1",
-            params![before],
-        )?)
+        self.delete_expired(
+            "DELETE FROM news_articles WHERE rowid IN \
+             (SELECT rowid FROM news_articles WHERE last_seen_at < ?1 LIMIT ?2)",
+            before,
+        )
     }
 
     pub fn prune_news_bodies_before(&self, before: &str) -> Result<usize> {
-        let conn = self.conn()?;
-        Ok(conn.execute(
-            "DELETE FROM news_bodies WHERE fetched_at < ?1",
-            params![before],
-        )?)
+        self.delete_expired(
+            "DELETE FROM news_bodies WHERE rowid IN \
+             (SELECT rowid FROM news_bodies WHERE fetched_at < ?1 LIMIT ?2)",
+            before,
+        )
     }
 
     pub fn prune_payloads_before(&self, before: &str) -> Result<usize> {
-        let conn = self.conn()?;
-        Ok(conn.execute(
-            "DELETE FROM collected_payloads WHERE fetched_at < ?1",
-            params![before],
-        )?)
+        self.delete_expired(
+            "DELETE FROM collected_payloads WHERE rowid IN \
+             (SELECT rowid FROM collected_payloads WHERE fetched_at < ?1 LIMIT ?2)",
+            before,
+        )
     }
 
     pub fn prune_quote_snapshots_before(&self, before: &str) -> Result<usize> {
-        let conn = self.conn()?;
-        Ok(conn.execute("DELETE FROM quote_snapshots WHERE ts < ?1", params![before])?)
+        self.delete_expired(
+            "DELETE FROM quote_snapshots WHERE rowid IN \
+             (SELECT rowid FROM quote_snapshots WHERE ts < ?1 LIMIT ?2)",
+            before,
+        )
     }
 
     pub fn prune_change_log_keep(&self, keep: i64) -> Result<usize> {
+        let keep = keep.max(0);
         let conn = self.conn()?;
+        if keep == 0 {
+            return Ok(conn.execute("DELETE FROM change_log", [])?);
+        }
+        // Everything below the keep-th newest seq is outside the window.
+        // Ordering by the primary key keeps this a short index scan; the old
+        // `NOT IN (SELECT ... ORDER BY seq DESC)` compared every row.
         Ok(conn.execute(
-            "DELETE FROM change_log WHERE seq NOT IN \
-             (SELECT seq FROM change_log ORDER BY seq DESC LIMIT ?1)",
-            params![keep.max(0)],
+            "DELETE FROM change_log WHERE seq < \
+             (SELECT seq FROM change_log ORDER BY seq DESC LIMIT 1 OFFSET ?1)",
+            params![keep - 1],
         )?)
     }
 
     pub fn prune_audit_before(&self, before: &str) -> Result<usize> {
-        let conn = self.conn()?;
-        Ok(conn.execute("DELETE FROM audit_log WHERE ts < ?1", params![before])?)
+        self.delete_expired(
+            "DELETE FROM audit_log WHERE rowid IN \
+             (SELECT rowid FROM audit_log WHERE ts < ?1 LIMIT ?2)",
+            before,
+        )
+    }
+
+    /// Runs one chunked delete until no rows match, returning the total.
+    ///
+    /// Each chunk is its own transaction and re-acquires the writer lock, so a
+    /// prune of millions of rows interleaves with collection instead of holding
+    /// the lock for the whole sweep. The write lock itself is not chunked: the
+    /// guard is dropped between chunks on purpose.
+    fn delete_expired(&self, sql: &'static str, before: &str) -> Result<usize> {
+        const CHUNK: i64 = 2_000;
+        let mut total = 0_usize;
+        loop {
+            let removed = {
+                let conn = self.conn()?;
+                conn.execute(sql, params![before, CHUNK])?
+            };
+            total += removed;
+            if removed < CHUNK as usize {
+                return Ok(total);
+            }
+        }
     }
 
     // ---------------------------------------------------------- data browsing
@@ -1807,7 +1826,7 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<PayloadRow>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT id, dataset, code, trade_date, fetched_at, length(payload_json), run_id \
              FROM collected_payloads \
@@ -1832,7 +1851,7 @@ impl Store {
     }
 
     pub fn get_payload(&self, id: i64) -> Result<Option<Value>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let payload: Option<String> = conn
             .query_row(
                 "SELECT payload_json FROM collected_payloads WHERE id = ?1",
@@ -1853,7 +1872,7 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<KlineRow>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT code, source, period, adjust, trade_date, open, high, low, close, volume, amount \
              FROM kline_bars \
@@ -1887,7 +1906,7 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<QuoteSnapshotRow>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT code, ts, price, pre_close, open, high, low, volume, amount \
              FROM quote_snapshots WHERE (?1 IS NULL OR code = ?1) \
@@ -1914,7 +1933,7 @@ impl Store {
     // ------------------------------------------------------------- mcp catalog
 
     pub fn list_mcp_tool_states(&self) -> Result<Vec<McpToolState>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn
             .prepare("SELECT tool_name, enabled, updated_at FROM mcp_tools ORDER BY tool_name")?;
         let mut rows = statement.query([])?;
@@ -1968,7 +1987,7 @@ impl Store {
     }
 
     pub fn recent_mcp_calls(&self, limit: i64) -> Result<Vec<McpCallRow>> {
-        let conn = self.conn()?;
+        let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT id, tool, params_digest, started_at, duration_ms, ok, error_code \
              FROM mcp_call_log ORDER BY id DESC LIMIT ?1",
@@ -2007,24 +2026,16 @@ fn configure(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// SQLite datetime modifier for a session TTL, clamped to 1..=10080 minutes.
-fn ttl_modifier(ttl_minutes: i64) -> String {
-    format!("+{} minutes", ttl_minutes.clamp(1, 7 * 24 * 60))
-}
-
-fn hash_password(password: &str) -> Result<String> {
-    Argon2::default()
-        .hash_password(password.as_bytes())
-        .map(|hash| hash.to_string())
-        .map_err(|error| StoreError::Password(error.to_string()))
-}
-
-fn verify_password(password: &str, hash: &str) -> Result<bool> {
-    let parsed =
-        PasswordHash::new(hash).map_err(|error| StoreError::Password(error.to_string()))?;
-    Ok(Argon2::default()
-        .verify_password(password.as_bytes(), &parsed)
-        .is_ok())
+/// Whether `table` already has `column`, used to keep additive migrations
+/// idempotent. Table and column names come from the migration constants, never
+/// from user input, so the interpolation cannot be injected.
+fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    let count: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1"),
+        params![column],
+        |row| row.get(0),
+    )?;
+    Ok(count > 0)
 }
 
 fn validate_new_task(task: &NewTask) -> Result<()> {

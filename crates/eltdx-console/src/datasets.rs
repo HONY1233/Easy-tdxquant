@@ -19,7 +19,7 @@
 //! Missing numeric fields are stored as `None`; the untouched value stays in
 //! `collected_payloads` so nothing is lost.
 
-use eltdx_store::{Store, StoreError};
+use eltdx_store::{Batch, KlineRow, MinuteRow, Store, StoreError, TickRow};
 use serde_json::{json, Value};
 
 use crate::clock::{format_iso_utc, now_epoch, shanghai_date};
@@ -47,6 +47,10 @@ impl TypedOutcome {
 /// `params` and `trade_date` come from the collection task: F10 responses carry
 /// no code of their own, and minute/tick payloads only carry a time label, so
 /// both need the request context to key their rows correctly.
+///
+/// Runs as its own transaction. Callers that must commit the projection
+/// together with the raw payload and the checkpoint use [`persist_typed_in`]
+/// instead.
 pub fn persist_typed(
     store: &Store,
     dataset: &str,
@@ -55,27 +59,39 @@ pub fn persist_typed(
     trade_date: &str,
     run_id: i64,
 ) -> Result<TypedOutcome, StoreError> {
+    store.write_batch(|batch| persist_typed_in(batch, dataset, payload, params, trade_date, run_id))
+}
+
+/// Projects one payload inside an existing transaction.
+pub fn persist_typed_in(
+    batch: &Batch<'_>,
+    dataset: &str,
+    payload: &Value,
+    params: &Value,
+    trade_date: &str,
+    run_id: i64,
+) -> Result<TypedOutcome, StoreError> {
     if dataset.starts_with("quote.snapshot") {
-        persist_quotes(store, payload, run_id)
+        persist_quotes(batch, payload, run_id)
     } else if dataset.starts_with("kline") {
-        persist_klines(store, payload, run_id)
+        persist_klines(batch, payload, run_id)
     } else if dataset.starts_with("minute") {
-        persist_minutes(store, payload, trade_date, run_id)
+        persist_minutes(batch, payload, trade_date, run_id)
     } else if dataset.starts_with("tick") || dataset.starts_with("trade.tick") {
-        persist_ticks(store, payload, trade_date, run_id)
+        persist_ticks(batch, payload, trade_date, run_id)
     } else if dataset.starts_with("f10") || dataset.starts_with("hy") || dataset.contains("board") {
-        persist_f10(store, payload, params, run_id)
+        persist_f10(batch, payload, params, run_id)
     } else if dataset.contains("finance") {
-        persist_financials(store, payload, run_id)
+        persist_financials(batch, payload, run_id)
     } else if dataset.contains("capital") {
-        persist_capital_changes(store, payload, run_id)
+        persist_capital_changes(batch, payload, run_id)
     } else {
         Ok(TypedOutcome::none())
     }
 }
 
 fn persist_minutes(
-    store: &Store,
+    batch: &Batch<'_>,
     payload: &Value,
     trade_date: &str,
     run_id: i64,
@@ -92,7 +108,7 @@ fn persist_minutes(
         return Ok(TypedOutcome::none());
     }
     let code = prefixed_code(exchange, raw_code);
-    let mut rows = 0_i64;
+    let mut rows: Vec<MinuteRow> = Vec::with_capacity(points.len());
     for point in points {
         let Some(minute) = point
             .get("time_label")
@@ -101,27 +117,26 @@ fn persist_minutes(
         else {
             continue;
         };
-        store.upsert_minute(
-            &code,
-            trade_date,
-            minute,
-            number_opt(point, "price"),
-            number_opt(point, "volume"),
-            number_opt(point, "amount"),
-            number_opt(point, "avg_price"),
-            Some(run_id),
-        )?;
-        rows += 1;
+        rows.push(MinuteRow {
+            code: code.clone(),
+            trade_date: trade_date.to_owned(),
+            minute: minute.to_owned(),
+            price: number_opt(point, "price"),
+            volume: number_opt(point, "volume"),
+            amount: number_opt(point, "amount"),
+            avg_price: number_opt(point, "avg_price"),
+        });
     }
+    let written = batch.upsert_minutes(&rows, Some(run_id))? as i64;
     Ok(TypedOutcome {
         kind: "minute",
-        rows,
+        rows: written,
         watermark: Some(trade_date.to_owned()),
     })
 }
 
 fn persist_ticks(
-    store: &Store,
+    batch: &Batch<'_>,
     payload: &Value,
     trade_date: &str,
     run_id: i64,
@@ -138,7 +153,7 @@ fn persist_ticks(
         return Ok(TypedOutcome::none());
     }
     let code = prefixed_code(exchange, raw_code);
-    let mut rows = 0_i64;
+    let mut rows: Vec<TickRow> = Vec::with_capacity(ticks.len());
     for tick in ticks {
         // `absolute_index` is stable across paged requests; `index` restarts at
         // zero per page, so it would collide when several pages are stored.
@@ -159,21 +174,20 @@ fn persist_ticks(
                     .and_then(Value::as_i64)
                     .and_then(minutes_to_clock)
             });
-        store.upsert_tick(
-            &code,
-            trade_date,
+        rows.push(TickRow {
+            code: code.clone(),
+            trade_date: trade_date.to_owned(),
             seq,
-            time.as_deref(),
-            number_opt(tick, "price"),
-            number_opt(tick, "volume"),
-            tick.get("side").and_then(Value::as_str),
-            Some(run_id),
-        )?;
-        rows += 1;
+            time,
+            price: number_opt(tick, "price"),
+            volume: number_opt(tick, "volume"),
+            side: tick.get("side").and_then(Value::as_str).map(str::to_owned),
+        });
     }
+    let written = batch.upsert_ticks(&rows, Some(run_id))? as i64;
     Ok(TypedOutcome {
         kind: "tick",
-        rows,
+        rows: written,
         watermark: Some(trade_date.to_owned()),
     })
 }
@@ -182,7 +196,7 @@ fn persist_ticks(
 /// is stored as one document keyed by entry + section instead of being forced
 /// into invented columns.
 fn persist_f10(
-    store: &Store,
+    batch: &Batch<'_>,
     payload: &Value,
     params: &Value,
     run_id: i64,
@@ -218,7 +232,7 @@ fn persist_f10(
         .and_then(Value::as_str)
         .unwrap_or("default")
         .to_owned();
-    store.upsert_f10_document(
+    batch.upsert_f10_document(
         &code,
         &entry,
         &section,
@@ -233,7 +247,11 @@ fn persist_f10(
     })
 }
 
-fn persist_quotes(store: &Store, payload: &Value, run_id: i64) -> Result<TypedOutcome, StoreError> {
+fn persist_quotes(
+    batch: &Batch<'_>,
+    payload: &Value,
+    run_id: i64,
+) -> Result<TypedOutcome, StoreError> {
     let Some(items) = payload.as_array() else {
         return Ok(TypedOutcome::none());
     };
@@ -257,7 +275,7 @@ fn persist_quotes(store: &Store, payload: &Value, run_id: i64) -> Result<TypedOu
             "buy": item.get("buy_levels").cloned().unwrap_or(Value::Null),
             "sell": item.get("sell_levels").cloned().unwrap_or(Value::Null),
         });
-        store.upsert_quote_snapshot(
+        batch.upsert_quote_snapshot(
             &code,
             &ts,
             number_opt(item, "last_price"),
@@ -285,7 +303,11 @@ fn persist_quotes(store: &Store, payload: &Value, run_id: i64) -> Result<TypedOu
     })
 }
 
-fn persist_klines(store: &Store, payload: &Value, run_id: i64) -> Result<TypedOutcome, StoreError> {
+fn persist_klines(
+    batch: &Batch<'_>,
+    payload: &Value,
+    run_id: i64,
+) -> Result<TypedOutcome, StoreError> {
     let Some(bars) = payload.get("bars").and_then(Value::as_array) else {
         return Ok(TypedOutcome::none());
     };
@@ -306,7 +328,7 @@ fn persist_klines(store: &Store, payload: &Value, run_id: i64) -> Result<TypedOu
         .get("adjust_mode")
         .and_then(Value::as_str)
         .unwrap_or("none");
-    let mut rows = 0_i64;
+    let mut rows: Vec<KlineRow> = Vec::with_capacity(bars.len());
     let mut watermark: Option<String> = None;
     for bar in bars {
         let Some(stamp) = bar.get("time").and_then(Value::as_str) else {
@@ -315,21 +337,19 @@ fn persist_klines(store: &Store, payload: &Value, run_id: i64) -> Result<TypedOu
         let Some(trade_date) = stamp.get(..10) else {
             continue;
         };
-        store.upsert_kline(
-            &code,
-            "tdx",
-            period,
-            adjust,
-            trade_date,
-            number_opt(bar, "open"),
-            number_opt(bar, "high"),
-            number_opt(bar, "low"),
-            number_opt(bar, "close"),
-            number_opt(bar, "volume_lots"),
-            number_opt(bar, "amount"),
-            Some(run_id),
-        )?;
-        rows += 1;
+        rows.push(KlineRow {
+            code: code.clone(),
+            source: "tdx".to_owned(),
+            period: period.to_owned(),
+            adjust: adjust.to_owned(),
+            trade_date: trade_date.to_owned(),
+            open: number_opt(bar, "open"),
+            high: number_opt(bar, "high"),
+            low: number_opt(bar, "low"),
+            close: number_opt(bar, "close"),
+            volume: number_opt(bar, "volume_lots"),
+            amount: number_opt(bar, "amount"),
+        });
         if watermark
             .as_deref()
             .is_none_or(|current| trade_date > current)
@@ -337,9 +357,10 @@ fn persist_klines(store: &Store, payload: &Value, run_id: i64) -> Result<TypedOu
             watermark = Some(trade_date.to_owned());
         }
     }
+    let written = batch.upsert_klines(&rows, Some(run_id))? as i64;
     Ok(TypedOutcome {
         kind: "kline",
-        rows,
+        rows: written,
         watermark,
     })
 }
@@ -350,7 +371,7 @@ fn persist_klines(store: &Store, payload: &Value, run_id: i64) -> Result<TypedOu
 /// 单位按 `docs/methods/7709-财务基础信息.md` 的口径统一换算成元与股：
 /// 股本类原始单位为万股，资产/收入/利润类原始单位为千元，EPS/BVPS 已是元。
 fn persist_financials(
-    store: &Store,
+    batch: &Batch<'_>,
     payload: &Value,
     run_id: i64,
 ) -> Result<TypedOutcome, StoreError> {
@@ -379,7 +400,7 @@ fn persist_financials(
             .and_then(Value::as_str)
             .filter(|value| value.len() >= 10)
             .map(|value| value[..10].to_owned());
-        store.upsert_financial_snapshot(
+        batch.upsert_financial_snapshot(
             &code,
             updated,
             ipo.as_deref(),
@@ -412,7 +433,7 @@ fn persist_financials(
 /// 股本变迁：`c1..c4` 的含义随 `category` 变化（除权除息 / 送转 / 增发 …），
 /// 因此按类别原样保存业务值，具体口径见 `docs/methods/7709-股本变迁GBBQ.md`。
 fn persist_capital_changes(
-    store: &Store,
+    batch: &Batch<'_>,
     payload: &Value,
     run_id: i64,
 ) -> Result<TypedOutcome, StoreError> {
@@ -442,7 +463,7 @@ fn persist_capital_changes(
             continue;
         };
         let change_date = &change_date[..10];
-        store.upsert_capital_change(
+        batch.upsert_capital_change(
             &code,
             change_date,
             category,

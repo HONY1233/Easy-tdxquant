@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { PageHeader, Panel, ErrorLine } from "@/components/panel";
 import { StatusDot, StatusSwitch, ProgressBar, type PipelinePhase } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
+import { PipelineRail } from "@/components/pipeline-rail";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { useRuns, useTaskActions, useTasks, statusLabel } from "@/api/collect";
@@ -163,6 +164,8 @@ export function CollectView() {
           )}
         </div>
       </Panel>
+
+      <PipelineRail runs={runs.data ?? []} tasks={tasks.data ?? []} />
 
       {pendingDelete && (
         <DeleteTaskPanel

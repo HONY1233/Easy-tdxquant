@@ -133,6 +133,9 @@ pub fn count_rows(value: &Value) -> i64 {
 }
 
 /// Opens a run row before any network work so the console can show progress.
+///
+/// The shard count is frozen here, not recomputed on read: a task edit must not
+/// change the progress denominator of a run that already finished.
 pub async fn start_run(
     store: &Arc<Store>,
     task: &CollectionTask,
@@ -140,10 +143,20 @@ pub async fn start_run(
 ) -> Result<i64, CollectError> {
     let store = Arc::clone(store);
     let task = task.clone();
+    let total_shards = i64::try_from(build_shards(&task).len()).map_or(i64::MAX, |count| count);
     let trigger = options.trigger.clone();
     let resumed_from = options.resumed_from;
     let run_id = tokio::task::spawn_blocking(move || {
-        store.start_run(task.id, &trigger, task.mode, None, None, None, resumed_from)
+        store.begin_run(
+            task.id,
+            &trigger,
+            task.mode,
+            None,
+            None,
+            None,
+            resumed_from,
+            Some(total_shards),
+        )
     })
     .await
     .map_err(|error| StoreError::Invalid(error.to_string()))??;
@@ -547,36 +560,40 @@ async fn persist(
     let call_params = params.clone();
     let typed_date = trade_date.clone();
     let typed = tokio::task::spawn_blocking(move || -> Result<TypedOutcome, StoreError> {
-        store.upsert_payload(
-            Some(run_id),
-            port,
-            &dataset,
-            &code,
-            &trade_date,
-            &hash,
-            &payload,
-        )?;
-        let typed = crate::datasets::persist_typed(
-            &store,
-            &dataset,
-            &payload,
-            &call_params,
-            &typed_date,
-            run_id,
-        )?;
-        store.save_checkpoint(
-            run_id,
-            &shard,
-            &json!({
-                "params_hash": hash,
-                "rows": rows,
-                "typed_rows": typed.rows,
-                "bytes": bytes,
-            }),
-            "success",
-            rows,
-        )?;
-        Ok(typed)
+        // Raw payload, typed projection and completion marker are one unit: a
+        // shard that half-writes is indistinguishable from one never collected.
+        store.write_batch(|batch| {
+            batch.upsert_payload(
+                Some(run_id),
+                port,
+                &dataset,
+                &code,
+                &trade_date,
+                &hash,
+                &payload,
+            )?;
+            let typed = crate::datasets::persist_typed_in(
+                batch,
+                &dataset,
+                &payload,
+                &call_params,
+                &typed_date,
+                run_id,
+            )?;
+            batch.save_checkpoint(
+                run_id,
+                &shard,
+                &json!({
+                    "params_hash": hash,
+                    "rows": rows,
+                    "typed_rows": typed.rows,
+                    "bytes": bytes,
+                }),
+                "success",
+                rows,
+            )?;
+            Ok(typed)
+        })
     })
     .await
     .map_err(|error| error.to_string())?

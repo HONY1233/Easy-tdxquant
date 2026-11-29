@@ -1,20 +1,23 @@
 //! SQLite persistence for the Easy-tdxquant local console.
 //!
-//! The store owns one serialized writer connection. Callers should invoke it
-//! from `spawn_blocking` in async code and keep transactions short.
+//! The store owns one serialized writer connection plus a small pool of
+//! read-only connections. Multi-table writes go through
+//! [`Store::write_batch`] so a shard commits as one unit; callers should invoke
+//! the store from `spawn_blocking` in async code and keep transactions short.
 
+pub mod batch;
 pub mod error;
 pub mod model;
 pub mod schema;
 mod store;
 
+pub use batch::Batch;
 pub use error::StoreError;
 pub use model::{
-    AdminSession, AdminUser, AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, CollectionMode,
-    CollectionTask, DatasetState, F10Row, FinancialArchiveRow, FinancialReportRow,
-    FinancialSnapshotRow, KlineRow, McpCallRow, McpToolState, MinuteRow, NewTask, NewsArticle,
-    NewsArticleInput, NewsBody, NewsChannel, PayloadRow, QuoteSnapshotRow, RunStatus, RunSummary,
-    TickRow,
+    AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, CollectionMode, CollectionTask,
+    DatasetState, F10Row, FinancialArchiveRow, FinancialReportRow, FinancialSnapshotRow, KlineRow,
+    McpCallRow, McpToolState, MinuteRow, NewTask, NewsArticle, NewsArticleInput, NewsBody,
+    NewsChannel, PayloadRow, QuoteSnapshotRow, RunStatus, RunSummary, TickRow,
 };
 pub use store::{Result, Store};
 
@@ -46,7 +49,7 @@ mod tests {
     #[test]
     fn migration_is_idempotent_and_seeds_settings() -> Result<()> {
         let store = store();
-        assert_eq!(store.schema_version()?, 4);
+        assert_eq!(store.schema_version()?, 6);
         assert_eq!(store.get_setting("console.port")?, Some("8787".to_owned()));
         assert_eq!(
             store.get_setting("data.retention.raw_days")?,
@@ -60,7 +63,7 @@ mod tests {
         store.set_setting("console.port", "8790")?;
         assert_eq!(store.get_setting("console.port")?, Some("8790".to_owned()));
         store.migrate()?;
-        assert_eq!(store.schema_version()?, 4);
+        assert_eq!(store.schema_version()?, 6);
         Ok(())
     }
 
@@ -229,57 +232,6 @@ mod tests {
         assert_eq!(archives.len(), 1);
         assert_eq!(archives[0].status, "failed");
         assert_eq!(archives[0].error.as_deref(), Some("synthetic"));
-        Ok(())
-    }
-
-    #[test]
-    fn admin_passwords_use_argon2id_and_reject_wrong_input() -> Result<()> {
-        let store = store();
-        assert!(!store.has_admin()?);
-        let id = store.create_admin("admin", "correct horse battery")?;
-        assert!(id > 0);
-        assert!(store.has_admin()?);
-
-        let user = store.verify_admin("admin", "correct horse battery")?;
-        assert_eq!(user.as_ref().map(|user| user.role.as_str()), Some("admin"));
-        assert!(store.verify_admin("admin", "wrong password")?.is_none());
-        assert!(store
-            .verify_admin("nobody", "correct horse battery")?
-            .is_none());
-        Ok(())
-    }
-
-    #[test]
-    fn sessions_resolve_touch_and_revoke() -> Result<()> {
-        let store = store();
-        let user_id = store.create_admin("admin", "correct horse battery")?;
-        let expires_at = store.create_session(user_id, "hash-a", 60)?;
-        assert!(expires_at.ends_with('Z'));
-        assert!(store.create_session(user_id, "  ", 60).is_err());
-
-        let session = store.resolve_session("hash-a")?;
-        let session = match session {
-            Some(session) => session,
-            None => panic!("session must resolve"),
-        };
-        assert_eq!(session.user.username, "admin");
-        assert_eq!(session.user.role, "admin");
-        assert_eq!(session.expires_at, expires_at);
-        assert!(store.resolve_session("hash-missing")?.is_none());
-        assert_eq!(store.count_active_sessions()?, 1);
-
-        assert!(store.touch_session("hash-a", 120)?);
-        assert!(!store.touch_session("hash-missing", 120)?);
-        let touched = match store.resolve_session("hash-a")? {
-            Some(session) => session,
-            None => panic!("touched session must resolve"),
-        };
-        assert!(touched.expires_at > expires_at);
-
-        assert_eq!(store.purge_expired_sessions()?, 0);
-        assert!(store.delete_session("hash-a")?);
-        assert!(!store.delete_session("hash-a")?);
-        assert_eq!(store.count_active_sessions()?, 0);
         Ok(())
     }
 
@@ -454,11 +406,14 @@ mod tests {
         )?;
 
         store.touch_run_progress(run_id, 2, 120, 4096)?;
-        let running = store
+        let running = match store
             .recent_runs(5)?
             .into_iter()
             .find(|run| run.id == run_id)
-            .expect("run must exist");
+        {
+            Some(run) => run,
+            None => panic!("run must exist"),
+        };
         assert_eq!(running.status, "running");
         assert_eq!(running.pages, 2);
         assert_eq!(running.rows, 120);
@@ -466,11 +421,14 @@ mod tests {
         store.finish_run(run_id, RunStatus::Success, 200, 8192, None, None)?;
         // A heartbeat arriving after completion must not overwrite the totals.
         store.touch_run_progress(run_id, 9, 999, 999_999)?;
-        let finished = store
+        let finished = match store
             .recent_runs(5)?
             .into_iter()
             .find(|run| run.id == run_id)
-            .expect("run must exist");
+        {
+            Some(run) => run,
+            None => panic!("run must exist"),
+        };
         assert_eq!(finished.rows, 200);
         assert_eq!(finished.pages, 2);
         Ok(())
@@ -710,9 +668,338 @@ mod tests {
         Ok(())
     }
 
+    /// The read slots are separate read-only connections, so they must observe
+    /// writes committed by the writer connection through WAL.
+    #[test]
+    fn read_slots_see_rows_committed_after_they_were_opened() -> Result<()> {
+        let path = temp_path("read-slots.db");
+        let store = Store::open(&path)?;
+        assert_eq!(store.count_klines()?, 0);
+        store.upsert_kline(
+            "sz000001",
+            "tdx",
+            "day",
+            "none",
+            "2026-11-28",
+            Some(10.0),
+            Some(11.0),
+            Some(9.5),
+            Some(10.5),
+            Some(100.0),
+            Some(1_000.0),
+            None,
+        )?;
+        assert_eq!(store.count_klines()?, 1);
+        assert_eq!(store.list_klines(Some("sz000001"), None, 10, 0)?.len(), 1);
+        drop(store);
+        remove_database(&path);
+        Ok(())
+    }
+
+    /// A read must not queue behind an open write transaction. Before the read
+    /// slots existed every `SELECT` waited on the writer mutex, which is what
+    /// made the console's polling collide with collection.
+    #[test]
+    fn reads_are_not_blocked_by_an_open_write_transaction() -> Result<()> {
+        use std::sync::{mpsc, Arc};
+        use std::time::{Duration, Instant};
+
+        let path = temp_path("read-while-writing.db");
+        let store = Arc::new(Store::open(&path)?);
+        store.upsert_kline(
+            "sz000001",
+            "tdx",
+            "day",
+            "none",
+            "2026-11-28",
+            Some(10.0),
+            Some(11.0),
+            Some(9.5),
+            Some(10.5),
+            Some(100.0),
+            Some(1_000.0),
+            None,
+        )?;
+
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let writer = Arc::clone(&store);
+        let worker = std::thread::spawn(move || {
+            writer.write_batch(|_batch| {
+                ready_tx.send(()).ok();
+                std::thread::sleep(Duration::from_millis(600));
+                Ok(())
+            })
+        });
+
+        match ready_rx.recv() {
+            Ok(()) => {}
+            Err(error) => panic!("writer never opened its transaction: {error}"),
+        }
+        let started = Instant::now();
+        let rows = store.count_klines()?;
+        let elapsed = started.elapsed();
+        assert_eq!(rows, 1);
+        assert!(
+            elapsed < Duration::from_millis(300),
+            "read waited {elapsed:?} on the writer transaction"
+        );
+
+        match worker.join() {
+            Ok(outcome) => outcome?,
+            Err(_) => panic!("writer thread panicked"),
+        }
+        drop(store);
+        remove_database(&path);
+        Ok(())
+    }
+
+    /// Retention deletes filter on `fetched_at` alone. Before v5 the only
+    /// payload index was `(dataset, fetched_at)`, whose leftmost column the
+    /// delete never binds, so it scanned the table. This pins the plan.
+    #[test]
+    fn payload_prune_reads_through_the_fetched_at_index() -> Result<()> {
+        use rusqlite::Connection;
+
+        let path = temp_path("prune-plan.db");
+        let store = Store::open(&path)?;
+        drop(store);
+
+        let conn = Connection::open(&path)?;
+        let mut statement = conn.prepare(
+            "EXPLAIN QUERY PLAN DELETE FROM collected_payloads WHERE rowid IN \
+             (SELECT rowid FROM collected_payloads WHERE fetched_at < ?1 LIMIT ?2)",
+        )?;
+        let mut rows = statement.query(rusqlite::params!["9999-01-01", 2_000])?;
+        let mut plan = String::new();
+        while let Some(row) = rows.next()? {
+            let detail: String = row.get(3)?;
+            plan.push_str(&detail);
+            plan.push('\n');
+        }
+        drop(rows);
+        drop(statement);
+        drop(conn);
+        remove_database(&path);
+
+        assert!(
+            plan.contains("idx_payloads_fetched"),
+            "prune plan does not use the fetched_at index:\n{plan}"
+        );
+        Ok(())
+    }
+
+    /// Upgrading an existing v4 database must add the v5 index without touching
+    /// data. Simulated by rolling `user_version` back and dropping the index.
+    #[test]
+    fn upgrading_a_v4_database_adds_the_retention_index() -> Result<()> {
+        use rusqlite::Connection;
+
+        let path = temp_path("migrate-v5.db");
+        {
+            let store = Store::open(&path)?;
+            assert_eq!(store.schema_version()?, 6);
+        }
+        {
+            let conn = Connection::open(&path)?;
+            conn.execute_batch(
+                "DROP INDEX idx_payloads_fetched;
+                 DROP TRIGGER trg_runs_status_insert;
+                 DROP TRIGGER trg_runs_status_update;
+                 ALTER TABLE collection_runs DROP COLUMN total_shards;
+                 PRAGMA user_version = 4;",
+            )?;
+        }
+        let upgraded = Store::open(&path)?;
+        assert_eq!(upgraded.schema_version()?, 6);
+        drop(upgraded);
+
+        let conn = Connection::open(&path)?;
+        let present: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_payloads_fetched'",
+            [],
+            |row| row.get(0),
+        )?;
+        drop(conn);
+        remove_database(&path);
+        assert_eq!(present, 1);
+        Ok(())
+    }
+
+    /// The console used to recompute the shard count from the task definition on
+    /// every read, so editing a task rewrote the progress denominator of runs
+    /// that had already finished. The count is a snapshot now.
+    #[test]
+    fn begin_run_snapshots_the_shard_count() -> Result<()> {
+        let path = temp_path("run-snapshot.db");
+        let store = Store::open(&path)?;
+        let task_id = store.create_task(&NewTask::new(
+            "snapshot",
+            7709,
+            "kline",
+            "bars.kline",
+            json!({"code": "sz000001"}),
+            CollectionMode::Full,
+        ))?;
+        let run_id = store.begin_run(
+            task_id,
+            "manual",
+            CollectionMode::Full,
+            None,
+            None,
+            None,
+            None,
+            Some(37),
+        )?;
+        let runs = store.recent_runs(1)?;
+        assert_eq!(runs.first().map(|run| run.id), Some(run_id));
+        assert_eq!(runs.first().and_then(|run| run.total_shards), Some(37));
+        drop(store);
+        remove_database(&path);
+        Ok(())
+    }
+
+    /// `collection_runs.status` cannot carry a `CHECK` (SQLite has no
+    /// `ADD CONSTRAINT`), so the guard is a trigger pair. A typo must fail at
+    /// write time instead of becoming a run stuck in an unknown state.
+    #[test]
+    fn status_guard_rejects_unknown_states() -> Result<()> {
+        use rusqlite::{params, Connection};
+
+        let path = temp_path("status-guard.db");
+        let store = Store::open(&path)?;
+        let task_id = store.create_task(&NewTask::new(
+            "guard",
+            7709,
+            "kline",
+            "bars.kline",
+            json!({"code": "sz000001"}),
+            CollectionMode::Full,
+        ))?;
+        let run_id = store.start_run(
+            task_id,
+            "manual",
+            CollectionMode::Full,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        {
+            let conn = Connection::open(&path)?;
+            let rejected_update = conn.execute(
+                "UPDATE collection_runs SET status = 'bogus' WHERE id = ?1",
+                params![run_id],
+            );
+            assert!(rejected_update.is_err());
+            let rejected_insert = conn.execute(
+                "INSERT INTO collection_runs(task_id, \"trigger\", mode, started_at, status) \
+                 VALUES (?1, 'manual', 'full', '2026-01-01T00:00:00Z', 'bogus')",
+                params![task_id],
+            );
+            assert!(rejected_insert.is_err());
+        }
+        // Legal transitions still pass.
+        store.finish_run(run_id, RunStatus::Success, 0, 0, None, None)?;
+        let runs = store.recent_runs(1)?;
+        assert_eq!(runs.first().map(|run| run.status.as_str()), Some("success"));
+        drop(store);
+        remove_database(&path);
+        Ok(())
+    }
+
+    /// v6 is the first migration that removes data, so `Store::open` writes a
+    /// snapshot next to the database before touching it.
+    #[test]
+    fn upgrading_a_v5_database_keeps_a_snapshot_and_drops_login_tables() -> Result<()> {
+        use rusqlite::Connection;
+
+        let path = temp_path("migrate-v6.db");
+        {
+            let store = Store::open(&path)?;
+            assert_eq!(store.schema_version()?, 6);
+        }
+        {
+            // Roll the file back to a v5 shape: no total_shards column, no
+            // status triggers, and the legacy login tables still present.
+            let conn = Connection::open(&path)?;
+            conn.execute_batch(
+                "CREATE TABLE admin_users (id INTEGER PRIMARY KEY, username TEXT NOT NULL);
+                 CREATE TABLE admin_sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL);
+                 INSERT INTO admin_users(id, username) VALUES (1, 'legacy');
+                 DROP TRIGGER trg_runs_status_insert;
+                 DROP TRIGGER trg_runs_status_update;
+                 ALTER TABLE collection_runs DROP COLUMN total_shards;
+                 PRAGMA user_version = 5;",
+            )?;
+        }
+
+        let upgraded = Store::open(&path)?;
+        assert_eq!(upgraded.schema_version()?, 6);
+        drop(upgraded);
+
+        let mut backup_name = path.clone().into_os_string();
+        backup_name.push(".pre-v5.bak");
+        assert!(std::path::PathBuf::from(backup_name).exists());
+
+        let conn = Connection::open(&path)?;
+        let legacy_tables: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' \
+             AND name IN ('admin_users', 'admin_sessions')",
+            [],
+            |row| row.get(0),
+        )?;
+        let has_column: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('collection_runs') WHERE name = 'total_shards'",
+            [],
+            |row| row.get(0),
+        )?;
+        drop(conn);
+        remove_database(&path);
+        assert_eq!(legacy_tables, 0);
+        assert_eq!(has_column, 1);
+        Ok(())
+    }
+
+    /// A database whose `user_version` lags its actual structure must still
+    /// upgrade: `ALTER TABLE ADD COLUMN` is not idempotent, so the v6 step is
+    /// guarded by a column probe instead of failing with "duplicate column".
+    #[test]
+    fn migration_tolerates_a_version_that_lags_the_structure() -> Result<()> {
+        use rusqlite::Connection;
+
+        let path = temp_path("stale-version.db");
+        {
+            let store = Store::open(&path)?;
+            assert_eq!(store.schema_version()?, 6);
+        }
+        {
+            // Structure already at v6, version number still at v5.
+            let conn = Connection::open(&path)?;
+            conn.execute_batch("PRAGMA user_version = 5;")?;
+        }
+        let upgraded = Store::open(&path)?;
+        assert_eq!(upgraded.schema_version()?, 6);
+        drop(upgraded);
+        remove_database(&path);
+        Ok(())
+    }
+
     fn remove_database(path: &std::path::Path) {
         let _ = fs::remove_file(path);
         let _ = fs::remove_file(path.with_extension("db-wal"));
         let _ = fs::remove_file(path.with_extension("db-shm"));
+        // Pre-migration snapshots are written next to the database as
+        // `<name>.pre-vN.bak`; leaving them behind would leak temp files.
+        if let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str()))
+        {
+            let prefix = format!("{name}.pre-v");
+            if let Ok(entries) = fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                        let _ = fs::remove_file(entry.path());
+                    }
+                }
+            }
+        }
     }
 }
