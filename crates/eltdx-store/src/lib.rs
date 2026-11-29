@@ -375,6 +375,108 @@ mod tests {
     }
 
     #[test]
+    fn task_update_keeps_enabled_and_delete_cascades_runs() -> Result<()> {
+        let store = store();
+        let mut task = NewTask::new(
+            "edit me",
+            7709,
+            "kline",
+            "bars.kline",
+            json!({"code": "sz000001"}),
+            CollectionMode::Incremental,
+        );
+        task.overlap_days = 3;
+        let id = store.create_task(&task)?;
+        store.set_task_enabled(id, false)?;
+        let run_id = store.start_run(
+            id,
+            "manual",
+            CollectionMode::Incremental,
+            None,
+            None,
+            None,
+            None,
+        )?;
+
+        let mut edited = NewTask::new(
+            "edited",
+            7709,
+            "quotes",
+            "quotes.snapshot",
+            json!({"codes": ["sz000001"]}),
+            CollectionMode::Full,
+        );
+        edited.shard_size = 50;
+        edited.schedule_kind = "daily".to_owned();
+        edited.schedule_expr = Some("09:30".to_owned());
+        store.update_task(id, &edited)?;
+
+        let loaded = match store.get_task(id)? {
+            Some(task) => task,
+            None => panic!("task must exist"),
+        };
+        assert_eq!(loaded.name, "edited");
+        assert_eq!(loaded.dataset, "quotes");
+        assert_eq!(loaded.mode, CollectionMode::Full);
+        assert_eq!(loaded.shard_size, 50);
+        assert_eq!(loaded.schedule_expr.as_deref(), Some("09:30"));
+        // An edit must not silently re-enable a paused task.
+        assert!(!loaded.enabled);
+
+        // Deleting the task removes its run history through the cascade.
+        assert!(store.delete_task(id)?);
+        assert!(store.get_task(id)?.is_none());
+        assert!(store.recent_runs(10)?.iter().all(|run| run.id != run_id));
+        assert!(!store.delete_task(id)?);
+        Ok(())
+    }
+
+    #[test]
+    fn run_progress_heartbeat_updates_running_rows_only() -> Result<()> {
+        let store = store();
+        let task = NewTask::new(
+            "heartbeat",
+            7709,
+            "kline",
+            "bars.kline",
+            json!({}),
+            CollectionMode::Full,
+        );
+        let task_id = store.create_task(&task)?;
+        let run_id = store.start_run(
+            task_id,
+            "manual",
+            CollectionMode::Full,
+            None,
+            None,
+            None,
+            None,
+        )?;
+
+        store.touch_run_progress(run_id, 2, 120, 4096)?;
+        let running = store
+            .recent_runs(5)?
+            .into_iter()
+            .find(|run| run.id == run_id)
+            .expect("run must exist");
+        assert_eq!(running.status, "running");
+        assert_eq!(running.pages, 2);
+        assert_eq!(running.rows, 120);
+
+        store.finish_run(run_id, RunStatus::Success, 200, 8192, None, None)?;
+        // A heartbeat arriving after completion must not overwrite the totals.
+        store.touch_run_progress(run_id, 9, 999, 999_999)?;
+        let finished = store
+            .recent_runs(5)?
+            .into_iter()
+            .find(|run| run.id == run_id)
+            .expect("run must exist");
+        assert_eq!(finished.rows, 200);
+        assert_eq!(finished.pages, 2);
+        Ok(())
+    }
+
+    #[test]
     fn payload_and_kline_upserts_are_idempotent() -> Result<()> {
         let store = store();
         store.upsert_payload(

@@ -1,43 +1,35 @@
-//! HTTP surface of the local console: admin bootstrap, login, session-gated
-//! APIs and an embedded data-plane proxy.
-//!
-//! Everything binds to loopback by default. State-changing endpoints only
-//! accept `application/json`, and the session cookie is `SameSite=Strict`, so a
-//! cross-site form post cannot carry the credential.
+//! HTTP surface of the local console: pipeline APIs and an embedded
+//! data-plane proxy. No authentication layer: the CLI only accepts loopback
+//! bind addresses, so the console is unreachable from other hosts.
 
-use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Instant;
 
-use axum::extract::{ConnectInfo, Json, Path, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::extract::{Json, Path, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use eltdx::TdxClient;
-use eltdx_store::{AdminSession, CollectionMode, NewTask, RunSummary, Store, StoreError};
+use eltdx_store::{CollectionMode, NewTask, RunSummary, Store, StoreError};
 use eltdx_tools::gateway::GatewayHandle;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use thiserror::Error;
 
-use crate::auth::{
-    clear_cookie, hash_token, new_token, read_cookie, session_cookie, validate_password,
-    validate_username, LoginThrottle, SESSION_COOKIE,
-};
 use crate::clock::{format_iso_utc, now_epoch};
-use crate::collect::{execute_run_cancellable, start_run, CollectError, RunOptions};
+use crate::collect::{build_shards, execute_run_cancellable, start_run, CollectError, RunOptions};
 use crate::retention::{prune, RetentionPolicy, RetentionReport};
 use crate::runs::RunRegistry;
 use crate::schedule::{next_due, Schedule};
 
 const SERVICE: &str = "eltdx-console";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Re-write the session row at most this often while a client keeps browsing.
-const TOUCH_INTERVAL: Duration = Duration::from_secs(300);
+/// Every state-changing action is attributed to this actor in the audit log.
+const LOCAL_ACTOR: &str = "local";
 
 #[derive(Debug, Error)]
 pub enum ConsoleError {
@@ -54,36 +46,21 @@ pub struct ConsoleConfig {
     pub bind: IpAddr,
     pub port: u16,
     pub db_path: PathBuf,
-    pub session_ttl_minutes: i64,
-    pub secure_cookies: bool,
 }
 
 pub struct ConsoleState {
     store: Arc<Store>,
     gateway: GatewayHandle,
-    throttle: Mutex<LoginThrottle>,
-    touches: Mutex<HashMap<String, Instant>>,
     runs: RunRegistry,
-    session_ttl_minutes: i64,
-    secure_cookies: bool,
     started: Instant,
 }
 
 impl ConsoleState {
-    pub fn new(
-        store: Arc<Store>,
-        gateway: GatewayHandle,
-        session_ttl_minutes: i64,
-        secure_cookies: bool,
-    ) -> Self {
+    pub fn new(store: Arc<Store>, gateway: GatewayHandle) -> Self {
         Self {
             store,
             gateway,
-            throttle: Mutex::new(LoginThrottle::default()),
-            touches: Mutex::new(HashMap::new()),
             runs: RunRegistry::default(),
-            session_ttl_minutes: session_ttl_minutes.max(1),
-            secure_cookies,
             started: Instant::now(),
         }
     }
@@ -110,13 +87,13 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/api/health", get(health))
-        .route("/api/setup", post(setup))
-        .route("/api/login", post(login))
-        .route("/api/logout", post(logout))
-        .route("/api/me", get(me))
         .route("/api/overview", get(overview))
         .route("/api/rpc", post(rpc))
         .route("/api/tasks", get(list_tasks).post(create_task))
+        .route(
+            "/api/tasks/{id}",
+            axum::routing::put(update_task).delete(delete_task),
+        )
         .route("/api/tasks/{id}/toggle", post(toggle_task))
         .route("/api/tasks/{id}/run", post(run_task_now))
         .route("/api/runs", get(list_runs))
@@ -124,34 +101,26 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
         .route("/api/maintenance/prune", post(prune_now))
         .route("/api/maintenance/policy", get(retention_policy))
         .merge(crate::api_data::routes())
+        .merge(crate::api_ops::routes())
         .with_state(state)
 }
 
 /// Builds the shared state, binds the listener and serves until shutdown.
 pub async fn run(config: ConsoleConfig) -> Result<(), ConsoleError> {
     let store = Arc::new(Store::open(&config.db_path)?);
-    store.purge_expired_sessions()?;
     if let Some(port) = store.get_setting("console.port")? {
         if port.parse::<u16>().ok() != Some(config.port) {
             store.set_setting("console.port", &config.port.to_string())?;
         }
     }
     let client = TdxClient::builder().build()?;
-    let state = Arc::new(ConsoleState::new(
-        store,
-        GatewayHandle::new(client),
-        config.session_ttl_minutes,
-        config.secure_cookies,
-    ));
+    let state = Arc::new(ConsoleState::new(store, GatewayHandle::new(client)));
     let app = router(Arc::clone(&state));
     crate::scheduler::spawn(Arc::clone(&state));
     let listener = tokio::net::TcpListener::bind(SocketAddr::new(config.bind, config.port)).await?;
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown_signal())
-    .await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
     Ok(())
 }
 
@@ -170,13 +139,8 @@ async fn index() -> Html<&'static str> {
 
 async fn health(State(state): State<Arc<ConsoleState>>) -> Response {
     let store = Arc::clone(&state.store);
-    let probe = tokio::task::spawn_blocking(move || {
-        let has_admin = store.has_admin()?;
-        let schema_version = store.schema_version()?;
-        Ok::<_, StoreError>((has_admin, schema_version))
-    })
-    .await;
-    let (has_admin, schema_version) = match probe {
+    let probe = tokio::task::spawn_blocking(move || store.schema_version()).await;
+    let schema_version = match probe {
         Ok(Ok(values)) => values,
         Ok(Err(error)) => return ApiError::internal(error.to_string()).into_response(),
         Err(error) => return ApiError::internal(error.to_string()).into_response(),
@@ -186,168 +150,12 @@ async fn health(State(state): State<Arc<ConsoleState>>) -> Response {
         "service": SERVICE,
         "version": VERSION,
         "schema_version": schema_version,
-        "has_admin": has_admin,
         "uptime_ms": state.started.elapsed().as_millis() as u64,
     }))
     .into_response()
 }
 
-#[derive(Debug, Deserialize)]
-struct Credentials {
-    username: String,
-    password: String,
-}
-
-async fn setup(
-    State(state): State<Arc<ConsoleState>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    Json(body): Json<Credentials>,
-) -> Response {
-    let username = body.username.trim().to_owned();
-    if let Err(message) = validate_username(&username) {
-        return ApiError::bad_request(message).into_response();
-    }
-    if let Err(message) = validate_password(&body.password) {
-        return ApiError::bad_request(message).into_response();
-    }
-    let store = Arc::clone(&state.store);
-    let password = body.password;
-    let created = tokio::task::spawn_blocking({
-        let username = username.clone();
-        move || -> Result<Option<i64>, StoreError> {
-            if store.has_admin()? {
-                return Ok(None);
-            }
-            store.create_admin(&username, &password).map(Some)
-        }
-    })
-    .await;
-    let user_id = match created {
-        Ok(Ok(Some(id))) => id,
-        Ok(Ok(None)) => {
-            return ApiError::new(
-                StatusCode::CONFLICT,
-                "already_initialised",
-                "an administrator already exists",
-            )
-            .into_response()
-        }
-        Ok(Err(error)) => return ApiError::internal(error.to_string()).into_response(),
-        Err(error) => return ApiError::internal(error.to_string()).into_response(),
-    };
-    audit(
-        &state,
-        &username,
-        "auth.setup",
-        "admin_users",
-        json!({ "user_id": user_id }),
-        peer_ip(&peer, &headers),
-    );
-    issue_session(&state, user_id, &username, StatusCode::CREATED)
-}
-
-async fn login(
-    State(state): State<Arc<ConsoleState>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    Json(body): Json<Credentials>,
-) -> Response {
-    let username = body.username.trim().to_owned();
-    let ip = peer_ip(&peer, &headers);
-    let throttle_key = format!("{username}@{}", ip.clone().unwrap_or_default());
-    if let Some(wait) = lock_throttle(&state).retry_after(&throttle_key) {
-        return ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "too_many_attempts",
-            format!("try again in {} seconds", wait.as_secs().max(1)),
-        )
-        .into_response();
-    }
-
-    let store = Arc::clone(&state.store);
-    let password = body.password;
-    let lookup = {
-        let username = username.clone();
-        tokio::task::spawn_blocking(move || store.verify_admin(&username, &password)).await
-    };
-    let user = match lookup {
-        Ok(Ok(Some(user))) => user,
-        Ok(Ok(None)) => {
-            lock_throttle(&state).record_failure(&throttle_key);
-            audit(
-                &state,
-                &username,
-                "auth.login_failed",
-                "admin_sessions",
-                json!({ "reason": "invalid_credentials" }),
-                ip,
-            );
-            return ApiError::new(
-                StatusCode::UNAUTHORIZED,
-                "invalid_credentials",
-                "username or password is incorrect",
-            )
-            .into_response();
-        }
-        Ok(Err(error)) => return ApiError::internal(error.to_string()).into_response(),
-        Err(error) => return ApiError::internal(error.to_string()).into_response(),
-    };
-    lock_throttle(&state).record_success(&throttle_key);
-    audit(
-        &state,
-        &user.username,
-        "auth.login",
-        "admin_sessions",
-        json!({ "user_id": user.id }),
-        ip,
-    );
-    issue_session(&state, user.id, &user.username, StatusCode::OK)
-}
-
-async fn logout(State(state): State<Arc<ConsoleState>>, headers: HeaderMap) -> Response {
-    if let Some(session) = read_session(&state, &headers) {
-        let store = Arc::clone(&state.store);
-        let token_hash = hash_token(&session.token);
-        let _ = tokio::task::spawn_blocking(move || store.delete_session(&token_hash)).await;
-        audit(
-            &state,
-            &session.admin.user.username,
-            "auth.logout",
-            "admin_sessions",
-            json!({}),
-            None,
-        );
-    }
-    let mut response = StatusCode::NO_CONTENT.into_response();
-    if let Ok(value) = clear_cookie().parse() {
-        response.headers_mut().append(header::SET_COOKIE, value);
-    }
-    response
-}
-
-async fn me(State(state): State<Arc<ConsoleState>>, headers: HeaderMap) -> Response {
-    let session = match require_session(&state, &headers) {
-        Ok(session) => session,
-        Err(error) => return error.into_response(),
-    };
-    Json(json!({
-        "user": {
-            "username": session.admin.user.username,
-            "role": session.admin.user.role,
-            "created_at": session.admin.user.created_at,
-        },
-        "expires_at": session.admin.expires_at,
-        "created_at": session.admin.created_at,
-        "idle_timeout_minutes": state.session_ttl_minutes,
-    }))
-    .into_response()
-}
-
-async fn overview(State(state): State<Arc<ConsoleState>>, headers: HeaderMap) -> Response {
-    if let Err(error) = require_session(&state, &headers) {
-        return error.into_response();
-    }
+async fn overview(State(state): State<Arc<ConsoleState>>) -> Response {
     let store = Arc::clone(&state.store);
     let snapshot = tokio::task::spawn_blocking(move || -> Result<Value, StoreError> {
         let tasks = store.list_tasks()?;
@@ -355,7 +163,6 @@ async fn overview(State(state): State<Arc<ConsoleState>>, headers: HeaderMap) ->
         let channels = store.list_news_channels(false)?.len();
         Ok(json!({
             "tasks": { "total": tasks.len(), "enabled": enabled },
-            "sessions": { "active": store.count_active_sessions()? },
             "news": {
                 "channels": channels,
                 "articles": store.count_news_articles()?,
@@ -400,13 +207,9 @@ struct RpcRequest {
 
 async fn rpc(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Json(body): Json<RpcRequest>,
 ) -> Response {
-    let session = match require_session(&state, &headers) {
-        Ok(session) => session,
-        Err(error) => return error.into_response(),
-    };
     if body.method.trim().is_empty() {
         return ApiError::bad_request("method must not be empty").into_response();
     }
@@ -415,7 +218,7 @@ async fn rpc(
         Err(error) => {
             audit(
                 &state,
-                &session.admin.user.username,
+                LOCAL_ACTOR,
                 "rpc.error",
                 &body.method,
                 json!({ "error": error.to_string() }),
@@ -458,7 +261,7 @@ fn default_schedule() -> String {
 }
 
 #[derive(Debug, Deserialize)]
-struct TaskRequest {
+pub(crate) struct TaskRequest {
     name: String,
     #[serde(default = "default_port")]
     port: u16,
@@ -488,7 +291,7 @@ struct TaskRequest {
 }
 
 impl TaskRequest {
-    fn into_task(self) -> Result<NewTask, ApiError> {
+    pub(crate) fn into_task(self) -> Result<NewTask, ApiError> {
         let mode = CollectionMode::from_str(self.mode.trim()).map_err(|_| {
             ApiError::bad_request(format!(
                 "mode must be one of full, incremental, backfill, refresh (got {})",
@@ -521,10 +324,7 @@ impl TaskRequest {
     }
 }
 
-async fn list_tasks(State(state): State<Arc<ConsoleState>>, headers: HeaderMap) -> Response {
-    if let Err(error) = require_session(&state, &headers) {
-        return error.into_response();
-    }
+async fn list_tasks(State(state): State<Arc<ConsoleState>>, _headers: HeaderMap) -> Response {
     let store = Arc::clone(&state.store);
     match tokio::task::spawn_blocking(move || {
         let tasks = store.list_tasks()?;
@@ -575,13 +375,9 @@ async fn list_tasks(State(state): State<Arc<ConsoleState>>, headers: HeaderMap) 
 
 async fn create_task(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Json(body): Json<TaskRequest>,
 ) -> Response {
-    let session = match require_session(&state, &headers) {
-        Ok(session) => session,
-        Err(error) => return error.into_response(),
-    };
     let task = match body.into_task() {
         Ok(task) => task,
         Err(error) => return error.into_response(),
@@ -592,7 +388,7 @@ async fn create_task(
         Ok(Ok(id)) => {
             audit(
                 &state,
-                &session.admin.user.username,
+                LOCAL_ACTOR,
                 "task.create",
                 &format!("collection_tasks/{id}"),
                 json!({ "id": id }),
@@ -610,16 +406,105 @@ struct ToggleRequest {
     enabled: bool,
 }
 
+/// Rewrite an existing task in place.
+///
+/// A running task is refused with 409: the collector already snapshotted the
+/// task it is executing, so an edit would apply to the next run while the UI
+/// would imply it applied to the current one.
+async fn update_task(
+    State(state): State<Arc<ConsoleState>>,
+    _headers: HeaderMap,
+    Path(id): Path<i64>,
+    Json(body): Json<TaskRequest>,
+) -> Response {
+    if state.runs.is_task_running(id) {
+        return ApiError::new(
+            StatusCode::CONFLICT,
+            "task_running",
+            format!("task {id} is running; cancel the run before editing it"),
+        )
+        .into_response();
+    }
+    let task = match body.into_task() {
+        Ok(task) => task,
+        Err(error) => return error.into_response(),
+    };
+    let store = Arc::clone(&state.store);
+    let outcome = tokio::task::spawn_blocking(move || {
+        if store.get_task(id)?.is_none() {
+            return Ok::<_, StoreError>(false);
+        }
+        store.update_task(id, &task)?;
+        Ok(true)
+    })
+    .await;
+    match outcome {
+        Ok(Ok(true)) => {
+            audit(
+                &state,
+                LOCAL_ACTOR,
+                "task.update",
+                &format!("collection_tasks/{id}"),
+                json!({ "id": id }),
+                None,
+            );
+            Json(json!({ "id": id, "updated": true })).into_response()
+        }
+        Ok(Ok(false)) => ApiError::new(
+            StatusCode::NOT_FOUND,
+            "task_not_found",
+            format!("task {id} does not exist"),
+        )
+        .into_response(),
+        Ok(Err(error)) => ApiError::bad_request(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+/// Delete a task. Run history goes with it through `ON DELETE CASCADE`.
+async fn delete_task(
+    State(state): State<Arc<ConsoleState>>,
+    _headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    if state.runs.is_task_running(id) {
+        return ApiError::new(
+            StatusCode::CONFLICT,
+            "task_running",
+            format!("task {id} is running; cancel the run before deleting it"),
+        )
+        .into_response();
+    }
+    let store = Arc::clone(&state.store);
+    match tokio::task::spawn_blocking(move || store.delete_task(id)).await {
+        Ok(Ok(true)) => {
+            audit(
+                &state,
+                LOCAL_ACTOR,
+                "task.delete",
+                &format!("collection_tasks/{id}"),
+                json!({ "id": id }),
+                None,
+            );
+            Json(json!({ "id": id, "deleted": true })).into_response()
+        }
+        Ok(Ok(false)) => ApiError::new(
+            StatusCode::NOT_FOUND,
+            "task_not_found",
+            format!("task {id} does not exist"),
+        )
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
 async fn toggle_task(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Path(id): Path<i64>,
     Json(body): Json<ToggleRequest>,
 ) -> Response {
-    let session = match require_session(&state, &headers) {
-        Ok(session) => session,
-        Err(error) => return error.into_response(),
-    };
     let store = Arc::clone(&state.store);
     let outcome = tokio::task::spawn_blocking(move || -> Result<bool, StoreError> {
         if store.get_task(id)?.is_none() {
@@ -633,7 +518,7 @@ async fn toggle_task(
         Ok(Ok(true)) => {
             audit(
                 &state,
-                &session.admin.user.username,
+                LOCAL_ACTOR,
                 if body.enabled {
                     "task.enable"
                 } else {
@@ -658,13 +543,9 @@ async fn toggle_task(
 
 async fn run_task_now(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Response {
-    let session = match require_session(&state, &headers) {
-        Ok(session) => session,
-        Err(error) => return error.into_response(),
-    };
     let task = {
         let store = Arc::clone(&state.store);
         match tokio::task::spawn_blocking(move || store.get_task(id)).await {
@@ -742,7 +623,7 @@ async fn run_task_now(
 
     audit(
         &state,
-        &session.admin.user.username,
+        LOCAL_ACTOR,
         "task.run",
         &format!("collection_tasks/{id}"),
         json!({ "run_id": run_id }),
@@ -762,16 +643,37 @@ struct RunsQuery {
 
 async fn list_runs(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     axum::extract::Query(query): axum::extract::Query<RunsQuery>,
 ) -> Response {
-    if let Err(error) = require_session(&state, &headers) {
-        return error.into_response();
-    }
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
     let store = Arc::clone(&state.store);
-    match tokio::task::spawn_blocking(move || store.recent_runs(limit)).await {
-        Ok(Ok(runs)) => Json(json!({ "runs": runs })).into_response(),
+    let runs = tokio::task::spawn_blocking(move || {
+        let runs = store.recent_runs(limit)?;
+        // Total shards is a pure function of the task definition. Exposing it
+        // lets the console turn the heartbeat's completed-shard count into a
+        // determinate "x / y" bar instead of an endless shimmer.
+        let totals: std::collections::HashMap<i64, i64> = store
+            .list_tasks()?
+            .iter()
+            .map(|task| (task.id, build_shards(task).len() as i64))
+            .collect();
+        Ok::<_, StoreError>((runs, totals))
+    })
+    .await;
+    match runs {
+        Ok(Ok((runs, totals))) => {
+            let enriched: Vec<Value> = runs
+                .into_iter()
+                .map(|run| {
+                    let total = totals.get(&run.task_id).copied().unwrap_or(0);
+                    let mut value = serde_json::to_value(&run).unwrap_or_else(|_| json!({}));
+                    value["total_shards"] = json!(total);
+                    value
+                })
+                .collect();
+            Json(json!({ "runs": enriched })).into_response()
+        }
         Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
         Err(error) => ApiError::internal(error.to_string()).into_response(),
     }
@@ -800,13 +702,9 @@ fn collect_error(error: CollectError) -> Response {
 
 async fn cancel_run(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Response {
-    let session = match require_session(&state, &headers) {
-        Ok(session) => session,
-        Err(error) => return error.into_response(),
-    };
     if !state.runs.cancel_run(id) {
         return ApiError::new(
             StatusCode::CONFLICT,
@@ -817,7 +715,7 @@ async fn cancel_run(
     }
     audit(
         &state,
-        &session.admin.user.username,
+        LOCAL_ACTOR,
         "run.cancel",
         &format!("collection_runs/{id}"),
         json!({}),
@@ -830,10 +728,7 @@ async fn cancel_run(
         .into_response()
 }
 
-async fn retention_policy(State(state): State<Arc<ConsoleState>>, headers: HeaderMap) -> Response {
-    if let Err(error) = require_session(&state, &headers) {
-        return error.into_response();
-    }
+async fn retention_policy(State(state): State<Arc<ConsoleState>>, _headers: HeaderMap) -> Response {
     let store = state.store_handle();
     match tokio::task::spawn_blocking(move || RetentionPolicy::from_settings(&store)).await {
         Ok(Ok(policy)) => Json(json!({ "policy": policy })).into_response(),
@@ -842,11 +737,7 @@ async fn retention_policy(State(state): State<Arc<ConsoleState>>, headers: Heade
     }
 }
 
-async fn prune_now(State(state): State<Arc<ConsoleState>>, headers: HeaderMap) -> Response {
-    let session = match require_session(&state, &headers) {
-        Ok(session) => session,
-        Err(error) => return error.into_response(),
-    };
+async fn prune_now(State(state): State<Arc<ConsoleState>>, _headers: HeaderMap) -> Response {
     let store = state.store_handle();
     let policy =
         match tokio::task::spawn_blocking(move || RetentionPolicy::from_settings(&store)).await {
@@ -860,7 +751,7 @@ async fn prune_now(State(state): State<Arc<ConsoleState>>, headers: HeaderMap) -
     };
     audit(
         &state,
-        &session.admin.user.username,
+        LOCAL_ACTOR,
         "maintenance.prune",
         "retention",
         json!({ "report": report, "mode": "manual" }),
@@ -887,82 +778,10 @@ fn run_summary_json(run: RunSummary) -> Value {
 
 // ------------------------------------------------------------------ helpers
 
-struct SessionHandle {
-    token: String,
-    admin: AdminSession,
-}
-
-fn session_token(headers: &HeaderMap) -> Option<String> {
-    let header = headers.get(header::COOKIE)?.to_str().ok()?;
-    read_cookie(header, SESSION_COOKIE).map(str::to_owned)
-}
-
-fn read_session(state: &ConsoleState, headers: &HeaderMap) -> Option<SessionHandle> {
-    let token = session_token(headers)?;
-    let admin = state.store.resolve_session(&hash_token(&token)).ok()??;
-    Some(SessionHandle { token, admin })
-}
-
-fn require_session(state: &ConsoleState, headers: &HeaderMap) -> Result<SessionHandle, ApiError> {
-    let session = read_session(state, headers).ok_or_else(ApiError::unauthorized)?;
-    let token_hash = hash_token(&session.token);
-    let touch = {
-        let mut touches = state
-            .touches
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        match touches.get(&token_hash) {
-            Some(last) if last.elapsed() < TOUCH_INTERVAL => false,
-            _ => {
-                touches.insert(token_hash.clone(), Instant::now());
-                true
-            }
-        }
-    };
-    if touch {
-        let _ = state
-            .store
-            .touch_session(&token_hash, state.session_ttl_minutes);
-    }
-    Ok(session)
-}
-
-fn issue_session(
-    state: &ConsoleState,
-    user_id: i64,
-    username: &str,
-    status: StatusCode,
-) -> Response {
-    let token = new_token();
-    let token_hash = hash_token(&token);
-    let created = state
-        .store
-        .create_session(user_id, &token_hash, state.session_ttl_minutes);
-    let expires_at = match created {
-        Ok(expires_at) => expires_at,
-        Err(error) => return ApiError::internal(error.to_string()).into_response(),
-    };
-    let mut response = (
-        status,
-        Json(json!({
-            "user": { "username": username, "role": "admin" },
-            "expires_at": expires_at,
-        })),
-    )
-        .into_response();
-    match session_cookie(&token, state.session_ttl_minutes, state.secure_cookies).parse() {
-        Ok(value) => {
-            response.headers_mut().append(header::SET_COOKIE, value);
-        }
-        Err(_) => return ApiError::internal("failed to build session cookie").into_response(),
-    }
-    response
-}
-
-/// Session gate shared with the data/catalog routes; returns the actor name.
-pub(crate) fn require_actor(state: &ConsoleState, headers: &HeaderMap) -> Result<String, ApiError> {
-    let session = require_session(state, headers)?;
-    Ok(session.admin.user.username)
+/// Actor recorded in the audit log. The console has no login layer and only
+/// accepts loopback binds, so every action comes from the local operator.
+pub(crate) fn require_actor() -> String {
+    LOCAL_ACTOR.to_string()
 }
 
 pub(crate) fn audit(
@@ -986,23 +805,6 @@ pub(crate) fn audit(
     }
 }
 
-fn lock_throttle(state: &ConsoleState) -> std::sync::MutexGuard<'_, LoginThrottle> {
-    state
-        .throttle
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-}
-
-fn peer_ip(peer: &SocketAddr, headers: &HeaderMap) -> Option<String> {
-    headers
-        .get("x-forwarded-for")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(',').next())
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
-        .or_else(|| Some(peer.ip().to_string()))
-}
-
 pub struct ApiError {
     status: StatusCode,
     code: &'static str,
@@ -1022,6 +824,8 @@ impl ApiError {
         Self::new(StatusCode::BAD_REQUEST, "invalid_request", message)
     }
 
+    /// Kept for future gated endpoints; unused since the console dropped sessions.
+    #[allow(dead_code)]
     fn unauthorized() -> Self {
         Self::new(
             StatusCode::UNAUTHORIZED,
@@ -1045,4 +849,7 @@ impl IntoResponse for ApiError {
     }
 }
 
+#[cfg(console_web_dist)]
+const INDEX_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/index.html"));
+#[cfg(not(console_web_dist))]
 const INDEX_HTML: &str = include_str!("web/index.html");

@@ -1,0 +1,175 @@
+@import "tailwindcss";
+
+/*
+ * eltdx 控制台设计 token —— 炭蓝终端 + 琥珀强调 + 行情语义色。
+ * A 股约定：红涨 / 异常，绿跌 / 正常。
+ */
+@theme {
+  --color-bg: #0b0e13;
+  --color-panel: #11151c;
+  --color-raised: #171c24;
+  --color-line: #232a34;
+  --color-line-soft: #1a2029;
+  --color-fg: #d9dee6;
+  --color-muted: #8a94a3;
+  --color-faint: #5c6673;
+  --color-primary: #e8a33d;
+  --color-primary-dim: #8a6423;
+  /* 强调色上的文字：深色主题用近黑，浅色主题在下方覆盖为白色 */
+  --color-primary-foreground: #10131a;
+  --color-up: #e35d4f;
+  --color-down: #3ba272;
+
+  --font-sans: "Segoe UI", system-ui, "PingFang SC", "Noto Sans SC", sans-serif;
+  --font-mono: Consolas, "Cascadia Mono", ui-monospace, Menlo, monospace;
+
+  --radius-panel: 4px;
+}
+
+/* shadcn 兼容变量：把官方组件指向本项目的 token */
+:root {
+  color-scheme: dark;
+  --background: var(--color-bg);
+  --foreground: var(--color-fg);
+  --card: var(--color-panel);
+  --card-foreground: var(--color-fg);
+  --popover: var(--color-raised);
+  --popover-foreground: var(--color-fg);
+  --primary: var(--color-primary);
+  --primary-foreground: #10131a;
+  --secondary: var(--color-raised);
+  --secondary-foreground: var(--color-fg);
+  --muted: var(--color-raised);
+  --muted-foreground: var(--color-muted);
+  --accent: var(--color-raised);
+  --accent-foreground: var(--color-fg);
+  --destructive: var(--color-up);
+  --destructive-foreground: #fff;
+  --border: var(--color-line);
+  --input: var(--color-line);
+  --ring: var(--color-primary);
+  --radius: 4px;
+}
+
+/* 浅色跟随系统：整套 --color-* 一起翻转，避免出现浅底 + 深面板的混搭。
+   强调色在浅底上加深一档，否则琥珀在白底上对比不足。 */
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --color-bg: #f6f7f9;
+    --color-panel: #ffffff;
+    --color-raised: #f0f2f5;
+    --color-line: #d7dbe2;
+    --color-line-soft: #e7eaef;
+    --color-fg: #1a2029;
+    --color-muted: #5b6674;
+    --color-faint: #8a94a2;
+    --color-primary: #a86c15;
+    --color-primary-dim: #e6cda6;
+    --color-primary-foreground: #ffffff;
+    --color-up: #c4453a;
+    --color-down: #227a52;
+
+    --background: var(--color-bg);
+    --foreground: var(--color-fg);
+    --card: var(--color-panel);
+    --card-foreground: var(--color-fg);
+    --popover: var(--color-panel);
+    --popover-foreground: var(--color-fg);
+    --primary: var(--color-primary);
+    --primary-foreground: #ffffff;
+    --secondary: var(--color-raised);
+    --secondary-foreground: var(--color-fg);
+    --muted: var(--color-raised);
+    --muted-foreground: var(--color-muted);
+    --accent: var(--color-raised);
+    --accent-foreground: var(--color-fg);
+    --destructive: var(--color-up);
+    --border: var(--color-line);
+    --input: var(--color-line);
+    --ring: var(--color-primary);
+  }
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+/* 全局键盘焦点：琥珀 ring */
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+/* 骨架 shimmer（出库中） */
+@keyframes shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+.skeleton {
+  background: linear-gradient(90deg, var(--color-line-soft) 25%, var(--color-line) 37%, var(--color-line-soft) 63%);
+  background-size: 200% 100%;
+  animation: shimmer 1.2s linear infinite;
+}
+
+/* 不确定进度流光（落库中，无页级心跳时） */
+@keyframes indeterminate {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(320%); }
+}
+.progress-indeterminate::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 30%;
+  background: var(--color-primary);
+  animation: indeterminate 1.2s linear infinite;
+}
+
+/* 状态点脉冲（落库中 / 顶栏活跃） */
+@keyframes pulse-dot {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(232, 163, 61, 0.35); }
+  50% { transform: scale(1.3); box-shadow: 0 0 0 5px rgba(232, 163, 61, 0); }
+}
+.status-pulse {
+  animation: pulse-dot 1.6s ease-in-out infinite;
+}
+
+/* 获取中旋转圆环 */
+@keyframes spin-ring {
+  to { transform: rotate(360deg); }
+}
+.status-spin {
+  border: 2px solid transparent;
+  border-top-color: var(--color-primary);
+  border-right-color: var(--color-primary);
+  animation: spin-ring 0.9s linear infinite;
+}
+
+/* 结果行渐入（已出库） */
+/* 结果行渐入只用位移，不碰透明度：任何时刻首帧都可见，
+   截图、后台标签页或动画被跳过时也不会出现"表格空白"。 */
+@keyframes row-in {
+  from { transform: translateY(3px); }
+  to { transform: translateY(0); }
+}
+.row-in {
+  animation: row-in 0.16s ease-out;
+}
+
+/* 减弱动态效果：循环动画全部停用，状态降级为静态点 + 文字 */
+@media (prefers-reduced-motion: reduce) {
+  .skeleton,
+  .progress-indeterminate::after,
+  .status-pulse,
+  .status-spin {
+    animation: none;
+  }
+  .row-in {
+    animation: none;
+  }
+}

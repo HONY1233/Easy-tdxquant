@@ -7,6 +7,7 @@
 //! entries and a session-gated proxy onto the shared data plane.
 
 pub mod api_data;
+pub mod api_ops;
 pub mod auth;
 pub mod clock;
 pub mod collect;

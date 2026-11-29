@@ -376,6 +376,57 @@ impl Store {
         Ok(conn.last_insert_rowid())
     }
 
+    /// Replace every editable field of an existing task.
+    ///
+    /// `enabled`, `created_at` and the run history are left untouched: pausing a
+    /// task and editing it are separate operations, so an edit never silently
+    /// re-enables a task the operator had switched off.
+    pub fn update_task(&self, id: i64, task: &NewTask) -> Result<()> {
+        validate_new_task(task)?;
+        let params_json = serde_json::to_string(&task.params)?;
+        let conn = self.conn()?;
+        let changed = conn.execute(
+            &format!(
+                "UPDATE collection_tasks SET name = ?2, port = ?3, dataset = ?4, method = ?5, \
+                 params_json = ?6, mode = ?7, watermark_type = ?8, overlap_days = ?9, \
+                 shard_size = ?10, max_pages = ?11, max_records = ?12, schedule_kind = ?13, \
+                 schedule_expr = ?14, timeout_ms = ?15, retry = ?16, concurrency = ?17, \
+                 retention_days = ?18, updated_at = {NOW} WHERE id = ?1"
+            ),
+            params![
+                id,
+                task.name.trim(),
+                i64::from(task.port),
+                task.dataset.trim(),
+                task.method.trim(),
+                params_json,
+                task.mode.as_str(),
+                task.watermark_type,
+                task.overlap_days,
+                task.shard_size,
+                task.max_pages,
+                task.max_records,
+                task.schedule_kind.trim(),
+                task.schedule_expr,
+                task.timeout_ms,
+                task.retry,
+                task.concurrency,
+                task.retention_days,
+            ],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::Invalid(format!("task {id} not found")));
+        }
+        Ok(())
+    }
+
+    /// Delete a task and, via `ON DELETE CASCADE`, its run history.
+    pub fn delete_task(&self, id: i64) -> Result<bool> {
+        let conn = self.conn()?;
+        let changed = conn.execute("DELETE FROM collection_tasks WHERE id = ?1", params![id])?;
+        Ok(changed > 0)
+    }
+
     pub fn get_task(&self, id: i64) -> Result<Option<CollectionTask>> {
         let conn = self.conn()?;
         let mut statement = conn.prepare(&format!(
@@ -466,6 +517,20 @@ impl Store {
         if changed == 0 {
             return Err(StoreError::Invalid(format!("run {run_id} not found")));
         }
+        Ok(())
+    }
+
+    /// Publish mid-run progress so the console can draw a real progress bar.
+    ///
+    /// Only rows still `running` are touched: a run that already finished keeps
+    /// its authoritative totals from [`Store::finish_run`].
+    pub fn touch_run_progress(&self, run_id: i64, pages: i64, rows: i64, bytes: i64) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            "UPDATE collection_runs SET pages = ?2, rows = ?3, bytes = ?4 \
+             WHERE id = ?1 AND status = 'running'",
+            params![run_id, pages, rows, bytes],
+        )?;
         Ok(())
     }
 
@@ -1427,6 +1492,16 @@ impl Store {
             params![source, channel_id, name, group_name, i64::from(enabled)],
         )?;
         Ok(())
+    }
+
+    /// Remove one channel. Returns `false` when it was already gone.
+    pub fn delete_news_channel(&self, source: &str, channel_id: i64) -> Result<bool> {
+        let conn = self.conn()?;
+        let changed = conn.execute(
+            "DELETE FROM news_channels WHERE source = ?1 AND channel_id = ?2",
+            params![source, channel_id],
+        )?;
+        Ok(changed > 0)
     }
 
     pub fn list_news_channels(&self, enabled_only: bool) -> Result<Vec<NewsChannel>> {

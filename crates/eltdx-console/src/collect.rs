@@ -243,6 +243,15 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
                 }
             }
         }
+        // Heartbeat: a batch just settled, so the row/page counters the console
+        // polls are now real. Failures are ignored on purpose — progress is a
+        // display concern and must never abort a collection run.
+        let store_progress = Arc::clone(&store);
+        let done = (succeeded + failed) as i64;
+        let _ = tokio::task::spawn_blocking(move || {
+            store_progress.touch_run_progress(run_id, done, rows, bytes)
+        })
+        .await;
     }
 
     let status = if cancelled {

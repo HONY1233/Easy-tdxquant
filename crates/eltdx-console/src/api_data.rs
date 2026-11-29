@@ -108,12 +108,9 @@ fn store_error(error: StoreError) -> Response {
 
 async fn audit_log(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Query(query): Query<PageQuery>,
 ) -> Response {
-    if let Err(error) = require_actor(&state, &headers) {
-        return error.into_response();
-    }
     let limit = limit_of(query.limit, 100, 1000);
     let store = state.store_handle();
     match tokio::task::spawn_blocking(move || store.recent_audit(limit)).await {
@@ -136,12 +133,9 @@ async fn audit_log(
 
 async fn payloads(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Query(query): Query<PayloadQuery>,
 ) -> Response {
-    if let Err(error) = require_actor(&state, &headers) {
-        return error.into_response();
-    }
     let limit = limit_of(query.limit, 50, 1000);
     let offset = query.offset.unwrap_or(0).max(0);
     let dataset = query.dataset.clone();
@@ -195,12 +189,9 @@ async fn payloads(
 
 async fn payload_one(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Response {
-    if let Err(error) = require_actor(&state, &headers) {
-        return error.into_response();
-    }
     let store = state.store_handle();
     match tokio::task::spawn_blocking(move || store.get_payload(id)).await {
         Ok(Ok(Some(payload))) => Json(json!({ "id": id, "payload": payload })).into_response(),
@@ -217,12 +208,9 @@ async fn payload_one(
 
 async fn klines(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Query(query): Query<RangeQuery>,
 ) -> Response {
-    if let Err(error) = require_actor(&state, &headers) {
-        return error.into_response();
-    }
     let limit = limit_of(query.limit, 200, 5000);
     let offset = query.offset.unwrap_or(0).max(0);
     let code = query.code.clone();
@@ -279,12 +267,9 @@ async fn klines(
 
 async fn quotes(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Query(query): Query<RangeQuery>,
 ) -> Response {
-    if let Err(error) = require_actor(&state, &headers) {
-        return error.into_response();
-    }
     let limit = limit_of(query.limit, 200, 5000);
     let offset = query.offset.unwrap_or(0).max(0);
     let code = query.code.clone();
@@ -336,12 +321,9 @@ async fn quotes(
 
 async fn minutes(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Query(query): Query<TypedQuery>,
 ) -> Response {
-    if let Err(error) = require_actor(&state, &headers) {
-        return error.into_response();
-    }
     let limit = limit_of(query.limit, 500, 5000);
     let offset = query.offset.unwrap_or(0).max(0);
     let code = query.code.clone();
@@ -390,12 +372,9 @@ async fn minutes(
 
 async fn ticks(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Query(query): Query<TypedQuery>,
 ) -> Response {
-    if let Err(error) = require_actor(&state, &headers) {
-        return error.into_response();
-    }
     let limit = limit_of(query.limit, 500, 5000);
     let offset = query.offset.unwrap_or(0).max(0);
     let code = query.code.clone();
@@ -444,12 +423,9 @@ async fn ticks(
 
 async fn f10_list(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Query(query): Query<TypedQuery>,
 ) -> Response {
-    if let Err(error) = require_actor(&state, &headers) {
-        return error.into_response();
-    }
     let limit = limit_of(query.limit, 100, 2000);
     let offset = query.offset.unwrap_or(0).max(0);
     let code = query.code.clone();
@@ -488,12 +464,9 @@ async fn f10_list(
 /// One stored F10 document; `code`, `entry` and `section` all identify it.
 async fn f10_document(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Query(query): Query<TypedQuery>,
 ) -> Response {
-    if let Err(error) = require_actor(&state, &headers) {
-        return error.into_response();
-    }
     let (Some(code), Some(entry)) = (query.code.clone(), query.entry.clone()) else {
         return ApiError::bad_request("code and entry are required").into_response();
     };
@@ -528,12 +501,9 @@ async fn f10_document(
 
 async fn financials(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Query(query): Query<TypedQuery>,
 ) -> Response {
-    if let Err(error) = require_actor(&state, &headers) {
-        return error.into_response();
-    }
     let limit = limit_of(query.limit, 100, 2000);
     let offset = query.offset.unwrap_or(0).max(0);
     let code = query.code.clone();
@@ -597,12 +567,9 @@ async fn financials(
 
 async fn capital_changes(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Query(query): Query<TypedQuery>,
 ) -> Response {
-    if let Err(error) = require_actor(&state, &headers) {
-        return error.into_response();
-    }
     let limit = limit_of(query.limit, 200, 5000);
     let offset = query.offset.unwrap_or(0).max(0);
     let code = query.code.clone();
@@ -652,12 +619,9 @@ async fn capital_changes(
 
 async fn financial_reports(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Query(query): Query<TypedQuery>,
 ) -> Response {
-    if let Err(error) = require_actor(&state, &headers) {
-        return error.into_response();
-    }
     let limit = limit_of(query.limit, 200, 2000);
     let offset = query.offset.unwrap_or(0).max(0);
     let code = query.code.clone();
@@ -714,12 +678,9 @@ async fn financial_reports(
 /// Positional field array of one report row (`code` + `report_date` + `source_file`).
 async fn financial_report_fields(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Query(query): Query<TypedQuery>,
 ) -> Response {
-    if let Err(error) = require_actor(&state, &headers) {
-        return error.into_response();
-    }
     let (Some(code), Some(source_file)) = (query.code.clone(), query.entry.clone()) else {
         return ApiError::bad_request("code, report_date and entry (source file) are required")
             .into_response();
@@ -760,12 +721,9 @@ async fn financial_report_fields(
 
 async fn financial_archives(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Query(query): Query<PageQuery>,
 ) -> Response {
-    if let Err(error) = require_actor(&state, &headers) {
-        return error.into_response();
-    }
     let limit = limit_of(query.limit, 50, 200);
     let store = state.store_handle();
     match tokio::task::spawn_blocking(move || store.list_financial_archives(limit)).await {
@@ -787,13 +745,10 @@ struct SyncRequest {
 /// of a fire-and-forget job whose failure lands nowhere.
 async fn financial_sync(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     body: Option<Json<SyncRequest>>,
 ) -> Response {
-    let actor = match require_actor(&state, &headers) {
-        Ok(session) => session,
-        Err(error) => return error.into_response(),
-    };
+    let actor = require_actor();
     let file = body.and_then(|Json(body)| body.file);
     let store = state.store_handle();
     let requested = file.clone();
@@ -840,12 +795,9 @@ async fn financial_sync(
 
 async fn news(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Query(query): Query<PageQuery>,
 ) -> Response {
-    if let Err(error) = require_actor(&state, &headers) {
-        return error.into_response();
-    }
     let limit = limit_of(query.limit, 50, 1000);
     let offset = query.offset.unwrap_or(0).max(0);
     let store = state.store_handle();
@@ -888,10 +840,7 @@ async fn news(
     }
 }
 
-async fn mcp_tools(State(state): State<Arc<ConsoleState>>, headers: HeaderMap) -> Response {
-    if let Err(error) = require_actor(&state, &headers) {
-        return error.into_response();
-    }
+async fn mcp_tools(State(state): State<Arc<ConsoleState>>, _headers: HeaderMap) -> Response {
     let store = state.store_handle();
     let states = tokio::task::spawn_blocking(move || store.list_mcp_tool_states()).await;
     let states = match states {
@@ -934,14 +883,11 @@ struct ToggleRequest {
 
 async fn toggle_mcp_tool(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Path(name): Path<String>,
     Json(body): Json<ToggleRequest>,
 ) -> Response {
-    let actor = match require_actor(&state, &headers) {
-        Ok(session) => session,
-        Err(error) => return error.into_response(),
-    };
+    let actor = require_actor();
     if !eltdx_tools::mcp_registry::names().contains(&name.as_str()) {
         return ApiError::new(
             StatusCode::NOT_FOUND,
@@ -979,12 +925,9 @@ async fn toggle_mcp_tool(
 
 async fn mcp_calls(
     State(state): State<Arc<ConsoleState>>,
-    headers: HeaderMap,
+    _headers: HeaderMap,
     Query(query): Query<PageQuery>,
 ) -> Response {
-    if let Err(error) = require_actor(&state, &headers) {
-        return error.into_response();
-    }
     let limit = limit_of(query.limit, 100, 1000);
     let store = state.store_handle();
     match tokio::task::spawn_blocking(move || store.recent_mcp_calls(limit)).await {

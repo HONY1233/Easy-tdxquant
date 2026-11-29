@@ -28,3 +28,8 @@ src/eltdx/_native.pyd
 /outputs
 /tmp
 /logs
+
+# 控制台前端：依赖与产物都不入库（产物由 CI 在打包 EXE 前构建）
+crates/eltdx-console/web-src/node_modules/
+crates/eltdx-console/web-src/dist/
+crates/eltdx-console/web-src/tsconfig.tsbuildinfo
