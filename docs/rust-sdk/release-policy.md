@@ -36,7 +36,7 @@ python scripts/verification/rust_sdk_packages.py registry-observation --implemen
 python scripts/verification/rust_sdk_packages.py registry-consumer --implementation-complete --output /absolute/new-consumer-evidence
 ```
 
-`Publish` 工作流支持从候选分支手动演练，不上传产物到公开注册表。推送与 workspace 版本匹配的 `v` 标签后，同一次运行构建并验证 Python wheel/sdist、Rust 归档和 Windows 单文件 EXE（含内嵌控制台与 WebView2 冒烟），随后创建 GitHub Release 并上传全部产物；预发布标签不会成为项目的最新正式版。重跑同一标签会覆盖同名资产，不会失败。
+`Publish` 工作流支持从候选分支手动演练，不上传产物到公开注册表。推送与 workspace 版本匹配的 `v` 标签后，同一次运行构建并验证 Python wheel/sdist、Rust 归档和 Windows 单文件 EXE（含内嵌控制台、内嵌 WebView2 运行时以及 PDF 与 Widevine 组件；冒烟会在真实页面里实测这两项能力），随后创建 GitHub Release 并上传全部产物；预发布标签不会成为项目的最新正式版。重跑同一标签会覆盖同名资产，不会失败。
 
 公开注册表发布默认关闭：`crates-io` 与 `pypi` 两个 job 只在仓库变量 `ELTDX_PUBLISH_REGISTRIES` 等于 `true` 时执行。本仓库的 `eltdx` 名称在 crates.io 与 PyPI 上归原作者所有，因此默认只向本仓库 Release 发布制品，安装时直接使用 Release 中的 wheel 链接。性能、生产抓包与外部线路验证另行记录。
 
