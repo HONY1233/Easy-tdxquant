@@ -142,6 +142,7 @@ jobs:
     env:
       RUSTFLAGS: "-C target-feature=+crt-static"
       CARGO_TERM_COLOR: always
+      ELTDX_BUILD_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust 1.89 with the MSVC target
@@ -171,36 +172,17 @@ jobs:
           $match = [regex]::Match($manifest, '(?ms)^\[workspace\.package\]\s*.*?^version\s*=\s*"([^"]+)"')
           if (-not $match.Success) { throw "Could not read workspace version" }
           $version = $match.Groups[1].Value
-          $exe = "target\x86_64-pc-windows-msvc\release\eltdx.exe"
-          $dist = "dist\eltdx-$version-windows-x86_64"
-          New-Item -ItemType Directory -Path $dist -Force | Out-Null
-          Copy-Item $exe "$dist\eltdx.exe"
-          Copy-Item LICENSE "$dist\LICENSE"
-          @(
-            "eltdx $version 单文件 Windows 版",
-            "",
-            "直接运行 eltdx.exe：在本进程内启动本机控制台，并用内嵌 WebView2 打开界面。",
-            "命令行：eltdx.exe cli quote sz000001 / eltdx.exe http / eltdx.exe mcp / eltdx.exe doctor",
-            "",
-            "运行需要 Microsoft Edge WebView2 Runtime（Windows 11 自带）。",
-            "仅限个人非商业学习与数据研究，详见 LICENSE。"
-          ) | Set-Content "$dist\USAGE.txt" -Encoding utf8
-          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          [ordered]@{
-            product = 'eltdx'; version = $version; target = 'x86_64-pc-windows-msvc'
-            static_crt = $true; commit = $env:GITHUB_SHA; executable = 'eltdx.exe'; sha256 = $hash
-            components = @('gui','cli','http-websocket','mcp-stdio','doctor','local-upgrade')
-            python_required = $false
-          } | ConvertTo-Json -Depth 5 | Set-Content "$dist\build-manifest.json" -Encoding utf8
-          $zip = "dist\eltdx-$version-windows-x86_64.zip"
-          Compress-Archive -Path "$dist\*" -DestinationPath $zip -Force
-          $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$zipHash  eltdx-$version-windows-x86_64.zip" | Set-Content 'dist\SHA256SUMS-windows-exe.txt' -Encoding ascii
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $asset = "dist\eltdx-$version-windows-x86_64.exe"
+          Copy-Item "target\x86_64-pc-windows-msvc\release\eltdx.exe" $asset
+          $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  eltdx-$version-windows-x86_64.exe" | Set-Content 'dist\SHA256SUMS-windows-exe.txt' -Encoding ascii
+          "packaged $asset ($((Get-Item $asset).Length) bytes)"
       - uses: actions/upload-artifact@v7
         with:
           name: windows-exe
           path: |
-            dist/*.zip
+            dist/*.exe
             dist/SHA256SUMS-windows-exe.txt
           if-no-files-found: error
 

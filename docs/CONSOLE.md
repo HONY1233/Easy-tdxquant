@@ -39,6 +39,7 @@ cargo build -p eltdx-console --release
 `eltdx.exe` 是单文件程序。无参数启动时，它在本进程内用后台运行时启动控制台服务（监听 `127.0.0.1`，端口从 8787 起取第一个空闲值，数据库落在 `%APPDATA%\eltdx\console.db`），前台线程用内嵌 WebView2 打开该页面。窗口里就是本控制台的五个视图，没有额外的原生工具栏。
 
 - 不需要额外文件或目录结构；`eltdx cli`、HTTP 网关与 MCP stdio 都在同一个可执行文件内。
+- 发布页直接提供裸 `eltdx.exe`，不解压、不附带说明文件：运行说明、许可全文与构建信息都编译在二进制内，用 `eltdx usage`、`eltdx license`、`eltdx about` 查看。
 - 关闭窗口即结束进程，端口随之释放，数据库文件保留。
 - 环境变量 `ELTDX_GUI_SMOKE=1` 只用于构建流水线的无头冒烟，会打印 `GUI_SMOKE_OK target=...` 后立即退出。
 

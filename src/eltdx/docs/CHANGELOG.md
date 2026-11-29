@@ -1,5 +1,10 @@
 # 变更记录
 
+## v3.4.4
+
+- 发布物改为裸 `eltdx.exe`：说明、许可与构建信息全部编译进二进制，不再附带 `USAGE.txt`、`LICENSE`、`build-manifest.json`，也不再打 zip。
+- 新增 `eltdx usage`、`eltdx license`、`eltdx about` 三个子命令；`about` 的 `commit` 由发布流水线注入。详见 [v3.4.4 发布说明](releases/v3.4.4.md)。
+
 ## v3.4.3
 
 - 发布链收成一条：`Publish` 同时构建 wheel、sdist 与 Windows 单文件 EXE，并由同一处创建 GitHub Release，不再产生草稿或重复资产。

@@ -1,0 +1,74 @@
+//! 内嵌的说明文本、许可与构建信息。
+//!
+//! 发布物只有一个可执行文件，全部文字材料都编译进二进制，
+//! 通过 `eltdx usage`、`eltdx license`、`eltdx about` 查看。
+
+/// 许可全文，编译期从仓库根目录嵌入。
+pub const LICENSE: &str = include_str!("../../../../LICENSE");
+
+/// 构建提交；由发布流水线通过环境变量注入，本地构建为空。
+pub const COMMIT: Option<&str> = option_env!("ELTDX_BUILD_COMMIT");
+
+/// 编译目标平台。
+pub fn target() -> String {
+    format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS)
+}
+
+/// 运行说明。
+pub fn usage() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    format!(
+        "eltdx {version} 单文件版\n\
+         \n\
+         直接双击运行：进程内启动本机控制台，并用内嵌 WebView2 打开界面。\n\
+         首次打开需要创建管理员账号，密码至少 12 个字符。\n\
+         数据库保存在 %APPDATA%\\eltdx\\console.db，删除该文件即重置。\n\
+         \n\
+         命令行：\n\
+         \x20 eltdx.exe cli quote sz000001      查询行情\n\
+         \x20 eltdx.exe cli kline sz000001      查询 K 线\n\
+         \x20 eltdx.exe http --port 8000        启动 HTTP/WebSocket 网关\n\
+         \x20 eltdx.exe mcp                    启动 MCP stdio 服务\n\
+         \x20 eltdx.exe doctor                 检查运行环境\n\
+         \x20 eltdx.exe upgrade                查看或安装本地升级包\n\
+         \x20 eltdx.exe usage                  显示本说明\n\
+         \x20 eltdx.exe license                显示许可全文\n\
+         \x20 eltdx.exe about                  显示版本与构建信息\n\
+         \n\
+         运行需要 Microsoft Edge WebView2 Runtime；Windows 11 与多数保持更新的\n\
+         Windows 10 已自带。缺少时窗口会给出提示，cli/http/mcp 不受影响。\n\
+         \n\
+         仅限个人非商业学习与数据研究，完整条款见 eltdx.exe license。\n"
+    )
+}
+
+/// 版本与构建信息，替代原来的 build-manifest.json。
+pub fn about() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    let commit = COMMIT.unwrap_or("unknown");
+    let components = "gui, cli, http-websocket, mcp-stdio, doctor, local-upgrade";
+    format!(
+        "product: eltdx\n\
+         version: {version}\n\
+         target: {}\n\
+         commit: {commit}\n\
+         static_crt: yes\n\
+         python_required: no\n\
+         components: {components}\n\
+         embedded: console-ui, usage, license, docs\n",
+        target()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_texts_are_present() {
+        assert!(LICENSE.len() > 100);
+        assert!(usage().contains("eltdx"));
+        assert!(about().contains("version:"));
+        assert!(about().contains(env!("CARGO_PKG_VERSION")));
+    }
+}

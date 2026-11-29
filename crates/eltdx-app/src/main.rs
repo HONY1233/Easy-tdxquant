@@ -1,3 +1,5 @@
+#[path = "unified/bundle.rs"]
+mod bundle;
 #[path = "cli/mod.rs"]
 mod cli;
 #[path = "unified/doctor.rs"]
@@ -16,7 +18,7 @@ mod gui;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
-const HELP: &str = "eltdx 统一工具\n\n用法:\n  eltdx                     启动图形界面（Windows）\n  eltdx gui                 启动图形界面（Windows）\n  eltdx cli <命令> [参数]   运行行情命令行\n  eltdx http [参数]         启动 HTTP/WebSocket 服务\n  eltdx mcp                 启动 MCP stdio 服务\n  eltdx doctor              检查运行环境\n  eltdx upgrade <命令>      查看状态或安装本地升级包\n  eltdx <原生命令> [参数]   兼容原有 CLI 用法\n\n示例:\n  eltdx quote sz000001 --depth\n  eltdx cli kline sz000001 --count 100\n  eltdx http --host 127.0.0.1 --port 8000\n  eltdx upgrade install --file D:\\updates\\eltdx.exe --sha256 <SHA256>";
+const HELP: &str = "eltdx 统一工具\n\n用法:\n  eltdx                     启动图形界面（Windows）\n  eltdx gui                 启动图形界面（Windows）\n  eltdx cli <命令> [参数]   运行行情命令行\n  eltdx http [参数]         启动 HTTP/WebSocket 服务\n  eltdx mcp                 启动 MCP stdio 服务\n  eltdx doctor              检查运行环境\n  eltdx upgrade <命令>      查看状态或安装本地升级包\n  eltdx usage               显示运行说明\n  eltdx license             显示许可全文\n  eltdx about               显示版本与构建信息\n  eltdx <原生命令> [参数]   兼容原有 CLI 用法\n\n示例:\n  eltdx quote sz000001 --depth\n  eltdx cli kline sz000001 --count 100\n  eltdx http --host 127.0.0.1 --port 8000\n  eltdx upgrade install --file D:\\updates\\eltdx.exe --sha256 <SHA256>";
 
 fn main() -> ExitCode {
     dispatch(std::env::args_os().collect())
@@ -72,6 +74,18 @@ fn dispatch(argv: Vec<OsString>) -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => fail(&error),
         },
+        "usage" | "--usage" => {
+            print!("{}", bundle::usage());
+            ExitCode::SUCCESS
+        }
+        "license" | "--license" => {
+            print!("{}", bundle::LICENSE);
+            ExitCode::SUCCESS
+        }
+        "about" | "--about" => {
+            print!("{}", bundle::about());
+            ExitCode::SUCCESS
+        }
         _ => cli::main_with_args(argv),
     }
 }
@@ -113,5 +127,13 @@ mod tests {
             OsString::from("version"),
         ];
         assert_eq!(dispatch(args), ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn bundled_info_commands_succeed() {
+        for mode in ["usage", "license", "about"] {
+            let args = vec![OsString::from("eltdx"), OsString::from(mode)];
+            assert_eq!(dispatch(args), ExitCode::SUCCESS, "mode {mode}");
+        }
     }
 }
