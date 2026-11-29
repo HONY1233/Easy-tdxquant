@@ -452,7 +452,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx"
-version = "3.4.0-beta.2"
+version = "3.4.0"
 dependencies = [
  "bytes",
  "chrono",
@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-console"
-version = "3.4.0-beta.2"
+version = "3.4.0"
 dependencies = [
  "axum",
  "eltdx",
@@ -494,7 +494,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-protocol"
-version = "3.4.0-beta.2"
+version = "3.4.0"
 dependencies = [
  "bytes",
  "encoding_rs",
@@ -508,7 +508,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-python"
-version = "3.4.0-beta.2"
+version = "3.4.0"
 dependencies = [
  "eltdx",
  "eltdx-protocol",
@@ -519,7 +519,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-runtime"
-version = "3.4.0-beta.2"
+version = "3.4.0"
 dependencies = [
  "bytes",
  "eltdx-protocol",
@@ -533,7 +533,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-store"
-version = "3.4.0-beta.2"
+version = "3.4.0"
 dependencies = [
  "argon2",
  "rusqlite",
@@ -544,7 +544,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-tools"
-version = "3.4.0-beta.2"
+version = "3.4.0"
 dependencies = [
  "axum",
  "clap",
