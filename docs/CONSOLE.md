@@ -36,11 +36,10 @@ cargo build -p eltdx-console --release
 
 ## Windows 单文件版
 
-发布包里的 `eltdx.exe` 无参数启动时，会在同目录查找 `eltdx-console.exe`，以 `--port`（从 8787 起取第一个空闲端口）与 `--db %APPDATA%\eltdx\console.db` 拉起它，然后用内嵌 WebView2 打开控制台页面。窗口里看到的就是本控制台的五个视图，没有额外的原生工具栏。
+`eltdx.exe` 是单文件程序。无参数启动时，它在本进程内用后台运行时启动控制台服务（监听 `127.0.0.1`，端口从 8787 起取第一个空闲值，数据库落在 `%APPDATA%\eltdx\console.db`），前台线程用内嵌 WebView2 打开该页面。窗口里就是本控制台的五个视图，没有额外的原生工具栏。
 
-- 两个可执行文件必须放在同一目录；缺少 `eltdx-console.exe` 时窗口显示说明页，`eltdx cli`、`eltdx http`、`eltdx mcp` 不受影响。
-- 若 8787 上已有控制台在运行，窗口直接复用它，不再新起进程。
-- 关闭窗口会终止本次拉起的控制台进程；数据库文件保留。
+- 不需要额外文件或目录结构；`eltdx cli`、HTTP 网关与 MCP stdio 都在同一个可执行文件内。
+- 关闭窗口即结束进程，端口随之释放，数据库文件保留。
 - 环境变量 `ELTDX_GUI_SMOKE=1` 只用于构建流水线的无头冒烟，会打印 `GUI_SMOKE_OK target=...` 后立即退出。
 
 ## 安全模型

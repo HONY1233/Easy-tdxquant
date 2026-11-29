@@ -752,7 +752,7 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "eltdx"
-version = "3.4.1"
+version = "3.4.2"
 dependencies = [
  "bytes",
  "chrono",
@@ -777,8 +777,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "eltdx-app"
+version = "3.4.2"
+dependencies = [
+ "axum",
+ "clap",
+ "eltdx",
+ "eltdx-console",
+ "eltdx-tools",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tao",
+ "tokio",
+ "wry",
+]
+
+[[package]]
 name = "eltdx-console"
-version = "3.4.1"
+version = "3.4.2"
 dependencies = [
  "axum",
  "eltdx",
@@ -794,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-protocol"
-version = "3.4.1"
+version = "3.4.2"
 dependencies = [
  "bytes",
  "encoding_rs",
@@ -808,7 +825,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-python"
-version = "3.4.1"
+version = "3.4.2"
 dependencies = [
  "eltdx",
  "eltdx-protocol",
@@ -819,7 +836,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-runtime"
-version = "3.4.1"
+version = "3.4.2"
 dependencies = [
  "bytes",
  "eltdx-protocol",
@@ -833,7 +850,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-store"
-version = "3.4.1"
+version = "3.4.2"
 dependencies = [
  "argon2",
  "rusqlite",
@@ -844,7 +861,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-tools"
-version = "3.4.1"
+version = "3.4.2"
 dependencies = [
  "axum",
  "clap",
@@ -852,9 +869,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "tao",
  "tokio",
- "wry",
 ]
 
 [[package]]

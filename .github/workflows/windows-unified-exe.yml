@@ -58,26 +58,20 @@ jobs:
 
       - name: Clippy
         shell: pwsh
-        run: cargo clippy --locked --target x86_64-pc-windows-msvc -p eltdx-tools --bins --no-deps -- -D warnings -A clippy::needless_question_mark
+        run: cargo clippy --locked --target x86_64-pc-windows-msvc -p eltdx-app --bins --no-deps -- -D warnings -A clippy::needless_question_mark
 
       - name: Unit tests
         shell: pwsh
-        run: cargo test --locked --target x86_64-pc-windows-msvc -p eltdx-tools --lib --bins
+        run: cargo test --locked --target x86_64-pc-windows-msvc -p eltdx-tools -p eltdx-app
 
       - name: Build single static EXE
         shell: pwsh
-        run: cargo build --locked --release --target x86_64-pc-windows-msvc -p eltdx-tools --bin eltdx
-
-      - name: Build console service binary
-        shell: pwsh
-        run: cargo build --locked --release --target x86_64-pc-windows-msvc -p eltdx-console
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc -p eltdx-app --bin eltdx
 
       - name: Smoke test embedded console and WebView2 startup
         shell: pwsh
         run: |
           $exe = Join-Path $PWD "target\x86_64-pc-windows-msvc\release\eltdx.exe"
-          $console = Join-Path $PWD "target\x86_64-pc-windows-msvc\release\eltdx-console.exe"
-          if (-not (Test-Path $console)) { throw "eltdx-console.exe was not produced" }
           $env:ELTDX_GUI_SMOKE = '1'
           $out = (& $exe 2>&1 | Out-String)
           Remove-Item Env:\ELTDX_GUI_SMOKE
@@ -225,7 +219,6 @@ jobs:
           $dist = Join-Path $PWD "dist\eltdx-$version-windows-x86_64"
           New-Item -ItemType Directory -Path $dist -Force | Out-Null
           Copy-Item $exe (Join-Path $dist 'eltdx.exe')
-          Copy-Item (Join-Path $PWD "target\x86_64-pc-windows-msvc\release\eltdx-console.exe") (Join-Path $dist 'eltdx-console.exe')
           Copy-Item (Join-Path $PWD 'LICENSE') (Join-Path $dist 'LICENSE')
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           $usage = @(
@@ -257,9 +250,8 @@ jobs:
             '  5. 结果和备份路径会打印在 JSON 中；失败时请保留日志与备份文件。'
             ''
             '说明：'
-            '  - 原生 Rust 程序，不依赖 Python。'
-            '  - 无参数启动会拉起同目录的 eltdx-console.exe，并用内嵌 WebView2 打开控制台界面。'
-            '  - 请保持 eltdx.exe 与 eltdx-console.exe 在同一目录，否则窗口只显示缺少组件的说明。'
+            '  - 单文件原生 Rust 程序，不依赖 Python。'
+            '  - 无参数启动会在本进程内运行采集控制台，并用内嵌 WebView2 打开界面。'
             '  - 仅限个人非商业学习与数据研究，详见 LICENSE。'
             '  - 升级只安装用户指定的本地文件，不会自动下载或执行远程程序。'
           )

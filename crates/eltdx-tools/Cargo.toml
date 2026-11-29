@@ -7,11 +7,6 @@ license-file.workspace = true
 repository.workspace = true
 description = "Native command-line, HTTP and MCP interfaces for eltdx"
 publish = false
-default-run = "eltdx"
-
-[target.'cfg(windows)'.dependencies]
-tao = "=0.37.3"
-wry = "=0.57.4"
 
 [dependencies]
 eltdx = { path = "../eltdx", features = ["full"] }

@@ -1,5 +1,11 @@
 # 变更记录
 
+## v3.4.2
+
+- Windows 版收成单个 `eltdx.exe`：控制台在同一进程的后台运行时中启动，不再需要并列的 `eltdx-console.exe`。
+- 新增 `eltdx-app` crate 承载统一入口，解开 `eltdx-tools` bin 与 `eltdx-console` 之间的依赖环；`eltdx-tools` 只保留库。
+- 构建入口改为 `cargo build -p eltdx-app --bin eltdx`。安装方式和已知限制见 [v3.4.2 发布说明](releases/v3.4.2.md)。
+
 ## v3.4.1
 
 - Windows 单文件版的窗口改为内嵌 WebView2，直接显示本机控制台，替代原来的原生工具窗口。

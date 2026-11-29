@@ -1,0 +1,40 @@
+[package]
+name = "eltdx-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+description = "Unified eltdx desktop and command-line entry"
+publish = false
+default-run = "eltdx"
+
+[[bin]]
+name = "eltdx"
+path = "src/main.rs"
+
+[[bin]]
+name = "eltdx-http"
+path = "src/eltdx-http.rs"
+
+[[bin]]
+name = "eltdx-mcp"
+path = "src/eltdx-mcp.rs"
+
+[target.'cfg(windows)'.dependencies]
+tao = "=0.37.3"
+wry = "=0.57.4"
+
+[dependencies]
+axum = { version = "=0.8.9", features = ["ws"] }
+clap = { version = "=4.5.50", features = ["derive"] }
+eltdx = { path = "../eltdx", features = ["full"] }
+eltdx-console = { path = "../eltdx-console" }
+eltdx-tools = { path = "../eltdx-tools" }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "=0.10.9"
+tokio = { workspace = true, features = ["signal"] }
+
+[lints]
+workspace = true

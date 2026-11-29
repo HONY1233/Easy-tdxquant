@@ -1,8 +1,8 @@
-#[path = "mcp/f10.rs"]
+#[path = "../../eltdx-tools/src/bin/mcp/f10.rs"]
 mod f10;
-#[path = "mcp/hq.rs"]
+#[path = "../../eltdx-tools/src/bin/mcp/hq.rs"]
 mod hq;
-#[path = "mcp/tools.rs"]
+#[path = "../../eltdx-tools/src/bin/mcp/tools.rs"]
 mod tools;
 
 use std::error::Error;
@@ -18,35 +18,31 @@ const DOCS: &[(&str, &str, &str)] = &[
     (
         "overview",
         "overview",
-        include_str!("../../../../docs/index.md"),
+        include_str!("../../../docs/index.md"),
     ),
-    (
-        "API",
-        "api",
-        include_str!("../../../../docs/API_REFERENCE.md"),
-    ),
+    ("API", "api", include_str!("../../../docs/API_REFERENCE.md")),
     (
         "methods",
         "methods",
-        include_str!("../../../../docs/METHOD_REFERENCE.md"),
+        include_str!("../../../docs/METHOD_REFERENCE.md"),
     ),
     (
         "fields",
         "fields",
-        include_str!("../../../../docs/FIELD_REFERENCE.md"),
+        include_str!("../../../docs/FIELD_REFERENCE.md"),
     ),
     (
         "7709_commands",
         "commands",
-        include_str!("../../../../docs/COMMANDS_7709.md"),
+        include_str!("../../../docs/COMMANDS_7709.md"),
     ),
-    ("F10", "f10", include_str!("../../../../docs/F10_7615.md")),
+    ("F10", "f10", include_str!("../../../docs/F10_7615.md")),
     (
         "helpers",
         "helpers",
-        include_str!("../../../../docs/helpers/README.md"),
+        include_str!("../../../docs/helpers/README.md"),
     ),
-    ("MCP", "mcp", include_str!("../../../../docs/MCP.md")),
+    ("MCP", "mcp", include_str!("../../../docs/MCP.md")),
 ];
 
 #[allow(dead_code)]

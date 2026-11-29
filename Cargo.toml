@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "crates/eltdx",
+  "crates/eltdx-app",
   "crates/eltdx-tools",
   "crates/eltdx-protocol",
   "crates/eltdx-runtime",
@@ -11,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "3.4.1"
+version = "3.4.2"
 edition = "2021"
 rust-version = "1.89"
 license-file = "LICENSE"
