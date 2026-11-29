@@ -1,5 +1,12 @@
 # 变更记录
 
+## v3.4.1
+
+- Windows 单文件版的窗口改为内嵌 WebView2，直接显示本机控制台，替代原来的原生工具窗口。
+- 控制台随包分发为同目录的 `eltdx-console.exe`，由 `eltdx.exe` 管理其生命周期；exe 拉起时数据库默认落在 `%APPDATA%\eltdx\console.db`。
+- 新增 `ELTDX_GUI_SMOKE=1` 无头冒烟，供流水线验证控制台与 WebView2 启动。
+- 安装方式和已知限制见 [v3.4.1 发布说明](releases/v3.4.1.md)。
+
 ## v3.4.0
 
 - 新增本机管理控制台 `eltdx-console`：采集编排（分片、超时、重试、并发、协作式取消）、定时调度、数据浏览与 CSV 导出、MCP 工具管理、保留清理与审计日志，单进程 SQLite 存储。
