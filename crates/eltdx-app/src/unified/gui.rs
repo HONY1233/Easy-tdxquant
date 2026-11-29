@@ -42,6 +42,19 @@ pub fn run() -> io::Result<()> {
     let ready = wait_for_health(port);
     let url = format!("http://127.0.0.1:{port}/");
 
+    // Prefer the runtime packed into this executable so a clean Windows install
+    // needs nothing else. Falls back to the system runtime for developer builds.
+    match crate::webview2::installed_dir() {
+        Some(dir) => {
+            std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &dir);
+            eprintln!("WEBVIEW2_RUNTIME={}", dir.display());
+        }
+        None if crate::webview2::RUNTIME_ZIP.is_some() => {
+            eprintln!("WEBVIEW2_RUNTIME=unpack-failed; using the system runtime");
+        }
+        None => eprintln!("WEBVIEW2_RUNTIME=system"),
+    }
+
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
         .with_title("eltdx 控制台")

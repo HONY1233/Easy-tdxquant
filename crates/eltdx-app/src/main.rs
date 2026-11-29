@@ -10,6 +10,8 @@ mod http_entry;
 mod mcp_entry;
 #[path = "unified/upgrade.rs"]
 mod upgrade;
+#[path = "unified/webview2.rs"]
+mod webview2;
 
 #[cfg(windows)]
 #[path = "unified/gui.rs"]

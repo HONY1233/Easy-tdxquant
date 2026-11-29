@@ -8,6 +8,7 @@ repository.workspace = true
 description = "Unified eltdx desktop and command-line entry"
 publish = false
 default-run = "eltdx"
+build = "build.rs"
 
 [[bin]]
 name = "eltdx"
@@ -35,6 +36,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = "=0.10.9"
 tokio = { workspace = true, features = ["signal"] }
+zip = { version = "=2.4.2", default-features = false, features = ["deflate", "time"] }
 
 [lints]
 workspace = true

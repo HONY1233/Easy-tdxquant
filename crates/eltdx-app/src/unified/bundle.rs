@@ -35,8 +35,9 @@ pub fn usage() -> String {
          \x20 eltdx.exe license                显示许可全文\n\
          \x20 eltdx.exe about                  显示版本与构建信息\n\
          \n\
-         运行需要 Microsoft Edge WebView2 Runtime；Windows 11 与多数保持更新的\n\
-         Windows 10 已自带。缺少时窗口会给出提示，cli/http/mcp 不受影响。\n\
+         本程序自带 WebView2 运行时，首次启动会解压到\n\
+         %LOCALAPPDATA%\\eltdx\\webview2，之后启动不再重复。\n\
+         目标机器不需要预装 WebView2 或其他运行库。\n\
          \n\
          仅限个人非商业学习与数据研究，完整条款见 eltdx.exe license。\n"
     )
@@ -60,8 +61,10 @@ pub fn about() -> String {
          static_crt: {static_crt}\n\
          python_required: no\n\
          components: {components}\n\
-         embedded: console-ui, usage, license, docs\n",
-        target()
+         embedded: console-ui, usage, license, docs\n\
+         webview2_runtime: {}\n",
+        target(),
+        crate::webview2::RUNTIME_VERSION
     )
 }
 

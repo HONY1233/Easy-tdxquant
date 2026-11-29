@@ -1,5 +1,11 @@
 # 变更记录
 
+## v3.4.5
+
+- `eltdx.exe` 内嵌 WebView2 固定版本运行时，首次启动解压到 `%LOCALAPPDATA%\eltdx\webview2\<版本>` 并设为浏览器目录，目标机器无需预装任何运行时。
+- 新增 `eltdx-app/build.rs`：按 `ELTDX_WEBVIEW2_ZIP` 决定是否把运行时包编进二进制；未提供时回退系统运行时。
+- 冒烟测试先隐藏机器上的 `EdgeWebView` 再启动，通过即证明不依赖系统组件。详见 [v3.4.5 发布说明](releases/v3.4.5.md)。
+
 ## v3.4.4
 
 - 发布物改为裸 `eltdx.exe`：说明、许可与构建信息全部编译进二进制，不再附带 `USAGE.txt`、`LICENSE`、`build-manifest.json`，也不再打 zip。
