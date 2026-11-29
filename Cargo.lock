@@ -752,7 +752,7 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "eltdx"
-version = "3.4.2"
+version = "3.4.3"
 dependencies = [
  "bytes",
  "chrono",
@@ -778,7 +778,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-app"
-version = "3.4.2"
+version = "3.4.3"
 dependencies = [
  "axum",
  "clap",
@@ -795,7 +795,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-console"
-version = "3.4.2"
+version = "3.4.3"
 dependencies = [
  "axum",
  "eltdx",
@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-protocol"
-version = "3.4.2"
+version = "3.4.3"
 dependencies = [
  "bytes",
  "encoding_rs",
@@ -825,7 +825,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-python"
-version = "3.4.2"
+version = "3.4.3"
 dependencies = [
  "eltdx",
  "eltdx-protocol",
@@ -836,7 +836,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-runtime"
-version = "3.4.2"
+version = "3.4.3"
 dependencies = [
  "bytes",
  "eltdx-protocol",
@@ -850,7 +850,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-store"
-version = "3.4.2"
+version = "3.4.3"
 dependencies = [
  "argon2",
  "rusqlite",
@@ -861,7 +861,7 @@ dependencies = [
 
 [[package]]
 name = "eltdx-tools"
-version = "3.4.2"
+version = "3.4.3"
 dependencies = [
  "axum",
  "clap",

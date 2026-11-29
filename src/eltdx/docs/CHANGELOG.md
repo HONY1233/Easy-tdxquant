@@ -1,5 +1,11 @@
 # 变更记录
 
+## v3.4.3
+
+- 发布链收成一条：`Publish` 同时构建 wheel、sdist 与 Windows 单文件 EXE，并由同一处创建 GitHub Release，不再产生草稿或重复资产。
+- `crates-io` 与 `pypi` 默认关闭，需仓库变量 `ELTDX_PUBLISH_REGISTRIES=true` 才执行；自用分支只向本仓库 Release 发布制品。
+- `Windows Unified EXE` 不再响应版本标签，避免与主流水线重复构建。详见 [v3.4.3 发布说明](releases/v3.4.3.md)。
+
 ## v3.4.2
 
 - Windows 版收成单个 `eltdx.exe`：控制台在同一进程的后台运行时中启动，不再需要并列的 `eltdx-console.exe`。

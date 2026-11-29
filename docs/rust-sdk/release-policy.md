@@ -1,6 +1,6 @@
 # Rust SDK 与 Python 版本、打包及发布政策
 
-eltdx 每次用同一个 Git 标签发布 Rust 与 Python 包。`v3.4.0-beta.1` 对应 Cargo 的 `3.4.0-beta.1` 和 PyPI 的 `3.4.0b1`；正式版本号直接一致。原 `0.1.0` Rust 源码测试版和 `3.3.5` wheel 候选的历史记录见[统一验证](unified-validation.md)。
+eltdx 每次用同一个 Git 标签发布 Rust 与 Python 包。`v3.4.0-beta.1` 对应 Cargo 的 `3.4.0-beta.1` 和 PyPI 的 `3.4.0b1`；正式版本号直接一致。本仓库为自用分支，默认只把制品发布到 GitHub Release，公开注册表发布需显式开启（见下文）。原 `0.1.0` Rust 源码测试版和 `3.3.5` wheel 候选的历史记录见[统一验证](unified-validation.md)。
 
 | 产品或组件 | 候选版本 | 依赖关系与安装 |
 | --- | --- | --- |
@@ -36,15 +36,20 @@ python scripts/verification/rust_sdk_packages.py registry-observation --implemen
 python scripts/verification/rust_sdk_packages.py registry-consumer --implementation-complete --output /absolute/new-consumer-evidence
 ```
 
-`Publish` 工作流支持从候选分支手动演练，不上传产物到公开注册表。推送与 workspace 版本匹配的 `v` 标签后，同一次运行构建并验证 Python wheel/sdist 和 Rust 归档，按依赖顺序发布 Rust 包，验证公开索引消费，再通过 PyPI Trusted Publishing 上传 Python 包。两端成功后才创建 GitHub Release；预发布标签不会成为项目的最新正式版。性能、生产抓包与外部线路验证另行记录。
+`Publish` 工作流支持从候选分支手动演练，不上传产物到公开注册表。推送与 workspace 版本匹配的 `v` 标签后，同一次运行构建并验证 Python wheel/sdist、Rust 归档和 Windows 单文件 EXE（含内嵌控制台与 WebView2 冒烟），随后创建 GitHub Release 并上传全部产物；预发布标签不会成为项目的最新正式版。重跑同一标签会覆盖同名资产，不会失败。
+
+公开注册表发布默认关闭：`crates-io` 与 `pypi` 两个 job 只在仓库变量 `ELTDX_PUBLISH_REGISTRIES` 等于 `true` 时执行。本仓库的 `eltdx` 名称在 crates.io 与 PyPI 上归原作者所有，因此默认只向本仓库 Release 发布制品，安装时直接使用 Release 中的 wheel 链接。性能、生产抓包与外部线路验证另行记录。
 
 Stage152 的 Windows/Linux 归档比对确认，换行会改变许可证与原始清单的字节，使用本地目录源打包时还会改变上层包锁文件中下层归档的 checksum。正式发布使用一份固定 SHA、固定换行设置的干净检出，并从同一份检出运行发布前后字节校验。公开 registry 的 checksum 必须来自实际发布的归档，不得从本地模拟产物推定，不放宽已发布源码与许可证的逐字节身份校验。实测见[统一验证记录](unified-validation.md) Stage152。
 
-## 首发与中断后续跑 { #initial-registry-release }
+## 启用公开注册表发布（可选） { #initial-registry-release }
 
-1. 在 GitHub Actions secrets 设置获授权的 `CARGO_REGISTRY_TOKEN`，首次发布需允许创建三个 crate。令牌不写入命令参数、文件或聊天。检查版本能否发布，404 只表示该时点未找到。
-2. 工作流上的 `registry-publish` 依次处理 `eltdx-protocol` → `eltdx-runtime` → `eltdx`。确认版本未撤回、归档散列与索引相同、源码和许可证与发布提交一致后，再继续。全部上架后用独立 Cargo 项目消费公开版本。
-3. 如果上传中断，先确认索引是否已经出现，再重跑同一个标签的失败工作流。已经存在的同版 Rust 归档只有在来源提交和源码一致时才会跳过；同版归档冲突停止发布，由维护者处理。两个注册表不能原子上传，所以 PyPI 失败时 Rust 包可能已经可用，GitHub 统一发布页会等 PyPI 完成。
+默认不执行本节。只有在持有 `eltdx` 名称发布权时才开启：
+
+1. 在 GitHub Actions secrets 设置获授权的 `CARGO_REGISTRY_TOKEN`；PyPI 侧建立 `pypi` environment 并配置 trusted publisher。令牌不写入命令参数、文件或聊天。
+2. 把仓库变量 `ELTDX_PUBLISH_REGISTRIES` 设为 `true`。`crates-io` 依次处理 `eltdx-protocol` → `eltdx-runtime` → `eltdx`；`pypi` 依赖 `crates-io`，它成功后才执行。
+3. 名称归他人所有时，crates.io 返回 “not an owner”、PyPI 拒绝非 owner 绑定 trusted publisher。此时保持变量关闭，继续使用 Release 制品。
+4. 如果上传中断，先确认索引是否已经出现，再重跑同一个标签的工作流。已经存在的同版 Rust 归档只有在来源提交和源码一致时才会跳过；同版归档冲突停止发布，由维护者处理。两个注册表不能原子上传，开启后 GitHub 统一发布页会等 PyPI 完成。
 
 wheel 构建与消费 job 分开，消费只用 `--only-binary=:all: --no-index --find-links`，没有匹配 wheel 必须失败。普通 wheel 安装不要求 Rust；源码构建或缺少平台 wheel 时，开发者需要 Rust1.89+ 和 maturin。产物证据必须记录 Python版本、OS/架构、ABI/tag、wheel 文件名/hash、安装 native 文件 hash 及 candidate SHA。额外 MCP/HTTP 服务不是 SDK 默认依赖，需单独安装对应 Python extras。
 

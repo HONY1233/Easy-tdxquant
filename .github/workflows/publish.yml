@@ -84,7 +84,9 @@ jobs:
 
   crates-io:
     name: Publish and verify Rust crates on crates.io
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    # Off by default: the crates.io and PyPI names belong to another account.
+    # Set the repository variable ELTDX_PUBLISH_REGISTRIES=true to opt in.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.ELTDX_PUBLISH_REGISTRIES == 'true'
     needs: [rust-dist, verify-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -111,7 +113,7 @@ jobs:
 
   pypi:
     name: Upload exact artifacts to PyPI
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.ELTDX_PUBLISH_REGISTRIES == 'true'
     needs: [native-dist, verify-release, crates-io]
     runs-on: ubuntu-24.04
     environment:
@@ -132,10 +134,80 @@ jobs:
           # files are already present on PyPI.
           skip-existing: true
 
+  windows-exe:
+    name: Build single-file Windows EXE
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: "-C target-feature=+crt-static"
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust 1.89 with the MSVC target
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.89.0 --profile minimal
+          rustup default 1.89.0
+          rustup target add x86_64-pc-windows-msvc
+      - name: Build single static EXE
+        shell: pwsh
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc -p eltdx-app --bin eltdx
+      - name: Smoke the embedded console and WebView2
+        shell: pwsh
+        run: |
+          $exe = "target\x86_64-pc-windows-msvc\release\eltdx.exe"
+          $env:ELTDX_GUI_SMOKE = '1'
+          $out = (& $exe 2>&1 | Out-String)
+          Remove-Item Env:\ELTDX_GUI_SMOKE
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch 'GUI_SMOKE_OK target=http://') {
+            throw "GUI smoke failed: $out"
+          }
+          "GUI smoke: $($out.Trim())"
+      - name: Package the single EXE
+        shell: pwsh
+        run: |
+          $manifest = Get-Content Cargo.toml -Raw
+          $match = [regex]::Match($manifest, '(?ms)^\[workspace\.package\]\s*.*?^version\s*=\s*"([^"]+)"')
+          if (-not $match.Success) { throw "Could not read workspace version" }
+          $version = $match.Groups[1].Value
+          $exe = "target\x86_64-pc-windows-msvc\release\eltdx.exe"
+          $dist = "dist\eltdx-$version-windows-x86_64"
+          New-Item -ItemType Directory -Path $dist -Force | Out-Null
+          Copy-Item $exe "$dist\eltdx.exe"
+          Copy-Item LICENSE "$dist\LICENSE"
+          @(
+            "eltdx $version 单文件 Windows 版",
+            "",
+            "直接运行 eltdx.exe：在本进程内启动本机控制台，并用内嵌 WebView2 打开界面。",
+            "命令行：eltdx.exe cli quote sz000001 / eltdx.exe http / eltdx.exe mcp / eltdx.exe doctor",
+            "",
+            "运行需要 Microsoft Edge WebView2 Runtime（Windows 11 自带）。",
+            "仅限个人非商业学习与数据研究，详见 LICENSE。"
+          ) | Set-Content "$dist\USAGE.txt" -Encoding utf8
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          [ordered]@{
+            product = 'eltdx'; version = $version; target = 'x86_64-pc-windows-msvc'
+            static_crt = $true; commit = $env:GITHUB_SHA; executable = 'eltdx.exe'; sha256 = $hash
+            components = @('gui','cli','http-websocket','mcp-stdio','doctor','local-upgrade')
+            python_required = $false
+          } | ConvertTo-Json -Depth 5 | Set-Content "$dist\build-manifest.json" -Encoding utf8
+          $zip = "dist\eltdx-$version-windows-x86_64.zip"
+          Compress-Archive -Path "$dist\*" -DestinationPath $zip -Force
+          $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$zipHash  eltdx-$version-windows-x86_64.zip" | Set-Content 'dist\SHA256SUMS-windows-exe.txt' -Encoding ascii
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-exe
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS-windows-exe.txt
+          if-no-files-found: error
+
   release:
     name: Create GitHub Release from exact artifacts
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [native-dist, verify-release, crates-io, pypi]
+    needs: [native-dist, verify-release, windows-exe]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -145,6 +217,10 @@ jobs:
         with:
           name: release-dist
           path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-exe
+          path: dist/windows
       - name: Prepare release notes
         env:
           RELEASE_TAG: ${{ github.ref_name }}
@@ -162,5 +238,11 @@ jobs:
           if [[ "$RELEASE_TAG" == *-* ]]; then
             flags+=(--prerelease --latest=false)
           fi
-          gh release create "$RELEASE_TAG" dist/packages/* dist/SHA256SUMS \
-            --verify-tag --title "$RELEASE_TAG" --notes-file RELEASE_NOTES.md "${flags[@]}"
+          assets=(dist/packages/* dist/SHA256SUMS dist/windows/*)
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            # Re-running a tag workflow must stay green: refresh the assets in place.
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" \
+              --verify-tag --title "$RELEASE_TAG" --notes-file RELEASE_NOTES.md "${flags[@]}"
+          fi

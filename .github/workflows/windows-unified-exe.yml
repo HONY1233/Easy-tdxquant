@@ -1,9 +1,10 @@
 name: Windows Unified EXE
 
 on:
+  # Version tags are handled by .github/workflows/publish.yml, which builds the
+  # EXE together with the wheel/sdist artifacts and owns the GitHub Release.
   push:
     branches: ["codex/unified-exe", "main"]
-    tags: ["v*"]
   pull_request:
     branches: ["main"]
   workflow_dispatch:
@@ -299,11 +300,5 @@ jobs:
           git commit -m 'chore: lock unified EXE dependencies'
           git push origin 'HEAD:codex/unified-exe'
 
-      - name: Create draft GitHub release for version tags
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $version = $env:workspace_version
-          gh release create $env:GITHUB_REF_NAME "dist/eltdx-$version-windows-x86_64.zip" "dist/SHA256SUMS.txt" --title "eltdx $env:GITHUB_REF_NAME" --notes "Windows x86_64 单文件原生 Rust 版。包含 GUI、CLI、HTTP/WebSocket、MCP、环境检查与本地校验升级。请阅读 USAGE.txt 和 LICENSE。" --draft
+      # The Publish workflow owns the GitHub Release for version tags, so this
+      # workflow only builds, smokes and uploads the artifact.
