@@ -65,6 +65,15 @@ jobs:
         shell: pwsh
         run: cargo test --locked --target x86_64-pc-windows-msvc -p eltdx-tools -p eltdx-app
 
+      - name: Build the console UI
+        shell: pwsh
+        working-directory: crates/eltdx-console/web-src
+        run: |
+          node --version
+          npm ci --no-audit --no-fund
+          npm run build
+          if (-not (Test-Path "dist\index.html")) { throw "console UI was not built" }
+
       - name: Build single static EXE
         shell: pwsh
         run: cargo build --locked --release --target x86_64-pc-windows-msvc -p eltdx-app --bin eltdx

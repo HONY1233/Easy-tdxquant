@@ -224,6 +224,18 @@ jobs:
           "ELTDX_WEBVIEW2_ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "ELTDX_WEBVIEW2_VERSION=$($runtime.Name)-full" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "staged $($runtime.Name): $raw MB raw -> $([math]::Round((Get-Item $zip).Length/1MB,1)) MB zip"
+      - name: Build the console UI
+        shell: pwsh
+        working-directory: crates/eltdx-console/web-src
+        run: |
+          node --version
+          npm ci --no-audit --no-fund
+          npm run build
+          $html = "dist\index.html"
+          if (-not (Test-Path $html)) { throw "console UI was not built" }
+          # build.rs embeds this file; without it the EXE would silently ship the
+          # legacy page, so fail loudly instead.
+          "console UI: $([math]::Round((Get-Item $html).Length / 1KB, 1)) KB single file"
       - name: Build single static EXE
         shell: pwsh
         run: cargo build --locked --release --target x86_64-pc-windows-msvc -p eltdx-app --bin eltdx
