@@ -38,7 +38,8 @@ export interface TaskInput {
   name: string;
   dataset: string;
   method: string;
-  params: string;
+  /** 直接发对象：后端把 params 解析成 JSON 对象，传字符串会被 400 拒绝 */
+  params: Record<string, unknown>;
   mode: string;
   schedule_kind: string;
   schedule_expr: string | null;

@@ -368,7 +368,7 @@ function TaskForm({
       name: name.trim(),
       dataset: dataset.trim(),
       method: method.trim(),
-      params: JSON.stringify(parsed),
+      params: (parsed ?? {}) as Record<string, unknown>,
       mode,
       schedule_kind: scheduleKind,
       schedule_expr: scheduleKind === "manual" ? null : scheduleExpr.trim(),
