@@ -361,7 +361,10 @@ fn execute_readonly(path: &PathBuf, sql: &str) -> Result<SqlOutcome, SqlError> {
         let mut statement = connection
             .prepare(sql)
             .map_err(|error| SqlError::Sqlite(error.to_string()))?;
-        let columns = statement.column_names().map(str::to_owned).collect::<Vec<_>>();
+        let columns = statement
+            .column_names()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         let mut cursor = statement
             .query([])
             .map_err(|error| SqlError::Sqlite(error.to_string()))?;
