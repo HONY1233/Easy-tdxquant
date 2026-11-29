@@ -53,6 +53,43 @@ fn grant_app_container_read(dir: &Path) {
     }
 }
 
+/// Optional payloads that a trimmed runtime can silently lose.
+///
+/// PDF viewing needs the renderer (`mspdf.dll`) plus the preview handler, and
+/// protected playback needs the Widevine CDM. Release builds keep all three so
+/// the single executable opens local PDF reports and plays DRM media without the
+/// system runtime; this probe keeps a regression from shipping unnoticed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Components {
+    pub pdf: bool,
+    pub widevine: bool,
+}
+
+impl Components {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn of(dir: &Path) -> Self {
+        Self {
+            pdf: dir.join("mspdf.dll").is_file()
+                && dir
+                    .join("PdfPreview")
+                    .join("PdfPreviewHandler.dll")
+                    .is_file(),
+            widevine: dir
+                .join("WidevineCdm")
+                .join("_platform_specific")
+                .join("win_x64")
+                .join("widevinecdm.dll")
+                .is_file(),
+        }
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn describe(&self) -> String {
+        let flag = |present: bool| if present { "ok" } else { "missing" };
+        format!("pdf={} widevine={}", flag(self.pdf), flag(self.widevine))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,5 +125,49 @@ mod tests {
     fn rejects_non_archive_input() {
         let target = scratch("bad");
         assert!(unpack(b"not a zip", &target).is_err());
+    }
+
+    #[test]
+    fn detects_pdf_and_widevine_payloads() -> io::Result<()> {
+        let dir = scratch("components");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("PdfPreview"))?;
+        std::fs::create_dir_all(
+            dir.join("WidevineCdm")
+                .join("_platform_specific")
+                .join("win_x64"),
+        )?;
+        assert_eq!(
+            Components::of(&dir),
+            Components {
+                pdf: false,
+                widevine: false
+            }
+        );
+        assert_eq!(
+            Components::of(&dir).describe(),
+            "pdf=missing widevine=missing"
+        );
+
+        std::fs::write(dir.join("mspdf.dll"), b"pdf")?;
+        assert!(
+            !Components::of(&dir).pdf,
+            "the preview handler is still missing"
+        );
+        std::fs::write(
+            dir.join("PdfPreview").join("PdfPreviewHandler.dll"),
+            b"handler",
+        )?;
+        std::fs::write(
+            dir.join("WidevineCdm")
+                .join("_platform_specific")
+                .join("win_x64")
+                .join("widevinecdm.dll"),
+            b"cdm",
+        )?;
+
+        assert_eq!(Components::of(&dir).describe(), "pdf=ok widevine=ok");
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 }

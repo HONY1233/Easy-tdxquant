@@ -169,17 +169,18 @@ jobs:
           }
           if (-not $runtime) { throw "No WebView2 runtime found on this runner" }
 
-          # Keep only what a fixed-version runtime needs to render local HTML:
-          # drop the updater's duplicate copies, DRM, PDF and ML payloads, and
-          # every UI language except English and Simplified Chinese.
+          # Keep the updater's duplicate copies, ML payloads and the extra UI
+          # languages out, but keep PDF viewing (mspdf.dll + PdfPreview) and the
+          # Widevine CDM: the embedded console has to open local PDF reports and
+          # play protected media without leaning on the system runtime.
           $staged = Join-Path $env:RUNNER_TEMP 'webview2'
           if (Test-Path $staged) { Remove-Item $staged -Recurse -Force }
           Copy-Item $runtime.FullName $staged -Recurse
           $drop = @(
-            'ResiliencyLinks', 'WidevineCdm', 'Installer', 'PdfPreview', 'BHO',
+            'ResiliencyLinks', 'Installer', 'BHO',
             'identity_proxy', 'edge_game_assist', 'Extensions', 'edge_feedback',
             'VisualElements', 'Trust Protection Lists',
-            'AdSelectionAttestationsPreloaded', 'MEIPreload', 'mspdf.dll',
+            'AdSelectionAttestationsPreloaded', 'MEIPreload',
             'onnxruntime.dll', 'notification_helper.exe', 'elevation_service.exe'
           )
           foreach ($item in $drop) {
@@ -194,6 +195,21 @@ jobs:
           Get-ChildItem $staged -Recurse -File -Filter *.pdb -ErrorAction SilentlyContinue |
             Remove-Item -Force -ErrorAction SilentlyContinue
 
+          # A runtime without these still boots, so verify the payload here
+          # instead of discovering the gap from a blank PDF pane at runtime.
+          $required = @(
+            'msedgewebview2.exe',
+            'msedge.dll',
+            'mspdf.dll',
+            'PdfPreview\PdfPreviewHandler.dll',
+            'WidevineCdm\_platform_specific\win_x64\widevinecdm.dll'
+          )
+          foreach ($item in $required) {
+            if (-not (Test-Path (Join-Path $staged $item))) {
+              throw "staged runtime is missing $item"
+            }
+          }
+
           $zip = Join-Path $env:RUNNER_TEMP 'webview2.zip'
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           [System.IO.Compression.ZipFile]::CreateFromDirectory(
@@ -202,7 +218,7 @@ jobs:
           $raw = [math]::Round((Get-ChildItem $staged -Recurse -File |
             Measure-Object Length -Sum).Sum / 1MB, 1)
           "ELTDX_WEBVIEW2_ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "ELTDX_WEBVIEW2_VERSION=$($runtime.Name)-slim" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ELTDX_WEBVIEW2_VERSION=$($runtime.Name)-full" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "staged $($runtime.Name): $raw MB raw -> $([math]::Round((Get-Item $zip).Length/1MB,1)) MB zip"
       - name: Build single static EXE
         shell: pwsh
@@ -226,7 +242,15 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $out -notmatch 'GUI_SMOKE_OK target=http://') {
               throw "GUI smoke failed: $out"
             }
-            if ($out -notmatch 'WEBVIEW2_RUNTIME=') { throw "runtime line missing: $out" }
+            if ($out -notmatch 'WEBVIEW2_RUNTIME=[A-Za-z]:\\') {
+              throw "the embedded runtime was not used: $out"
+            }
+            if ($out -notmatch 'WEBVIEW2_COMPONENTS pdf=ok widevine=ok') {
+              throw "the embedded runtime lost the PDF or Widevine payloads: $out"
+            }
+            if ($out -notmatch 'WEBVIEW2_CAPS pdf=1 widevine=1') {
+              throw "the embedded runtime cannot render PDFs or play Widevine media: $out"
+            }
             "GUI smoke: $($out.Trim())"
           }
           finally {

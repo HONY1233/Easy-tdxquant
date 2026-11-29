@@ -19,6 +19,35 @@ use wry::WebViewBuilder;
 const DEFAULT_PORT: u16 = 8787;
 const PORT_SCAN_LIMIT: u16 = 24;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// Smoke-only probe: report whether this runtime can render PDFs and play
+/// Widevine-protected media, then hand the answer back over web messaging.
+///
+/// `navigator.pdfViewerEnabled` is false when the PDF payload is missing from a
+/// trimmed runtime; requesting the `com.widevine.alpha` key system fails unless
+/// the CDM is present. The result travels over WebView2's native channel so the
+/// check exercises the real engine instead of the files on disk.
+const PROBE_SCRIPT: &str = r#"(function () {
+  var settled = false;
+  function send(text) {
+    try { window.chrome.webview.postMessage(text); return; } catch (e) {}
+    try { window.ipc.postMessage(text); } catch (e) {}
+  }
+  function finish(widevine) {
+    if (settled) { return; }
+    settled = true;
+    send('pdf=' + (navigator.pdfViewerEnabled ? 1 : 0) + ' widevine=' + widevine);
+  }
+  setTimeout(function () { finish(0); }, 8000);
+  try {
+    navigator.requestMediaKeySystemAccess('com.widevine.alpha', [{
+      initDataTypes: ['cenc'],
+      audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }],
+      videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"' }]
+    }]).then(function () { finish(1); }, function () { finish(0); });
+  } catch (e) { finish(0); }
+})();"#;
 
 const FAILED_CONSOLE_HTML: &str = r#"<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>eltdx 控制台</title>
@@ -41,6 +70,7 @@ pub fn run() -> io::Result<()> {
     start_console(port);
     let ready = wait_for_health(port);
     let url = format!("http://127.0.0.1:{port}/");
+    let smoke = std::env::var_os("ELTDX_GUI_SMOKE").is_some();
 
     // Prefer the runtime packed into this executable so a clean Windows install
     // needs nothing else. Falls back to the system runtime for developer builds.
@@ -48,6 +78,12 @@ pub fn run() -> io::Result<()> {
         Some(dir) => {
             std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &dir);
             eprintln!("WEBVIEW2_RUNTIME={}", dir.display());
+            // Reported even when the smoke probe passes: a trimmed runtime that
+            // kept the renderer but dropped the CDM still has to be caught.
+            eprintln!(
+                "WEBVIEW2_COMPONENTS {}",
+                crate::webview2::Components::of(&dir).describe()
+            );
         }
         None if crate::webview2::RUNTIME_ZIP.is_some() => {
             eprintln!("WEBVIEW2_RUNTIME=unpack-failed; using the system runtime");
@@ -63,7 +99,23 @@ pub fn run() -> io::Result<()> {
         .build(&event_loop)
         .map_err(|error| io::Error::other(error.to_string()))?;
 
-    let builder = WebViewBuilder::new();
+    let builder = if smoke {
+        let probe_url = url.clone();
+        WebViewBuilder::new()
+            .with_initialization_script(PROBE_SCRIPT)
+            .with_ipc_handler(move |request: wry::http::Request<String>| {
+                let caps = request.body().clone();
+                println!("WEBVIEW2_CAPS {caps}");
+                if ready && caps.contains("pdf=1") && caps.contains("widevine=1") {
+                    println!("GUI_SMOKE_OK target={probe_url}");
+                    std::process::exit(0);
+                }
+                println!("GUI_SMOKE_FAILED caps={caps} console_ready={ready}");
+                std::process::exit(1);
+            })
+    } else {
+        WebViewBuilder::new()
+    };
     let builder = if ready {
         builder.with_url(url.clone())
     } else {
@@ -73,18 +125,19 @@ pub fn run() -> io::Result<()> {
         .build(&window)
         .map_err(|error| io::Error::other(error.to_string()))?;
 
-    // Headless smoke: prove the console booted and WebView2 initialised, then exit.
-    if std::env::var_os("ELTDX_GUI_SMOKE").is_some() {
-        if ready {
-            println!("GUI_SMOKE_OK target={url}");
-            std::process::exit(0);
-        }
-        println!("GUI_SMOKE_FAILED port={port}");
-        std::process::exit(1);
-    }
-
+    // The probe reports from inside the page; if it never does, fail the smoke
+    // run instead of hanging the pipeline.
+    let deadline = Instant::now() + PROBE_TIMEOUT;
     event_loop.run(move |event, _, control_flow| {
-        *control_flow = ControlFlow::Wait;
+        if smoke {
+            if Instant::now() >= deadline {
+                println!("GUI_SMOKE_FAILED timeout waiting for the capability probe");
+                std::process::exit(1);
+            }
+            *control_flow = ControlFlow::WaitUntil(deadline);
+        } else {
+            *control_flow = ControlFlow::Wait;
+        }
         if let Event::WindowEvent {
             event: WindowEvent::CloseRequested,
             ..
