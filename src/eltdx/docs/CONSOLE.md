@@ -40,9 +40,10 @@ cargo build -p eltdx-console --release
 
 - 不需要额外文件或目录结构；`eltdx cli`、HTTP 网关与 MCP stdio 都在同一个可执行文件内。
 - 发布页直接提供裸 `eltdx.exe`，不解压、不附带说明文件：运行说明、许可全文与构建信息都编译在二进制内，用 `eltdx usage`、`eltdx license`、`eltdx about` 查看。
-- WebView2 固定版本运行时也编在 exe 内，首次启动解压到 `%LOCALAPPDATA%\eltdx\webview2\<版本>` 后使用，目标机器不需要预装 WebView2 或任何 VC 运行库。
+- WebView2 固定版本运行时也编在 exe 内，首次启动解压到 `%LOCALAPPDATA%\eltdx\webview2\<版本>-full` 后使用，目标机器不需要预装 WebView2 或任何 VC 运行库。
+- 内嵌运行时保留 PDF 渲染引擎（`mspdf.dll`、`PdfPreview\`）与 Widevine CDM，研报 PDF 可直接在窗口里打开，受 Widevine 保护的内容也能播放；不依赖系统里安装的 WebView2。
 - 关闭窗口即结束进程，端口随之释放，数据库文件保留。
-- 环境变量 `ELTDX_GUI_SMOKE=1` 只用于构建流水线的无头冒烟，会打印 `GUI_SMOKE_OK target=...` 后立即退出。
+- 环境变量 `ELTDX_GUI_SMOKE=1` 只用于构建流水线的无头冒烟：它在真实页面里探测 `navigator.pdfViewerEnabled` 与 Widevine 密钥系统，打印 `WEBVIEW2_COMPONENTS pdf=ok widevine=ok`、`WEBVIEW2_CAPS pdf=1 widevine=1` 与 `GUI_SMOKE_OK target=...` 后退出。
 
 ## 安全模型
 

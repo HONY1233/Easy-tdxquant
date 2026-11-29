@@ -1,5 +1,11 @@
 # 变更记录
 
+## v3.4.7
+
+- 内嵌的 WebView2 运行时恢复 `mspdf.dll`、`PdfPreview\` 与 `WidevineCdm\`：PDF 预览与受 Widevine 保护的内容重新可用，不再静默降级。
+- 冒烟新增能力探测：文件级 `WEBVIEW2_COMPONENTS`，页面内 `WEBVIEW2_CAPS`（`navigator.pdfViewerEnabled` 与 `requestMediaKeySystemAccess('com.widevine.alpha')`），流水线要求两者齐全。详见 [v3.4.7 发布说明](releases/v3.4.7.md)。
+- 内嵌运行时解压目录后缀由 `-slim` 改为 `-full`，避免与 3.4.6 的旧目录混用。
+
 ## v3.4.6
 
 - 内嵌的 WebView2 运行时改为裁剪版：去掉更新器冗余副本、DRM、PDF、推理组件与多余语言包，exe 从 547 MB 回落。
