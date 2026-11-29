@@ -34,6 +34,15 @@ cargo build -p eltdx-console --release
 
 首次访问会要求创建管理员，密码至少 12 个字符，使用 argon2id 存储。
 
+## Windows 单文件版
+
+发布包里的 `eltdx.exe` 无参数启动时，会在同目录查找 `eltdx-console.exe`，以 `--port`（从 8787 起取第一个空闲端口）与 `--db %APPDATA%\eltdx\console.db` 拉起它，然后用内嵌 WebView2 打开控制台页面。窗口里看到的就是本控制台的五个视图，没有额外的原生工具栏。
+
+- 两个可执行文件必须放在同一目录；缺少 `eltdx-console.exe` 时窗口显示说明页，`eltdx cli`、`eltdx http`、`eltdx mcp` 不受影响。
+- 若 8787 上已有控制台在运行，窗口直接复用它，不再新起进程。
+- 关闭窗口会终止本次拉起的控制台进程；数据库文件保留。
+- 环境变量 `ELTDX_GUI_SMOKE=1` 只用于构建流水线的无头冒烟，会打印 `GUI_SMOKE_OK target=...` 后立即退出。
+
 ## 安全模型
 
 - 会话令牌：32 字节随机值，只在客户端 Cookie 中；数据库只存 SHA-256，泄露库文件无法重放。

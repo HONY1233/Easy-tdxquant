@@ -10,7 +10,8 @@ publish = false
 default-run = "eltdx"
 
 [target.'cfg(windows)'.dependencies]
-native-windows-gui = { version = "=1.0.13", default-features = false, features = ["textbox", "timer", "notice"] }
+tao = "=0.37.3"
+wry = "=0.57.4"
 
 [dependencies]
 eltdx = { path = "../eltdx", features = ["full"] }

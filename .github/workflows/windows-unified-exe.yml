@@ -68,6 +68,24 @@ jobs:
         shell: pwsh
         run: cargo build --locked --release --target x86_64-pc-windows-msvc -p eltdx-tools --bin eltdx
 
+      - name: Build console service binary
+        shell: pwsh
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc -p eltdx-console
+
+      - name: Smoke test embedded console and WebView2 startup
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD "target\x86_64-pc-windows-msvc\release\eltdx.exe"
+          $console = Join-Path $PWD "target\x86_64-pc-windows-msvc\release\eltdx-console.exe"
+          if (-not (Test-Path $console)) { throw "eltdx-console.exe was not produced" }
+          $env:ELTDX_GUI_SMOKE = '1'
+          $out = (& $exe 2>&1 | Out-String)
+          Remove-Item Env:\ELTDX_GUI_SMOKE
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch 'GUI_SMOKE_OK target=http://') {
+            throw "GUI smoke failed: $out"
+          }
+          "GUI smoke: $($out.Trim())"
+
       - name: Smoke test CLI, MCP, HTTP and GUI startup
         shell: pwsh
         run: |
@@ -207,6 +225,7 @@ jobs:
           $dist = Join-Path $PWD "dist\eltdx-$version-windows-x86_64"
           New-Item -ItemType Directory -Path $dist -Force | Out-Null
           Copy-Item $exe (Join-Path $dist 'eltdx.exe')
+          Copy-Item (Join-Path $PWD "target\x86_64-pc-windows-msvc\release\eltdx-console.exe") (Join-Path $dist 'eltdx-console.exe')
           Copy-Item (Join-Path $PWD 'LICENSE') (Join-Path $dist 'LICENSE')
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           $usage = @(
@@ -214,7 +233,7 @@ jobs:
             ''
             '直接运行：'
             '  eltdx.exe'
-            '  无参数启动图形界面；gui 也可启动图形界面。'
+            '  无参数启动控制台窗口；gui 也可启动。'
             ''
             '命令行：'
             '  eltdx.exe quote sz000001 --depth'
@@ -238,10 +257,11 @@ jobs:
             '  5. 结果和备份路径会打印在 JSON 中；失败时请保留日志与备份文件。'
             ''
             '说明：'
-            '  - 单文件原生 Rust 程序，不依赖 Python。'
+            '  - 原生 Rust 程序，不依赖 Python。'
+            '  - 无参数启动会拉起同目录的 eltdx-console.exe，并用内嵌 WebView2 打开控制台界面。'
+            '  - 请保持 eltdx.exe 与 eltdx-console.exe 在同一目录，否则窗口只显示缺少组件的说明。'
             '  - 仅限个人非商业学习与数据研究，详见 LICENSE。'
             '  - 升级只安装用户指定的本地文件，不会自动下载或执行远程程序。'
-            '  - 当前为 beta 版本；使用前请核对目标数据与交易日。'
           )
           Set-Content -Path (Join-Path $dist 'USAGE.txt') -Value $usage -Encoding utf8
           $manifest = [ordered]@{
