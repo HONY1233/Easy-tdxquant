@@ -1,5 +1,12 @@
 # 变更记录
 
+## v3.4.8
+
+- 控制台前端重写为 Vite + React 19 + TypeScript + Tailwind 4 工程链，`vite-plugin-singlefile` 内联成单 HTML 编进二进制；无 `dist` 时 `build.rs` 回退旧页面。详见 [v3.4.8 发布说明](releases/v3.4.8.md)。
+- 新增操作端点：`PUT`/`DELETE /api/tasks/{id}`（运行中 409，删除级联运行历史）、新闻渠道增删启停、`POST /api/sql` + `GET /api/sql/schema` 只读 SQL 探索台（只读连接、500 行、5 秒中断）。
+- 运行心跳：每批分片回写 `pages/rows/bytes`，界面画确定型进度条；`/api/runs` 附带 `total_shards`。
+- 控制台去除登录：只接受回环绑定，`setup`/`login`/`logout`/`me` 与会话体系删除，审计行为者固定 `local`。
+
 ## v3.4.7
 
 - 内嵌的 WebView2 运行时恢复 `mspdf.dll`、`PdfPreview\` 与 `WidevineCdm\`：PDF 预览与受 Widevine 保护的内容重新可用，不再静默降级。

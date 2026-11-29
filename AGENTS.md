@@ -44,7 +44,7 @@ eltdx 是通达信行情与数据客户端，Python API 与纯 Rust SDK 共用 R
 
 ## 2. Stack（写清版本）
 
-- Rust：工作区 `3.4.7`，edition 2021，MSRV 1.89；使用 Cargo 与 `Cargo.lock`。
+- Rust：工作区 `3.4.8`，edition 2021，MSRV 1.89；使用 Cargo 与 `Cargo.lock`。
 - Python：CPython 3.10–3.14；绑定通过 PyO3 0.29 与 maturin 构建。
 - Python 依赖：项目内 `.venv`，使用 uv；禁止全局安装。
 - 文档：MkDocs strict；根 `docs/` 为权威源，`src/eltdx/docs/` 为包内镜像。

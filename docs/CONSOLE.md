@@ -10,7 +10,7 @@
 - **采集编排**：把「代码 → 网关方法」拆成分片，按超时/重试/并发执行，落库并记录水位。
 - **数据浏览**：查看原始载荷、K 线、快照、新闻，并导出 CSV。
 - **运行治理**：调度、取消、保留清理、审计。
-- **数据面代理**：登录后可调用与 HTTP 网关相同的 261 个方法。
+- **数据面代理**：可直接调用与 HTTP 网关相同的 261 个方法。
 
 协议细节仍由 `eltdx` / `eltdx-runtime` 负责，控制台不重复实现 7709 与 7615。
 
@@ -23,16 +23,28 @@ cargo build -p eltdx-console --release
 
 | 参数 | 默认 | 说明 |
 | --- | --- | --- |
-| `--bind` | `127.0.0.1` | 监听地址 |
+| `--bind` | `127.0.0.1` | 监听地址，只接受回环地址 |
 | `--port` | `8787` | 监听端口，同时写回 `settings.console.port` |
 | `--db` | `data/console.db` | SQLite 文件，首次启动自动建表 |
-| `--session-ttl-minutes` | `720` | 会话有效期（分钟） |
-| `--secure-cookies` | 关闭 | 为 Cookie 增加 `Secure`，用于 HTTPS 反向代理后 |
 
 环境变量 `ELTDX_CONSOLE_TICK_SECONDS` 覆盖调度器心跳（默认 30 秒，夹取 1–3600），
 便于本地调试与测试。
 
-首次访问会要求创建管理员，密码至少 12 个字符，使用 argon2id 存储。
+## 前端
+
+界面在 `crates/eltdx-console/web-src/`，Vite + React + Tailwind；`npm run build` 由
+`vite-plugin-singlefile` 把所有 JS/CSS 内联成一个 `dist/index.html`。`build.rs` 检测到该文件
+就把内嵌进二进制的页面换成它，没有则回退到 `web/index.html` 旧页面——因此**没有 Node 也能
+`cargo build`**，只是界面停在旧版。发布流水线一定会先跑 `npm ci && npm run build` 再编译
+EXE，缺少产物时该步骤直接失败。
+
+```bash
+cd crates/eltdx-console/web-src
+npm ci
+npm run build          # 产出 dist/index.html（单文件，约 430 KB）
+```
+
+控制台没有登录体系：只允许绑定本机回环地址（`--bind` 传非回环地址会拒绝启动），打开即用。
 
 ## Windows 单文件版
 
@@ -47,29 +59,29 @@ cargo build -p eltdx-console --release
 
 ## 安全模型
 
-- 会话令牌：32 字节随机值，只在客户端 Cookie 中；数据库只存 SHA-256，泄露库文件无法重放。
-- Cookie：`HttpOnly; SameSite=Strict; Path=/`，可选 `Secure`。
-- 写接口只接受 `application/json`，跨站表单无法携带该请求；所有写操作要求已登录会话。
-- 登录失败按「用户名@IP」限流：10 分钟窗口内 5 次失败锁定 5 分钟。
-- 关键动作写入 `audit_log`：建管理员、登录/失败、登出、任务创建/启停/运行、取消、保留清理、MCP 启停。
+- 无登录：控制台只监听回环地址，不接受非回环绑定；不要通过反向代理把它暴露到局域网。
+- 写接口只接受 `application/json`；关键动作写入 `audit_log`，行为者固定为 `local`。
+- 关键动作审计：任务创建/编辑/删除/启停/运行、取消、保留清理、财报同步、MCP 启停、SQL 查询（仅语句摘要）。
 
 ## HTTP 接口
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/` | 控制台页面（概览/任务/数据/MCP/审计） |
-| `GET` | `/api/health` | 版本、schema 版本、是否已建管理员 |
-| `POST` | `/api/setup` | 首次创建管理员并登录（已存在返回 409） |
-| `POST` | `/api/login` | 登录 |
-| `POST` | `/api/logout` | 登出并删除会话 |
-| `GET` | `/api/me` | 当前会话 |
+| `GET` | `/api/health` | 版本、schema 版本 |
 | `GET` | `/api/overview` | 计数、最近运行、审计摘要 |
 | `POST` | `/api/rpc` | 代理数据面 `{method, params}` |
 | `GET` `POST` | `/api/tasks` | 任务列表 / 创建任务；列表附带 `last_run_at`、`next_run_at`、`running` |
+| `PUT` `DELETE` | `/api/tasks/{id}` | 编辑 / 删除任务；运行中的任务返回 409，删除会级联清除运行历史 |
 | `POST` | `/api/tasks/{id}/toggle` | 启用或停用 |
 | `POST` | `/api/tasks/{id}/run` | 立即运行，202 返回 `run_id`；已在运行返回 409 |
-| `GET` | `/api/runs` | 最近运行（`limit`） |
+| `GET` | `/api/runs` | 最近运行（`limit`），每条附带 `total_shards` 供进度条使用 |
 | `POST` | `/api/runs/{id}/cancel` | 请求取消运行中的任务 |
+| `GET` `POST` | `/api/news/channels` | 新闻渠道列表 / 新增或覆盖（`source` `channel_id` `name` `group_name` `enabled`） |
+| `POST` | `/api/news/channels/{source}/{channel_id}/toggle` | 启用或停用渠道 |
+| `DELETE` | `/api/news/channels/{source}/{channel_id}` | 删除渠道 |
+| `POST` | `/api/sql` | 只读 SQL：单条 `SELECT`/`WITH`/`EXPLAIN`，最多 500 行，5 秒中断 |
+| `GET` | `/api/sql/schema` | 全部表的列名与类型（缓存 60 秒，`?refresh=true` 可绕过） |
 | `GET` | `/api/data/payloads` | 原始载荷列表（`dataset` `code` `limit` `offset` `format=csv`） |
 | `GET` | `/api/data/payloads/{id}` | 单条载荷原文 |
 | `GET` | `/api/data/klines` | K 线（`code` `period` `format=csv`） |
@@ -93,6 +105,10 @@ cargo build -p eltdx-console --release
 | `POST` | `/api/maintenance/prune` | 立即执行保留清理并返回计数 |
 
 CSV 导出带 UTF-8 BOM，字段按 RFC 4180 转义，便于 Excel 直接打开。
+
+`/api/sql` 用**独立的只读连接**（`SQLITE_OPEN_READ_ONLY`）打开同一个数据库文件，写语句由
+SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验、500 行截断与 5 秒 watchdog 中断。
+审计只记录语句摘要（前 500 字符），不记录结果集。数据写入始终只走采集任务，保证来源可溯源。
 
 ## 采集语义
 

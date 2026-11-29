@@ -9,7 +9,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use eltdx_console::{run as run_console, ConsoleConfig, DEFAULT_SESSION_TTL_MINUTES};
+use eltdx_console::{run as run_console, ConsoleConfig};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop};
@@ -160,8 +160,6 @@ fn start_console(port: u16) {
             bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
             port,
             db_path: data_dir().join("console.db"),
-            session_ttl_minutes: DEFAULT_SESSION_TTL_MINUTES,
-            secure_cookies: false,
         };
         let _ = runtime.block_on(run_console(config));
     });
