@@ -1,5 +1,14 @@
 # 变更记录
 
+## v3.4.9
+
+- 落库成为原子单元：原始载荷、结构化投影与完成标记共用一个事务，分片中途失败整体回滚，不再出现"有半批 K 线、没有 checkpoint"的不可判定状态。未改代码路径的外部接口不受影响。详见 [v3.4.9 发布说明](releases/v3.4.9.md)。
+- 写入批量化：同一分片的行改走 `prepare_cached` 单语句循环，20 000 行的事务开销从 223 ms 降到 28 ms（事务边界对照，非全市场吞吐）。
+- 读写分离：`Store` 增加 2 个只读连接槽，43 处读方法不再与写事务排队；`/api/overview` 的 11 个 `COUNT(*)` 加 30 秒缓存并在响应里带 `counted_at`。
+- 清理与索引：`prune_change_log_keep` 改按主键定位阈值；四个大表按 2000 行分块删除、块间释放写锁；v5 补 `idx_payloads_fetched`，修掉最左前缀失效导致的全表扫描。
+- schema v6：`collection_runs.total_shards` 改为运行开启时的快照（此前按任务定义实时推导，编辑任务会改写历史运行的分母）；`status` 加触发器校验；删除 `admin_users`/`admin_sessions`，迁移前自动写 `<库名>.pre-vN.bak`。
+- 采集链面板：采集视图新增一条满宽母线，分片 → 抓取 → 入库 → 可查四站，全线流动，用线宽、速度、亮度区分已过/当前/未到段；并发数画成线条数量。
+
 ## v3.4.8
 
 - 控制台前端重写为 Vite + React 19 + TypeScript + Tailwind 4 工程链，`vite-plugin-singlefile` 内联成单 HTML 编进二进制；无 `dist` 时 `build.rs` 回退旧页面。详见 [v3.4.8 发布说明](releases/v3.4.8.md)。

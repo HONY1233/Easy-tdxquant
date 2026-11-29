@@ -174,14 +174,19 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 
 ## 数据表
 
-`schema_migrations`、`settings`、`admin_users`、`admin_sessions`、`collection_tasks`、
+`schema_migrations`、`settings`、`collection_tasks`、
 `collection_runs`、`dataset_state`、`collection_checkpoints`、`collected_payloads`、
 `quote_snapshots`、`kline_bars`、`minute_bars`、`trade_ticks`、`f10_documents`、
 `financial_snapshots`、`capital_changes`、`financial_reports`、`financial_archives`、
 `news_channels`、`news_articles`、`news_bodies`、`change_log`、`mcp_tools`、`mcp_call_log`、`audit_log`。
 
-schema 版本当前为 4，迁移只向前（v3 新增 `financial_snapshots` 与 `capital_changes`，
-v4 新增 `financial_reports` 与 `financial_archives`）。
+`admin_users` 与 `admin_sessions` 是 3.4.8 之前登录体系留下的历史表，代码中已无任何读写。
+schema v6 迁移会 `DROP TABLE IF EXISTS` 把两者删掉；升级前 `Store` 会在数据库旁写入
+`<库名>.pre-v6.bak`，删除不可撤销时仍有一份可回退的副本。
+
+schema 版本当前为 6，迁移只向前（v3 新增 `financial_snapshots` 与 `capital_changes`，
+v4 新增 `financial_reports` 与 `financial_archives`，v5 补 `collected_payloads(fetched_at)`
+索引，v6 增加 `collection_runs.total_shards` 快照与状态触发器）。
 
 财务与股本的单位口径按 [`methods/7709-财务基础信息.md`](methods/7709-财务基础信息.md) 与
 [`methods/7709-股本变迁GBBQ.md`](methods/7709-股本变迁GBBQ.md) 换算后入库：
@@ -210,8 +215,10 @@ v4 新增 `financial_reports` 与 `financial_archives`）。
 - **取消是合作式的**：只在批次之间生效，在途请求会跑完并保留已取数据，run 记为 `cancelled`。
 - **MCP 调用日志**：`mcp_call_log` 由实际执行 MCP 调用的一方写入；控制台自身只代理网关 RPC，
   不会自动产生工具调用记录。
-- **单管理员模型**：没有多用户与 RBAC；面向本机单人使用。
-- **仅回环**：默认绑定 `127.0.0.1`，未内置 TLS；如需远程访问请置于反向代理之后并开启 `--secure-cookies`。
+- **无账号体系**：没有用户、角色、会话与登录接口；面向本机单人使用，所有变更在 `audit_log`
+  里记为 `local`。
+- **仅回环**：默认绑定 `127.0.0.1`，`--bind` 传非回环地址会以退出码 2 拒绝启动。未内置 TLS，
+  也没有可为反向代理放开的鉴权层——不要把它暴露到局域网。
 - **专业财报是位置化数组**：`gpcw` 归档的 SDK 只暴露 `Vec<WireFloat>`，没有字段名，因此
   `financial_reports.fields_json` 原样保存位置数组，控制台**不构造列名**。要按名取值，先在
   `docs/FINANCIAL.md` 之外确认字段口径，再在消费侧按索引映射。
