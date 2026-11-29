@@ -47,12 +47,17 @@ pub fn about() -> String {
     let version = env!("CARGO_PKG_VERSION");
     let commit = COMMIT.unwrap_or("unknown");
     let components = "gui, cli, http-websocket, mcp-stdio, doctor, local-upgrade";
+    let static_crt = if cfg!(target_feature = "crt-static") {
+        "yes"
+    } else {
+        "no"
+    };
     format!(
         "product: eltdx\n\
          version: {version}\n\
          target: {}\n\
          commit: {commit}\n\
-         static_crt: yes\n\
+         static_crt: {static_crt}\n\
          python_required: no\n\
          components: {components}\n\
          embedded: console-ui, usage, license, docs\n",
