@@ -168,14 +168,42 @@ jobs:
             if ($candidate) { $runtime = $candidate; break }
           }
           if (-not $runtime) { throw "No WebView2 runtime found on this runner" }
+
+          # Keep only what a fixed-version runtime needs to render local HTML:
+          # drop the updater's duplicate copies, DRM, PDF and ML payloads, and
+          # every UI language except English and Simplified Chinese.
+          $staged = Join-Path $env:RUNNER_TEMP 'webview2'
+          if (Test-Path $staged) { Remove-Item $staged -Recurse -Force }
+          Copy-Item $runtime.FullName $staged -Recurse
+          $drop = @(
+            'ResiliencyLinks', 'WidevineCdm', 'Installer', 'PdfPreview', 'BHO',
+            'identity_proxy', 'edge_game_assist', 'Extensions', 'edge_feedback',
+            'VisualElements', 'Trust Protection Lists',
+            'AdSelectionAttestationsPreloaded', 'MEIPreload', 'mspdf.dll',
+            'onnxruntime.dll', 'notification_helper.exe', 'elevation_service.exe'
+          )
+          foreach ($item in $drop) {
+            $path = Join-Path $staged $item
+            if (Test-Path $path) {
+              Remove-Item $path -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+          Get-ChildItem (Join-Path $staged 'Locales') -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -notin @('en-US.pak', 'zh-CN.pak') } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+          Get-ChildItem $staged -Recurse -File -Filter *.pdb -ErrorAction SilentlyContinue |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+
           $zip = Join-Path $env:RUNNER_TEMP 'webview2.zip'
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           [System.IO.Compression.ZipFile]::CreateFromDirectory(
-            $runtime.FullName, $zip,
-            [System.IO.Compression.CompressionLevel]::Fastest, $false)
+            $staged, $zip,
+            [System.IO.Compression.CompressionLevel]::Optimal, $false)
+          $raw = [math]::Round((Get-ChildItem $staged -Recurse -File |
+            Measure-Object Length -Sum).Sum / 1MB, 1)
           "ELTDX_WEBVIEW2_ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "ELTDX_WEBVIEW2_VERSION=$($runtime.Name)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "staged $($runtime.FullName) -> $([math]::Round((Get-Item $zip).Length/1MB,1)) MB"
+          "ELTDX_WEBVIEW2_VERSION=$($runtime.Name)-slim" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "staged $($runtime.Name): $raw MB raw -> $([math]::Round((Get-Item $zip).Length/1MB,1)) MB zip"
       - name: Build single static EXE
         shell: pwsh
         run: cargo build --locked --release --target x86_64-pc-windows-msvc -p eltdx-app --bin eltdx
