@@ -19,7 +19,7 @@
 </p>
 
 <a href="https://electkismet.github.io/eltdx/">
-  <img alt="eltdx 接口目录预览" src=".github/assets/eltdx-readme-banner-v3.4.9.png">
+  <img alt="eltdx 接口目录预览" src=".github/assets/eltdx-readme-banner-v3.5.0.png">
 </a>
 
 <p align="center">
@@ -40,7 +40,7 @@
 
 感谢 [injoyai/tdx](https://github.com/injoyai/tdx) 及 [rainx/pytdx](https://github.com/rainx/pytdx) 的启发。
 
-本分支对应 [v3.4.9 正式版](docs/releases/v3.4.9.md)。Python 用户安装 Python 包，Rust 用户添加 Cargo 依赖。
+本分支对应 [v3.5.0 正式版](docs/releases/v3.5.0.md)。Python 用户安装 Python 包，Rust 用户添加 Cargo 依赖。
 
 ## 功能地图
 
@@ -91,6 +91,9 @@ eltdx 默认按“想拿什么数据”组织入口。普通调用优先使用�
 ```bash
 pip install eltdx
 ```
+
+> PyPI 上的稳定版目前是 **3.3.7**（3.4.x 只发布过 `3.4.0b1`–`b4` 预发布）。本分支对应的
+> 3.5.0 尚未发布到 PyPI；需要本版能力时请先从源码安装（见下），发布后本段会更新。
 
 为 CPython 3.10-3.14 提供 Windows x64、manylinux x64/ARM64、macOS x64/ARM64 五个 `cp310-abi3` wheel。匹配 wheel 时不需要安装 Rust。没有匹配 wheel 的平台会尝试从 sdist 编译，需要 Rust 1.89 工具链；不提供纯 Python 7709 fallback。PyPy、free-threaded CPython、musllinux 和其他未列出的组合不在当前支持范围。
 
@@ -447,7 +450,7 @@ python scripts/smoke/export_auction_925_daily.py --code sz000001 --start 2026-04
 | 底层协议和 F10 Entry | [7709 命令](docs/COMMANDS_7709.md) · [7615 F10](docs/F10_7615.md) |
 | 连接、测速、并发和故障排查 | [调试指南](docs/DEBUG_GUIDE.md) · [架构](docs/ARCHITECTURE.md) |
 | MCP 安装、工具和资源 | [MCP 文档](docs/MCP.md) |
-| 当前版本、变更和旧 API 迁移 | [v3.3.5](docs/releases/v3.3.5.md) · [变更记录](docs/CHANGELOG.md) · [迁移说明](docs/MIGRATION_FROM_OLD.md) |
+| 当前版本、变更和旧 API 迁移 | [v3.5.0](docs/releases/v3.5.0.md) · [变更记录](docs/CHANGELOG.md) · [迁移说明](docs/MIGRATION_FROM_OLD.md) |
 
 ## 常用问题
 
