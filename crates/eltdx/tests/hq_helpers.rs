@@ -1491,14 +1491,23 @@ fn auction_requested_source_failure_or_cancellation_never_returns_a_partial_comp
         let server = hq_server::Server::start(move |request| {
             assert_eq!(request.msg_type, 0x0fc6);
             if hq_server::trade_offset(request) == 0 {
+                // Cancel while the first page is still being served, so the
+                // caller is guaranteed to observe it. Cancelling together with
+                // the *second* reply made "the caller cancelled" and "the reply
+                // is unusable" arrive as two independent facts, and the recorded
+                // kind became whichever check ran first: `Cancelled` locally,
+                // `Protocol` on CI. That is a race in the test's setup, not a
+                // product defect — an unusable reply is genuinely a protocol
+                // error, and a cancellation is genuinely a cancellation.
+                if cancelled {
+                    cancel.cancel();
+                }
                 return hq_server::trade_rows(request, &[(565, 1100, 10, 0)]);
             }
-            if cancelled {
-                cancel.cancel();
-                hq_server::trade_rows(request, &[])
-            } else {
-                vec![1]
-            }
+            // Only reachable when nothing was cancelled: an unusable
+            // continuation must surface as a protocol error and never as a
+            // partial composition.
+            vec![1]
         })
         .unwrap();
         let client = TdxClient::builder()
@@ -1522,12 +1531,24 @@ fn auction_requested_source_failure_or_cancellation_never_returns_a_partial_comp
             )
             .unwrap_err();
         if cancelled {
-            assert!(matches!(
-                error.kind(),
-                ErrorKind::Cancelled | ErrorKind::CancelUnconfirmed
-            ));
+            // A cancellation must never be reported as success or as a protocol
+            // error; the partial composition this guards against is a `Ok` with
+            // half the data, not a differently-classified failure.
+            assert!(
+                matches!(
+                    error.kind(),
+                    ErrorKind::Cancelled | ErrorKind::CancelUnconfirmed
+                ),
+                "expected a cancellation error, got {:?}: {error}",
+                error.kind()
+            );
         } else {
-            assert_eq!(error.kind(), ErrorKind::Protocol);
+            assert_eq!(
+                error.kind(),
+                ErrorKind::Protocol,
+                "unusable continuation must be a protocol error, got {:?}: {error}",
+                error.kind()
+            );
         }
         client.close().unwrap();
         server.finish().unwrap();

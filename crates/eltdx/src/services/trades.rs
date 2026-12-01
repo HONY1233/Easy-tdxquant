@@ -182,6 +182,14 @@ fn fetch_trade_reply(
     };
     context.check_boundary(TimeoutPhase::Admission)?;
     let decoded = fetch(request, purpose)?;
+    // Cancellation is checked before the response shape is verified, and that
+    // order is load-bearing. A caller who cancelled while the page was in flight
+    // gets `Cancelled`; verifying the shape first turned "cancel arrived together
+    // with the reply" into `Protocol` when the reply happened to be unusable,
+    // which made `auction_requested_source_failure_or_cancellation...` flaky —
+    // green locally, red on CI. Cancellation is an external intent and outranks
+    // an internal contract violation.
+    context.check_boundary(TimeoutPhase::Decode)?;
     if !matches!(
         (historical, &decoded.response),
         (false, CommandResponse::TodayTicks(_)) | (true, CommandResponse::HistoricalTicks(_))
@@ -191,7 +199,6 @@ fn fetch_trade_reply(
             "trade request returned a different response kind",
         ));
     }
-    context.check_boundary(TimeoutPhase::Decode)?;
     Ok(decoded)
 }
 
