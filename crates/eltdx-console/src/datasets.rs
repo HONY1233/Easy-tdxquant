@@ -19,7 +19,10 @@
 //! Missing numeric fields are stored as `None`; the untouched value stays in
 //! `collected_payloads` so nothing is lost.
 
-use eltdx_store::{Batch, KlineRow, MinuteRow, Store, StoreError, TickRow};
+use eltdx_store::{
+    Batch, CapitalChangeRow, FinancialSnapshotRow, KlineRow, MinuteRow, QuoteSnapshotRow, Store,
+    StoreError, TickRow,
+};
 use serde_json::{json, Value};
 
 use crate::clock::{format_iso_utc, now_epoch, shanghai_date};
@@ -420,15 +423,17 @@ fn persist_quotes(
             "sell": item.get("sell_levels").cloned().unwrap_or(Value::Null),
         });
         batch.upsert_quote_snapshot(
-            &code,
-            &ts,
-            number_opt(item, "last_price"),
-            number_opt(item, "pre_close_price"),
-            number_opt(item, "open_price"),
-            number_opt(item, "high_price"),
-            number_opt(item, "low_price"),
-            number_opt(item, "total_hand"),
-            number_opt(item, "amount"),
+            &QuoteSnapshotRow {
+                code: code.clone(),
+                ts: ts.clone(),
+                price: number_opt(item, "last_price"),
+                pre_close: number_opt(item, "pre_close_price"),
+                open: number_opt(item, "open_price"),
+                high: number_opt(item, "high_price"),
+                low: number_opt(item, "low_price"),
+                volume: number_opt(item, "total_hand"),
+                amount: number_opt(item, "amount"),
+            },
             Some(&depth),
             Some(run_id),
         )?;
@@ -553,21 +558,24 @@ fn persist_financials(
             .filter(|value| value.len() >= 10)
             .map(|value| value[..10].to_owned());
         batch.upsert_financial_snapshot(
-            &code,
-            updated,
-            ipo.as_deref(),
-            number_opt(record, "eps_raw"),
-            number_opt(record, "mei_gu_jing_zi_chan_raw_float"),
-            scaled(record, "zong_zi_chan_raw_float", 1_000.0),
-            scaled(record, "jing_zi_chan_raw_float", 1_000.0),
-            scaled(record, "zhu_ying_shou_ru_raw_float", 1_000.0),
-            scaled(record, "jing_li_run_raw_float", 1_000.0),
-            scaled(record, "ying_ye_li_run_raw_float", 1_000.0),
-            scaled(record, "zong_gu_ben_raw_float", 10_000.0),
-            scaled(record, "liu_tong_gu_ben_raw_float", 10_000.0),
-            number_opt(record, "gu_dong_ren_shu_raw_float").map(|value| value as i64),
-            number_opt(record, "province_raw").map(|value| value as i64),
-            number_opt(record, "industry_raw").map(|value| value as i64),
+            &FinancialSnapshotRow {
+                code: code.clone(),
+                updated_date: updated.to_owned(),
+                ipo_date: ipo.clone(),
+                eps: number_opt(record, "eps_raw"),
+                bvps: number_opt(record, "mei_gu_jing_zi_chan_raw_float"),
+                total_assets: scaled(record, "zong_zi_chan_raw_float", 1_000.0),
+                net_assets: scaled(record, "jing_zi_chan_raw_float", 1_000.0),
+                revenue: scaled(record, "zhu_ying_shou_ru_raw_float", 1_000.0),
+                net_profit: scaled(record, "jing_li_run_raw_float", 1_000.0),
+                operating_profit: scaled(record, "ying_ye_li_run_raw_float", 1_000.0),
+                total_shares: scaled(record, "zong_gu_ben_raw_float", 10_000.0),
+                float_shares: scaled(record, "liu_tong_gu_ben_raw_float", 10_000.0),
+                shareholders: number_opt(record, "gu_dong_ren_shu_raw_float")
+                    .map(|value| value as i64),
+                province_code: number_opt(record, "province_raw").map(|value| value as i64),
+                industry_code: number_opt(record, "industry_raw").map(|value| value as i64),
+            },
             Some(run_id),
         )?;
         rows += 1;
@@ -621,14 +629,19 @@ fn persist_capital_changes(
         };
         let change_date = &change_date[..10];
         batch.upsert_capital_change(
-            &code,
-            change_date,
-            category,
-            record.get("category_name").and_then(Value::as_str),
-            number_opt(record, "c1_value"),
-            number_opt(record, "c2_value"),
-            number_opt(record, "c3_value"),
-            number_opt(record, "c4_value"),
+            &CapitalChangeRow {
+                code: code.clone(),
+                change_date: change_date.to_owned(),
+                category,
+                category_name: record
+                    .get("category_name")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                c1: number_opt(record, "c1_value"),
+                c2: number_opt(record, "c2_value"),
+                c3: number_opt(record, "c3_value"),
+                c4: number_opt(record, "c4_value"),
+            },
             Some(run_id),
         )?;
         rows += 1;

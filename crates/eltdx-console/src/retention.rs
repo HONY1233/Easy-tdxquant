@@ -174,7 +174,7 @@ fn cutoff_date(now: i64, days: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use eltdx_store::Store;
+    use eltdx_store::{NewPayload, Store};
     use serde_json::json;
 
     use super::*;
@@ -189,15 +189,15 @@ mod tests {
     #[test]
     fn zero_days_prunes_everything_older_than_now() {
         let store = store();
-        if let Err(error) = store.upsert_payload(
-            None,
-            7709,
-            "quote.snapshot",
-            "sz000001",
-            "2026-11-28",
-            "hash",
-            &json!({"last": 12.3}),
-        ) {
+        if let Err(error) = store.upsert_payload(&NewPayload {
+            run_id: None,
+            port: 7709,
+            dataset: "quote.snapshot",
+            code: "sz000001",
+            trade_date: "2026-11-28",
+            params_hash: "hash",
+            payload: &json!({"last": 12.3}),
+        }) {
             panic!("seed payload: {error}");
         }
         if let Err(error) = store.append_audit("tester", "test", "target", &json!({}), None) {
@@ -223,15 +223,15 @@ mod tests {
     #[test]
     fn generous_windows_keep_recent_rows() {
         let store = store();
-        if let Err(error) = store.upsert_payload(
-            None,
-            7709,
-            "quote.snapshot",
-            "sz000001",
-            "2026-11-28",
-            "hash",
-            &json!({"last": 12.3}),
-        ) {
+        if let Err(error) = store.upsert_payload(&NewPayload {
+            run_id: None,
+            port: 7709,
+            dataset: "quote.snapshot",
+            code: "sz000001",
+            trade_date: "2026-11-28",
+            params_hash: "hash",
+            payload: &json!({"last": 12.3}),
+        }) {
             panic!("seed payload: {error}");
         }
         let report = match prune_blocking(&store, RetentionPolicy::default(), now_epoch()) {

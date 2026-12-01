@@ -136,6 +136,23 @@ impl NewTask {
     }
 }
 
+/// The caller-supplied half of a `collection_runs` row.
+///
+/// `begin_run` took eight positional parameters, three of them `Option<&str>`
+/// with identical types: a swapped `range_start`/`range_end` compiled and
+/// silently recorded the run against the wrong window. Grouping them makes the
+/// call site name what it is passing.
+#[derive(Debug, Clone, Copy)]
+pub struct RunStart<'a> {
+    pub task_id: i64,
+    pub trigger: &'a str,
+    pub mode: CollectionMode,
+    pub range_start: Option<&'a str>,
+    pub range_end: Option<&'a str>,
+    pub watermark_before: Option<&'a str>,
+    pub resumed_from: Option<i64>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct CollectionTask {
     pub id: i64,

@@ -21,7 +21,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 
 use crate::error::StoreError;
-use crate::model::{CapitalChangeRow, KlineRow, MinuteRow, TickRow};
+use crate::model::{
+    CapitalChangeRow, FinancialSnapshotRow, KlineRow, MinuteRow, QuoteSnapshotRow, TickRow,
+};
 use crate::store::Result;
 
 const SQL_PAYLOAD: &str =
@@ -166,23 +168,29 @@ pub struct Batch<'a> {
     conn: &'a Connection,
 }
 
+/// One raw-payload write, borrowed from the caller.
+///
+/// `upsert_payload` took seven positional parameters, four of them `&str` in a
+/// row (`dataset`, `code`, `trade_date`, `params_hash`). Naming them at the
+/// call site is the whole point; the struct copies no data.
+#[derive(Debug, Clone, Copy)]
+pub struct NewPayload<'a> {
+    pub run_id: Option<i64>,
+    pub port: u16,
+    pub dataset: &'a str,
+    pub code: &'a str,
+    pub trade_date: &'a str,
+    pub params_hash: &'a str,
+    pub payload: &'a Value,
+}
+
 impl<'a> Batch<'a> {
     pub(crate) fn new(conn: &'a Connection) -> Self {
         Self { conn }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn upsert_payload(
-        &self,
-        run_id: Option<i64>,
-        port: u16,
-        dataset: &str,
-        code: &str,
-        trade_date: &str,
-        params_hash: &str,
-        payload: &Value,
-    ) -> Result<()> {
-        let text = serde_json::to_string(payload)?;
+    pub fn upsert_payload(&self, row: &NewPayload<'_>) -> Result<()> {
+        let text = serde_json::to_string(row.payload)?;
         // Compress on the write path rather than relying on the maintenance
         // tool: a payload written compressed never needs migrating, so the
         // `compress` action shrinks to "catch up on rows written before v11"
@@ -204,12 +212,12 @@ impl<'a> Batch<'a> {
         self.conn.execute(
             SQL_PAYLOAD,
             params![
-                run_id,
-                i64::from(port),
-                dataset,
-                code,
-                trade_date,
-                params_hash,
+                row.run_id,
+                i64::from(row.port),
+                row.dataset,
+                row.code,
+                row.trade_date,
+                row.params_hash,
                 stored,
                 enc,
                 raw_bytes,
@@ -233,24 +241,13 @@ impl<'a> Batch<'a> {
 
     /// Quote snapshots carry a serialized depth book per row, so they are
     /// written one at a time on the shared statement cache.
-    #[allow(clippy::too_many_arguments)]
     pub fn upsert_quote_snapshot(
         &self,
-        code: &str,
-        ts: &str,
-        price: Option<f64>,
-        pre_close: Option<f64>,
-        open: Option<f64>,
-        high: Option<f64>,
-        low: Option<f64>,
-        volume: Option<f64>,
-        amount: Option<f64>,
+        row: &QuoteSnapshotRow,
         depth: Option<&Value>,
         run_id: Option<i64>,
     ) -> Result<()> {
-        write_quote_snapshot(
-            self.conn, code, ts, price, pre_close, open, high, low, volume, amount, depth, run_id,
-        )
+        write_quote_snapshot(self.conn, row, depth, run_id)
     }
 
     pub fn upsert_f10_document(
@@ -265,76 +262,16 @@ impl<'a> Batch<'a> {
         write_f10_document(self.conn, code, entry, section, payload, fetched_at, run_id)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn upsert_financial_snapshot(
         &self,
-        code: &str,
-        updated_date: &str,
-        ipo_date: Option<&str>,
-        eps: Option<f64>,
-        bvps: Option<f64>,
-        total_assets: Option<f64>,
-        net_assets: Option<f64>,
-        revenue: Option<f64>,
-        net_profit: Option<f64>,
-        operating_profit: Option<f64>,
-        total_shares: Option<f64>,
-        float_shares: Option<f64>,
-        shareholders: Option<i64>,
-        province_code: Option<i64>,
-        industry_code: Option<i64>,
+        row: &FinancialSnapshotRow,
         run_id: Option<i64>,
     ) -> Result<()> {
-        write_financial_snapshot(
-            self.conn,
-            &FinancialSnapshot {
-                code,
-                updated_date,
-                ipo_date,
-                eps,
-                bvps,
-                total_assets,
-                net_assets,
-                revenue,
-                net_profit,
-                operating_profit,
-                total_shares,
-                float_shares,
-                shareholders,
-                province_code,
-                industry_code,
-            },
-            run_id,
-        )
+        write_financial_snapshot(self.conn, &FinancialSnapshot::from(row), run_id)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn upsert_capital_change(
-        &self,
-        code: &str,
-        change_date: &str,
-        category: i64,
-        category_name: Option<&str>,
-        c1: Option<f64>,
-        c2: Option<f64>,
-        c3: Option<f64>,
-        c4: Option<f64>,
-        run_id: Option<i64>,
-    ) -> Result<()> {
-        write_capital_change(
-            self.conn,
-            &CapitalChangeRow {
-                code: code.to_owned(),
-                change_date: change_date.to_owned(),
-                category,
-                category_name: category_name.map(str::to_owned),
-                c1,
-                c2,
-                c3,
-                c4,
-            },
-            run_id,
-        )
+    pub fn upsert_capital_change(&self, row: &CapitalChangeRow, run_id: Option<i64>) -> Result<()> {
+        write_capital_change(self.conn, row, run_id)
     }
 
     pub fn save_checkpoint(
@@ -371,6 +308,28 @@ pub(crate) struct FinancialSnapshot<'a> {
     pub shareholders: Option<i64>,
     pub province_code: Option<i64>,
     pub industry_code: Option<i64>,
+}
+
+impl<'a> From<&'a FinancialSnapshotRow> for FinancialSnapshot<'a> {
+    fn from(row: &'a FinancialSnapshotRow) -> Self {
+        Self {
+            code: &row.code,
+            updated_date: &row.updated_date,
+            ipo_date: row.ipo_date.as_deref(),
+            eps: row.eps,
+            bvps: row.bvps,
+            total_assets: row.total_assets,
+            net_assets: row.net_assets,
+            revenue: row.revenue,
+            net_profit: row.net_profit,
+            operating_profit: row.operating_profit,
+            total_shares: row.total_shares,
+            float_shares: row.float_shares,
+            shareholders: row.shareholders,
+            province_code: row.province_code,
+            industry_code: row.industry_code,
+        }
+    }
 }
 
 pub(crate) fn write_klines(
@@ -507,25 +466,28 @@ pub(crate) fn write_ticks(
     Ok(rows.len())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_quote_snapshot(
     conn: &Connection,
-    code: &str,
-    ts: &str,
-    price: Option<f64>,
-    pre_close: Option<f64>,
-    open: Option<f64>,
-    high: Option<f64>,
-    low: Option<f64>,
-    volume: Option<f64>,
-    amount: Option<f64>,
+    row: &QuoteSnapshotRow,
     depth: Option<&Value>,
     run_id: Option<i64>,
 ) -> Result<()> {
     let depth_json = depth.map(serde_json::to_string).transpose()?;
     conn.execute(
         SQL_QUOTE_SNAPSHOT,
-        params![code, ts, price, pre_close, open, high, low, volume, amount, depth_json, run_id,],
+        params![
+            row.code,
+            row.ts,
+            row.price,
+            row.pre_close,
+            row.open,
+            row.high,
+            row.low,
+            row.volume,
+            row.amount,
+            depth_json,
+            run_id,
+        ],
     )?;
     Ok(())
 }
@@ -605,7 +567,7 @@ mod tests {
 
     use super::*;
     use crate::error::StoreError;
-    use crate::model::{CollectionMode, NewTask};
+    use crate::model::{CollectionMode, NewTask, RunStart};
     use crate::Store;
 
     fn store() -> Store {
@@ -638,15 +600,15 @@ mod tests {
     fn closure_error_rolls_back_payload_and_typed_rows() -> Result<()> {
         let store = store();
         let outcome: Result<()> = store.write_batch(|batch| {
-            batch.upsert_payload(
-                None,
-                7709,
-                "kline.daily",
-                "sz000001",
-                "2026-11-28",
-                "hash",
-                &json!({"bars": []}),
-            )?;
+            batch.upsert_payload(&NewPayload {
+                run_id: None,
+                port: 7709,
+                dataset: "kline.daily",
+                code: "sz000001",
+                trade_date: "2026-11-28",
+                params_hash: "hash",
+                payload: &json!({"bars": []}),
+            })?;
             batch.upsert_klines(&[one_bar()], None)?;
             Err(StoreError::Invalid("simulated failure".to_owned()))
         });
@@ -662,15 +624,15 @@ mod tests {
     fn checkpoint_fk_failure_rolls_back_the_whole_shard() -> Result<()> {
         let store = store();
         let outcome: Result<()> = store.write_batch(|batch| {
-            batch.upsert_payload(
-                None,
-                7709,
-                "kline.daily",
-                "sz000001",
-                "2026-11-28",
-                "hash",
-                &json!({"bars": []}),
-            )?;
+            batch.upsert_payload(&NewPayload {
+                run_id: None,
+                port: 7709,
+                dataset: "kline.daily",
+                code: "sz000001",
+                trade_date: "2026-11-28",
+                params_hash: "hash",
+                payload: &json!({"bars": []}),
+            })?;
             batch.upsert_klines(&[one_bar()], None)?;
             // Run 4242 was never opened, so this statement fails in SQLite.
             batch.save_checkpoint(4242, "sz000001", &json!({"rows": 1}), "success", 1)
@@ -692,25 +654,25 @@ mod tests {
             json!({"code": "000001"}),
             CollectionMode::Full,
         ))?;
-        let run_id = store.start_run(
+        let run_id = store.start_run(&RunStart {
             task_id,
-            "manual",
-            CollectionMode::Full,
-            None,
-            None,
-            None,
-            None,
-        )?;
+            trigger: "manual",
+            mode: CollectionMode::Full,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        })?;
         store.write_batch(|batch| {
-            batch.upsert_payload(
-                Some(run_id),
-                7709,
-                "kline.daily",
-                "sz000001",
-                "2026-11-28",
-                "hash",
-                &json!({"bars": []}),
-            )?;
+            batch.upsert_payload(&NewPayload {
+                run_id: Some(run_id),
+                port: 7709,
+                dataset: "kline.daily",
+                code: "sz000001",
+                trade_date: "2026-11-28",
+                params_hash: "hash",
+                payload: &json!({"bars": []}),
+            })?;
             batch.upsert_klines(&[one_bar()], Some(run_id))?;
             batch.save_checkpoint(run_id, "sz000001", &json!({"rows": 1}), "success", 1)
         })?;
