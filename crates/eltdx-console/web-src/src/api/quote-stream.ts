@@ -11,6 +11,16 @@ import { useEffect, useState } from "react";
 /** 网关对单次 quotes.subscribe 的硬上限。 */
 export const MAX_CODES_PER_SUBSCRIBE = 100;
 
+/**
+ * 连接存活超过这个时长才算「稳定」，此后断开才把退避归零。
+ *
+ * 为什么需要它：连接**建立**不等于连接**可用**。配额耗尽、上游拒绝、后端正在
+ * 重启，都会给出「101 之后立刻 close」。若在 onopen 就把退避归零，这类失败会
+ * 让客户端退化成每秒一次的重连风暴，而界面上只看得到状态在 connecting /
+ * reconnecting 之间闪——和「正在恢复」长得一模一样。
+ */
+export const STABLE_CONNECTION_MS = 5_000;
+
 export type StreamStatus = "idle" | "connecting" | "live" | "reconnecting";
 
 export interface QuoteLevel {
@@ -88,6 +98,9 @@ export function useQuoteStream(codes: string[], enabled: boolean): StreamState {
     let disposed = false;
     let socket: WebSocket | null = null;
     let retry = 0;
+    // 当前连接是什么时候建立的；0 表示此刻没有存活连接。用来判断断开的是
+    // 「一条稳定连接」还是「刚连上就被关掉」。
+    let connectedAt = 0;
     let timer: number | undefined;
 
     const connect = () => {
@@ -97,7 +110,9 @@ export function useQuoteStream(codes: string[], enabled: boolean): StreamState {
       socket = ws;
 
       ws.onopen = () => {
-        retry = 0;
+        // 注意这里**不**重置 retry：一条刚建立就断掉的连接不该被当成恢复成功。
+        // 退避在 onclose 里按存活时长决定是否归零。
+        connectedAt = Date.now();
         setState((prev) => ({ ...prev, status: "live", error: null, skipped: [] }));
         for (let index = 0; index < targets.length; index += MAX_CODES_PER_SUBSCRIBE) {
           ws.send(
@@ -150,6 +165,12 @@ export function useQuoteStream(codes: string[], enabled: boolean): StreamState {
 
       ws.onclose = () => {
         if (disposed) return;
+        // 只有存活够久的连接才把退避归零。连上就被关（配额耗尽、上游拒绝、
+        // 后端重启中）如果也归零，退避会永远停在 1s，变成每秒一次的重连风暴。
+        if (connectedAt !== 0 && Date.now() - connectedAt >= STABLE_CONNECTION_MS) {
+          retry = 0;
+        }
+        connectedAt = 0;
         // 指数退避、上限 10s：控制台重启通常几秒就回来，长期离线也不该刷屏重连。
         const delay = Math.min(10_000, 1000 * 2 ** Math.min(retry, 4));
         retry += 1;
