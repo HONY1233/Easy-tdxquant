@@ -13,7 +13,7 @@ pub mod model;
 pub mod schema;
 mod store;
 
-pub use batch::Batch;
+pub use batch::{Batch, NewPayload};
 pub use compress::{ENC_PLAIN, ENC_ZLIB};
 pub use error::StoreError;
 pub use maintenance::{CompressProgress, PageStats, PayloadStats, TableFootprint};
@@ -22,7 +22,7 @@ pub use model::{
     ClassifyTarget, CollectionMode, CollectionTask, DatasetExpectation, DatasetState, F10Row,
     FinancialArchiveRow, FinancialReportRow, FinancialSnapshotRow, KlineRow, KlineVersion,
     McpCallRow, McpToolState, MinuteRow, NewTask, NewsArticle, NewsArticleInput, NewsBody,
-    NewsChannel, PayloadRow, QuoteSnapshotRow, RunStatus, RunSummary, TickRow,
+    NewsChannel, PayloadRow, QuoteSnapshotRow, RunStart, RunStatus, RunSummary, TickRow,
 };
 pub use store::{Result, Store};
 
@@ -94,39 +94,43 @@ mod tests {
     fn financial_and_capital_tables_upsert_idempotently() -> Result<()> {
         let store = store();
         store.upsert_financial_snapshot(
-            "sz000001",
-            "2026-08-15",
-            Some("1991-04-03"),
-            Some(1.24),
-            Some(24.56),
-            Some(6_028_785_152_000.0),
-            Some(556_700_992_000.0),
-            Some(103_100_000_000.0),
-            Some(39_186_000_000.0),
-            Some(46_847_000_000.0),
-            Some(19_405_918_750.0),
-            Some(19_405_685_000.0),
-            Some(406_492),
-            Some(18),
-            Some(1),
+            &FinancialSnapshotRow {
+                code: "sz000001".to_owned(),
+                updated_date: "2026-08-15".to_owned(),
+                ipo_date: Some("1991-04-03".to_owned()),
+                eps: Some(1.24),
+                bvps: Some(24.56),
+                total_assets: Some(6_028_785_152_000.0),
+                net_assets: Some(556_700_992_000.0),
+                revenue: Some(103_100_000_000.0),
+                net_profit: Some(39_186_000_000.0),
+                operating_profit: Some(46_847_000_000.0),
+                total_shares: Some(19_405_918_750.0),
+                float_shares: Some(19_405_685_000.0),
+                shareholders: Some(406_492),
+                province_code: Some(18),
+                industry_code: Some(1),
+            },
             None,
         )?;
         store.upsert_financial_snapshot(
-            "sz000001",
-            "2026-08-15",
-            Some("1991-04-03"),
-            Some(1.30),
-            Some(24.56),
-            Some(6_028_785_152_000.0),
-            Some(556_700_992_000.0),
-            Some(103_100_000_000.0),
-            Some(39_186_000_000.0),
-            Some(46_847_000_000.0),
-            Some(19_405_918_750.0),
-            Some(19_405_685_000.0),
-            Some(406_492),
-            Some(18),
-            Some(1),
+            &FinancialSnapshotRow {
+                code: "sz000001".to_owned(),
+                updated_date: "2026-08-15".to_owned(),
+                ipo_date: Some("1991-04-03".to_owned()),
+                eps: Some(1.30),
+                bvps: Some(24.56),
+                total_assets: Some(6_028_785_152_000.0),
+                net_assets: Some(556_700_992_000.0),
+                revenue: Some(103_100_000_000.0),
+                net_profit: Some(39_186_000_000.0),
+                operating_profit: Some(46_847_000_000.0),
+                total_shares: Some(19_405_918_750.0),
+                float_shares: Some(19_405_685_000.0),
+                shareholders: Some(406_492),
+                province_code: Some(18),
+                industry_code: Some(1),
+            },
             None,
         )?;
         assert_eq!(store.count_financial_snapshots()?, 1);
@@ -134,25 +138,29 @@ mod tests {
         assert_eq!(snapshots[0].eps, Some(1.30));
 
         store.upsert_capital_change(
-            "sz000001",
-            "1990-03-01",
-            1,
-            Some("除权除息"),
-            Some(0.0),
-            Some(3.56),
-            Some(0.0),
-            Some(1.0),
+            &CapitalChangeRow {
+                code: "sz000001".to_owned(),
+                change_date: "1990-03-01".to_owned(),
+                category: 1,
+                category_name: Some("除权除息".to_owned()),
+                c1: Some(0.0),
+                c2: Some(3.56),
+                c3: Some(0.0),
+                c4: Some(1.0),
+            },
             None,
         )?;
         store.upsert_capital_change(
-            "sz000001",
-            "1990-03-01",
-            1,
-            Some("除权除息"),
-            Some(0.0),
-            Some(3.60),
-            Some(0.0),
-            Some(1.0),
+            &CapitalChangeRow {
+                code: "sz000001".to_owned(),
+                change_date: "1990-03-01".to_owned(),
+                category: 1,
+                category_name: Some("除权除息".to_owned()),
+                c1: Some(0.0),
+                c2: Some(3.60),
+                c3: Some(0.0),
+                c4: Some(1.0),
+            },
             None,
         )?;
         assert_eq!(store.count_capital_changes()?, 1);
@@ -174,25 +182,25 @@ mod tests {
         );
         let task_id = store.create_task(&task)?;
         assert_eq!(store.last_run_started(task_id)?, None);
-        let first = store.start_run(
+        let first = store.start_run(&RunStart {
             task_id,
-            "console",
-            CollectionMode::Incremental,
-            None,
-            None,
-            None,
-            None,
-        )?;
+            trigger: "console",
+            mode: CollectionMode::Incremental,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        })?;
         store.finish_run(first, RunStatus::Success, 1, 10, None, None)?;
-        let second = store.start_run(
+        let second = store.start_run(&RunStart {
             task_id,
-            "schedule",
-            CollectionMode::Incremental,
-            None,
-            None,
-            None,
-            None,
-        )?;
+            trigger: "schedule",
+            mode: CollectionMode::Incremental,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        })?;
         store.finish_run(second, RunStatus::Success, 2, 20, None, None)?;
         let latest = store.last_run_started(task_id)?;
         assert!(latest.is_some(), "started_at must be recorded");
@@ -303,15 +311,15 @@ mod tests {
             CollectionMode::Full,
         );
         let task_id = store.create_task(&task)?;
-        let run_id = store.start_run(
+        let run_id = store.start_run(&RunStart {
             task_id,
-            "manual",
-            CollectionMode::Full,
-            Some("2026-01-01"),
-            Some("2026-11-28"),
-            None,
-            None,
-        )?;
+            trigger: "manual",
+            mode: CollectionMode::Full,
+            range_start: Some("2026-01-01"),
+            range_end: Some("2026-11-28"),
+            watermark_before: None,
+            resumed_from: None,
+        })?;
         store.save_checkpoint(run_id, "shard-1", &json!({"page": 3}), "running", 300)?;
         store.save_checkpoint(run_id, "shard-1", &json!({"page": 4}), "done", 400)?;
 
@@ -450,15 +458,15 @@ mod tests {
         task.overlap_days = 3;
         let id = store.create_task(&task)?;
         store.set_task_enabled(id, false)?;
-        let run_id = store.start_run(
-            id,
-            "manual",
-            CollectionMode::Incremental,
-            None,
-            None,
-            None,
-            None,
-        )?;
+        let run_id = store.start_run(&RunStart {
+            task_id: id,
+            trigger: "manual",
+            mode: CollectionMode::Incremental,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        })?;
 
         let mut edited = NewTask::new(
             "edited",
@@ -505,15 +513,15 @@ mod tests {
             CollectionMode::Full,
         );
         let task_id = store.create_task(&task)?;
-        let run_id = store.start_run(
+        let run_id = store.start_run(&RunStart {
             task_id,
-            "manual",
-            CollectionMode::Full,
-            None,
-            None,
-            None,
-            None,
-        )?;
+            trigger: "manual",
+            mode: CollectionMode::Full,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        })?;
 
         store.touch_run_progress(run_id, 2, 120, 4096)?;
         let running = match store
@@ -577,15 +585,15 @@ mod tests {
             "test payload must clear the compression threshold, got {}",
             expected.len()
         );
-        store.upsert_payload(
-            None,
-            7709,
-            "kline.daily",
-            "sz000001",
-            "2026-11-28",
-            "hash",
-            &payload,
-        )?;
+        store.upsert_payload(&NewPayload {
+            run_id: None,
+            port: 7709,
+            dataset: "kline.daily",
+            code: "sz000001",
+            trade_date: "2026-11-28",
+            params_hash: "hash",
+            payload: &payload,
+        })?;
 
         // The value read back is the contract: compression is an on-disk
         // detail, so anything that survives a round trip through
@@ -643,15 +651,15 @@ mod tests {
             })
             .collect();
         let payload = json!({ "code": "sz000001", "points": points });
-        store.upsert_payload(
-            None,
-            7709,
-            "kline.daily",
-            "sz000001",
-            "2026-11-28",
-            "hash",
-            &payload,
-        )?;
+        store.upsert_payload(&NewPayload {
+            run_id: None,
+            port: 7709,
+            dataset: "kline.daily",
+            code: "sz000001",
+            trade_date: "2026-11-28",
+            params_hash: "hash",
+            payload: &payload,
+        })?;
         assert_eq!(store.payload_stats()?.compressed_rows, 1);
         let compressed = store.get_payload(1)?;
 
@@ -670,15 +678,15 @@ mod tests {
     #[test]
     fn small_payload_stays_text_and_is_not_retried_forever() -> Result<()> {
         let store = store();
-        store.upsert_payload(
-            None,
-            7709,
-            "quote",
-            "sz000001",
-            "2026-11-28",
-            "hash",
-            &json!({"price": 10.0}),
-        )?;
+        store.upsert_payload(&NewPayload {
+            run_id: None,
+            port: 7709,
+            dataset: "quote",
+            code: "sz000001",
+            trade_date: "2026-11-28",
+            params_hash: "hash",
+            payload: &json!({"price": 10.0}),
+        })?;
         let stats = store.payload_stats()?;
         assert_eq!(stats.compressed_rows, 0);
         // Below the threshold means "not worth looking at", not "pending": the
@@ -695,15 +703,15 @@ mod tests {
     fn compress_payloads_converts_legacy_rows_and_is_idempotent() -> Result<()> {
         let store = store();
         let payload = bulky_payload(300);
-        store.upsert_payload(
-            None,
-            7709,
-            "kline.daily",
-            "sz000001",
-            "2026-11-28",
-            "hash",
-            &payload,
-        )?;
+        store.upsert_payload(&NewPayload {
+            run_id: None,
+            port: 7709,
+            dataset: "kline.daily",
+            code: "sz000001",
+            trade_date: "2026-11-28",
+            params_hash: "hash",
+            payload: &payload,
+        })?;
 
         // Reconstruct the pre-v11 shape: plain text in the column, no flag, no
         // size. Decompressing is how a legacy row actually looks, so this
@@ -734,15 +742,15 @@ mod tests {
         let store = store();
         let payload = bulky_payload(200);
         let expected = serde_json::to_string(&payload)?;
-        store.upsert_payload(
-            None,
-            7709,
-            "kline.daily",
-            "sz000001",
-            "2026-11-28",
-            "hash",
-            &payload,
-        )?;
+        store.upsert_payload(&NewPayload {
+            run_id: None,
+            port: 7709,
+            dataset: "kline.daily",
+            code: "sz000001",
+            trade_date: "2026-11-28",
+            params_hash: "hash",
+            payload: &payload,
+        })?;
         assert_eq!(store.payload_stats()?.compressed_rows, 1);
 
         let restored = store.decompress_payloads(100)?;
@@ -787,24 +795,24 @@ mod tests {
     #[test]
     fn payload_and_kline_upserts_are_idempotent() -> Result<()> {
         let store = store();
-        store.upsert_payload(
-            None,
-            7709,
-            "quote",
-            "sz000001",
-            "2026-11-28",
-            "hash",
-            &json!({"price": 10.0}),
-        )?;
-        store.upsert_payload(
-            None,
-            7709,
-            "quote",
-            "sz000001",
-            "2026-11-28",
-            "hash",
-            &json!({"price": 10.5}),
-        )?;
+        store.upsert_payload(&NewPayload {
+            run_id: None,
+            port: 7709,
+            dataset: "quote",
+            code: "sz000001",
+            trade_date: "2026-11-28",
+            params_hash: "hash",
+            payload: &json!({"price": 10.0}),
+        })?;
+        store.upsert_payload(&NewPayload {
+            run_id: None,
+            port: 7709,
+            dataset: "quote",
+            code: "sz000001",
+            trade_date: "2026-11-28",
+            params_hash: "hash",
+            payload: &json!({"price": 10.5}),
+        })?;
         assert_eq!(store.count_payloads()?, 1);
 
         store.upsert_kline(
@@ -838,28 +846,32 @@ mod tests {
         assert_eq!(store.count_klines()?, 1);
 
         store.upsert_quote_snapshot(
-            "sz000001",
-            "2026-11-28T09:30:00Z",
-            Some(10.5),
-            Some(10.0),
-            Some(10.1),
-            Some(10.8),
-            Some(10.0),
-            Some(1000.0),
-            Some(10500.0),
+            &QuoteSnapshotRow {
+                code: "sz000001".to_owned(),
+                ts: "2026-11-28T09:30:00Z".to_owned(),
+                price: Some(10.5),
+                pre_close: Some(10.0),
+                open: Some(10.1),
+                high: Some(10.8),
+                low: Some(10.0),
+                volume: Some(1000.0),
+                amount: Some(10500.0),
+            },
             Some(&json!({"bid": [[10.49, 100]]})),
             None,
         )?;
         store.upsert_quote_snapshot(
-            "sz000001",
-            "2026-11-28T09:30:00Z",
-            Some(10.6),
-            Some(10.0),
-            Some(10.1),
-            Some(10.8),
-            Some(10.0),
-            Some(1100.0),
-            Some(11660.0),
+            &QuoteSnapshotRow {
+                code: "sz000001".to_owned(),
+                ts: "2026-11-28T09:30:00Z".to_owned(),
+                price: Some(10.6),
+                pre_close: Some(10.0),
+                open: Some(10.1),
+                high: Some(10.8),
+                low: Some(10.0),
+                volume: Some(1100.0),
+                amount: Some(11660.0),
+            },
             None,
             None,
         )?;
@@ -1191,13 +1203,15 @@ mod tests {
             CollectionMode::Full,
         ))?;
         let run_id = store.begin_run(
-            task_id,
-            "manual",
-            CollectionMode::Full,
-            None,
-            None,
-            None,
-            None,
+            &RunStart {
+                task_id,
+                trigger: "manual",
+                mode: CollectionMode::Full,
+                range_start: None,
+                range_end: None,
+                watermark_before: None,
+                resumed_from: None,
+            },
             Some(37),
         )?;
         let runs = store.recent_runs(1)?;
@@ -1225,15 +1239,15 @@ mod tests {
             json!({"code": "sz000001"}),
             CollectionMode::Full,
         ))?;
-        let run_id = store.start_run(
+        let run_id = store.start_run(&RunStart {
             task_id,
-            "manual",
-            CollectionMode::Full,
-            None,
-            None,
-            None,
-            None,
-        )?;
+            trigger: "manual",
+            mode: CollectionMode::Full,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        })?;
         {
             let conn = Connection::open(&path)?;
             let rejected_update = conn.execute(

@@ -10,7 +10,7 @@ use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
 use serde_json::Value;
 
-use crate::batch::{self, Batch};
+use crate::batch::{self, Batch, NewPayload};
 use crate::error::StoreError;
 use crate::maintenance::{CompressProgress, PageStats, PayloadStats, TableFootprint};
 use crate::model::{
@@ -18,7 +18,8 @@ use crate::model::{
     ClassifyTarget, CollectionMode, CollectionTask, DatasetExpectation, DatasetState, F10Row,
     FinancialArchiveRow, FinancialReportRow, FinancialSnapshotRow, KlineRow, KlineVersion,
     McpCallRow, McpToolState, MinuteRow, NewTask, NewsArticle, NewsArticleInput, NewsBody,
-    NewsCategory, NewsChannel, PayloadRow, QuoteSnapshotRow, RunStatus, RunSummary, TickRow,
+    NewsCategory, NewsChannel, PayloadRow, QuoteSnapshotRow, RunStart, RunStatus, RunSummary,
+    TickRow,
 };
 use crate::schema::{
     MIGRATION_1, MIGRATION_10, MIGRATION_11, MIGRATION_11_ADD_COLUMNS, MIGRATION_12, MIGRATION_2,
@@ -560,27 +561,9 @@ impl Store {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn start_run(
-        &self,
-        task_id: i64,
-        trigger: &str,
-        mode: CollectionMode,
-        range_start: Option<&str>,
-        range_end: Option<&str>,
-        watermark_before: Option<&str>,
-        resumed_from: Option<i64>,
-    ) -> Result<i64> {
-        self.begin_run(
-            task_id,
-            trigger,
-            mode,
-            range_start,
-            range_end,
-            watermark_before,
-            resumed_from,
-            None,
-        )
+    /// Opens a run row without a shard count.
+    pub fn start_run(&self, start: &RunStart<'_>) -> Result<i64> {
+        self.begin_run(start, None)
     }
 
     /// Opens a run row and snapshots the shard count it is about to work through.
@@ -588,18 +571,7 @@ impl Store {
     /// The count is stored rather than derived on read: the console used to
     /// recompute it from the task definition every time, so editing a task
     /// rewrote the progress denominator of runs that had already finished.
-    #[allow(clippy::too_many_arguments)]
-    pub fn begin_run(
-        &self,
-        task_id: i64,
-        trigger: &str,
-        mode: CollectionMode,
-        range_start: Option<&str>,
-        range_end: Option<&str>,
-        watermark_before: Option<&str>,
-        resumed_from: Option<i64>,
-        total_shards: Option<i64>,
-    ) -> Result<i64> {
+    pub fn begin_run(&self, start: &RunStart<'_>, total_shards: Option<i64>) -> Result<i64> {
         let conn = self.conn()?;
         conn.execute(
             &format!(
@@ -608,13 +580,13 @@ impl Store {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, {NOW}, 'running', ?8)"
             ),
             params![
-                task_id,
-                trigger,
-                mode.as_str(),
-                range_start,
-                range_end,
-                watermark_before,
-                resumed_from,
+                start.task_id,
+                start.trigger,
+                start.mode.as_str(),
+                start.range_start,
+                start.range_end,
+                start.watermark_before,
+                start.resumed_from,
                 total_shards,
             ],
         )?;
@@ -861,48 +833,13 @@ impl Store {
         ))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn upsert_financial_snapshot(
         &self,
-        code: &str,
-        updated_date: &str,
-        ipo_date: Option<&str>,
-        eps: Option<f64>,
-        bvps: Option<f64>,
-        total_assets: Option<f64>,
-        net_assets: Option<f64>,
-        revenue: Option<f64>,
-        net_profit: Option<f64>,
-        operating_profit: Option<f64>,
-        total_shares: Option<f64>,
-        float_shares: Option<f64>,
-        shareholders: Option<i64>,
-        province_code: Option<i64>,
-        industry_code: Option<i64>,
+        row: &FinancialSnapshotRow,
         run_id: Option<i64>,
     ) -> Result<()> {
         let conn = self.conn()?;
-        batch::write_financial_snapshot(
-            &conn,
-            &batch::FinancialSnapshot {
-                code,
-                updated_date,
-                ipo_date,
-                eps,
-                bvps,
-                total_assets,
-                net_assets,
-                revenue,
-                net_profit,
-                operating_profit,
-                total_shares,
-                float_shares,
-                shareholders,
-                province_code,
-                industry_code,
-            },
-            run_id,
-        )
+        batch::write_financial_snapshot(&conn, &batch::FinancialSnapshot::from(row), run_id)
     }
 
     pub fn list_financial_snapshots(
@@ -952,34 +889,9 @@ impl Store {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn upsert_capital_change(
-        &self,
-        code: &str,
-        change_date: &str,
-        category: i64,
-        category_name: Option<&str>,
-        c1: Option<f64>,
-        c2: Option<f64>,
-        c3: Option<f64>,
-        c4: Option<f64>,
-        run_id: Option<i64>,
-    ) -> Result<()> {
+    pub fn upsert_capital_change(&self, row: &CapitalChangeRow, run_id: Option<i64>) -> Result<()> {
         let conn = self.conn()?;
-        batch::write_capital_change(
-            &conn,
-            &CapitalChangeRow {
-                code: code.to_owned(),
-                change_date: change_date.to_owned(),
-                category,
-                category_name: category_name.map(str::to_owned),
-                c1,
-                c2,
-                c3,
-                c4,
-            },
-            run_id,
-        )
+        batch::write_capital_change(&conn, row, run_id)
     }
 
     pub fn list_capital_changes(
@@ -1594,28 +1506,8 @@ impl Store {
         Ok(checkpoints)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn upsert_payload(
-        &self,
-        run_id: Option<i64>,
-        port: u16,
-        dataset: &str,
-        code: &str,
-        trade_date: &str,
-        params_hash: &str,
-        payload: &Value,
-    ) -> Result<()> {
-        self.write_batch(|batch| {
-            batch.upsert_payload(
-                run_id,
-                port,
-                dataset,
-                code,
-                trade_date,
-                params_hash,
-                payload,
-            )
-        })
+    pub fn upsert_payload(&self, row: &NewPayload<'_>) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_payload(row))
     }
 
     pub fn count_payloads(&self) -> Result<i64> {
@@ -1669,26 +1561,13 @@ impl Store {
         Ok(conn.query_row("SELECT COUNT(*) FROM kline_bars", [], |row| row.get(0))?)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn upsert_quote_snapshot(
         &self,
-        code: &str,
-        ts: &str,
-        price: Option<f64>,
-        pre_close: Option<f64>,
-        open: Option<f64>,
-        high: Option<f64>,
-        low: Option<f64>,
-        volume: Option<f64>,
-        amount: Option<f64>,
+        row: &QuoteSnapshotRow,
         depth: Option<&Value>,
         run_id: Option<i64>,
     ) -> Result<()> {
-        self.write_batch(|batch| {
-            batch.upsert_quote_snapshot(
-                code, ts, price, pre_close, open, high, low, volume, amount, depth, run_id,
-            )
-        })
+        self.write_batch(|batch| batch.upsert_quote_snapshot(row, depth, run_id))
     }
 
     pub fn count_quote_snapshots(&self) -> Result<i64> {

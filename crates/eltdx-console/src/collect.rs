@@ -13,7 +13,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eltdx_store::{CollectionMode, CollectionTask, RunStatus, Store, StoreError};
+use eltdx_store::{
+    CollectionMode, CollectionTask, NewPayload, RunStart, RunStatus, Store, StoreError,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -181,13 +183,15 @@ pub async fn start_run(
     // green while the shards are already in flight.
     let run_id = tokio::task::spawn_blocking(move || -> Result<i64, StoreError> {
         let run_id = store.begin_run(
-            task.id,
-            &trigger,
-            task.mode,
-            None,
-            None,
-            None,
-            resumed_from,
+            &RunStart {
+                task_id: task.id,
+                trigger: &trigger,
+                mode: task.mode,
+                range_start: None,
+                range_end: None,
+                watermark_before: None,
+                resumed_from,
+            },
             Some(total_shards),
         )?;
         store.mark_dataset_running(&dataset, &scope_key, run_id)?;
@@ -740,15 +744,15 @@ async fn persist(
         // Raw payload, typed projection and completion marker are one unit: a
         // shard that half-writes is indistinguishable from one never collected.
         store.write_batch(|batch| {
-            batch.upsert_payload(
-                Some(run_id),
+            batch.upsert_payload(&NewPayload {
+                run_id: Some(run_id),
                 port,
-                &dataset,
-                &code,
-                &trade_date,
-                &hash,
-                &payload,
-            )?;
+                dataset: &dataset,
+                code: &code,
+                trade_date: &trade_date,
+                params_hash: &hash,
+                payload: &payload,
+            })?;
             let typed = crate::datasets::persist_typed_in(
                 batch,
                 &dataset,
