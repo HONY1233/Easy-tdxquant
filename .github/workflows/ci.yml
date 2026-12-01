@@ -158,6 +158,23 @@ jobs:
       - run: python -m mkdocs build --strict
       - run: python scripts/verification/check_pages_links.py site
 
+  web-frontend:
+    name: Console frontend type check and vitest
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/eltdx-console/web-src/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: crates/eltdx-console/web-src
+      - run: npm run check
+        working-directory: crates/eltdx-console/web-src
+      - run: npm test
+        working-directory: crates/eltdx-console/web-src
+
   native-dist:
     name: Five wheels, sdist, and install smoke
     if: github.event_name == 'push'
