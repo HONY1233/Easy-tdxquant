@@ -10,6 +10,7 @@ import { CollectView } from "@/views/collect";
 import { DataView } from "@/views/data";
 import { McpView } from "@/views/mcp";
 import { AuditView } from "@/views/audit";
+import { QuotesView } from "@/views/quotes";
 
 const NAV = [
   { path: "/overview", label: "驾驶舱", code: "01" },
@@ -17,6 +18,7 @@ const NAV = [
   { path: "/data", label: "数据", code: "03" },
   { path: "/mcp", label: "MCP", code: "04" },
   { path: "/audit", label: "审计", code: "05" },
+  { path: "/quotes", label: "行情", code: "06" },
 ];
 
 // 控制台只监听本机回环，无登录体系；打开即用。
@@ -57,6 +59,7 @@ export function App() {
             <Route path="/data" element={<DataView />} />
             <Route path="/mcp" element={<McpView />} />
             <Route path="/audit" element={<AuditView />} />
+            <Route path="/quotes" element={<QuotesView />} />
             <Route path="*" element={<Navigate to="/overview" replace />} />
           </Routes>
         </main>

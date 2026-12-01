@@ -2,10 +2,12 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { PageHeader, Panel, ErrorLine } from "@/components/panel";
 import { StatusDot, StatusSwitch, ProgressBar, type PipelinePhase } from "@/components/status";
+import { DatasetHealthPanel } from "@/components/dataset-health";
 import { Badge } from "@/components/ui/badge";
 import { PipelineRail } from "@/components/pipeline-rail";
+import { TaskDrawer } from "@/components/task-drawer";
 import { Button } from "@/components/ui/button";
-import { Input, Label, Select, Textarea } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
 import { useRuns, useTaskActions, useTasks, statusLabel } from "@/api/collect";
 import {
   useNewsChannelActions,
@@ -16,7 +18,6 @@ import {
 import { notify } from "@/components/toast";
 import { formatClock, formatDuration, formatBytes } from "@/lib/format";
 import type { RunStatus, RunSummary, Task } from "@/lib/types";
-import type { TaskInput } from "@/api/collect";
 
 // 采集：任务 → 运行 → 渠道 → 保留，一条纵向的管线管理线。
 // 所有写操作都对应一个真实端点，运行中的任务禁止编辑/删除（后端 409，界面先行禁用）。
@@ -59,6 +60,8 @@ export function CollectView() {
       />
 
       <ErrorLine error={tasks.isError ? tasks.error : null} />
+
+      <DatasetHealthPanel />
 
       <Panel
         title="任务"
@@ -185,21 +188,46 @@ export function CollectView() {
       )}
 
       {formOpen && (
-        <TaskForm
+        <TaskDrawer
           key={editing?.id ?? "new"}
           task={editing}
-          pending={actions.create.isPending || actions.update.isPending}
+          pending={
+            actions.create.isPending || actions.update.isPending || actions.runNow.isPending
+          }
           onClose={() => setFormOpen(false)}
-          onSubmit={(input) => {
-            const done = {
-              onSuccess: () => {
-                notify(editing ? "已保存任务" : "已创建任务", "ok");
+          onSubmit={(input, runAfter) => {
+            if (editing) {
+              actions.update.mutate(
+                { id: editing.id, input },
+                {
+                  onSuccess: () => {
+                    notify("已保存任务", "ok");
+                    setFormOpen(false);
+                  },
+                  onError: (error) => notify(String(error), "err"),
+                },
+              );
+              return;
+            }
+            actions.create.mutate(input, {
+              onSuccess: ({ id }) => {
                 setFormOpen(false);
+                if (!runAfter) {
+                  notify(`已创建任务 #${id}`, "ok");
+                  return;
+                }
+                // 创建后立刻试跑：绝大多数新建的意图就是验证这条路通不通。
+                actions.runNow.mutate(id, {
+                  onSuccess: (result) =>
+                    notify(
+                      `已创建任务 #${id} 并触发运行 #${(result as { run_id: number }).run_id}`,
+                      "ok",
+                    ),
+                  onError: (error) => notify(`任务 #${id} 已创建，但触发运行失败：${String(error)}`, "err"),
+                });
               },
-              onError: (error: unknown) => notify(String(error), "err"),
-            };
-            if (editing) actions.update.mutate({ id: editing.id, input }, done);
-            else actions.create.mutate(input, done);
+              onError: (error) => notify(String(error), "err"),
+            });
           }}
         />
       )}
@@ -316,205 +344,6 @@ function RunsPanel({
             </div>
           );
         })}
-      </div>
-    </Panel>
-  );
-}
-
-function TaskForm({
-  task,
-  pending,
-  onClose,
-  onSubmit,
-}: {
-  task: Task | null;
-  pending: boolean;
-  onClose: () => void;
-  onSubmit: (input: TaskInput) => void;
-}) {
-  const [name, setName] = useState(task?.name ?? "");
-  const [dataset, setDataset] = useState(task?.dataset ?? "");
-  const [method, setMethod] = useState(task?.method ?? "");
-  const [params, setParams] = useState(task ? JSON.stringify(task.params ?? {}, null, 2) : '{\n  "codes": ["sz000001"]\n}');
-  const [mode, setMode] = useState<string>(task?.mode ?? "incremental");
-  const [scheduleKind, setScheduleKind] = useState<string>(task?.schedule_kind ?? "manual");
-  const [scheduleExpr, setScheduleExpr] = useState(task?.schedule_expr ?? "");
-  const [shardSize, setShardSize] = useState(String(task?.shard_size ?? 100));
-  const [concurrency, setConcurrency] = useState(String(task?.concurrency ?? 1));
-  const [timeoutMs, setTimeoutMs] = useState(String(task?.timeout_ms ?? 8000));
-  const [retry, setRetry] = useState(String(task?.retry ?? 2));
-  const [watermarkType, setWatermarkType] = useState(task?.watermark_type ?? "");
-  const [overlapDays, setOverlapDays] = useState(String(task?.overlap_days ?? 0));
-  const [maxPages, setMaxPages] = useState(task?.max_pages ? String(task.max_pages) : "");
-  const [maxRecords, setMaxRecords] = useState(task?.max_records ? String(task.max_records) : "");
-  const [retentionDays, setRetentionDays] = useState(task?.retention_days ? String(task.retention_days) : "");
-  const [error, setError] = useState<string | null>(null);
-
-  const submit = () => {
-    let parsed: unknown;
-    try {
-      parsed = params.trim() ? JSON.parse(params) : {};
-    } catch {
-      setError("params 不是合法 JSON");
-      return;
-    }
-    if (!name.trim() || !dataset.trim() || !method.trim()) {
-      setError("任务名、数据集、方法都必填");
-      return;
-    }
-    if (scheduleKind !== "manual" && !scheduleExpr.trim()) {
-      setError("非手动调度必须填写调度表达式");
-      return;
-    }
-    setError(null);
-    onSubmit({
-      name: name.trim(),
-      dataset: dataset.trim(),
-      method: method.trim(),
-      params: (parsed ?? {}) as Record<string, unknown>,
-      mode,
-      schedule_kind: scheduleKind,
-      schedule_expr: scheduleKind === "manual" ? null : scheduleExpr.trim(),
-      shard_size: Number(shardSize) || 100,
-      concurrency: Number(concurrency) || 1,
-      timeout_ms: Number(timeoutMs) || 8000,
-      retry: Number(retry),
-      watermark_type: watermarkType.trim() || null,
-      overlap_days: Number(overlapDays) || 0,
-      max_pages: maxPages ? Number(maxPages) : null,
-      max_records: maxRecords ? Number(maxRecords) : null,
-      retention_days: retentionDays ? Number(retentionDays) : null,
-    });
-  };
-
-  return (
-    <Panel
-      title={task ? `编辑任务 #${task.id}` : "新建任务"}
-      hint={task ? "运行中的任务不可编辑" : "四段式：基本 → 调度 → 执行 → 保留"}
-      actions={
-        <>
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            取消
-          </Button>
-          <Button size="sm" disabled={pending} onClick={submit}>
-            {task ? "保存修改" : "创建任务"}
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-3">
-        <ErrorLine error={error} />
-
-        <div className="grid grid-cols-4 gap-3 max-xl:grid-cols-2">
-          <div className="col-span-2 max-xl:col-span-1">
-            <Label>任务名</Label>
-            <Input value={name} onChange={(event) => setName(event.target.value)} placeholder="日线全市场" />
-          </div>
-          <div>
-            <Label>数据集</Label>
-            <Input value={dataset} onChange={(event) => setDataset(event.target.value)} placeholder="klines" />
-          </div>
-          <div>
-            <Label>方法</Label>
-            <Input value={method} onChange={(event) => setMethod(event.target.value)} placeholder="bars.kline" />
-          </div>
-        </div>
-
-        <div>
-          <Label>params（JSON）</Label>
-          <Textarea
-            rows={4}
-            value={params}
-            onChange={(event) => setParams(event.target.value)}
-            className="w-full"
-            spellCheck={false}
-          />
-        </div>
-
-        <div className="grid grid-cols-4 gap-3 max-xl:grid-cols-2">
-          <div>
-            <Label>调度</Label>
-            <Select value={scheduleKind} onChange={(event) => setScheduleKind(event.target.value)} className="w-full">
-              <option value="manual">手动</option>
-              <option value="interval">间隔</option>
-              <option value="daily">每日</option>
-            </Select>
-          </div>
-          <div>
-            <Label>调度表达式</Label>
-            <Input
-              value={scheduleExpr}
-              onChange={(event) => setScheduleExpr(event.target.value)}
-              placeholder={scheduleKind === "daily" ? "09:30" : scheduleKind === "interval" ? "600" : "—"}
-              disabled={scheduleKind === "manual"}
-            />
-          </div>
-          <div>
-            <Label>模式</Label>
-            <Select value={mode} onChange={(event) => setMode(event.target.value)} className="w-full">
-              <option value="incremental">增量</option>
-              <option value="full">全量</option>
-              <option value="backfill">回补</option>
-              <option value="refresh">刷新</option>
-            </Select>
-          </div>
-          <div>
-            <Label>水位字段</Label>
-            <Input
-              value={watermarkType}
-              onChange={(event) => setWatermarkType(event.target.value)}
-              placeholder="trade_date"
-            />
-          </div>
-        </div>
-
-        <details className="rounded-[3px] border border-line-soft">
-          <summary className="cursor-pointer px-2.5 py-1.5 text-[12px] text-muted">执行参数</summary>
-          <div className="grid grid-cols-5 gap-3 px-2.5 py-2.5 max-xl:grid-cols-2">
-            <div>
-              <Label>分片大小</Label>
-              <Input value={shardSize} onChange={(event) => setShardSize(event.target.value)} />
-            </div>
-            <div>
-              <Label>并发</Label>
-              <Input value={concurrency} onChange={(event) => setConcurrency(event.target.value)} />
-            </div>
-            <div>
-              <Label>超时 ms</Label>
-              <Input value={timeoutMs} onChange={(event) => setTimeoutMs(event.target.value)} />
-            </div>
-            <div>
-              <Label>重试</Label>
-              <Input value={retry} onChange={(event) => setRetry(event.target.value)} />
-            </div>
-            <div>
-              <Label>最大页数</Label>
-              <Input value={maxPages} onChange={(event) => setMaxPages(event.target.value)} placeholder="不限" />
-            </div>
-            <div>
-              <Label>最大记录</Label>
-              <Input value={maxRecords} onChange={(event) => setMaxRecords(event.target.value)} placeholder="不限" />
-            </div>
-          </div>
-        </details>
-
-        <details className="rounded-[3px] border border-line-soft">
-          <summary className="cursor-pointer px-2.5 py-1.5 text-[12px] text-muted">水位与保留</summary>
-          <div className="grid grid-cols-3 gap-3 px-2.5 py-2.5 max-xl:grid-cols-1">
-            <div>
-              <Label>重叠天数</Label>
-              <Input value={overlapDays} onChange={(event) => setOverlapDays(event.target.value)} />
-            </div>
-            <div>
-              <Label>保留天数</Label>
-              <Input
-                value={retentionDays}
-                onChange={(event) => setRetentionDays(event.target.value)}
-                placeholder="沿用全局策略"
-              />
-            </div>
-          </div>
-        </details>
       </div>
     </Panel>
   );

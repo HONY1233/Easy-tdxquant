@@ -12,6 +12,21 @@ export function useOverview() {
   });
 }
 
+export interface MethodsPayload {
+  /** 网关签名白名单；写进任务的方法名必须落在这个集合里 */
+  methods: string[];
+  websocket_only?: string[];
+}
+
+/** 方法白名单随进程固定，不必重取。 */
+export function useMethods() {
+  return useQuery({
+    queryKey: ["methods"],
+    queryFn: () => get<MethodsPayload>("/api/methods"),
+    staleTime: Infinity,
+  });
+}
+
 export function useTasks(enabled: boolean) {
   return useQuery({
     queryKey: ["tasks"],

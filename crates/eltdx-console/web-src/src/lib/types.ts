@@ -148,3 +148,40 @@ export interface PayloadDetail {
   id: number;
   payload: string;
 }
+
+// —— 数据集新鲜度 ——
+
+/** 四档：未知不等于健康，未知是"从没试过"。 */
+export type Freshness = "fresh" | "stale" | "dead" | "unknown";
+
+export interface DatasetHealth {
+  dataset: string;
+  scope_key: string;
+  /** idle / running / success / failed，由库里的触发器约束 */
+  status: string;
+  watermark: string | null;
+  last_success_at: string | null;
+  last_attempt_at: string | null;
+  /** null 表示没有任何锚点（从未尝试），不是 0 */
+  lag_hours: number | null;
+  health: Freshness;
+  /** 判定原因：consecutive_failures / lag_exceeded / never_attempted / never_succeeded */
+  reason: string;
+  consecutive_failures: number;
+  last_error: string | null;
+  rows: number;
+  expectation: { prefix: string; max_lag_hours: number; stale_lag_hours: number } | null;
+}
+
+export interface DatasetsPayload {
+  datasets: DatasetHealth[];
+  summary: { total: number; fresh: number; stale: number; dead: number; unknown: number };
+  measured_at: string;
+}
+
+export interface RunShardDetail {
+  run: RunSummary;
+  shards: { success: number; failed: number; pending: number; running: number; recorded: number };
+  failed_shards: { shard_key: string; error: string | null; rows: number; updated_at: string }[];
+  failed_shards_truncated: boolean;
+}
