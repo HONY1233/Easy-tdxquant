@@ -19,6 +19,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
     let dist = manifest.join("web-src").join("dist").join("index.html");
     if !dist.is_file() {
+        // Staying buildable without Node is deliberate, but staying quiet is
+        // not: a binary that embeds the legacy page looks perfectly healthy
+        // until someone opens 行情, and nothing in the build output hints that
+        // a rebuild without `npm run build` produced the wrong UI.
+        println!(
+            "cargo:warning=web-src/dist/index.html is missing; embedding the legacy \
+             web/index.html instead. Run `npm run build` in \
+             crates/eltdx-console/web-src to ship the current console."
+        );
         return Ok(());
     }
 
