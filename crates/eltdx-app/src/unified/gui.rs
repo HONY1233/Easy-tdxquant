@@ -161,10 +161,15 @@ fn start_console(port: u16) {
             port,
             db_path: data_dir().join("console.db"),
             pool_size: eltdx_console::DEFAULT_POOL_SIZE,
-            // The desktop window is a single operator watching one screen; live
-            // quotes stay off until there is UI that consumes them, because
-            // reserving sockets costs collection throughput.
-            stream_conns: 0,
+            // Two connection groups (200 securities) are reserved for live
+            // quotes. Leaving this at 0 would not just save throughput: it
+            // would leave /api/stream unmounted, so the quotes page - which
+            // ships in this same window - could never work in the desktop
+            // build. The window exists to be looked at; a live panel that
+            // cannot connect is the one thing it must not ship.
+            //
+            // 2 of the 8 gateway connections leaves 6 for collection.
+            stream_conns: 2,
         };
         let _ = runtime.block_on(run_console(config));
     });
