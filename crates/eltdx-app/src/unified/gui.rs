@@ -160,6 +160,11 @@ fn start_console(port: u16) {
             bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
             port,
             db_path: data_dir().join("console.db"),
+            pool_size: eltdx_console::DEFAULT_POOL_SIZE,
+            // The desktop window is a single operator watching one screen; live
+            // quotes stay off until there is UI that consumes them, because
+            // reserving sockets costs collection throughput.
+            stream_conns: 0,
         };
         let _ = runtime.block_on(run_console(config));
     });
