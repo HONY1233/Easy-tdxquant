@@ -22,6 +22,16 @@ struct App {
     collections: rpc::CollectionCache,
     shutdown: watch::Receiver<bool>,
     subscriptions: ws::Subscriptions,
+    /// Ceiling on live subscriptions, counted in connection groups (one group
+    /// per 100 securities).
+    ///
+    /// `subscription::establish` only rejects a subscription whose groups exceed
+    /// the client pool. That bound is right for the gateway running alone, but
+    /// wrong for an embedder that shares those sockets with its own requests:
+    /// there the surplus shows up as requests queueing past the wire deadline on
+    /// the *embedder's* side, far from the subscription that caused it. Unlimited
+    /// by default; an embedder sets it to whatever it reserved.
+    max_subscription_groups: usize,
 }
 
 /// Shared gateway state for embedding the data plane in another server.
@@ -40,9 +50,20 @@ impl GatewayHandle {
                 collections: rpc::CollectionCache::default(),
                 shutdown: receiver,
                 subscriptions: ws::Subscriptions::default(),
+                max_subscription_groups: usize::MAX,
             },
             shutdown,
         }
+    }
+
+    /// Caps how many connection groups live subscriptions may pin.
+    ///
+    /// Set this to the number of sockets the embedder reserved for live quotes.
+    /// Without it a subscriber can pin as many groups as the pool has, which
+    /// silently starves the embedder's own requests.
+    pub fn with_subscription_groups(mut self, groups: usize) -> Self {
+        self.app.max_subscription_groups = groups;
+        self
     }
 
     pub fn router(&self) -> Router {
@@ -63,6 +84,30 @@ impl GatewayHandle {
                     Json(json!({"detail": "Method Not Allowed"})),
                 )
             })
+            .with_state(self.app.clone())
+    }
+
+    /// WebSocket-only router, mounted at `path`, for embedders that already own
+    /// an HTTP surface.
+    ///
+    /// [`router`](Self::router) cannot be nested: it also publishes `/rpc`, and
+    /// a second RPC entry point would bypass whatever concurrency gate the
+    /// embedder put in front of its own one. Live quotes do not need that gate —
+    /// a subscription is established once and then pushes — so they are mounted
+    /// on their own.
+    ///
+    /// The path is a parameter rather than fixed because the caller merges this
+    /// into an existing router: a nested root route makes `/x` and `/x/` behave
+    /// differently, and clients get that wrong silently.
+    ///
+    /// Mounting this does **not** reserve connections. A subscription pins one
+    /// socket per 100 securities for its whole lifetime
+    /// (`subscription/lease.rs`, `acquire_pin`), so an embedder sharing this
+    /// client must subtract those sockets from its own request budget or the
+    /// surplus will queue past the wire deadline.
+    pub fn ws_router(&self, path: &str) -> Router {
+        Router::new()
+            .route(path, get(ws::upgrade))
             .with_state(self.app.clone())
     }
 
