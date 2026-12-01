@@ -22,22 +22,106 @@ fn damaged(error: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error.to_string())
 }
 
+/// How old an abandoned staging directory has to be before it is swept. Long
+/// enough that a slow first launch on a cold disk is never mistaken for debris.
+#[cfg(windows)]
+const STALE_STAGING: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Written into a runtime directory only after every entry has been extracted.
+///
+/// The entry point alone cannot answer "is this complete?": `unpack` extracts in
+/// archive order and `msedgewebview2.exe` sits about halfway through, so an
+/// interrupted launch leaves a directory that has the marker but not most of the
+/// files behind it. A stamp written last is the only cheap proof of completeness.
+#[cfg(windows)]
+const COMPLETE: &str = ".complete";
+
 /// Runtime folder for this version, unpacking it once if needed.
+///
+/// The versioned directory is published by rename out of a staging directory, so
+/// it only ever exists complete, and the completeness stamp is what the fast
+/// path trusts. Both halves matter: rename stops a partial tree from being
+/// published, the stamp stops a partial tree left by an older build from being
+/// reused forever.
 #[cfg(windows)]
 pub fn installed_dir() -> Option<std::path::PathBuf> {
     let bytes = RUNTIME_ZIP?;
     let base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from)?;
-    let dir = base.join("eltdx").join("webview2").join(RUNTIME_VERSION);
+    let root = base.join("eltdx").join("webview2");
+    let dir = root.join(RUNTIME_VERSION);
     let marker = dir.join("msedgewebview2.exe");
-    if marker.is_file() {
+    let stamp = dir.join(COMPLETE);
+    if stamp.is_file() && marker.is_file() {
         return Some(dir);
     }
-    std::fs::create_dir_all(&dir).ok()?;
-    unpack(bytes, &dir).ok()?;
+
+    // A directory without the stamp cannot be trusted at any level: it is debris
+    // from an interrupted unpack, a half-deleted tree, or an install written by
+    // a build that predates the stamp. All of those are cheaper to rebuild than
+    // to diagnose later as a blank window.
+    if dir.exists() && std::fs::remove_dir_all(&dir).is_err() {
+        return None;
+    }
+
+    sweep_stale_staging(&root);
+
+    let staging = root.join(format!("{RUNTIME_VERSION}.partial-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging).ok()?;
+    let extracted = unpack(bytes, &staging)
+        .ok()
+        .filter(|()| staging.join("msedgewebview2.exe").is_file())
+        .and_then(|()| std::fs::write(staging.join(COMPLETE), VERSION_STAMP.as_bytes()).ok());
+    if extracted.is_none() {
+        let _ = std::fs::remove_dir_all(&staging);
+        return None;
+    }
+    if std::fs::rename(&staging, &dir).is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+        // Another instance may have published the same version first.
+        if !(stamp.is_file() && marker.is_file()) {
+            return None;
+        }
+    }
     // Windows 10 needs read access for the app containers used by recent
     // runtimes; Windows 11 works without it. Failure here is not fatal.
     grant_app_container_read(&dir);
-    marker.is_file().then_some(dir)
+    (stamp.is_file() && marker.is_file()).then_some(dir)
+}
+
+/// Recorded in the stamp so a future format change can invalidate old trees.
+#[cfg(windows)]
+const VERSION_STAMP: &str = "1\n";
+
+/// Remove staging directories abandoned by earlier interrupted launches.
+///
+/// Only directories old enough to be certain no live instance owns them are
+/// touched: a launch that is still unpacking would otherwise have its staging
+/// area deleted from underneath it.
+#[cfg(windows)]
+fn sweep_stale_staging(root: &Path) {
+    let prefix = format!("{RUNTIME_VERSION}.partial-");
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with(&prefix) {
+            continue;
+        }
+        let abandoned = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|stamp| stamp.elapsed().ok())
+            .is_some_and(|age| age >= STALE_STAGING);
+        if abandoned {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 #[cfg(windows)]
