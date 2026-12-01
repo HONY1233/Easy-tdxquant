@@ -6,20 +6,24 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
+use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
 use serde_json::Value;
 
 use crate::batch::{self, Batch};
 use crate::error::StoreError;
+use crate::maintenance::{CompressProgress, PageStats, PayloadStats, TableFootprint};
 use crate::model::{
-    AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, CollectionMode, CollectionTask,
-    DatasetState, F10Row, FinancialArchiveRow, FinancialReportRow, FinancialSnapshotRow, KlineRow,
+    AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, Classification, ClassifyRule,
+    ClassifyTarget, CollectionMode, CollectionTask, DatasetExpectation, DatasetState, F10Row,
+    FinancialArchiveRow, FinancialReportRow, FinancialSnapshotRow, KlineRow, KlineVersion,
     McpCallRow, McpToolState, MinuteRow, NewTask, NewsArticle, NewsArticleInput, NewsBody,
-    NewsChannel, PayloadRow, QuoteSnapshotRow, RunStatus, RunSummary, TickRow,
+    NewsCategory, NewsChannel, PayloadRow, QuoteSnapshotRow, RunStatus, RunSummary, TickRow,
 };
 use crate::schema::{
-    MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6,
-    MIGRATION_6_ADD_SHARDS, SCHEMA_VERSION,
+    MIGRATION_1, MIGRATION_10, MIGRATION_11, MIGRATION_11_ADD_COLUMNS, MIGRATION_12, MIGRATION_2,
+    MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_6_ADD_SHARDS, MIGRATION_7,
+    MIGRATION_7_ADD_COLUMNS, MIGRATION_8, MIGRATION_9, MIGRATION_9_ADD_COLUMNS, SCHEMA_VERSION,
 };
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -120,6 +124,34 @@ impl Store {
 
     pub fn open_in_memory() -> Result<Self> {
         Self::from_connection(Connection::open_in_memory()?, PathBuf::from(":memory:"))
+    }
+
+    /// Opens an existing database strictly read-only.
+    ///
+    /// For reporting and verification. The open flags make a write impossible
+    /// at the engine level, which matters more than it sounds: opening a WAL
+    /// database read-write and closing it runs a checkpoint, so a command whose
+    /// entire job is to *inspect* a file would rewrite it and change its
+    /// checksum. A dry-run has to be physically incapable of writing, not
+    /// merely written carefully.
+    ///
+    /// No migration runs here. A read-only handle cannot create tables, so an
+    /// out-of-date database is reported rather than upgraded — see
+    /// [`Self::schema_version`].
+    pub fn open_readonly(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref().to_path_buf();
+        if !path.exists() {
+            return Err(StoreError::Invalid(format!(
+                "database not found: {}",
+                path.display()
+            )));
+        }
+        let conn = open_read_only(&path)?;
+        Ok(Self {
+            path,
+            conn: Mutex::new(conn),
+            reads: None,
+        })
     }
 
     fn from_connection(conn: Connection, path: PathBuf) -> Result<Self> {
@@ -257,6 +289,77 @@ impl Store {
                 "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
                  VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
                 params![6],
+            )?;
+        }
+        if version < 7 {
+            for (column, statement) in MIGRATION_7_ADD_COLUMNS {
+                if !column_exists(&tx, "dataset_state", column)? {
+                    tx.execute_batch(statement)?;
+                }
+            }
+            tx.execute_batch(MIGRATION_7)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![7],
+            )?;
+        }
+        if version < 8 {
+            tx.execute_batch(MIGRATION_8)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![8],
+            )?;
+        }
+        if version < 9 {
+            for (column, statement) in MIGRATION_9_ADD_COLUMNS {
+                if !column_exists(&tx, "news_articles", column)? {
+                    tx.execute_batch(statement)?;
+                }
+            }
+            tx.execute_batch(MIGRATION_9)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![9],
+            )?;
+        }
+        if version < 10 {
+            // Guarded because the rename is not idempotent: a database whose
+            // user_version lags but whose structure already carries the view
+            // must not try to rename a view.
+            if table_exists(&tx, "kline_bars")? {
+                tx.execute_batch(MIGRATION_10)?;
+            }
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![10],
+            )?;
+        }
+        if version < 11 {
+            // Purely additive: two columns and two settings rows. Guarded per
+            // column because a half-applied v11 (process killed between the two
+            // ALTERs) must be resumable, not fatal.
+            for (column, statement) in MIGRATION_11_ADD_COLUMNS {
+                if !column_exists(&tx, "collected_payloads", column)? {
+                    tx.execute_batch(statement)?;
+                }
+            }
+            tx.execute_batch(MIGRATION_11)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![11],
+            )?;
+        }
+        if version < 12 {
+            tx.execute_batch(MIGRATION_12)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![12],
             )?;
         }
         tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -1091,25 +1194,44 @@ impl Store {
         let mut rows = statement.query(params![limit.max(1)])?;
         let mut runs = Vec::new();
         while let Some(row) = rows.next()? {
-            runs.push(RunSummary {
-                id: row.get(0)?,
-                task_id: row.get(1)?,
-                trigger: row.get(2)?,
-                mode: row.get(3)?,
-                status: row.get(4)?,
-                rows: row.get(5)?,
-                bytes: row.get(6)?,
-                pages: row.get(7)?,
-                total_shards: row.get(8)?,
-                watermark_before: row.get(9)?,
-                watermark_after: row.get(10)?,
-                started_at: row.get(11)?,
-                finished_at: row.get(12)?,
-                duration_ms: row.get(13)?,
-                error: row.get(14)?,
-            });
+            runs.push(read_run_summary(row)?);
         }
         Ok(runs)
+    }
+
+    /// One run row, for the per-run detail endpoint.
+    pub fn get_run(&self, run_id: i64) -> Result<Option<RunSummary>> {
+        let conn = self.read()?;
+        let row = conn
+            .query_row(
+                "SELECT id, task_id, \"trigger\", mode, status, rows, bytes, pages, total_shards, \
+                 watermark_before, watermark_after, started_at, finished_at, duration_ms, error \
+                 FROM collection_runs WHERE id = ?1",
+                params![run_id],
+                read_run_summary,
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    /// The most recent run per task, keyed by task id.
+    ///
+    /// Used by the schedule endpoint as the interval anchor. One grouped query
+    /// instead of one query per task: the task list is small but not fixed.
+    pub fn last_started_per_task(&self) -> Result<std::collections::HashMap<i64, String>> {
+        let conn = self.read()?;
+        let mut statement =
+            conn.prepare("SELECT task_id, MAX(started_at) FROM collection_runs GROUP BY task_id")?;
+        let mut rows = statement.query([])?;
+        let mut starts = std::collections::HashMap::new();
+        while let Some(row) = rows.next()? {
+            let task_id: i64 = row.get(0)?;
+            let started_at: Option<String> = row.get(1)?;
+            if let Some(started_at) = started_at {
+                starts.insert(task_id, started_at);
+            }
+        }
+        Ok(starts)
     }
 
     pub fn get_dataset_state(
@@ -1121,25 +1243,175 @@ impl Store {
         let row = conn
             .query_row(
                 "SELECT dataset, scope_key, watermark, last_full_at, last_incremental_at, \
-                 last_run_id, status, rows, updated_at \
+                 last_run_id, status, rows, last_attempt_at, last_error, \
+                 consecutive_failures, updated_at \
                  FROM dataset_state WHERE dataset = ?1 AND scope_key = ?2",
                 params![dataset, scope_key],
-                |row| {
-                    Ok(DatasetState {
-                        dataset: row.get(0)?,
-                        scope_key: row.get(1)?,
-                        watermark: row.get(2)?,
-                        last_full_at: row.get(3)?,
-                        last_incremental_at: row.get(4)?,
-                        last_run_id: row.get(5)?,
-                        status: row.get(6)?,
-                        rows: row.get(7)?,
-                        updated_at: row.get(8)?,
-                    })
-                },
+                read_dataset_state,
             )
             .optional()?;
         Ok(row)
+    }
+
+    /// Every dataset row, for the monitoring endpoint.
+    ///
+    /// The table is bounded by (distinct datasets x distinct scopes), which is
+    /// tens of rows, so no pagination.
+    pub fn list_dataset_states(&self) -> Result<Vec<DatasetState>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT dataset, scope_key, watermark, last_full_at, last_incremental_at, \
+             last_run_id, status, rows, last_attempt_at, last_error, \
+             consecutive_failures, updated_at \
+             FROM dataset_state ORDER BY dataset, scope_key",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut states = Vec::new();
+        while let Some(row) = rows.next()? {
+            states.push(read_dataset_state(row)?);
+        }
+        Ok(states)
+    }
+
+    /// Freshness expectations, longest prefix first so the caller can take the
+    /// first match instead of sorting.
+    pub fn list_dataset_expectations(&self) -> Result<Vec<DatasetExpectation>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT dataset_prefix, max_lag_hours, stale_lag_hours \
+             FROM dataset_expectations ORDER BY length(dataset_prefix) DESC",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut expectations = Vec::new();
+        while let Some(row) = rows.next()? {
+            expectations.push(DatasetExpectation {
+                dataset_prefix: row.get(0)?,
+                max_lag_hours: row.get(1)?,
+                stale_lag_hours: row.get(2)?,
+            });
+        }
+        Ok(expectations)
+    }
+
+    /// Enabled rules, strongest priority first, for the classifier.
+    pub fn list_classify_rules(&self) -> Result<Vec<ClassifyRule>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT id, category, applies_to, pattern, weight, priority, rule_version \
+             FROM news_classify_rules WHERE enabled = 1 ORDER BY priority DESC, id ASC",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut rules = Vec::new();
+        while let Some(row) = rows.next()? {
+            rules.push(ClassifyRule {
+                id: row.get(0)?,
+                category: row.get(1)?,
+                applies_to: row.get(2)?,
+                pattern: row.get(3)?,
+                weight: row.get(4)?,
+                priority: row.get(5)?,
+                rule_version: row.get(6)?,
+            });
+        }
+        Ok(rules)
+    }
+
+    /// Articles to classify.
+    ///
+    /// `all` re-runs the whole table, which is what a rule-version bump needs;
+    /// the default only picks up rows the classifier has never touched, so a
+    /// routine pass stays proportional to new articles.
+    pub fn list_articles_to_classify(&self, limit: i64, all: bool) -> Result<Vec<ClassifyTarget>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT id, dataset, title, summary FROM news_articles \
+             WHERE ?1 = 1 OR category IS NULL \
+             ORDER BY published_at DESC, id DESC LIMIT ?2",
+        )?;
+        let mut rows = statement.query(params![i64::from(all), limit.max(1)])?;
+        let mut targets = Vec::new();
+        while let Some(row) = rows.next()? {
+            targets.push(ClassifyTarget {
+                id: row.get(0)?,
+                dataset: row.get(1)?,
+                title: row.get(2)?,
+                summary: row.get(3)?,
+            });
+        }
+        Ok(targets)
+    }
+
+    /// Writes one verdict: the primary category on the article, the secondary
+    /// labels into `news_article_tags`.
+    ///
+    /// One transaction because a half-applied verdict (category without tags, or
+    /// tags from an older rule version) is worse than no verdict.
+    pub fn apply_classification(&self, verdict: &Classification, source: &str) -> Result<()> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            &format!(
+                "UPDATE news_articles SET category = ?1, importance = ?2, sentiment = ?3, \
+                 classified_at = {NOW}, classify_source = ?4, classify_conf = ?5 WHERE id = ?6"
+            ),
+            params![
+                verdict.category,
+                verdict.importance,
+                verdict.sentiment,
+                source,
+                verdict.confidence,
+                verdict.article_id,
+            ],
+        )?;
+        tx.execute(
+            "DELETE FROM news_article_tags WHERE article_id = ?1",
+            params![verdict.article_id],
+        )?;
+        for (tag, weight) in &verdict.tags {
+            tx.execute(
+                "INSERT OR REPLACE INTO news_article_tags(article_id, tag, weight, source) \
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![verdict.article_id, tag, weight, source],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Category counts, including the unclassified bucket.
+    pub fn classification_stats(&self) -> Result<Vec<(String, i64)>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT COALESCE(category, '<unclassified>') AS bucket, count(*) \
+             FROM news_articles GROUP BY bucket ORDER BY count(*) DESC",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut stats = Vec::new();
+        while let Some(row) = rows.next()? {
+            stats.push((row.get(0)?, row.get(1)?));
+        }
+        Ok(stats)
+    }
+
+    /// The category dictionary, for the UI filter tree.
+    pub fn list_categories(&self) -> Result<Vec<NewsCategory>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, parent, name, level, applies_to FROM news_categories \
+             WHERE enabled = 1 ORDER BY sort_order ASC",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut categories = Vec::new();
+        while let Some(row) = rows.next()? {
+            categories.push(NewsCategory {
+                code: row.get(0)?,
+                parent: row.get(1)?,
+                name: row.get(2)?,
+                level: row.get(3)?,
+                applies_to: row.get(4)?,
+            });
+        }
+        Ok(categories)
     }
 
     pub fn upsert_dataset_state(&self, state: &DatasetState) -> Result<()> {
@@ -1147,13 +1419,17 @@ impl Store {
         conn.execute(
             &format!(
                 "INSERT INTO dataset_state(dataset, scope_key, watermark, last_full_at, \
-                 last_incremental_at, last_run_id, status, rows, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, {NOW}) \
+                 last_incremental_at, last_run_id, status, rows, last_attempt_at, last_error, \
+                 consecutive_failures, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, {NOW}) \
                  ON CONFLICT(dataset, scope_key) DO UPDATE SET \
                  watermark = excluded.watermark, last_full_at = excluded.last_full_at, \
                  last_incremental_at = excluded.last_incremental_at, \
                  last_run_id = excluded.last_run_id, status = excluded.status, \
-                 rows = excluded.rows, updated_at = excluded.updated_at"
+                 rows = excluded.rows, last_attempt_at = excluded.last_attempt_at, \
+                 last_error = excluded.last_error, \
+                 consecutive_failures = excluded.consecutive_failures, \
+                 updated_at = excluded.updated_at"
             ),
             params![
                 state.dataset,
@@ -1164,7 +1440,59 @@ impl Store {
                 state.last_run_id,
                 state.status,
                 state.rows,
+                state.last_attempt_at,
+                state.last_error,
+                state.consecutive_failures,
             ],
+        )?;
+        Ok(())
+    }
+
+    /// Opens the attempt window for a dataset.
+    ///
+    /// Written before any network work, so a run that hangs mid-flight still
+    /// shows `running` instead of the previous run's stale `success`.
+    pub fn mark_dataset_running(&self, dataset: &str, scope_key: &str, run_id: i64) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            &format!(
+                "INSERT INTO dataset_state(dataset, scope_key, last_run_id, status, rows, \
+                 last_attempt_at, consecutive_failures, updated_at) \
+                 VALUES (?1, ?2, ?3, 'running', 0, {NOW}, 0, {NOW}) \
+                 ON CONFLICT(dataset, scope_key) DO UPDATE SET \
+                 last_run_id = excluded.last_run_id, status = 'running', \
+                 last_attempt_at = excluded.last_attempt_at, updated_at = excluded.updated_at"
+            ),
+            params![dataset, scope_key, run_id],
+        )?;
+        Ok(())
+    }
+
+    /// Closes the attempt window as a failure.
+    ///
+    /// `consecutive_failures` increments in SQL rather than in Rust so two
+    /// concurrent runs cannot lose a count to a read-modify-write race.
+    pub fn mark_dataset_failed(
+        &self,
+        dataset: &str,
+        scope_key: &str,
+        run_id: i64,
+        error: &str,
+    ) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            &format!(
+                "INSERT INTO dataset_state(dataset, scope_key, last_run_id, status, rows, \
+                 last_attempt_at, last_error, consecutive_failures, updated_at) \
+                 VALUES (?1, ?2, ?3, 'failed', 0, {NOW}, ?4, 1, {NOW}) \
+                 ON CONFLICT(dataset, scope_key) DO UPDATE SET \
+                 last_run_id = excluded.last_run_id, status = 'failed', \
+                 last_attempt_at = excluded.last_attempt_at, \
+                 last_error = excluded.last_error, \
+                 consecutive_failures = dataset_state.consecutive_failures + 1, \
+                 updated_at = excluded.updated_at"
+            ),
+            params![dataset, scope_key, run_id, error],
         )?;
         Ok(())
     }
@@ -1181,14 +1509,37 @@ impl Store {
         conn.execute(
             &format!(
                 "INSERT INTO dataset_state(dataset, scope_key, watermark, last_incremental_at, \
-                 last_run_id, status, rows, updated_at) \
-                 VALUES (?1, ?2, ?3, {NOW}, ?4, 'success', 0, {NOW}) \
+                 last_run_id, status, rows, last_attempt_at, consecutive_failures, updated_at) \
+                 VALUES (?1, ?2, ?3, {NOW}, ?4, 'success', 0, {NOW}, 0, {NOW}) \
                  ON CONFLICT(dataset, scope_key) DO UPDATE SET \
                  watermark = excluded.watermark, last_incremental_at = excluded.last_incremental_at, \
-                 last_run_id = excluded.last_run_id, status = 'success', updated_at = excluded.updated_at"
+                 last_run_id = excluded.last_run_id, status = 'success', \
+                 last_attempt_at = excluded.last_attempt_at, last_error = NULL, \
+                 consecutive_failures = 0, updated_at = excluded.updated_at"
             ),
             params![dataset, scope_key, watermark, run_id],
         )?;
+        Ok(())
+    }
+
+    /// Round-trips a real write to prove the database accepts writes.
+    ///
+    /// A read-only connection cannot detect a full disk, and neither can any
+    /// PRAGMA: the failure mode this catches is "the filesystem refuses the
+    /// write", which only an attempted write surfaces. The row is rolled back,
+    /// so nothing is left behind — the value written is irrelevant, only the
+    /// fact that the page reached the disk matters.
+    pub fn probe_writable(&self) -> Result<()> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            &format!(
+                "INSERT OR REPLACE INTO settings(key, value, updated_at) \
+                 VALUES ('__probe__', '', {NOW})"
+            ),
+            [],
+        )?;
+        tx.rollback()?;
         Ok(())
     }
 
@@ -1197,10 +1548,13 @@ impl Store {
         conn.execute(
             &format!(
                 "INSERT INTO dataset_state(dataset, scope_key, last_full_at, last_run_id, status, \
-                 rows, updated_at) VALUES (?1, ?2, {NOW}, ?3, 'success', ?4, {NOW}) \
+                 rows, last_attempt_at, consecutive_failures, updated_at) \
+                 VALUES (?1, ?2, {NOW}, ?3, 'success', ?4, {NOW}, 0, {NOW}) \
                  ON CONFLICT(dataset, scope_key) DO UPDATE SET \
                  last_full_at = excluded.last_full_at, last_run_id = excluded.last_run_id, \
-                 status = 'success', rows = excluded.rows, updated_at = excluded.updated_at"
+                 status = 'success', rows = excluded.rows, \
+                 last_attempt_at = excluded.last_attempt_at, last_error = NULL, \
+                 consecutive_failures = 0, updated_at = excluded.updated_at"
             ),
             params![dataset, scope_key, run_id, rows],
         )?;
@@ -1796,6 +2150,120 @@ impl Store {
         )
     }
 
+    /// Prunes ticks outside the market window, while keeping watch-list codes
+    /// for the longer window.
+    ///
+    /// Two passes, not one: a single `CASE` predicate cannot use the PK index
+    /// for both halves. `trade_date` is `YYYY-MM-DD`, whose lexicographic order
+    /// equals its chronological order, so a string compare is the correct and
+    /// index-friendly form.
+    ///
+    /// `trade_ticks` is a rowid table today. If it is ever rebuilt
+    /// `WITHOUT ROWID` (the storage plan's phase three), this must switch to a
+    /// key-based delete.
+    pub fn prune_ticks_before(&self, market_cutoff: &str, watch_cutoff: &str) -> Result<usize> {
+        let market = self.delete_market_chunks(
+            "DELETE FROM trade_ticks WHERE rowid IN \
+             (SELECT rowid FROM trade_ticks WHERE trade_date < ?1 \
+              AND code NOT IN (SELECT code FROM watch_codes) LIMIT ?2)",
+            market_cutoff,
+        )?;
+        let watch = self.delete_market_chunks(
+            "DELETE FROM trade_ticks WHERE rowid IN \
+             (SELECT rowid FROM trade_ticks WHERE trade_date < ?1 \
+              AND code IN (SELECT code FROM watch_codes) LIMIT ?2)",
+            watch_cutoff,
+        )?;
+        Ok(market + watch)
+    }
+
+    pub fn prune_minutes_before(&self, before: &str) -> Result<usize> {
+        self.delete_expired(
+            "DELETE FROM minute_bars WHERE rowid IN \
+             (SELECT rowid FROM minute_bars WHERE trade_date < ?1 LIMIT ?2)",
+            before,
+        )
+    }
+
+    /// Prunes kline rows older than `before`.
+    ///
+    /// Deletes from `kline_bars_v2`, never from the `kline_bars` view. Two
+    /// reasons, both fatal to the obvious form: SQLite refuses to delete
+    /// through a view without an `INSTEAD OF` trigger, and the view only
+    /// exposes rows with `known_to IS NULL` — so even a working delete would
+    /// leave every superseded version behind forever.
+    ///
+    /// `v2` is `WITHOUT ROWID`, so the chunk has to be bounded by the primary
+    /// key instead of `rowid`. The tuple matches the PK exactly, which is what
+    /// lets the delete find its rows by index.
+    pub fn prune_klines_before(&self, before: &str) -> Result<usize> {
+        self.delete_expired(
+            "DELETE FROM kline_bars_v2 \
+             WHERE (code, source, period, adjust, trade_date, known_from) IN \
+             (SELECT code, source, period, adjust, trade_date, known_from \
+              FROM kline_bars_v2 WHERE trade_date < ?1 LIMIT ?2)",
+            before,
+        )
+    }
+
+    /// Rows on the watch list, for the policy preview.
+    pub fn list_watch_codes(&self) -> Result<Vec<String>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare("SELECT code FROM watch_codes ORDER BY code")?;
+        let mut rows = statement.query([])?;
+        let mut codes = Vec::new();
+        while let Some(row) = rows.next()? {
+            codes.push(row.get(0)?);
+        }
+        Ok(codes)
+    }
+
+    /// Watch-list rows with their note, for the console.
+    ///
+    /// Kept separate from [`Self::list_watch_codes`] rather than widening it:
+    /// the retention pass only needs the codes, and returning a note there
+    /// would make every prune pay for a column it never reads.
+    pub fn watch_entries(&self) -> Result<Vec<(String, Option<String>)>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare("SELECT code, note FROM watch_codes ORDER BY code")?;
+        let mut rows = statement.query([])?;
+        let mut entries = Vec::new();
+        while let Some(row) = rows.next()? {
+            entries.push((row.get(0)?, row.get(1)?));
+        }
+        Ok(entries)
+    }
+
+    pub fn add_watch_code(&self, code: &str, note: Option<&str>) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            &format!(
+                "INSERT INTO watch_codes(code, note, created_at) VALUES (?1, ?2, {NOW}) \
+                 ON CONFLICT(code) DO UPDATE SET note = excluded.note"
+            ),
+            params![code, note],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_watch_code(&self, code: &str) -> Result<bool> {
+        let conn = self.conn()?;
+        let removed = conn.execute("DELETE FROM watch_codes WHERE code = ?1", params![code])?;
+        Ok(removed > 0)
+    }
+
+    /// The current `auto_vacuum` mode: 0 = none, 1 = full, 2 = incremental.
+    ///
+    /// Only 2 makes `incremental_vacuum` reclaim anything. A database created
+    /// before this was set keeps returning 0 forever, because the PRAGMA is a
+    /// no-op on an existing file — that is why pruning used to delete rows
+    /// without shrinking the file.
+    pub fn auto_vacuum_mode(&self) -> Result<i64> {
+        let conn = self.read()?;
+        let mode: i64 = conn.query_row("PRAGMA auto_vacuum", [], |row| row.get(0))?;
+        Ok(mode)
+    }
+
     /// Runs one chunked delete until no rows match, returning the total.
     ///
     /// Each chunk is its own transaction and re-acquires the writer lock, so a
@@ -1817,6 +2285,26 @@ impl Store {
         }
     }
 
+    /// Same chunked sweep for a date-range predicate with one bound.
+    fn delete_market_chunks(&self, sql: &'static str, cutoff: &str) -> Result<usize> {
+        const CHUNK: i64 = 20_000;
+        let mut total = 0_usize;
+        loop {
+            let removed = {
+                let conn = self.conn()?;
+                conn.execute(sql, params![cutoff, CHUNK])?
+            };
+            total += removed;
+            if removed < CHUNK as usize {
+                return Ok(total);
+            }
+            // Tick tables are ~100x larger than the payload tables, so the
+            // chunk is larger and the yield between chunks matters more; the
+            // goal is to let a waiting collector commit.
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     // ---------------------------------------------------------- data browsing
 
     pub fn list_payloads(
@@ -1828,7 +2316,12 @@ impl Store {
     ) -> Result<Vec<PayloadRow>> {
         let conn = self.read()?;
         let mut statement = conn.prepare(
-            "SELECT id, dataset, code, trade_date, fetched_at, length(payload_json), run_id \
+            // `bytes` is the *logical* size. `length()` alone would report the
+            // compressed size for rows written after v11, so a full-market run
+            // would appear to have shrunk — true on disk, misleading in a table
+            // where the operator is comparing against what was collected.
+            "SELECT id, dataset, code, trade_date, fetched_at, \
+             COALESCE(payload_raw_bytes, length(CAST(payload_json AS BLOB))), run_id \
              FROM collected_payloads \
              WHERE (?1 IS NULL OR dataset = ?1) AND (?2 IS NULL OR code = ?2) \
              ORDER BY id DESC LIMIT ?3 OFFSET ?4",
@@ -1852,17 +2345,114 @@ impl Store {
 
     pub fn get_payload(&self, id: i64) -> Result<Option<Value>> {
         let conn = self.read()?;
-        let payload: Option<String> = conn
+        // Read as a rusqlite `Value` rather than `String`: after v11 the column
+        // holds a BLOB for compressed rows, and asking for a `String` turns a
+        // perfectly good row into a type error that reads like corruption.
+        let row: Option<(SqlValue, i64, Option<i64>)> = conn
             .query_row(
-                "SELECT payload_json FROM collected_payloads WHERE id = ?1",
+                "SELECT payload_json, payload_enc, payload_raw_bytes \
+                 FROM collected_payloads WHERE id = ?1",
                 params![id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        match payload {
-            Some(text) => Ok(Some(serde_json::from_str(&text)?)),
-            None => Ok(None),
+        let Some((stored, enc, raw_bytes)) = row else {
+            return Ok(None);
+        };
+        let text = match stored {
+            SqlValue::Blob(bytes) if enc == crate::compress::ENC_ZLIB => {
+                let raw = crate::compress::inflate_sized(&bytes, raw_bytes)?;
+                String::from_utf8(raw).map_err(|error| {
+                    StoreError::Invalid(format!("payload {id} is not valid UTF-8: {error}"))
+                })?
+            }
+            SqlValue::Text(text) => text,
+            other => {
+                // Either a blob with no flag or a flag with no blob. Both mean
+                // the row and its metadata disagree, which is worth surfacing
+                // rather than guessing which side to trust.
+                return Err(StoreError::Invalid(format!(
+                    "payload {id} has an unexpected shape (enc={enc}, column={other:?})"
+                )));
+            }
+        };
+        Ok(Some(serde_json::from_str(&text)?))
+    }
+
+    /// The version of a bar that was current at `as_of`.
+    ///
+    /// This is the only correct read for a backtest: `list_klines` returns
+    /// today's values for a date in the past, which silently rewrites history
+    /// whenever a bar is revised.
+    pub fn kline_as_of(
+        &self,
+        code: &str,
+        period: &str,
+        adjust: &str,
+        trade_date: &str,
+        as_of: &str,
+    ) -> Result<Option<KlineRow>> {
+        let conn = self.read()?;
+        let row = conn
+            .query_row(
+                "SELECT code, source, period, adjust, trade_date, open, high, low, close, \
+                 volume, amount FROM kline_bars_v2 \
+                 WHERE code = ?1 AND period = ?2 AND adjust = ?3 AND trade_date = ?4 \
+                 AND known_from <= ?5 AND (known_to IS NULL OR known_to > ?5) \
+                 ORDER BY known_from DESC LIMIT 1",
+                params![code, period, adjust, trade_date, as_of],
+                |row| {
+                    Ok(KlineRow {
+                        code: row.get(0)?,
+                        source: row.get(1)?,
+                        period: row.get(2)?,
+                        adjust: row.get(3)?,
+                        trade_date: row.get(4)?,
+                        open: row.get(5)?,
+                        high: row.get(6)?,
+                        low: row.get(7)?,
+                        close: row.get(8)?,
+                        volume: row.get(9)?,
+                        amount: row.get(10)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    /// Every version of one bar, newest first.
+    ///
+    /// "This trade date was revised twice" is the answer to most reconciliation
+    /// questions, and it costs one indexed lookup.
+    pub fn kline_history(&self, code: &str, trade_date: &str) -> Result<Vec<KlineVersion>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, period, adjust, trade_date, known_from, known_to, \
+             open, high, low, close, volume, amount, run_id \
+             FROM kline_bars_v2 WHERE code = ?1 AND trade_date = ?2 \
+             ORDER BY known_from DESC",
+        )?;
+        let mut rows = statement.query(params![code, trade_date])?;
+        let mut versions = Vec::new();
+        while let Some(row) = rows.next()? {
+            versions.push(KlineVersion {
+                code: row.get(0)?,
+                period: row.get(1)?,
+                adjust: row.get(2)?,
+                trade_date: row.get(3)?,
+                known_from: row.get(4)?,
+                known_to: row.get(5)?,
+                open: row.get(6)?,
+                high: row.get(7)?,
+                low: row.get(8)?,
+                close: row.get(9)?,
+                volume: row.get(10)?,
+                amount: row.get(11)?,
+                run_id: row.get(12)?,
+            });
         }
+        Ok(versions)
     }
 
     pub fn list_klines(
@@ -2013,6 +2603,232 @@ impl Store {
         conn.execute_batch("PRAGMA incremental_vacuum;")?;
         Ok(())
     }
+
+    // -------------------------------------------------- offline maintenance
+
+    /// Whole-file page accounting. Three PRAGMAs, no table scan.
+    pub fn page_stats(&self) -> Result<PageStats> {
+        let conn = self.read()?;
+        let page_size: i64 = conn.query_row("PRAGMA page_size", [], |row| row.get(0))?;
+        let page_count: i64 = conn.query_row("PRAGMA page_count", [], |row| row.get(0))?;
+        let freelist_count: i64 = conn.query_row("PRAGMA freelist_count", [], |row| row.get(0))?;
+        let auto_vacuum: i64 = conn.query_row("PRAGMA auto_vacuum", [], |row| row.get(0))?;
+        Ok(PageStats {
+            page_size,
+            page_count,
+            freelist_count,
+            auto_vacuum,
+        })
+    }
+
+    /// Bytes per schema object, measured from `dbstat`.
+    ///
+    /// Returns an empty vector when the SQLite build has no `dbstat` vtab
+    /// rather than failing the whole report: the other measurements are still
+    /// valid, and the tool states which section is missing.
+    pub fn table_footprints(&self) -> Result<Vec<TableFootprint>> {
+        let conn = self.read()?;
+        let mut statement = match conn.prepare(
+            "SELECT d.name, COALESCE(m.type, 'table') AS kind, \
+             COUNT(*) AS pages, SUM(d.pgsize) AS bytes \
+             FROM dbstat d LEFT JOIN sqlite_master m ON m.name = d.name \
+             GROUP BY d.name ORDER BY bytes DESC",
+        ) {
+            Ok(statement) => statement,
+            Err(_) => return Ok(Vec::new()),
+        };
+        let mut rows = statement.query([])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(TableFootprint {
+                name: row.get(0)?,
+                kind: row.get(1)?,
+                pages: row.get(2)?,
+                bytes: row.get(3)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Compression coverage over `collected_payloads`.
+    ///
+    /// Split into two statements on purpose: the first is a covering scan over
+    /// the flag columns, the second touches `payload_json` only for rows already
+    /// compressed. A single statement would read every blob to compute a number
+    /// that does not need them.
+    pub fn payload_stats(&self) -> Result<PayloadStats> {
+        let conn = self.read()?;
+        let (rows, compressed_rows, pending_rows): (i64, i64, i64) = conn.query_row(
+            "SELECT count(*), \
+             COALESCE(sum(payload_enc = 1), 0), \
+             COALESCE(sum(payload_enc = 0 AND payload_raw_bytes IS NULL), 0) \
+             FROM collected_payloads",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        let (packed_bytes, logical_bytes): (i64, i64) = conn.query_row(
+            "SELECT COALESCE(sum(length(CAST(payload_json AS BLOB))), 0), \
+             COALESCE(sum(payload_raw_bytes), 0) \
+             FROM collected_payloads WHERE payload_enc = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(PayloadStats {
+            rows,
+            compressed_rows,
+            pending_rows,
+            packed_bytes,
+            logical_bytes,
+        })
+    }
+
+    /// Compresses up to `limit` uncompressed payloads at or above `min_bytes`.
+    ///
+    /// Each batch is one transaction, so an interrupted run leaves every
+    /// completed batch converted and no row half-written. Resumability comes
+    /// from the `payload_raw_bytes IS NULL` predicate rather than from a
+    /// checkpoint: re-running simply picks up whatever is still unevaluated.
+    pub fn compress_payloads(&self, limit: i64, min_bytes: i64) -> Result<CompressProgress> {
+        let mut progress = CompressProgress::default();
+        let conn = self.conn()?;
+        let batch: Vec<(i64, SqlValue)> = {
+            let mut statement = conn.prepare(
+                "SELECT id, payload_json FROM collected_payloads \
+                 WHERE payload_enc = 0 AND payload_raw_bytes IS NULL \
+                 AND length(CAST(payload_json AS BLOB)) >= ?1 \
+                 ORDER BY id LIMIT ?2",
+            )?;
+            let mapped = statement.query_map(params![min_bytes, limit.max(1)], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?;
+            mapped.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        if batch.is_empty() {
+            return Ok(progress);
+        }
+        let tx = conn.unchecked_transaction()?;
+        for (id, stored) in batch {
+            progress.scanned += 1;
+            // A blob under enc=0 should not exist; treating it as "cannot
+            // improve" keeps the pass idempotent instead of erroring out on a
+            // single odd row and abandoning the rest of the batch.
+            let SqlValue::Text(text) = stored else {
+                progress.skipped += 1;
+                continue;
+            };
+            let before = i64::try_from(text.len()).unwrap_or(i64::MAX);
+            progress.bytes_before += before;
+            match crate::compress::deflate(text.as_bytes())? {
+                Some(packed) => {
+                    progress.bytes_after += i64::try_from(packed.len()).unwrap_or(i64::MAX);
+                    tx.execute(
+                        "UPDATE collected_payloads SET payload_json = ?1, payload_enc = 1, \
+                         payload_raw_bytes = ?2 WHERE id = ?3",
+                        params![packed, before, id],
+                    )?;
+                    progress.converted += 1;
+                }
+                None => {
+                    // Stamp the size so this row is not rescanned forever, but
+                    // leave it as text: re-encoding a payload that does not
+                    // shrink makes every future read pay for nothing.
+                    progress.bytes_after += before;
+                    progress.skipped += 1;
+                    tx.execute(
+                        "UPDATE collected_payloads SET payload_raw_bytes = ?1 WHERE id = ?2",
+                        params![before, id],
+                    )?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(progress)
+    }
+
+    /// Reverses [`Self::compress_payloads`] for up to `limit` rows.
+    ///
+    /// This exists because a compression bug would otherwise be unrecoverable
+    /// without restoring a backup, and a restore throws away every collection
+    /// run since it was taken.
+    pub fn decompress_payloads(&self, limit: i64) -> Result<i64> {
+        let conn = self.conn()?;
+        let batch: Vec<(i64, Vec<u8>, Option<i64>)> = {
+            let mut statement = conn.prepare(
+                "SELECT id, payload_json, payload_raw_bytes FROM collected_payloads \
+                 WHERE payload_enc = 1 ORDER BY id LIMIT ?1",
+            )?;
+            let mapped = statement.query_map(params![limit.max(1)], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?;
+            mapped.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        if batch.is_empty() {
+            return Ok(0);
+        }
+        let tx = conn.unchecked_transaction()?;
+        let mut restored = 0_i64;
+        for (id, blob, raw_bytes) in batch {
+            let raw = crate::compress::inflate_sized(&blob, raw_bytes)?;
+            let text = String::from_utf8(raw).map_err(|error| {
+                StoreError::Invalid(format!("payload {id} is not valid UTF-8: {error}"))
+            })?;
+            tx.execute(
+                "UPDATE collected_payloads SET payload_json = ?1, payload_enc = 0, \
+                 payload_raw_bytes = NULL WHERE id = ?2",
+                params![text, id],
+            )?;
+            restored += 1;
+        }
+        tx.commit()?;
+        Ok(restored)
+    }
+
+    /// Rewrites the whole file. Needs free space roughly equal to the current
+    /// size and cannot run inside a transaction, which is why it lives behind
+    /// the offline tool rather than an HTTP endpoint.
+    ///
+    /// This is also the only way to change `auto_vacuum` on an existing file:
+    /// the PRAGMA is read at open time and is a no-op afterwards.
+    pub fn full_vacuum(&self) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute_batch("VACUUM;")?;
+        Ok(())
+    }
+
+    /// Ids of compressed payloads, page-wise, for the verification sweep.
+    ///
+    /// Returns ids rather than values so the caller controls how much it holds
+    /// in memory: a full-market run has millions of payloads, and inflating
+    /// them all into one `Vec` would need the database size again in RAM.
+    pub fn compressed_payload_ids(&self, limit: i64, offset: i64) -> Result<Vec<i64>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT id FROM collected_payloads WHERE payload_enc = 1 \
+             ORDER BY id LIMIT ?1 OFFSET ?2",
+        )?;
+        let mut rows = statement.query(params![limit.max(1), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(row.get(0)?);
+        }
+        Ok(out)
+    }
+
+    /// `PRAGMA integrity_check`, returning the joined lines.
+    ///
+    /// A healthy database answers with the single row `ok`; anything else is a
+    /// list of what is wrong. Returned rather than asserted so the tool can
+    /// print it and still exit non-zero.
+    pub fn integrity_check(&self) -> Result<String> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare("PRAGMA integrity_check")?;
+        let mut rows = statement.query([])?;
+        let mut lines = Vec::new();
+        while let Some(row) = rows.next()? {
+            lines.push(row.get::<_, String>(0)?);
+        }
+        Ok(lines.join("; "))
+    }
 }
 
 fn configure(conn: &Connection) -> Result<()> {
@@ -2036,6 +2852,60 @@ fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
         |row| row.get(0),
     )?;
     Ok(count > 0)
+}
+
+/// Whether `name` is a table (as opposed to a view or an index).
+fn table_exists(conn: &Connection, name: &str) -> Result<bool> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        params![name],
+        |row| row.get(0),
+    )?;
+    Ok(count > 0)
+}
+
+/// Single reader for the `collection_runs` projection shared by the list and
+/// the per-run endpoint.
+fn read_run_summary(row: &Row<'_>) -> rusqlite::Result<RunSummary> {
+    Ok(RunSummary {
+        id: row.get(0)?,
+        task_id: row.get(1)?,
+        trigger: row.get(2)?,
+        mode: row.get(3)?,
+        status: row.get(4)?,
+        rows: row.get(5)?,
+        bytes: row.get(6)?,
+        pages: row.get(7)?,
+        total_shards: row.get(8)?,
+        watermark_before: row.get(9)?,
+        watermark_after: row.get(10)?,
+        started_at: row.get(11)?,
+        finished_at: row.get(12)?,
+        duration_ms: row.get(13)?,
+        error: row.get(14)?,
+    })
+}
+
+/// Single reader for the `dataset_state` projection.
+///
+/// Both `get_dataset_state` and `list_dataset_states` select the same twelve
+/// columns in the same order; keeping the mapping in one place is what stops the
+/// two from drifting the way the status writers did.
+fn read_dataset_state(row: &Row<'_>) -> rusqlite::Result<DatasetState> {
+    Ok(DatasetState {
+        dataset: row.get(0)?,
+        scope_key: row.get(1)?,
+        watermark: row.get(2)?,
+        last_full_at: row.get(3)?,
+        last_incremental_at: row.get(4)?,
+        last_run_id: row.get(5)?,
+        status: row.get(6)?,
+        rows: row.get(7)?,
+        last_attempt_at: row.get(8)?,
+        last_error: row.get(9)?,
+        consecutive_failures: row.get(10)?,
+        updated_at: row.get(11)?,
+    })
 }
 
 fn validate_new_task(task: &NewTask) -> Result<()> {

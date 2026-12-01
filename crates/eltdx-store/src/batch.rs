@@ -16,7 +16,8 @@
 //! live here as `write_*` functions and `Store` delegates to them, so each
 //! upsert statement has exactly one definition.
 
-use rusqlite::{params, Connection};
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 
 use crate::error::StoreError;
@@ -25,18 +26,83 @@ use crate::store::Result;
 
 const SQL_PAYLOAD: &str =
     "INSERT INTO collected_payloads(run_id, port, dataset, code, trade_date, \
-     params_hash, payload_json, fetched_at) \
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) \
+     params_hash, payload_json, payload_enc, payload_raw_bytes, fetched_at) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) \
      ON CONFLICT(dataset, code, trade_date, params_hash) DO UPDATE SET \
      run_id = excluded.run_id, port = excluded.port, payload_json = excluded.payload_json, \
+     payload_enc = excluded.payload_enc, payload_raw_bytes = excluded.payload_raw_bytes, \
      fetched_at = excluded.fetched_at";
 
-const SQL_KLINE: &str =
-    "INSERT INTO kline_bars(code, source, period, adjust, trade_date, open, high, low, close, \
-     volume, amount, run_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
-     ON CONFLICT(code, source, period, adjust, trade_date) DO UPDATE SET \
-     open = excluded.open, high = excluded.high, low = excluded.low, close = excluded.close, \
-     volume = excluded.volume, amount = excluded.amount, run_id = excluded.run_id";
+/// Bitemporal write, three-way.
+///
+/// `kline_bars` is a view over `kline_bars_v2`, so an `INSERT ... ON CONFLICT`
+/// can no longer express the update. Each row now asks one question first: is
+/// the stored value the same as the incoming one?
+///
+/// * no current version → insert a new open version;
+/// * same OHLCV → touch `run_id` only. This branch is what keeps a nightly full
+///   re-collection from doubling the table: without it every run would look like
+///   a revision;
+/// * different → close the old version and insert a new one.
+///
+/// Comparison is field by field, not on `close`. A revision that only changes
+/// volume is still a revision.
+///
+/// Cost: one indexed point lookup per bar. Daily bars are ≈5 200 rows/day, so
+/// this is microseconds each; the tick and minute writers deliberately do not
+/// do this.
+const SQL_KLINE_CURRENT: &str = "SELECT open, high, low, close, volume, amount FROM kline_bars_v2 \
+     WHERE code = ?1 AND source = ?2 AND period = ?3 AND adjust = ?4 AND trade_date = ?5 \
+     AND known_to IS NULL";
+
+const SQL_KLINE_TOUCH: &str = "UPDATE kline_bars_v2 SET run_id = ?6 \
+     WHERE code = ?1 AND source = ?2 AND period = ?3 AND adjust = ?4 AND trade_date = ?5 \
+     AND known_to IS NULL";
+
+// Closing must push `known_to` past the version's own `known_from`, not merely
+// to "now". Two writes inside the same millisecond (routine: a revision landing
+// right after the first collection of a bar) would otherwise produce
+// `known_to == known_from`, an empty interval `[T, T)` — and an as-of query for
+// exactly `T` would find neither the old version nor the new one. That is
+// silent history loss, not a cosmetic ordering issue.
+//
+// The insert below computes its `known_from` with the mirror of this rule, so
+// the closed interval ends exactly where the next one begins.
+const SQL_KLINE_CLOSE: &str = "UPDATE kline_bars_v2 SET known_to = MAX( \
+       strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), \
+       strftime('%Y-%m-%dT%H:%M:%fZ', known_from, '+0.001 seconds')) \
+     WHERE code = ?1 AND source = ?2 AND period = ?3 AND adjust = ?4 AND trade_date = ?5 \
+     AND known_to IS NULL";
+
+/// `known_from` is monotonically increasing per bar, not merely "now".
+///
+/// Two revisions inside the same millisecond would otherwise collide on the
+/// primary key — and that is not a theoretical case: closing the old version and
+/// inserting its replacement happen in one transaction, so they share a
+/// timestamp. Taking `max(now, previous + 1ms)` keeps the chain strictly
+/// ordered. The cost is that a version created in the same millisecond as its
+/// predecessor starts up to a few milliseconds in the "future", which an as-of
+/// query issued in that same millisecond will not see.
+const SQL_KLINE_INSERT: &str =
+    "INSERT INTO kline_bars_v2(code, source, period, adjust, trade_date, known_from, known_to, \
+     open, high, low, close, volume, amount, run_id) \
+     SELECT ?1, ?2, ?3, ?4, ?5, \
+       MAX(strftime('%Y-%m-%dT%H:%M:%fZ','now'), \
+           strftime('%Y-%m-%dT%H:%M:%fZ', COALESCE( \
+             (SELECT MAX(known_from) FROM kline_bars_v2 \
+              WHERE code = ?1 AND source = ?2 AND period = ?3 AND adjust = ?4 AND trade_date = ?5), \
+             '1970-01-01T00:00:00.000Z'), '+0.001 seconds')), \
+       NULL, ?6, ?7, ?8, ?9, ?10, ?11, ?12";
+
+/// A stored version, for revision detection.
+type KlineValues = (
+    Option<f64>,
+    Option<f64>,
+    Option<f64>,
+    Option<f64>,
+    Option<f64>,
+    Option<f64>,
+);
 
 const SQL_MINUTE: &str =
     "INSERT INTO minute_bars(code, trade_date, minute, price, volume, amount, avg_price, \
@@ -116,7 +182,25 @@ impl<'a> Batch<'a> {
         params_hash: &str,
         payload: &Value,
     ) -> Result<()> {
-        let payload_json = serde_json::to_string(payload)?;
+        let text = serde_json::to_string(payload)?;
+        // Compress on the write path rather than relying on the maintenance
+        // tool: a payload written compressed never needs migrating, so the
+        // `compress` action shrinks to "catch up on rows written before v11"
+        // instead of being a job that must run forever.
+        let (stored, enc, raw_bytes) = if text.len() >= crate::compress::DEFAULT_MIN_BYTES {
+            match crate::compress::deflate(text.as_bytes())? {
+                Some(packed) => (
+                    SqlValue::Blob(packed),
+                    crate::compress::ENC_ZLIB,
+                    Some(text.len() as i64),
+                ),
+                // Incompressible at this size. Storing the flag and a decode
+                // for nothing would be a net loss on every read.
+                None => (SqlValue::Text(text), crate::compress::ENC_PLAIN, None),
+            }
+        } else {
+            (SqlValue::Text(text), crate::compress::ENC_PLAIN, None)
+        };
         self.conn.execute(
             SQL_PAYLOAD,
             params![
@@ -126,7 +210,9 @@ impl<'a> Batch<'a> {
                 code,
                 trade_date,
                 params_hash,
-                payload_json,
+                stored,
+                enc,
+                raw_bytes,
             ],
         )?;
         Ok(())
@@ -295,22 +381,80 @@ pub(crate) fn write_klines(
     if rows.is_empty() {
         return Ok(0);
     }
-    let mut statement = conn.prepare_cached(SQL_KLINE)?;
+    let mut current = conn.prepare_cached(SQL_KLINE_CURRENT)?;
+    let mut touch = conn.prepare_cached(SQL_KLINE_TOUCH)?;
+    let mut close = conn.prepare_cached(SQL_KLINE_CLOSE)?;
+    let mut insert = conn.prepare_cached(SQL_KLINE_INSERT)?;
     for row in rows {
-        statement.execute(params![
-            row.code,
-            row.source,
-            row.period,
-            row.adjust,
-            row.trade_date,
-            row.open,
-            row.high,
-            row.low,
-            row.close,
-            row.volume,
-            row.amount,
-            run_id,
-        ])?;
+        let stored: Option<KlineValues> = current
+            .query_row(
+                params![row.code, row.source, row.period, row.adjust, row.trade_date],
+                |stored| {
+                    Ok((
+                        stored.get(0)?,
+                        stored.get(1)?,
+                        stored.get(2)?,
+                        stored.get(3)?,
+                        stored.get(4)?,
+                        stored.get(5)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let incoming: KlineValues = (
+            row.open, row.high, row.low, row.close, row.volume, row.amount,
+        );
+        match stored {
+            Some(stored) if stored == incoming => {
+                touch.execute(params![
+                    row.code,
+                    row.source,
+                    row.period,
+                    row.adjust,
+                    row.trade_date,
+                    run_id
+                ])?;
+            }
+            Some(_) => {
+                close.execute(params![
+                    row.code,
+                    row.source,
+                    row.period,
+                    row.adjust,
+                    row.trade_date
+                ])?;
+                insert.execute(params![
+                    row.code,
+                    row.source,
+                    row.period,
+                    row.adjust,
+                    row.trade_date,
+                    row.open,
+                    row.high,
+                    row.low,
+                    row.close,
+                    row.volume,
+                    row.amount,
+                    run_id,
+                ])?;
+            }
+            None => {
+                insert.execute(params![
+                    row.code,
+                    row.source,
+                    row.period,
+                    row.adjust,
+                    row.trade_date,
+                    row.open,
+                    row.high,
+                    row.low,
+                    row.close,
+                    row.volume,
+                    row.amount,
+                    run_id,
+                ])?;
+            }
+        }
     }
     Ok(rows.len())
 }

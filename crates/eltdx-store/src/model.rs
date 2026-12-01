@@ -117,12 +117,18 @@ impl NewTask {
             mode,
             watermark_type: None,
             overlap_days: 0,
-            shard_size: 100,
+            // 50 symbols take ~2.9 s on one connection while 100 take ~5.9 s,
+            // against the gateway's 8 s request deadline. Halving the shard
+            // costs nothing in total time (the per-symbol cost dominates) and
+            // keeps every shard well clear of the deadline.
+            shard_size: 50,
             max_pages: None,
             max_records: None,
             schedule_kind: "manual".to_owned(),
             schedule_expr: None,
-            timeout_ms: 8_000,
+            // Above the gateway's 8 s request deadline so a console timeout
+            // never masks the real gateway error.
+            timeout_ms: 10_000,
             retry: 2,
             concurrency: 1,
             retention_days: None,
@@ -155,7 +161,7 @@ pub struct CollectionTask {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct DatasetState {
     pub dataset: String,
     pub scope_key: String,
@@ -163,9 +169,91 @@ pub struct DatasetState {
     pub last_full_at: Option<String>,
     pub last_incremental_at: Option<String>,
     pub last_run_id: Option<i64>,
+    /// One of `idle`, `running`, `success`, `failed`. Enforced by a trigger.
     pub status: String,
     pub rows: i64,
+    /// Set on every attempt, successful or not. This is the column that
+    /// separates "never tried" from "tried and failed".
+    pub last_attempt_at: Option<String>,
+    pub last_error: Option<String>,
+    pub consecutive_failures: i64,
     pub updated_at: String,
+}
+
+/// The freshness contract for one dataset family.
+///
+/// Chosen by longest matching prefix of `dataset`, falling back to `default`,
+/// so adding a dataset never leaves it without an expectation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatasetExpectation {
+    pub dataset_prefix: String,
+    pub max_lag_hours: i64,
+    pub stale_lag_hours: i64,
+}
+
+/// One row of the data-driven classification rule table.
+#[derive(Debug, Clone)]
+pub struct ClassifyRule {
+    pub id: i64,
+    pub category: String,
+    /// `ann`, `news`, or `any`.
+    pub applies_to: String,
+    pub pattern: String,
+    pub weight: f64,
+    pub priority: i64,
+    pub rule_version: String,
+}
+
+/// An article waiting to be classified.
+#[derive(Debug, Clone)]
+pub struct ClassifyTarget {
+    pub id: i64,
+    pub dataset: String,
+    pub title: String,
+    pub summary: Option<String>,
+}
+
+/// The classifier's verdict for one article.
+#[derive(Debug, Clone)]
+pub struct Classification {
+    pub article_id: i64,
+    pub category: String,
+    pub importance: i64,
+    pub sentiment: Option<i64>,
+    pub confidence: f64,
+    /// Secondary labels, highest score first, excluding the primary category.
+    pub tags: Vec<(String, f64)>,
+}
+
+/// One entry of the classification dictionary.
+#[derive(Debug, Clone, Serialize)]
+pub struct NewsCategory {
+    pub code: String,
+    pub parent: Option<String>,
+    pub name: String,
+    pub level: i64,
+    pub applies_to: String,
+}
+
+/// One version of a daily bar, with the window during which it was current.
+///
+/// `known_to` is `NULL` for the version that is still current. A chain of these
+/// is the audit trail behind "why does the chart look different from last week".
+#[derive(Debug, Clone, Serialize)]
+pub struct KlineVersion {
+    pub code: String,
+    pub period: String,
+    pub adjust: String,
+    pub trade_date: String,
+    pub known_from: String,
+    pub known_to: Option<String>,
+    pub open: Option<f64>,
+    pub high: Option<f64>,
+    pub low: Option<f64>,
+    pub close: Option<f64>,
+    pub volume: Option<f64>,
+    pub amount: Option<f64>,
+    pub run_id: Option<i64>,
 }
 
 #[derive(Debug, Clone)]

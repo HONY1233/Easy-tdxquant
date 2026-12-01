@@ -1,6 +1,6 @@
 //! Forward-only SQLite schema for the local console.
 
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 12;
 
 pub const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -451,4 +451,445 @@ END;
 
 DROP TABLE IF EXISTS admin_sessions;
 DROP TABLE IF EXISTS admin_users;
+"#;
+
+/// v7 step 1: the attempt-tracking columns.
+///
+/// `ADD COLUMN` is not idempotent, so each column is guarded by
+/// `pragma_table_info` in [`crate`]'s `migrate`. They are split from the rest of
+/// v7 for the same reason v6 split `total_shards`.
+///
+/// `last_attempt_at` is the column that makes monitoring possible at all.
+/// Before it, "never tried" and "tried and failed" were indistinguishable: both
+/// simply had no `dataset_state` row, so a dataset that had been failing for a
+/// month still showed the green `status='success'` of its last good run.
+pub const MIGRATION_7_ADD_COLUMNS: [(&str, &str); 3] = [
+    (
+        "last_attempt_at",
+        "ALTER TABLE dataset_state ADD COLUMN last_attempt_at TEXT",
+    ),
+    (
+        "last_error",
+        "ALTER TABLE dataset_state ADD COLUMN last_error TEXT",
+    ),
+    (
+        "consecutive_failures",
+        "ALTER TABLE dataset_state ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0",
+    ),
+];
+
+/// v7 step 2: state-machine guard, freshness expectations, and the backfill
+/// that gives existing rows an attempt time.
+///
+/// `status` becomes a four-value machine (`idle/running/success/failed`). It was
+/// a free-form TEXT column whose only writer hardcoded `'success'`; the trigger
+/// is the same trade-off v6 made for `collection_runs` — SQLite cannot add a
+/// CHECK to an existing table, and rebuilding `dataset_state` to get one is not
+/// worth it.
+///
+/// The backfill is not cosmetic. Every legacy row is a *successful* run (that is
+/// the only thing the old code could write), so copying `updated_at` into
+/// `last_attempt_at` states exactly what is known and nothing more. Without it
+/// every pre-v7 dataset would look like it had never been attempted and would be
+/// reported `dead` on the first read.
+pub const MIGRATION_7: &str = r#"
+UPDATE dataset_state
+SET last_attempt_at = COALESCE(last_full_at, last_incremental_at, updated_at)
+WHERE last_attempt_at IS NULL;
+
+UPDATE dataset_state SET status = 'success' WHERE status NOT IN ('idle', 'running', 'success', 'failed');
+
+CREATE TRIGGER IF NOT EXISTS trg_dataset_state_status_insert
+BEFORE INSERT ON dataset_state
+WHEN NEW.status NOT IN ('idle', 'running', 'success', 'failed')
+BEGIN
+    SELECT RAISE(ABORT, 'dataset_state.status must be idle/running/success/failed');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_dataset_state_status_update
+BEFORE UPDATE OF status ON dataset_state
+WHEN NEW.status NOT IN ('idle', 'running', 'success', 'failed')
+BEGIN
+    SELECT RAISE(ABORT, 'dataset_state.status must be idle/running/success/failed');
+END;
+
+CREATE TABLE IF NOT EXISTS dataset_expectations (
+    dataset_prefix  TEXT PRIMARY KEY,
+    max_lag_hours   INTEGER NOT NULL CHECK (max_lag_hours > 0),
+    stale_lag_hours INTEGER NOT NULL CHECK (stale_lag_hours >= max_lag_hours)
+);
+
+INSERT OR IGNORE INTO dataset_expectations(dataset_prefix, max_lag_hours, stale_lag_hours) VALUES
+    ('kline.daily',  24,  72),
+    ('kline.',       24,  72),
+    ('minute.today', 24,  72),
+    ('minute.',      24,  72),
+    ('trade.',       24,  72),
+    ('news.',         6,  48),
+    ('quote.',        1,   6),
+    ('default',      24,  72);
+"#;
+
+/// v8: storage-side housekeeping that needs no table rebuild.
+///
+/// Two measured facts drive this migration:
+///
+/// * `trade_ticks` has PK `(code, trade_date, seq)` and `minute_bars` has PK
+///   `(code, trade_date, minute)`. Their secondary indexes
+///   `idx_ticks_code_date` / `idx_minutes_code_date` repeat the PK prefix, so
+///   they add write cost and 23% of the file size while answering nothing the
+///   PK index cannot (SQLite scans a PK index backwards for `DESC`).
+///   `kline_bars` keeps its index: its PK's second column is `source`, so
+///   `idx_klines_code_date` does provide an order the PK cannot.
+/// * The three market-detail tables had **no** retention policy at all — every
+///   row ever collected stayed forever. The settings below make them
+///   addressable; nothing is deleted by migrating.
+///
+/// `ticks_days` defaults to `-1` (keep) rather than the 5 days the capacity
+/// analysis recommends. A migration that starts deleting gigabytes of history
+/// on first boot is a surprise, not an optimisation: the window is opt-in via
+/// `PUT /api/maintenance/policy` once the operator has read the prune report.
+pub const MIGRATION_8: &str = r#"
+DROP INDEX IF EXISTS idx_ticks_code_date;
+DROP INDEX IF EXISTS idx_minutes_code_date;
+
+CREATE TABLE IF NOT EXISTS watch_codes (
+    code TEXT PRIMARY KEY,
+    note TEXT,
+    created_at TEXT NOT NULL
+);
+
+INSERT OR IGNORE INTO settings(key, value, updated_at) VALUES
+    ('data.retention.ticks_days',       '-1',  strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    ('data.retention.ticks_days_watch', '60',  strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    ('data.retention.minutes_days',     '365', strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    ('data.retention.klines_days',      '-1',  strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+"#;
+
+/// v9 step 1: the classification columns on `news_articles`.
+///
+/// Six `ADD COLUMN`s, each guarded in `migrate` like v7's. They are nullable or
+/// defaulted on purpose: every existing article predates the classifier, and a
+/// `NOT NULL` category would force a fabricated value at migration time.
+pub const MIGRATION_9_ADD_COLUMNS: [(&str, &str); 6] = [
+    (
+        "category",
+        "ALTER TABLE news_articles ADD COLUMN category TEXT",
+    ),
+    (
+        "importance",
+        "ALTER TABLE news_articles ADD COLUMN importance INTEGER NOT NULL DEFAULT 0",
+    ),
+    (
+        "sentiment",
+        "ALTER TABLE news_articles ADD COLUMN sentiment INTEGER",
+    ),
+    (
+        "classified_at",
+        "ALTER TABLE news_articles ADD COLUMN classified_at TEXT",
+    ),
+    (
+        "classify_source",
+        "ALTER TABLE news_articles ADD COLUMN classify_source TEXT",
+    ),
+    (
+        "classify_conf",
+        "ALTER TABLE news_articles ADD COLUMN classify_conf REAL",
+    ),
+];
+
+/// v9 step 2: the classification dictionary, the multi-label table, the rule
+/// table, and enough seed data for the classifier to work on first boot.
+///
+/// Every classification result is traceable: `classify_source` names the
+/// producer (`rule:v1`), `classify_conf` the score, `classified_at` the time.
+/// Without those three, a re-run cannot tell its own output from a hand edit.
+///
+/// One `other` leaf is added beyond the design document's 67 subclasses:
+/// `ann.other`. The document's fallback section names it but its code table
+/// omits it, which would have left the announcement fallback pointing at a row
+/// nobody inserts. `news.other` was already in the document's 28.
+///
+/// Totals seeded: 17 groups + 68 leaves = 85 rows.
+pub const MIGRATION_9: &str = r#"
+CREATE TABLE IF NOT EXISTS news_categories (
+    code       TEXT PRIMARY KEY,
+    parent     TEXT,
+    name       TEXT NOT NULL,
+    level      INTEGER NOT NULL CHECK (level IN (1, 2)),
+    applies_to TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    enabled    INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))
+);
+
+INSERT OR IGNORE INTO news_categories(code, parent, name, level, applies_to, sort_order) VALUES
+    ('ann.performance', NULL, '业绩财务', 1, 'ann', 100),
+    ('ann.equity',      NULL, '股权权益', 1, 'ann', 200),
+    ('ann.capital',     NULL, '资本运作', 1, 'ann', 300),
+    ('ann.governance',  NULL, '公司治理', 1, 'ann', 400),
+    ('ann.risk',        NULL, '风险合规', 1, 'ann', 500),
+    ('ann.trading',     NULL, '交易披露', 1, 'ann', 600),
+    ('ann.dividend',    NULL, '分红回报', 1, 'ann', 700),
+    ('ann.ir',          NULL, '投资者关系', 1, 'ann', 800),
+    ('ann.misc',        NULL, '其他公告', 1, 'ann', 900),
+    ('news.macro',      NULL, '宏观', 1, 'news', 100),
+    ('news.policy',     NULL, '政策监管', 1, 'news', 200),
+    ('news.industry',   NULL, '行业', 1, 'news', 300),
+    ('news.company',    NULL, '公司', 1, 'news', 400),
+    ('news.market',     NULL, '市场', 1, 'news', 500),
+    ('news.overseas',   NULL, '海外', 1, 'news', 600),
+    ('news.research',   NULL, '研报', 1, 'news', 700),
+    ('news.misc',       NULL, '其他', 1, 'news', 800);
+
+INSERT OR IGNORE INTO news_categories(code, parent, name, level, applies_to, sort_order) VALUES
+    ('ann.performance.forecast', 'ann.performance', '业绩预告', 2, 'ann', 101),
+    ('ann.performance.express',  'ann.performance', '业绩快报', 2, 'ann', 102),
+    ('ann.performance.report',   'ann.performance', '定期报告', 2, 'ann', 103),
+    ('ann.performance.revision', 'ann.performance', '财务数据更正', 2, 'ann', 104),
+    ('ann.equity.increase',      'ann.equity', '增持', 2, 'ann', 201),
+    ('ann.equity.reduce',        'ann.equity', '减持', 2, 'ann', 202),
+    ('ann.equity.buyback',       'ann.equity', '回购', 2, 'ann', 203),
+    ('ann.equity.incentive',     'ann.equity', '股权激励', 2, 'ann', 204),
+    ('ann.equity.employee',      'ann.equity', '员工持股', 2, 'ann', 205),
+    ('ann.equity.placement',     'ann.equity', '定增配股', 2, 'ann', 206),
+    ('ann.equity.unlock',        'ann.equity', '限售解禁', 2, 'ann', 207),
+    ('ann.capital.restructure',  'ann.capital', '重大资产重组', 2, 'ann', 301),
+    ('ann.capital.acquisition',  'ann.capital', '收购兼并', 2, 'ann', 302),
+    ('ann.capital.investment',   'ann.capital', '对外投资', 2, 'ann', 303),
+    ('ann.capital.spinoff',      'ann.capital', '分拆上市', 2, 'ann', 304),
+    ('ann.capital.convertible',  'ann.capital', '可转债', 2, 'ann', 305),
+    ('ann.capital.contract',     'ann.capital', '重大合同订单', 2, 'ann', 306),
+    ('ann.governance.board',     'ann.governance', '董事会/监事会决议', 2, 'ann', 401),
+    ('ann.governance.shareholder','ann.governance','股东大会', 2, 'ann', 402),
+    ('ann.governance.personnel', 'ann.governance', '人事变动', 2, 'ann', 403),
+    ('ann.governance.charter',   'ann.governance', '章程制度修订', 2, 'ann', 404),
+    ('ann.governance.auditor',   'ann.governance', '审计机构变更', 2, 'ann', 405),
+    ('ann.risk.litigation',      'ann.risk', '诉讼仲裁', 2, 'ann', 501),
+    ('ann.risk.penalty',         'ann.risk', '违规处罚', 2, 'ann', 502),
+    ('ann.risk.delisting',       'ann.risk', '退市风险', 2, 'ann', 503),
+    ('ann.risk.pledge',          'ann.risk', '股权质押', 2, 'ann', 504),
+    ('ann.risk.guarantee',       'ann.risk', '对外担保', 2, 'ann', 505),
+    ('ann.risk.occupation',      'ann.risk', '资金占用', 2, 'ann', 506),
+    ('ann.risk.investigation',   'ann.risk', '立案调查', 2, 'ann', 507),
+    ('ann.trading.suspension',   'ann.trading', '停复牌', 2, 'ann', 601),
+    ('ann.trading.abnormal',     'ann.trading', '异常波动', 2, 'ann', 602),
+    ('ann.trading.clarification','ann.trading', '澄清公告', 2, 'ann', 603),
+    ('ann.trading.inquiry',      'ann.trading', '问询函回复', 2, 'ann', 604),
+    ('ann.trading.correction',   'ann.trading', '更正公告', 2, 'ann', 605),
+    ('ann.dividend.plan',        'ann.dividend', '利润分配预案', 2, 'ann', 701),
+    ('ann.dividend.impl',        'ann.dividend', '分红实施', 2, 'ann', 702),
+    ('ann.dividend.bonus',       'ann.dividend', '送转股', 2, 'ann', 703),
+    ('ann.ir.survey',            'ann.ir', '调研活动', 2, 'ann', 801),
+    ('ann.ir.roadshow',          'ann.ir', '路演', 2, 'ann', 802),
+    ('ann.other',                'ann.misc', '未归类公告', 2, 'ann', 999),
+    ('news.macro.data',          'news.macro', '经济数据', 2, 'news', 101),
+    ('news.macro.monetary',      'news.macro', '货币政策', 2, 'news', 102),
+    ('news.macro.fiscal',        'news.macro', '财政政策', 2, 'news', 103),
+    ('news.macro.fx',            'news.macro', '汇率', 2, 'news', 104),
+    ('news.policy.regulator',    'news.policy', '监管动向', 2, 'news', 201),
+    ('news.policy.industry',     'news.policy', '行业政策', 2, 'news', 202),
+    ('news.policy.law',          'news.policy', '法规修订', 2, 'news', 203),
+    ('news.industry.dynamics',   'news.industry', '产业动态', 2, 'news', 301),
+    ('news.industry.price',      'news.industry', '价格供需', 2, 'news', 302),
+    ('news.industry.capacity',   'news.industry', '产能扩张', 2, 'news', 303),
+    ('news.industry.tech',       'news.industry', '技术突破', 2, 'news', 304),
+    ('news.company.operation',   'news.company', '经营动态', 2, 'news', 401),
+    ('news.company.order',       'news.company', '订单合同', 2, 'news', 402),
+    ('news.company.expansion',   'news.company', '产能扩张', 2, 'news', 403),
+    ('news.company.cooperation', 'news.company', '战略合作', 2, 'news', 404),
+    ('news.company.personnel',   'news.company', '人事变动', 2, 'news', 405),
+    ('news.market.flow',         'news.market', '资金面', 2, 'news', 501),
+    ('news.market.northbound',   'news.market', '北向资金', 2, 'news', 502),
+    ('news.market.anomaly',      'news.market', '异动', 2, 'news', 503),
+    ('news.market.index',        'news.market', '指数', 2, 'news', 504),
+    ('news.overseas.us',         'news.overseas', '美股', 2, 'news', 601),
+    ('news.overseas.fed',        'news.overseas', '美联储', 2, 'news', 602),
+    ('news.overseas.geopolitics','news.overseas', '地缘政治', 2, 'news', 603),
+    ('news.overseas.commodity',  'news.overseas', '大宗商品', 2, 'news', 604),
+    ('news.research.rating',     'news.research', '评级调整', 2, 'news', 701),
+    ('news.research.target',     'news.research', '目标价', 2, 'news', 702),
+    ('news.research.deep',       'news.research', '深度报告', 2, 'news', 703),
+    ('news.other',               'news.misc', '未归类', 2, 'news', 899);
+
+CREATE TABLE IF NOT EXISTS news_article_tags (
+    article_id INTEGER NOT NULL REFERENCES news_articles(id) ON DELETE CASCADE,
+    tag        TEXT NOT NULL,
+    weight     REAL NOT NULL DEFAULT 1.0,
+    source     TEXT NOT NULL,
+    PRIMARY KEY (article_id, tag)
+);
+
+CREATE TABLE IF NOT EXISTS news_classify_rules (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    category     TEXT NOT NULL,
+    applies_to   TEXT NOT NULL,
+    pattern      TEXT NOT NULL,
+    weight       REAL NOT NULL DEFAULT 1.0,
+    priority     INTEGER NOT NULL DEFAULT 0,
+    rule_version TEXT NOT NULL,
+    enabled      INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))
+);
+
+INSERT INTO news_classify_rules(category, applies_to, pattern, weight, priority, rule_version)
+SELECT * FROM (
+    SELECT 'ann.risk.delisting',        'ann',  '退市风险警示|终止上市|暂停上市',          1.5, 100, 'v1'
+    UNION ALL SELECT 'ann.risk.investigation',  'ann',  '立案调查|被立案|涉嫌信息披露违法', 1.5, 100, 'v1'
+    UNION ALL SELECT 'ann.capital.restructure', 'ann',  '重大资产重组|发行股份购买资产|吸收合并', 1.4, 95, 'v1'
+    UNION ALL SELECT 'ann.risk.occupation',     'ann',  '非经营性资金占用|违规担保',        1.4, 92, 'v1'
+    UNION ALL SELECT 'ann.risk.penalty',        'ann',  '行政处罚|警示函|监管措施|通报批评', 1.3, 88, 'v1'
+    UNION ALL SELECT 'ann.equity.reduce',       'ann',  '减持|集中竞价减持|大宗交易减持',    1.3, 80, 'v1'
+    UNION ALL SELECT 'ann.equity.increase',     'ann',  '增持|增持计划|控股股东增持',        1.3, 80, 'v1'
+    UNION ALL SELECT 'ann.equity.buyback',      'ann',  '回购股份|回购方案|股份回购',        1.3, 80, 'v1'
+    UNION ALL SELECT 'ann.performance.forecast','ann',  '业绩预告|预计.*(增长|亏损|盈利)',   1.3, 78, 'v1'
+    UNION ALL SELECT 'ann.performance.express', 'ann',  '业绩快报',                          1.2, 75, 'v1'
+    UNION ALL SELECT 'ann.risk.litigation',     'ann',  '诉讼|仲裁',                         1.2, 72, 'v1'
+    UNION ALL SELECT 'ann.equity.incentive',    'ann',  '限制性股票|股票期权|股权激励',      1.2, 70, 'v1'
+    UNION ALL SELECT 'ann.equity.placement',    'ann',  '向特定对象发行|非公开发行|配股',    1.2, 70, 'v1'
+    UNION ALL SELECT 'ann.trading.suspension',  'ann',  '停牌|复牌',                         1.2, 70, 'v1'
+    UNION ALL SELECT 'ann.risk.pledge',         'ann',  '质押|解押',                         1.1, 66, 'v1'
+    UNION ALL SELECT 'ann.risk.guarantee',      'ann',  '对外担保|担保额度',                 1.1, 65, 'v1'
+    UNION ALL SELECT 'ann.trading.inquiry',     'ann',  '问询函|关注函',                     1.1, 65, 'v1'
+    UNION ALL SELECT 'ann.dividend.plan',       'ann',  '利润分配预案|现金分红|分红方案',    1.1, 60, 'v1'
+    UNION ALL SELECT 'ann.capital.contract',    'ann',  '重大合同|中标|框架协议',            1.1, 60, 'v1'
+    UNION ALL SELECT 'ann.equity.employee',     'ann',  '员工持股计划',                      1.0, 55, 'v1'
+    UNION ALL SELECT 'ann.equity.unlock',       'ann',  '限售股上市流通|解除限售',           1.0, 55, 'v1'
+    UNION ALL SELECT 'ann.capital.acquisition', 'ann',  '收购|股权转让|要约收购',            1.0, 52, 'v1'
+    UNION ALL SELECT 'ann.performance.report',  'ann',  '年度报告|半年度报告|季度报告',      1.0, 50, 'v1'
+    UNION ALL SELECT 'ann.dividend.impl',       'ann',  '权益分派实施',                      0.9, 45, 'v1'
+    UNION ALL SELECT 'ann.dividend.bonus',      'ann',  '资本公积转增|送股',                 0.9, 45, 'v1'
+    UNION ALL SELECT 'ann.governance.personnel','ann',  '辞职|聘任|董事长|总经理|财务总监',  0.8, 40, 'v1'
+    UNION ALL SELECT 'ann.trading.abnormal',    'ann',  '股票交易异常波动',                  0.8, 38, 'v1'
+    UNION ALL SELECT 'ann.trading.clarification','ann', '澄清公告|澄清',                     0.8, 36, 'v1'
+    UNION ALL SELECT 'ann.ir.survey',           'ann',  '投资者关系活动|调研活动',           0.7, 30, 'v1'
+    UNION ALL SELECT 'ann.governance.board',    'ann',  '董事会决议|监事会决议',             0.6, 20, 'v1'
+    UNION ALL SELECT 'news.research.rating',    'news', '上调评级|下调评级|维持.*评级',      1.3, 80, 'v1'
+    UNION ALL SELECT 'news.macro.monetary',     'news', '降准|降息|MLF|LPR|公开市场操作',    1.3, 80, 'v1'
+    UNION ALL SELECT 'news.macro.data',         'news', 'CPI|PPI|PMI|社融|GDP|进出口',      1.2, 70, 'v1'
+    UNION ALL SELECT 'news.policy.regulator',   'news', '证监会|交易所|约谈|立案',           1.2, 75, 'v1'
+    UNION ALL SELECT 'news.market.northbound',  'news', '北向资金|沪股通|深股通',            1.1, 60, 'v1'
+    UNION ALL SELECT 'news.overseas.fed',       'news', '美联储|加息|缩表|鲍威尔',           1.1, 60, 'v1'
+    UNION ALL SELECT 'news.research.target',    'news', '目标价',                            1.0, 50, 'v1'
+    UNION ALL SELECT 'news.industry.price',     'news', '涨价|降价|缺货|库存',               1.0, 48, 'v1'
+    UNION ALL SELECT 'news.company.order',      'news', '中标|订单|供货',                    1.0, 46, 'v1'
+    UNION ALL SELECT 'news.overseas.commodity', 'news', '原油|黄金|铜价',                    0.9, 42, 'v1'
+) WHERE NOT EXISTS (SELECT 1 FROM news_classify_rules LIMIT 1);
+
+CREATE INDEX IF NOT EXISTS idx_news_article_tags_tag
+    ON news_article_tags(tag, article_id);
+CREATE INDEX IF NOT EXISTS idx_classify_rules_scope
+    ON news_classify_rules(applies_to, enabled, priority DESC);
+CREATE INDEX IF NOT EXISTS idx_news_articles_category
+    ON news_articles(dataset, category, published_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_news_articles_importance
+    ON news_articles(importance DESC, published_at DESC, id DESC);
+
+CREATE VIEW IF NOT EXISTS v_news_uncategorized AS
+SELECT dataset, substr(title, 1, 40) AS title_head, count(*) AS n
+FROM news_articles
+WHERE category IN ('ann.other', 'news.other') OR category IS NULL
+GROUP BY dataset, title_head
+ORDER BY n DESC;
+"#;
+
+/// v10: `kline_bars` becomes bitemporal (SCD2).
+///
+/// Only this table gets versioning. It is the backtest mainstay, it is small
+/// (≈5 200 rows/day), and daily bars are the data most often revised — by
+/// adjustment factors and by issuer corrections. `minute_bars` (627 k/day) and
+/// `trade_ticks` (7.4 M/day) carry `run_id` only: a second timestamp there costs
+/// tens of megabytes a day for a revision path nobody uses.
+///
+/// The trick that keeps this cheap is the **name**: the legacy table is renamed
+/// away and a view takes over the name `kline_bars`, selecting only the current
+/// version. Every existing `SELECT` — `list_klines`, the data browser, the SQL
+/// explorer — keeps working untouched. Only writes had to learn the new shape.
+///
+/// `known_from` for pre-migration rows is the migration timestamp, not the
+/// trade date. That is the honest value: all we know is that the row was the
+/// current one at the moment of the upgrade, and inventing a history we never
+/// recorded would defeat the whole point of the column.
+pub const MIGRATION_10: &str = r#"
+ALTER TABLE kline_bars RENAME TO kline_bars_legacy;
+
+DROP INDEX IF EXISTS idx_klines_code_date;
+
+CREATE TABLE kline_bars_v2 (
+    code        TEXT NOT NULL,
+    source      TEXT NOT NULL,
+    period      TEXT NOT NULL,
+    adjust      TEXT NOT NULL,
+    trade_date  TEXT NOT NULL,
+    known_from  TEXT NOT NULL,
+    known_to    TEXT,
+    open        REAL,
+    high        REAL,
+    low         REAL,
+    close       REAL,
+    volume      REAL,
+    amount      REAL,
+    run_id      INTEGER,
+    PRIMARY KEY (code, source, period, adjust, trade_date, known_from)
+) WITHOUT ROWID;
+
+INSERT INTO kline_bars_v2(
+    code, source, period, adjust, trade_date, known_from, known_to,
+    open, high, low, close, volume, amount, run_id)
+SELECT code, source, period, adjust, trade_date,
+       strftime('%Y-%m-%dT%H:%M:%fZ','now'), NULL,
+       open, high, low, close, volume, amount, run_id
+FROM kline_bars_legacy;
+
+-- The PK does not help `code + trade_date` lookups: `source`, `period` and
+-- `adjust` sit between them. This index replaces the one dropped above.
+CREATE INDEX idx_kline_v2_code_date ON kline_bars_v2(code, trade_date);
+
+CREATE VIEW kline_bars AS
+SELECT code, source, period, adjust, trade_date, open, high, low, close, volume, amount, run_id
+FROM kline_bars_v2 WHERE known_to IS NULL;
+"#;
+
+/// v11 step 1: the two columns payload compression needs.
+///
+/// Scheme: `payload_json` keeps its name and its TEXT affinity, but compressed
+/// rows store a zlib blob in it. SQLite's type affinity is a preference, not a
+/// constraint, so a TEXT column happily holds a BLOB — the alternative was
+/// rebuilding a table that can hold millions of rows, on a file the operator
+/// may only have one copy of.
+///
+/// `payload_enc` is the discriminator (0 = plain text, 1 = zlib) and is what
+/// makes the migration resumable and reversible: rows already converted stay
+/// converted, rows not yet touched keep working, and rolling back is a rewrite
+/// of the flagged rows rather than a restore from backup.
+///
+/// `payload_raw_bytes` keeps the *uncompressed* size. Without it `length()` on
+/// a compressed row reports a number five to thirty times smaller than what the
+/// payload actually is, and every size shown in the UI would silently become a
+/// lie after the first compression pass.
+pub const MIGRATION_11_ADD_COLUMNS: [(&str, &str); 2] = [
+    (
+        "payload_enc",
+        "ALTER TABLE collected_payloads ADD COLUMN payload_enc INTEGER NOT NULL DEFAULT 0",
+    ),
+    (
+        "payload_raw_bytes",
+        "ALTER TABLE collected_payloads ADD COLUMN payload_raw_bytes INTEGER",
+    ),
+];
+
+pub const MIGRATION_11: &str = r#"
+INSERT OR IGNORE INTO settings(key, value, updated_at) VALUES
+    ('data.payload.compression', 'zlib', strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    ('data.payload.min_bytes', '512', strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+"#;
+
+/// Seeds the post-collection classifier switches.
+///
+/// The code defaults to "on" when a key is absent, so these rows are not what
+/// makes the behaviour work — they make it *discoverable*. Without them the
+/// only way to learn the hook exists is to read the source, which is exactly
+/// the kind of hidden behaviour an operator cannot reason about at 3am.
+pub const MIGRATION_12: &str = r#"
+INSERT OR IGNORE INTO settings(key, value, updated_at) VALUES
+    ('news.classify.after_collect', '1',    strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    ('news.classify.batch',         '2000', strftime('%Y-%m-%dT%H:%M:%fZ','now'));
 "#;

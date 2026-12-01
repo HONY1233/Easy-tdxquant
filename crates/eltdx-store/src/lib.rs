@@ -6,20 +6,43 @@
 //! the store from `spawn_blocking` in async code and keep transactions short.
 
 pub mod batch;
+pub mod compress;
 pub mod error;
+pub mod maintenance;
 pub mod model;
 pub mod schema;
 mod store;
 
 pub use batch::Batch;
+pub use compress::{ENC_PLAIN, ENC_ZLIB};
 pub use error::StoreError;
+pub use maintenance::{CompressProgress, PageStats, PayloadStats, TableFootprint};
 pub use model::{
-    AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, CollectionMode, CollectionTask,
-    DatasetState, F10Row, FinancialArchiveRow, FinancialReportRow, FinancialSnapshotRow, KlineRow,
+    AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, Classification, ClassifyRule,
+    ClassifyTarget, CollectionMode, CollectionTask, DatasetExpectation, DatasetState, F10Row,
+    FinancialArchiveRow, FinancialReportRow, FinancialSnapshotRow, KlineRow, KlineVersion,
     McpCallRow, McpToolState, MinuteRow, NewTask, NewsArticle, NewsArticleInput, NewsBody,
     NewsChannel, PayloadRow, QuoteSnapshotRow, RunStatus, RunSummary, TickRow,
 };
 pub use store::{Result, Store};
+
+/// The read entry point a backtest or replay must use.
+///
+/// A trait rather than a convention: as long as business code holds a `Store` it
+/// can always call `list_klines` and get today's values for a historical date.
+/// Handing a replay engine a `PointInTimeReader` removes that option, which is
+/// the only version of "no look-ahead bias" that survives a refactor.
+pub trait PointInTimeReader {
+    fn bars_as_of(&self, code: &str, trade_date: &str, as_of: &str) -> Result<Option<KlineRow>>;
+}
+
+impl PointInTimeReader for Store {
+    /// Defaults to the daily forward-adjusted series, which is what equity
+    /// research reads. Other periods go through `Store::kline_as_of` directly.
+    fn bars_as_of(&self, code: &str, trade_date: &str, as_of: &str) -> Result<Option<KlineRow>> {
+        self.kline_as_of(code, "day", "qfq", trade_date, as_of)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -49,7 +72,7 @@ mod tests {
     #[test]
     fn migration_is_idempotent_and_seeds_settings() -> Result<()> {
         let store = store();
-        assert_eq!(store.schema_version()?, 6);
+        assert_eq!(store.schema_version()?, crate::schema::SCHEMA_VERSION);
         assert_eq!(store.get_setting("console.port")?, Some("8787".to_owned()));
         assert_eq!(
             store.get_setting("data.retention.raw_days")?,
@@ -63,7 +86,7 @@ mod tests {
         store.set_setting("console.port", "8790")?;
         assert_eq!(store.get_setting("console.port")?, Some("8790".to_owned()));
         store.migrate()?;
-        assert_eq!(store.schema_version()?, 6);
+        assert_eq!(store.schema_version()?, crate::schema::SCHEMA_VERSION);
         Ok(())
     }
 
@@ -326,6 +349,93 @@ mod tests {
         Ok(())
     }
 
+    /// A daily bar, for the bitemporal tests.
+    fn bar(close: f64) -> KlineRow {
+        KlineRow {
+            code: "sz000001".to_owned(),
+            source: "tdx".to_owned(),
+            period: "day".to_owned(),
+            adjust: "qfq".to_owned(),
+            trade_date: "2026-11-28".to_owned(),
+            open: Some(12.0),
+            high: Some(12.5),
+            low: Some(11.9),
+            close: Some(close),
+            volume: Some(1_000.0),
+            amount: Some(12_300.0),
+        }
+    }
+
+    #[test]
+    fn identical_rewrites_do_not_create_a_new_bar_version() -> Result<()> {
+        let store = store();
+        store.write_batch(|batch| batch.upsert_klines(&[bar(12.3)], Some(1)))?;
+        store.write_batch(|batch| batch.upsert_klines(&[bar(12.3)], Some(2)))?;
+        let history = store.kline_history("sz000001", "2026-11-28")?;
+        // This is the property that keeps a nightly full re-collection from
+        // doubling the table: same values means the same version, only the
+        // run that last confirmed it changes.
+        assert_eq!(history.len(), 1, "unchanged values must not open a version");
+        assert_eq!(history[0].known_to, None);
+        assert_eq!(history[0].run_id, Some(2));
+
+        // The view over the table still answers the ordinary read path.
+        let rows = store.list_klines(Some("sz000001"), Some("day"), 10, 0)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].close, Some(12.3));
+        Ok(())
+    }
+
+    #[test]
+    fn a_revision_closes_the_old_version_and_as_of_sees_the_right_one() -> Result<()> {
+        let store = store();
+        store.write_batch(|batch| batch.upsert_klines(&[bar(12.3)], Some(1)))?;
+        let original = store.kline_history("sz000001", "2026-11-28")?;
+        assert_eq!(original.len(), 1);
+        let first_known_from = original[0].known_from.clone();
+
+        store.write_batch(|batch| batch.upsert_klines(&[bar(13.7)], Some(2)))?;
+        let history = store.kline_history("sz000001", "2026-11-28")?;
+        assert_eq!(history.len(), 2, "a changed value must open a version");
+        let current = history
+            .iter()
+            .find(|version| version.known_to.is_none())
+            .unwrap_or_else(|| panic!("one version must still be open"));
+        assert_eq!(current.close, Some(13.7));
+        let closed = history
+            .iter()
+            .find(|version| version.known_to.is_some())
+            .unwrap_or_else(|| panic!("the superseded version must be closed"));
+        assert_eq!(closed.close, Some(12.3));
+        // strictly ordered version chain, even inside one millisecond
+        assert!(
+            current.known_from > closed.known_from,
+            "version chain out of order: current={} closed={}",
+            current.known_from,
+            closed.known_from
+        );
+
+        // As of the moment the original became known, the original is what the
+        // backtest must see — this is the entire point of the columns.
+        let past = store.kline_as_of("sz000001", "day", "qfq", "2026-11-28", &first_known_from)?;
+        assert_eq!(past.and_then(|row| row.close), Some(12.3));
+        // And now it sees the revision.
+        let now = store.kline_as_of(
+            "sz000001",
+            "day",
+            "qfq",
+            "2026-11-28",
+            "2030-01-01T00:00:00Z",
+        )?;
+        assert_eq!(now.and_then(|row| row.close), Some(13.7));
+
+        // The trait is the entry point a replay engine should hold.
+        let via_trait =
+            PointInTimeReader::bars_as_of(&store, "sz000001", "2026-11-28", &first_known_from)?;
+        assert_eq!(via_trait.and_then(|row| row.close), Some(12.3));
+        Ok(())
+    }
+
     #[test]
     fn task_update_keeps_enabled_and_delete_cascades_runs() -> Result<()> {
         let store = store();
@@ -431,6 +541,246 @@ mod tests {
         };
         assert_eq!(finished.rows, 200);
         assert_eq!(finished.pages, 2);
+        Ok(())
+    }
+
+    /// Builds a payload shaped like a real gateway response: heavy key
+    /// repetition, which is what makes the measured 15-25x ratio real rather
+    /// than a property of the test.
+    ///
+    /// Integers only, on purpose. serde_json does not round-trip every f64
+    /// bit-exactly (`11.120000000000001` comes back as `11.12`), and that is a
+    /// property of the JSON layer the compression sits under — asserting
+    /// byte equality on floats would test serde_json, not the compressor. The
+    /// float case is covered separately by comparing compressed and plain
+    /// reads against each other.
+    fn bulky_payload(points: usize) -> serde_json::Value {
+        let series: Vec<serde_json::Value> = (0..points)
+            .map(|i| {
+                json!({
+                    "price": 1000 + i,
+                    "volume": 100 + i,
+                    "amount": 1000 + i * 10,
+                })
+            })
+            .collect();
+        json!({ "code": "sz000001", "period": "day", "points": series })
+    }
+
+    #[test]
+    fn large_payload_is_compressed_and_reads_back_identical() -> Result<()> {
+        let store = store();
+        let payload = bulky_payload(400);
+        let expected = serde_json::to_string(&payload)?;
+        assert!(
+            expected.len() > crate::compress::DEFAULT_MIN_BYTES,
+            "test payload must clear the compression threshold, got {}",
+            expected.len()
+        );
+        store.upsert_payload(
+            None,
+            7709,
+            "kline.daily",
+            "sz000001",
+            "2026-11-28",
+            "hash",
+            &payload,
+        )?;
+
+        // The value read back is the contract: compression is an on-disk
+        // detail, so anything that survives a round trip through
+        // `get_payload` byte-for-byte is correct regardless of the format.
+        //
+        // Compared as bytes rather than as `Value`: `Value` equality also asks
+        // whether `10.0` and `10` are the same number, which is a question
+        // about serde_json, not about whether the stored bytes survived.
+        let restored = match store.get_payload(1)? {
+            Some(value) => value,
+            None => panic!("payload 1 must exist"),
+        };
+        let restored_text = serde_json::to_string(&restored)?;
+        if restored_text != expected {
+            let pos = restored_text
+                .bytes()
+                .zip(expected.bytes())
+                .position(|(a, b)| a != b)
+                .unwrap_or(0);
+            let start = pos.saturating_sub(40);
+            let window = |text: &str| text.chars().skip(start).take(90).collect::<String>();
+            panic!(
+                "round trip changed the payload at byte {pos}\n  stored: ...{}...\n  raw:    ...{}...",
+                window(&restored_text),
+                window(&expected)
+            );
+        }
+
+        let stats = store.payload_stats()?;
+        assert_eq!(stats.rows, 1);
+        assert_eq!(stats.compressed_rows, 1, "large payload was not compressed");
+        assert_eq!(stats.pending_rows, 0);
+        assert!(
+            stats.packed_bytes < stats.logical_bytes,
+            "compressed size {} must be below logical {}",
+            stats.packed_bytes,
+            stats.logical_bytes
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn compression_is_transparent_for_float_payloads_too() -> Result<()> {
+        let store = store();
+        // Floats with no exact binary representation — the case serde_json
+        // cannot round-trip bit-exactly. Whatever it does to them, it must do
+        // exactly the same thing to a compressed row and a plain one, because
+        // the compressor is supposed to be invisible to the read path.
+        let points: Vec<serde_json::Value> = (0..300)
+            .map(|i| {
+                json!({
+                    "price": 10.0 + f64::from(i) * 0.01,
+                    "volume": 100 + i,
+                })
+            })
+            .collect();
+        let payload = json!({ "code": "sz000001", "points": points });
+        store.upsert_payload(
+            None,
+            7709,
+            "kline.daily",
+            "sz000001",
+            "2026-11-28",
+            "hash",
+            &payload,
+        )?;
+        assert_eq!(store.payload_stats()?.compressed_rows, 1);
+        let compressed = store.get_payload(1)?;
+
+        // Same row, decompressed: this is the real rollback action, not a flag
+        // reset, so it is also what proves the stored blob is faithful.
+        assert_eq!(store.decompress_payloads(100)?, 1);
+        let plain = store.get_payload(1)?;
+
+        assert_eq!(
+            compressed, plain,
+            "compression changed what the read path sees"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn small_payload_stays_text_and_is_not_retried_forever() -> Result<()> {
+        let store = store();
+        store.upsert_payload(
+            None,
+            7709,
+            "quote",
+            "sz000001",
+            "2026-11-28",
+            "hash",
+            &json!({"price": 10.0}),
+        )?;
+        let stats = store.payload_stats()?;
+        assert_eq!(stats.compressed_rows, 0);
+        // Below the threshold means "not worth looking at", not "pending": the
+        // maintenance pass filters on size before it filters on the flag.
+        assert_eq!(stats.pending_rows, 1);
+
+        let progress = store.compress_payloads(100, 512)?;
+        assert_eq!(progress.scanned, 0, "small payload should not be selected");
+        assert_eq!(store.get_payload(1)?, Some(json!({"price": 10.0})));
+        Ok(())
+    }
+
+    #[test]
+    fn compress_payloads_converts_legacy_rows_and_is_idempotent() -> Result<()> {
+        let store = store();
+        let payload = bulky_payload(300);
+        store.upsert_payload(
+            None,
+            7709,
+            "kline.daily",
+            "sz000001",
+            "2026-11-28",
+            "hash",
+            &payload,
+        )?;
+
+        // Reconstruct the pre-v11 shape: plain text in the column, no flag, no
+        // size. Decompressing is how a legacy row actually looks, so this
+        // exercises the backfill across the same boundary a real upgrade does
+        // — a flag reset alone would leave a blob under `enc = 0`, a row shape
+        // that never exists in the wild.
+        assert_eq!(store.decompress_payloads(100)?, 1);
+        let before = store.payload_stats()?;
+        assert_eq!(before.compressed_rows, 0);
+        assert_eq!(before.pending_rows, 1);
+
+        let first = store.compress_payloads(100, 512)?;
+        assert_eq!(first.converted, 1);
+        assert!(first.bytes_after < first.bytes_before);
+        assert_eq!(store.get_payload(1)?, Some(payload.clone()));
+
+        // Second pass must find nothing: a row that is already compressed has
+        // `payload_raw_bytes` set, so the predicate excludes it.
+        let second = store.compress_payloads(100, 512)?;
+        assert_eq!(second.scanned, 0);
+        assert_eq!(second.converted, 0);
+        assert_eq!(store.payload_stats()?.pending_rows, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn decompress_restores_text_so_compression_is_reversible() -> Result<()> {
+        let store = store();
+        let payload = bulky_payload(200);
+        let expected = serde_json::to_string(&payload)?;
+        store.upsert_payload(
+            None,
+            7709,
+            "kline.daily",
+            "sz000001",
+            "2026-11-28",
+            "hash",
+            &payload,
+        )?;
+        assert_eq!(store.payload_stats()?.compressed_rows, 1);
+
+        let restored = store.decompress_payloads(100)?;
+        assert_eq!(restored, 1);
+        let stats = store.payload_stats()?;
+        assert_eq!(stats.compressed_rows, 0);
+        // Back to "never evaluated", not "evaluated and skipped": the size was
+        // cleared, so a later pass may compress it again.
+        assert_eq!(stats.pending_rows, 1);
+        assert_eq!(store.get_payload(1)?, Some(payload));
+        let Some(reread) = store.get_payload(1)? else {
+            panic!("payload 1 must exist");
+        };
+        assert_eq!(serde_json::to_string(&reread)?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn page_stats_report_incremental_vacuum_on_a_fresh_database() -> Result<()> {
+        let store = store();
+        let stats = store.page_stats()?;
+        // 2 = INCREMENTAL, set by `configure()` at open. A file created before
+        // that ran keeps returning 0, which is the whole reason the offline
+        // tool needs a VACUUM action.
+        assert_eq!(
+            stats.auto_vacuum, 2,
+            "fresh database should use incremental"
+        );
+        assert!(stats.page_size > 0);
+        assert!(stats.page_count > 0);
+        assert_eq!(stats.file_bytes(), stats.page_size * stats.page_count);
+        Ok(())
+    }
+
+    #[test]
+    fn integrity_check_returns_ok_on_a_healthy_database() -> Result<()> {
+        let store = store();
+        assert_eq!(store.integrity_check()?, "ok");
         Ok(())
     }
 
@@ -797,7 +1147,7 @@ mod tests {
         let path = temp_path("migrate-v5.db");
         {
             let store = Store::open(&path)?;
-            assert_eq!(store.schema_version()?, 6);
+            assert_eq!(store.schema_version()?, crate::schema::SCHEMA_VERSION);
         }
         {
             let conn = Connection::open(&path)?;
@@ -810,7 +1160,7 @@ mod tests {
             )?;
         }
         let upgraded = Store::open(&path)?;
-        assert_eq!(upgraded.schema_version()?, 6);
+        assert_eq!(upgraded.schema_version()?, crate::schema::SCHEMA_VERSION);
         drop(upgraded);
 
         let conn = Connection::open(&path)?;
@@ -916,7 +1266,7 @@ mod tests {
         let path = temp_path("migrate-v6.db");
         {
             let store = Store::open(&path)?;
-            assert_eq!(store.schema_version()?, 6);
+            assert_eq!(store.schema_version()?, crate::schema::SCHEMA_VERSION);
         }
         {
             // Roll the file back to a v5 shape: no total_shards column, no
@@ -934,7 +1284,7 @@ mod tests {
         }
 
         let upgraded = Store::open(&path)?;
-        assert_eq!(upgraded.schema_version()?, 6);
+        assert_eq!(upgraded.schema_version()?, crate::schema::SCHEMA_VERSION);
         drop(upgraded);
 
         let mut backup_name = path.clone().into_os_string();
@@ -970,7 +1320,7 @@ mod tests {
         let path = temp_path("stale-version.db");
         {
             let store = Store::open(&path)?;
-            assert_eq!(store.schema_version()?, 6);
+            assert_eq!(store.schema_version()?, crate::schema::SCHEMA_VERSION);
         }
         {
             // Structure already at v6, version number still at v5.
@@ -978,7 +1328,7 @@ mod tests {
             conn.execute_batch("PRAGMA user_version = 5;")?;
         }
         let upgraded = Store::open(&path)?;
-        assert_eq!(upgraded.schema_version()?, 6);
+        assert_eq!(upgraded.schema_version()?, crate::schema::SCHEMA_VERSION);
         drop(upgraded);
         remove_database(&path);
         Ok(())
