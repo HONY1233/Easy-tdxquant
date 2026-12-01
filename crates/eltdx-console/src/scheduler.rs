@@ -125,7 +125,8 @@ pub async fn scheduled_tick(state: &Arc<ConsoleState>, reported: &mut HashSet<i6
         let pending = task.clone();
         tokio::spawn(async move {
             let store = Arc::clone(&background.store_handle());
-            let gateway = background.gateway();
+            // Gated handle: a scheduled run must not outbid a manual one.
+            let gateway = background.rpc();
             let _ = execute_run_cancellable(store, gateway, pending.clone(), run_id, flag).await;
             background.runs().finish_run(run_id);
             background.runs().release_task(pending.id);

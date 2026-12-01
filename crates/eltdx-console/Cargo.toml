@@ -9,11 +9,26 @@ description = "Collection orchestration and local admin console for eltdx"
 publish = false
 default-run = "eltdx-console"
 
+# Two binaries on purpose. The console is a server; the maintenance tool takes an
+# exclusive connection and rewrites the database file. Sharing one binary would
+# let `VACUUM` be started against a database another process is writing, which is
+# the one mistake with no recovery.
+[[bin]]
+name = "eltdx-maintain"
+path = "src/maintain.rs"
+
 [dependencies]
 eltdx = { path = "../eltdx" }
 eltdx-store = { path = "../eltdx-store" }
 eltdx-tools = { path = "../eltdx-tools" }
-axum = { version = "=0.8.9", features = ["json"] }
+axum = { version = "=0.8.9", features = ["json", "ws"] }
+# `statvfs` for the health endpoint's free-space check. The workspace forbids
+# `unsafe`, so the syscall is taken through `nix` rather than a hand-rolled
+# `libc` block; `features = ["fs"]` is the whole requirement.
+nix = { version = "0.29", default-features = false, features = ["fs"] }
+# Title matching for the news/announcement classifier. The rules live in a
+# table, so the pattern language has to be something an operator can write.
+regex = "1"
 rusqlite.workspace = true
 rand.workspace = true
 serde.workspace = true

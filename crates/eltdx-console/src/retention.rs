@@ -10,7 +10,7 @@ use std::sync::Arc;
 use eltdx_store::{Store, StoreError};
 use serde::Serialize;
 
-use crate::clock::{format_iso_utc, now_epoch};
+use crate::clock::{format_iso_utc, now_epoch, shanghai_date};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct RetentionPolicy {
@@ -19,6 +19,16 @@ pub struct RetentionPolicy {
     pub news_days: i64,
     pub audit_days: i64,
     pub change_keep: i64,
+    /// Market-detail windows, added in v8. They were absent until then, which
+    /// is why `trade_ticks` grew without bound: 3.8 GB per full-market day.
+    ///
+    /// `-1` keeps everything, which is the default for ticks on purpose. The
+    /// measured recommendation is 5 days, but a first `prune` that silently
+    /// deletes history is not a safe default — the operator opts in.
+    pub ticks_days: i64,
+    pub ticks_days_watch: i64,
+    pub minutes_days: i64,
+    pub klines_days: i64,
 }
 
 impl Default for RetentionPolicy {
@@ -29,6 +39,10 @@ impl Default for RetentionPolicy {
             news_days: 365,
             audit_days: 90,
             change_keep: 10_000,
+            ticks_days: -1,
+            ticks_days_watch: 60,
+            minutes_days: 365,
+            klines_days: -1,
         }
     }
 }
@@ -52,6 +66,18 @@ impl RetentionPolicy {
         if let Some(value) = read_i64(store, "data.retention.change_keep")? {
             policy.change_keep = value;
         }
+        if let Some(value) = read_i64(store, "data.retention.ticks_days")? {
+            policy.ticks_days = value;
+        }
+        if let Some(value) = read_i64(store, "data.retention.ticks_days_watch")? {
+            policy.ticks_days_watch = value;
+        }
+        if let Some(value) = read_i64(store, "data.retention.minutes_days")? {
+            policy.minutes_days = value;
+        }
+        if let Some(value) = read_i64(store, "data.retention.klines_days")? {
+            policy.klines_days = value;
+        }
         Ok(policy)
     }
 }
@@ -71,7 +97,13 @@ pub struct RetentionReport {
     pub news_bodies: usize,
     pub audit: usize,
     pub changes: usize,
+    pub ticks: usize,
+    pub minutes: usize,
+    pub klines: usize,
     pub vacuumed: bool,
+    /// `false` means the file will not shrink: `auto_vacuum` is off, so
+    /// `incremental_vacuum` reclaims nothing. Reported instead of assumed.
+    pub auto_vacuum: bool,
 }
 
 /// Async wrapper: the store is synchronous, so pruning runs off the runtime.
@@ -110,6 +142,22 @@ pub fn prune_blocking(
     if policy.change_keep > 0 {
         report.changes = store.prune_change_log_keep(policy.change_keep)?;
     }
+    // Market detail. `trade_date` is a Shanghai trading date, not a UTC
+    // timestamp, so the cutoff is a date rather than an ISO instant.
+    if policy.ticks_days >= 0 {
+        let market = cutoff_date(now, policy.ticks_days);
+        let watch = cutoff_date(now, policy.ticks_days_watch.max(0));
+        report.ticks = store.prune_ticks_before(&market, &watch)?;
+    }
+    if policy.minutes_days >= 0 {
+        report.minutes = store.prune_minutes_before(&cutoff_date(now, policy.minutes_days))?;
+    }
+    if policy.klines_days >= 0 {
+        report.klines = store.prune_klines_before(&cutoff_date(now, policy.klines_days))?;
+    }
+    // Only incremental mode can reclaim; on mode 0 this call is a no-op and
+    // saying otherwise would hide the fact that the file is still growing.
+    report.auto_vacuum = store.auto_vacuum_mode()? == 2;
     store.incremental_vacuum()?;
     report.vacuumed = true;
     Ok(report)
@@ -117,6 +165,11 @@ pub fn prune_blocking(
 
 fn cutoff(now: i64, days: i64) -> String {
     format_iso_utc(now.saturating_sub(days.saturating_mul(86_400)))
+}
+
+/// Shanghai `YYYY-MM-DD` cutoff, for tables keyed by trading date.
+fn cutoff_date(now: i64, days: i64) -> String {
+    shanghai_date(now.saturating_sub(days.saturating_mul(86_400)))
 }
 
 #[cfg(test)]
@@ -209,6 +262,7 @@ mod tests {
             snapshot_days: -1,
             news_days: -1,
             audit_days: -1,
+            ..RetentionPolicy::default()
         };
         let report = match prune_blocking(&store, policy, now_epoch()) {
             Ok(report) => report,
@@ -234,5 +288,138 @@ mod tests {
         assert_eq!(policy.audit_days, 5);
         assert_eq!(policy.change_keep, RetentionPolicy::default().change_keep);
         assert_eq!(policy.raw_days, 7);
+    }
+
+    #[test]
+    fn ticks_prune_keeps_the_watch_list_on_the_longer_window() {
+        use eltdx_store::TickRow;
+
+        let store = store();
+        let dates = ["2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30"];
+        let rows: Vec<TickRow> = ["sz000001", "sh600000"]
+            .iter()
+            .flat_map(|code| {
+                dates.iter().enumerate().map(move |(index, date)| TickRow {
+                    code: (*code).to_owned(),
+                    trade_date: (*date).to_owned(),
+                    seq: index as i64,
+                    time: Some("09:30".to_owned()),
+                    price: Some(12.3),
+                    volume: Some(100.0),
+                    side: Some("buy".to_owned()),
+                })
+            })
+            .collect();
+        if let Err(error) = store.write_batch(|batch| batch.upsert_ticks(&rows, None)) {
+            panic!("seed ticks: {error}");
+        }
+        if let Err(error) = store.add_watch_code("sh600000", None) {
+            panic!("watch code: {error}");
+        }
+
+        // now = 2026-11-30T12:00Z => Shanghai 2026-11-30. A 1-day market window
+        // cuts at 2026-11-29, a 10-day watch window keeps everything seeded.
+        let now = crate::clock::parse_iso_utc("2026-11-30T12:00:00Z").unwrap_or_default();
+        let policy = RetentionPolicy {
+            ticks_days: 1,
+            ticks_days_watch: 10,
+            raw_days: -1,
+            snapshot_days: -1,
+            news_days: -1,
+            audit_days: -1,
+            change_keep: 0,
+            ..RetentionPolicy::default()
+        };
+        let report = match prune_blocking(&store, policy, now) {
+            Ok(report) => report,
+            Err(error) => panic!("prune: {error}"),
+        };
+        // Two of four days go for the market code; the watched code keeps all.
+        assert_eq!(report.ticks, 2);
+        let market = store
+            .list_ticks(Some("sz000001"), None, 100, 0)
+            .unwrap_or_default();
+        assert_eq!(market.len(), 2);
+        assert!(market
+            .iter()
+            .all(|row| row.trade_date.as_str() >= "2026-11-29"));
+        let watched = store
+            .list_ticks(Some("sh600000"), None, 100, 0)
+            .unwrap_or_default();
+        assert_eq!(watched.len(), 4);
+    }
+
+    #[test]
+    fn ticks_are_kept_when_the_window_is_disabled() {
+        use eltdx_store::TickRow;
+
+        let store = store();
+        let rows = vec![TickRow {
+            code: "sz000001".to_owned(),
+            trade_date: "2020-01-02".to_owned(),
+            seq: 0,
+            time: None,
+            price: Some(1.0),
+            volume: Some(1.0),
+            side: None,
+        }];
+        if let Err(error) = store.write_batch(|batch| batch.upsert_ticks(&rows, None)) {
+            panic!("seed ticks: {error}");
+        }
+        // The default is -1: no window, nothing deleted. This is the guard
+        // against a migration quietly deleting history on first boot.
+        let report = match prune_blocking(&store, RetentionPolicy::default(), now_epoch()) {
+            Ok(report) => report,
+            Err(error) => panic!("prune: {error}"),
+        };
+        assert_eq!(report.ticks, 0);
+        assert_eq!(
+            store
+                .list_ticks(Some("sz000001"), None, 10, 0)
+                .unwrap_or_default()
+                .len(),
+            1
+        );
+    }
+
+    /// The kline window used to be unusable, and nothing noticed because the
+    /// default is `-1`. The delete targeted `kline_bars`, which is a *view*
+    /// over `kline_bars_v2`; SQLite refuses to modify a view, so enabling this
+    /// window made `prune` return an error and skip the vacuum after it.
+    ///
+    /// `v2` is `WITHOUT ROWID`, so the fix also cannot use `rowid` to chunk —
+    /// that is the second half of what this covers.
+    #[test]
+    fn enabling_the_kline_window_deletes_and_still_vacuums() {
+        let store = store();
+        if let Err(error) = store.upsert_kline(
+            "sz000001",
+            "tdx",
+            "day",
+            "none",
+            "2020-01-02",
+            Some(1.0),
+            Some(1.0),
+            Some(1.0),
+            Some(1.0),
+            Some(1.0),
+            Some(1.0),
+            None,
+        ) {
+            panic!("seed kline: {error}");
+        }
+        let policy = RetentionPolicy {
+            klines_days: 0,
+            ..RetentionPolicy::default()
+        };
+        let report = match prune_blocking(&store, policy, now_epoch() + 1) {
+            Ok(report) => report,
+            Err(error) => panic!("prune: {error}"),
+        };
+        assert_eq!(report.klines, 1);
+        assert!(
+            report.vacuumed,
+            "a failing kline delete used to abort the prune before the vacuum"
+        );
     }
 }

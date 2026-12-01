@@ -7,7 +7,10 @@
 //! attributed to a local actor in the audit log.
 
 pub mod api_data;
+pub mod api_monitor;
 pub mod api_ops;
+pub mod api_watchlist;
+pub mod classify;
 pub mod clock;
 pub mod collect;
 pub mod datasets;
@@ -38,6 +41,10 @@ pub use news_collect::{
 };
 pub use news_gateway::GatewayNewsRpc;
 pub use retention::{prune, prune_blocking, RetentionPolicy, RetentionReport};
+pub use rpc::ThrottledRpc;
 pub use runs::RunRegistry;
 pub use schedule::{is_due, next_due, Schedule, ScheduleError};
-pub use server::{router, run, ConsoleConfig, ConsoleError, ConsoleState};
+pub use server::{
+    router, run, ConsoleConfig, ConsoleError, ConsoleState, DEFAULT_POOL_SIZE, MAX_POOL_SIZE,
+    STREAM_PATH,
+};

@@ -15,14 +15,17 @@ use axum::routing::{get, post};
 use axum::Router;
 use eltdx::TdxClient;
 use eltdx_store::{CollectionMode, NewTask, RunSummary, Store, StoreError};
-use eltdx_tools::gateway::GatewayHandle;
+use eltdx_tools::gateway::{methods_payload, GatewayHandle};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use thiserror::Error;
 
 use crate::clock::{format_iso_utc, now_epoch};
-use crate::collect::{build_shards, execute_run_cancellable, start_run, CollectError, RunOptions};
+use crate::collect::{
+    build_shards, execute_run_cancellable, start_run, CollectError, Rpc, RunOptions,
+};
 use crate::retention::{prune, RetentionPolicy, RetentionReport};
+use crate::rpc::ThrottledRpc;
 use crate::runs::RunRegistry;
 use crate::schedule::{next_due, Schedule};
 
@@ -39,6 +42,8 @@ pub enum ConsoleError {
     Client(#[from] eltdx::Error),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
+    #[error("config: {0}")]
+    Invalid(String),
 }
 
 #[derive(Debug, Clone)]
@@ -46,14 +51,55 @@ pub struct ConsoleConfig {
     pub bind: IpAddr,
     pub port: u16,
     pub db_path: PathBuf,
+    /// Gateway wire connections.
+    ///
+    /// A single `TdxClient` holds one connection and serialises every request
+    /// on it, so collection throughput is bounded by this number, not by
+    /// `concurrency`. Measured on 800 symbols in eight shards: `concurrency = 8`
+    /// with one connection failed 6 of 8 shards (`operation deadline elapsed`),
+    /// while `pool_size = 8` finished the same work in 6.4 s versus 49.2 s at
+    /// concurrency 1 — a linear 7.7x. Keep it at or above the highest
+    /// `concurrency` any task uses.
+    pub pool_size: usize,
+    /// Wire connections handed to the live-quote WebSocket, carved out of
+    /// `pool_size`.
+    ///
+    /// Zero (the default) means the endpoint is not mounted at all. That
+    /// default is deliberate: a subscription pins one socket per 100 securities
+    /// for as long as it lives, and nothing in the console can see when it ends,
+    /// so the only safe accounting is a static reservation. Collection is then
+    /// limited to `pool_size - stream_conns` requests in flight, which is what
+    /// `ThrottledRpc` is told to allow.
+    pub stream_conns: usize,
 }
+
+/// Default gateway pool. Matches the per-task concurrency ceiling, so a task
+/// running at its maximum does not queue behind itself.
+pub const DEFAULT_POOL_SIZE: usize = 8;
+
+/// Live-quote endpoint. Mounted only when sockets are reserved for it.
+pub const STREAM_PATH: &str = "/api/stream";
+
+/// Securities one reserved socket carries.
+///
+/// Mirrors the gateway's grouping (`ids.len().div_ceil(100)`); the same 100 is
+/// the cap on a single `quotes.subscribe` call.
+pub const STREAM_CODES_PER_SOCKET: usize = 100;
+
+/// Hard cap: each connection costs a login and a heartbeat. Measured stable at
+/// 8; beyond that the win is small and the upstream starts looking like abuse.
+pub const MAX_POOL_SIZE: usize = 32;
 
 pub struct ConsoleState {
     store: Arc<Store>,
     gateway: GatewayHandle,
+    rpc: ThrottledRpc,
     runs: RunRegistry,
     started: Instant,
     counts: Mutex<CountCache>,
+    /// Sockets reserved for the live-quote endpoint; zero means it is not
+    /// mounted and collection owns the whole pool.
+    stream_conns: usize,
 }
 
 /// Table counters are full scans; the console polls the overview every 15 s.
@@ -98,13 +144,27 @@ impl CountCache {
 }
 
 impl ConsoleState {
-    pub fn new(store: Arc<Store>, gateway: GatewayHandle) -> Self {
+    pub fn new(
+        store: Arc<Store>,
+        gateway: GatewayHandle,
+        pool_size: usize,
+        stream_conns: usize,
+    ) -> Self {
+        // A subscription pins its sockets for its whole lifetime and never
+        // passes through the gate, so the budget collection is allowed to use
+        // has to exclude them up front. Passing the full pool here is what
+        // produced `operation deadline elapsed` on 6 of 8 shards before the gate
+        // existed.
+        let collect_conns = pool_size.saturating_sub(stream_conns);
+        let rpc = ThrottledRpc::new(gateway.clone(), collect_conns);
         Self {
             store,
             gateway,
+            rpc,
             runs: RunRegistry::default(),
             started: Instant::now(),
             counts: Mutex::new(CountCache::default()),
+            stream_conns,
         }
     }
 
@@ -113,12 +173,47 @@ impl ConsoleState {
     }
 
     /// Cloneable handle so background collection shares the data plane.
+    ///
+    /// This bypasses the concurrency gate on purpose: it serves `/api/rpc`,
+    /// which is interactive and already bounded by the client's own pool.
     pub fn gateway(&self) -> GatewayHandle {
         self.gateway.clone()
     }
 
+    /// Live-quote router, or `None` when no sockets were reserved for it.
+    ///
+    /// Absent by default: enabling push changes what the process does with the
+    /// gateway on an ongoing basis, so it is opt-in rather than something an
+    /// upgrade silently turns on.
+    pub fn stream_router(&self) -> Option<Router> {
+        (self.stream_conns > 0).then(|| self.gateway.ws_router(STREAM_PATH))
+    }
+
+    /// Gated handle for collection runs. Every run — manual or scheduled —
+    /// must use this one so the process never asks the gateway for more
+    /// concurrent requests than it has connections.
+    pub fn rpc(&self) -> ThrottledRpc {
+        self.rpc.clone()
+    }
+
+    /// `(available, capacity)` of the collection gate.
+    pub fn gate(&self) -> (usize, usize) {
+        (self.rpc.available(), self.rpc.capacity())
+    }
+
     pub fn store_handle(&self) -> Arc<Store> {
         Arc::clone(&self.store)
+    }
+
+    /// Securities the live-quote endpoint can hold at once, or `None` when it
+    /// is not mounted.
+    ///
+    /// This is the real ceiling on one watch list: the gateway pins a socket
+    /// per [`STREAM_CODES_PER_SOCKET`] securities for the life of a
+    /// subscription, so a longer list would be accepted here and then lose
+    /// codes at the panel — which reads as "some stocks simply never update".
+    pub(crate) fn stream_capacity(&self) -> Option<usize> {
+        (self.stream_conns > 0).then(|| self.stream_conns * STREAM_CODES_PER_SOCKET)
     }
 
     pub fn runs(&self) -> &RunRegistry {
@@ -127,9 +222,13 @@ impl ConsoleState {
 }
 
 pub fn router(state: Arc<ConsoleState>) -> Router {
-    Router::new()
+    // Taken before `state` is moved into `with_state`. Both sides are `Router<()>`
+    // afterwards, so the merge is by path rather than by nesting.
+    let stream = state.stream_router();
+    let app = Router::new()
         .route("/", get(index))
         .route("/api/health", get(health))
+        .route("/api/methods", get(methods))
         .route("/api/overview", get(overview))
         .route("/api/rpc", post(rpc))
         .route("/api/tasks", get(list_tasks).post(create_task))
@@ -142,10 +241,70 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
         .route("/api/runs", get(list_runs))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/maintenance/prune", post(prune_now))
-        .route("/api/maintenance/policy", get(retention_policy))
+        .route(
+            "/api/maintenance/policy",
+            get(retention_policy).put(update_retention_policy),
+        )
         .merge(crate::api_data::routes())
+        .merge(crate::api_monitor::routes())
         .merge(crate::api_ops::routes())
-        .with_state(state)
+        .merge(crate::api_watchlist::routes())
+        .with_state(state);
+    match stream {
+        Some(stream) => app.merge(stream),
+        None => app,
+    }
+}
+
+/// Opens every pool connection before the first real request needs one.
+///
+/// A fresh instance asked for 16 in-flight requests failed **every** shard with
+/// `operation deadline elapsed` in 16.0 s; the identical load a minute later
+/// finished in 13.2 s with no failures. The difference is connection setup: a
+/// cold `TdxClient` establishes and logs in its connections lazily, and that
+/// setup was happening *inside* the 8 s request deadline of the first callers.
+///
+/// Awaited before the listener starts serving, because a background warm-up
+/// still let the first real runs race the probes (measured: 2/8 and 3/8 shards
+/// still timed out). Failures are ignored — an unreachable gateway must not stop
+/// the console from starting, it just means the first run pays the cost.
+///
+/// The probe must be a real quote-path call. `ping` looks like a natural choice
+/// and is useless: it resolves to a local `session.ping()` and returns in
+/// **1.6 ms** without opening anything. One `bars.get` for a single symbol hits
+/// the same pool collection uses.
+async fn warm_pool(rpc: ThrottledRpc, pool_size: usize) {
+    let started = std::time::Instant::now();
+    let mut set = tokio::task::JoinSet::new();
+    for index in 0..pool_size.max(1) {
+        let rpc = rpc.clone();
+        set.spawn(async move {
+            let probe = std::time::Instant::now();
+            let result = rpc
+                .call(
+                    "bars.get",
+                    json!({ "code": "sh600000", "period": "day", "count": 1 }),
+                )
+                .await;
+            if let Err(error) = &result {
+                eprintln!(
+                    "eltdx console: warm-up probe {index} failed after {:?}: {error}",
+                    probe.elapsed()
+                );
+            }
+            result.is_ok()
+        });
+    }
+    let mut ok = 0;
+    while let Some(joined) = set.join_next().await {
+        if joined.unwrap_or(false) {
+            ok += 1;
+        }
+    }
+    eprintln!(
+        "eltdx console: gateway warm-up {ok}/{pool_size} in {:?}",
+        started.elapsed()
+    );
 }
 
 /// Builds the shared state, binds the listener and serves until shutdown.
@@ -156,9 +315,34 @@ pub async fn run(config: ConsoleConfig) -> Result<(), ConsoleError> {
             store.set_setting("console.port", &config.port.to_string())?;
         }
     }
-    let client = TdxClient::builder().build()?;
-    let state = Arc::new(ConsoleState::new(store, GatewayHandle::new(client)));
+    if config.pool_size == 0 || config.pool_size > MAX_POOL_SIZE {
+        return Err(ConsoleError::Invalid(format!(
+            "pool_size must be between 1 and {MAX_POOL_SIZE}"
+        )));
+    }
+    // At least one socket has to stay with collection; reserving all of them
+    // would leave `ThrottledRpc` with nothing to hand out.
+    if config.stream_conns >= config.pool_size {
+        return Err(ConsoleError::Invalid(format!(
+            "stream_conns ({}) must be less than pool_size ({})",
+            config.stream_conns, config.pool_size
+        )));
+    }
+    let client = TdxClient::builder().pool_size(config.pool_size).build()?;
+    let state = Arc::new(ConsoleState::new(
+        store,
+        // The subscription limit mirrors the reservation: one group per reserved
+        // socket. Without it a subscriber could pin more sockets than were set
+        // aside and starve collection, which is exactly the failure the gate
+        // exists to prevent.
+        GatewayHandle::new(client).with_subscription_groups(config.stream_conns),
+        config.pool_size,
+        config.stream_conns,
+    ));
     let app = router(Arc::clone(&state));
+    // Before serving: a request that arrives first would otherwise pay the
+    // connection handshake inside its own 8 s deadline.
+    warm_pool(state.rpc(), config.pool_size).await;
     crate::scheduler::spawn(Arc::clone(&state));
     let listener = tokio::net::TcpListener::bind(SocketAddr::new(config.bind, config.port)).await?;
     axum::serve(listener, app)
@@ -182,20 +366,84 @@ async fn index() -> Html<&'static str> {
 
 async fn health(State(state): State<Arc<ConsoleState>>) -> Response {
     let store = Arc::clone(&state.store);
-    let probe = tokio::task::spawn_blocking(move || store.schema_version()).await;
-    let schema_version = match probe {
+    let probe = tokio::task::spawn_blocking(move || {
+        let path = store.path().to_path_buf();
+        let started = Instant::now();
+        // A real write, rolled back. Anything cheaper cannot see a full disk.
+        let writable = store.probe_writable().is_ok();
+        let probe_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let schema_version = store.schema_version()?;
+        // 0/1 means `incremental_vacuum` reclaims nothing, so a prune deletes
+        // rows but never shrinks the file. Surfacing the mode is what turns
+        // that from an invisible surprise into a fixable state.
+        let auto_vacuum = store.auto_vacuum_mode().unwrap_or(-1);
+        Ok::<_, StoreError>((schema_version, writable, probe_ms, path, auto_vacuum))
+    })
+    .await;
+    let (schema_version, writable, probe_ms, path, auto_vacuum) = match probe {
         Ok(Ok(values)) => values,
         Ok(Err(error)) => return ApiError::internal(error.to_string()).into_response(),
         Err(error) => return ApiError::internal(error.to_string()).into_response(),
     };
+    let (gate_available, gate_capacity) = state.gate();
+    let disk = disk_space(&path);
     Json(json!({
         "ok": true,
         "service": SERVICE,
         "version": VERSION,
         "schema_version": schema_version,
         "uptime_ms": state.started.elapsed().as_millis() as u64,
+        // `available < capacity` means collection is queued behind the gate,
+        // which is different from the gateway itself being slow.
+        "pool": { "available": gate_available, "capacity": gate_capacity },
+        // Sockets withheld from collection and the endpoint that uses them.
+        // Reporting the reservation makes "why is collection slower than the
+        // pool suggests" answerable from one request.
+        "stream": {
+            "path": (state.stream_conns > 0).then_some(STREAM_PATH),
+            "conns": state.stream_conns,
+        },
+        // The data plane. `writable: false` is the one failure the process
+        // cannot recover from on its own, so it is reported on every probe.
+        "db": {
+            "writable": writable,
+            "probe_ms": (probe_ms * 10.0).round() / 10.0,
+            "auto_vacuum": auto_vacuum,
+            // 2 is the only mode where pruning reclaims file space.
+            "space_reclaimable": auto_vacuum == 2,
+        },
+        "disk": disk.map(|(free, total)| json!({
+            "free_bytes": free,
+            "total_bytes": total,
+            "free_ratio": if total > 0 { ((free as f64 / total as f64) * 1000.0).round() / 1000.0 } else { 0.0 },
+        })),
+        "runs": { "running": state.runs.active_runs().len() },
     }))
     .into_response()
+}
+
+/// Free and total bytes of the filesystem holding `path`.
+///
+/// `statvfs` is the same call `df` makes; anything less direct (parsing
+/// `/proc/mounts`, or `fs::metadata`) either misses the actual mount or reports
+/// the file size. `None` on platforms without it, and the JSON field is simply
+/// omitted rather than filled with a guess.
+#[cfg(unix)]
+fn disk_space(path: &std::path::Path) -> Option<(u64, u64)> {
+    let stats = nix::sys::statvfs::statvfs(path).ok()?;
+    let block = stats.fragment_size();
+    Some((stats.blocks_available() * block, stats.blocks() * block))
+}
+
+#[cfg(not(unix))]
+fn disk_space(_path: &std::path::Path) -> Option<(u64, u64)> {
+    None
+}
+
+/// 网关的方法白名单。界面用它做下拉，避免用户手打一个不在签名里的名字——
+/// 那种错误只会在运行期以 `unexpected keyword argument` 或 `unknown method` 出现。
+async fn methods() -> Json<Value> {
+    Json(methods_payload())
 }
 
 async fn overview(State(state): State<Arc<ConsoleState>>) -> Response {
@@ -311,12 +559,19 @@ fn default_mode() -> String {
     "incremental".to_owned()
 }
 
+/// Shard size when the request omits it. 50 symbols cost about 2.9 s on one
+/// connection against the gateway's 8 s deadline; 100 cost 5.9 s and left only
+/// two seconds of headroom.
 fn default_shard_size() -> i64 {
-    100
+    50
 }
 
+/// Must stay **above** the gateway's own 8 s request deadline. When both are
+/// 8000 ms the console cancels first and the recorded error becomes
+/// "timed out after 8000 ms", hiding the real gateway verdict
+/// (`operation deadline elapsed` / 502) that tells you why the shard failed.
 fn default_timeout_ms() -> i64 {
-    8_000
+    10_000
 }
 
 fn default_retry() -> i64 {
@@ -372,6 +627,10 @@ impl TaskRequest {
         if !self.params.is_object() && !self.params.is_null() {
             return Err(ApiError::bad_request("params must be a JSON object"));
         }
+        // 非法调度表达式必须在写入前拒绝。否则任务会建成功、next_run_at 恒为
+        // 「—」，而 scheduler 只在审计日志里报一次，界面上看起来只是「还没到点」。
+        Schedule::parse(self.schedule_kind.trim(), self.schedule_expr.as_deref())
+            .map_err(|error| ApiError::bad_request(format!("schedule: {error}")))?;
         let mut task = NewTask::new(
             self.name,
             self.port,
@@ -672,7 +931,7 @@ async fn run_task_now(
     let pending = task.clone();
     tokio::spawn(async move {
         let store = Arc::clone(&background.store);
-        let gateway = background.gateway();
+        let gateway = background.rpc();
         let task_id = pending.id;
         if let Err(error) = execute_run_cancellable(store, gateway, pending, run_id, flag).await {
             let store = Arc::clone(&background.store);
@@ -808,6 +1067,82 @@ async fn retention_policy(State(state): State<Arc<ConsoleState>>, _headers: Head
         Ok(Ok(policy)) => Json(json!({ "policy": policy })).into_response(),
         Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
         Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+/// Partial update of the retention policy.
+///
+/// Every field is optional and only the supplied ones are written, so the UI can
+/// change one window without restating the rest. `-1` means "keep forever" and
+/// is the only accepted negative: any other negative value is rejected rather
+/// than silently treated as disabled, because `-30` almost certainly means the
+/// caller wanted 30.
+async fn update_retention_policy(
+    State(state): State<Arc<ConsoleState>>,
+    _headers: HeaderMap,
+    Json(update): Json<PolicyUpdate>,
+) -> Response {
+    let pairs = update.into_pairs();
+    for (key, value) in &pairs {
+        if *value < -1 {
+            return ApiError::bad_request(format!("{key} must be -1 or >= 0")).into_response();
+        }
+    }
+    let store = state.store_handle();
+    let applied = tokio::task::spawn_blocking(move || {
+        for (key, value) in pairs {
+            store.set_setting(key, &value.to_string())?;
+        }
+        RetentionPolicy::from_settings(&store)
+    })
+    .await;
+    match applied {
+        Ok(Ok(policy)) => {
+            audit(
+                &state,
+                LOCAL_ACTOR,
+                "maintenance.policy",
+                "retention",
+                json!({ "policy": policy }),
+                None,
+            );
+            Json(json!({ "policy": policy })).into_response()
+        }
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PolicyUpdate {
+    raw_days: Option<i64>,
+    snapshot_days: Option<i64>,
+    news_days: Option<i64>,
+    audit_days: Option<i64>,
+    change_keep: Option<i64>,
+    ticks_days: Option<i64>,
+    ticks_days_watch: Option<i64>,
+    minutes_days: Option<i64>,
+    klines_days: Option<i64>,
+}
+
+impl PolicyUpdate {
+    fn into_pairs(self) -> Vec<(&'static str, i64)> {
+        let candidates = [
+            ("data.retention.raw_days", self.raw_days),
+            ("data.retention.snapshot_days", self.snapshot_days),
+            ("data.retention.news_days", self.news_days),
+            ("data.retention.audit_days", self.audit_days),
+            ("data.retention.change_keep", self.change_keep),
+            ("data.retention.ticks_days", self.ticks_days),
+            ("data.retention.ticks_days_watch", self.ticks_days_watch),
+            ("data.retention.minutes_days", self.minutes_days),
+            ("data.retention.klines_days", self.klines_days),
+        ];
+        candidates
+            .into_iter()
+            .filter_map(|(key, value)| value.map(|value| (key, value)))
+            .collect()
     }
 }
 

@@ -30,14 +30,36 @@ pub struct TypedOutcome {
     pub rows: i64,
     /// Highest date/timestamp written, used to advance the dataset watermark.
     pub watermark: Option<String>,
+    /// Why a dataset that *does* own a typed table produced no rows.
+    ///
+    /// `None` means "this dataset has no typed projection at all" — news, for
+    /// example, and the correct answer there is silence. `Some(reason)` means
+    /// the dataset family matched but the payload shape did not, which is a
+    /// contract drift. The two used to be the same value, so a renamed gateway
+    /// field produced a shard that reported success with a plausible row count
+    /// while its typed table stayed empty — invisible to every monitor.
+    pub skipped: Option<&'static str>,
 }
 
 impl TypedOutcome {
+    /// No typed projection by design.
     fn none() -> Self {
         Self {
             kind: "raw",
             rows: 0,
             watermark: None,
+            skipped: None,
+        }
+    }
+
+    /// A typed projection exists for this family, but this payload did not
+    /// match it. Callers surface `reason` instead of ignoring it.
+    fn skipped(reason: &'static str) -> Self {
+        Self {
+            kind: "raw",
+            rows: 0,
+            watermark: None,
+            skipped: Some(reason),
         }
     }
 }
@@ -62,6 +84,57 @@ pub fn persist_typed(
     store.write_batch(|batch| persist_typed_in(batch, dataset, payload, params, trade_date, run_id))
 }
 
+/// Splits a per-security response map into one payload per security.
+///
+/// A request carrying a single string `code` answers with a bare object
+/// (`{ code, exchange, bars: [...] }`), but an array `code` answers with a map
+/// keyed by code (`{ "sz000001": {...}, "sh600000": {...} }`). Every projection
+/// below looks for `bars`/`points`/`ticks` at the top level, which a map does not
+/// have — so without this split a multi-code shard stores its raw payload, counts
+/// the map as one row and writes **zero** typed rows. That is exactly the shape
+/// full-market collection produces, so it has to be handled here rather than
+/// downstream.
+///
+/// The detection is deliberately narrow: the payload must be a non-empty object
+/// whose keys all look like security codes and whose values are all objects.
+/// Envelopes such as `{"records": [...]}`, `{"entry": ...}` or `{"result": ...}`
+/// fail the key test and are left to the dataset adapters.
+pub fn expand_code_map(payload: &Value) -> Option<Vec<Value>> {
+    let map = payload.as_object()?;
+    if map.is_empty() {
+        return None;
+    }
+    let mut items = Vec::with_capacity(map.len());
+    for (key, value) in map {
+        if !is_security_key(key) || !value.is_object() {
+            return None;
+        }
+        let mut item = value.clone();
+        // The inner object normally repeats its own `code`/`exchange`; when it
+        // does not, the grouping key is the only identity left, so keep it
+        // verbatim (it is already in the prefixed form the typed tables use).
+        if item.get("code").and_then(Value::as_str).is_none() {
+            if let Some(inner) = item.as_object_mut() {
+                inner.insert("code".to_owned(), Value::String(key.clone()));
+            }
+        }
+        items.push(item);
+    }
+    Some(items)
+}
+
+/// `sz000001` / `sh600000` / `bj430047` / bare `000001`.
+fn is_security_key(key: &str) -> bool {
+    let bytes = key.as_bytes();
+    if bytes.len() < 6 || !bytes.is_ascii() {
+        return false;
+    }
+    let (prefix, digits) = bytes.split_at(bytes.len() - 6);
+    prefix.len() <= 2
+        && prefix.iter().all(|byte| byte.is_ascii_lowercase())
+        && digits.iter().all(u8::is_ascii_digit)
+}
+
 /// Projects one payload inside an existing transaction.
 pub fn persist_typed_in(
     batch: &Batch<'_>,
@@ -71,13 +144,24 @@ pub fn persist_typed_in(
     trade_date: &str,
     run_id: i64,
 ) -> Result<TypedOutcome, StoreError> {
+    if let Some(items) = expand_code_map(payload) {
+        return persist_grouped(batch, dataset, &items, params, trade_date, run_id);
+    }
     if dataset.starts_with("quote.snapshot") {
         persist_quotes(batch, payload, run_id)
     } else if dataset.starts_with("kline") {
         persist_klines(batch, payload, run_id)
     } else if dataset.starts_with("minute") {
         persist_minutes(batch, payload, trade_date, run_id)
-    } else if dataset.starts_with("tick") || dataset.starts_with("trade.tick") {
+    } else if dataset.starts_with("tick") || dataset.starts_with("trade") {
+        // Bare `trade` rather than `trade.tick.`: the method is `trades.today`,
+        // so `trade.today` and `trades.today` are the spellings an operator
+        // reaches for, and the retention expectations already treat the whole
+        // `trade.` family as ticks. Matching only `trade.tick.` sent those to
+        // the fallback below, which returns `none()` — the shard still reported
+        // success with the right row count, because `count_rows` counts ticks
+        // inside the payload, while `trade_ticks` stayed empty. Silent, and
+        // invisible to monitoring.
         persist_ticks(batch, payload, trade_date, run_id)
     } else if dataset.starts_with("f10") || dataset.starts_with("hy") || dataset.contains("board") {
         persist_f10(batch, payload, params, run_id)
@@ -90,6 +174,51 @@ pub fn persist_typed_in(
     }
 }
 
+/// Folds one projection per security back into a single shard outcome.
+///
+/// The recursion is one level deep: each element has already been unwrapped, so
+/// [`expand_code_map`] returns `None` for it and the dataset adapters run.
+fn persist_grouped(
+    batch: &Batch<'_>,
+    dataset: &str,
+    items: &[Value],
+    params: &Value,
+    trade_date: &str,
+    run_id: i64,
+) -> Result<TypedOutcome, StoreError> {
+    let mut kind = "raw";
+    let mut rows = 0_i64;
+    let mut watermark: Option<String> = None;
+    // Kept only when nothing at all was projected: one security with a shape
+    // the adapter understood is enough to prove the contract still holds, so
+    // reporting a skip then would be noise.
+    let mut skipped: Option<&'static str> = None;
+    for item in items {
+        let outcome = persist_typed_in(batch, dataset, item, params, trade_date, run_id)?;
+        rows += outcome.rows;
+        if outcome.kind != "raw" {
+            kind = outcome.kind;
+        }
+        if skipped.is_none() {
+            skipped = outcome.skipped;
+        }
+        if let Some(next) = outcome.watermark {
+            if watermark
+                .as_deref()
+                .is_none_or(|current| next.as_str() > current)
+            {
+                watermark = Some(next);
+            }
+        }
+    }
+    Ok(TypedOutcome {
+        kind,
+        rows,
+        watermark,
+        skipped: if rows == 0 { skipped } else { None },
+    })
+}
+
 fn persist_minutes(
     batch: &Batch<'_>,
     payload: &Value,
@@ -97,7 +226,9 @@ fn persist_minutes(
     run_id: i64,
 ) -> Result<TypedOutcome, StoreError> {
     let Some(points) = payload.get("points").and_then(Value::as_array) else {
-        return Ok(TypedOutcome::none());
+        return Ok(TypedOutcome::skipped(
+            "minute payload has no `points` array — gateway contract drifted",
+        ));
     };
     let exchange = payload
         .get("exchange")
@@ -105,7 +236,9 @@ fn persist_minutes(
         .unwrap_or("");
     let raw_code = payload.get("code").and_then(Value::as_str).unwrap_or("");
     if raw_code.is_empty() {
-        return Ok(TypedOutcome::none());
+        return Ok(TypedOutcome::skipped(
+            "minute payload has no `code` — gateway contract drifted",
+        ));
     }
     let code = prefixed_code(exchange, raw_code);
     let mut rows: Vec<MinuteRow> = Vec::with_capacity(points.len());
@@ -132,6 +265,7 @@ fn persist_minutes(
         kind: "minute",
         rows: written,
         watermark: Some(trade_date.to_owned()),
+        skipped: None,
     })
 }
 
@@ -142,7 +276,9 @@ fn persist_ticks(
     run_id: i64,
 ) -> Result<TypedOutcome, StoreError> {
     let Some(ticks) = payload.get("ticks").and_then(Value::as_array) else {
-        return Ok(TypedOutcome::none());
+        return Ok(TypedOutcome::skipped(
+            "tick payload has no `ticks` array — gateway contract drifted",
+        ));
     };
     let exchange = payload
         .get("exchange")
@@ -150,7 +286,9 @@ fn persist_ticks(
         .unwrap_or("");
     let raw_code = payload.get("code").and_then(Value::as_str).unwrap_or("");
     if raw_code.is_empty() {
-        return Ok(TypedOutcome::none());
+        return Ok(TypedOutcome::skipped(
+            "tick payload has no `code` — gateway contract drifted",
+        ));
     }
     let code = prefixed_code(exchange, raw_code);
     let mut rows: Vec<TickRow> = Vec::with_capacity(ticks.len());
@@ -189,6 +327,7 @@ fn persist_ticks(
         kind: "tick",
         rows: written,
         watermark: Some(trade_date.to_owned()),
+        skipped: None,
     })
 }
 
@@ -214,7 +353,9 @@ fn persist_f10(
                 .map(str::to_owned)
         });
     let Some(code) = code else {
-        return Ok(TypedOutcome::none());
+        return Ok(TypedOutcome::skipped(
+            "f10 payload carries no `code` or `hy` — cannot key the document",
+        ));
     };
     let entry = payload
         .get("entry")
@@ -244,6 +385,7 @@ fn persist_f10(
         kind: "f10",
         rows: 1,
         watermark: None,
+        skipped: None,
     })
 }
 
@@ -253,7 +395,9 @@ fn persist_quotes(
     run_id: i64,
 ) -> Result<TypedOutcome, StoreError> {
     let Some(items) = payload.as_array() else {
-        return Ok(TypedOutcome::none());
+        return Ok(TypedOutcome::skipped(
+            "quote snapshot payload is not an array — gateway contract drifted",
+        ));
     };
     let collected_on = shanghai_date(now_epoch());
     let fallback_ts = format_iso_utc(now_epoch());
@@ -300,6 +444,7 @@ fn persist_quotes(
         kind: "quote_snapshot",
         rows,
         watermark,
+        skipped: None,
     })
 }
 
@@ -309,11 +454,15 @@ fn persist_klines(
     run_id: i64,
 ) -> Result<TypedOutcome, StoreError> {
     let Some(bars) = payload.get("bars").and_then(Value::as_array) else {
-        return Ok(TypedOutcome::none());
+        return Ok(TypedOutcome::skipped(
+            "kline payload has no `bars` array — gateway contract drifted",
+        ));
     };
     let raw_code = payload.get("code").and_then(Value::as_str).unwrap_or("");
     if raw_code.is_empty() {
-        return Ok(TypedOutcome::none());
+        return Ok(TypedOutcome::skipped(
+            "kline payload has no `code` — gateway contract drifted",
+        ));
     }
     let exchange = payload
         .get("exchange")
@@ -362,6 +511,7 @@ fn persist_klines(
         kind: "kline",
         rows: written,
         watermark,
+        skipped: None,
     })
 }
 
@@ -376,7 +526,9 @@ fn persist_financials(
     run_id: i64,
 ) -> Result<TypedOutcome, StoreError> {
     let Some(records) = payload.get("records").and_then(Value::as_array) else {
-        return Ok(TypedOutcome::none());
+        return Ok(TypedOutcome::skipped(
+            "financial payload has no `records` array — gateway contract drifted",
+        ));
     };
     let mut rows = 0_i64;
     let mut watermark: Option<String> = None;
@@ -427,6 +579,7 @@ fn persist_financials(
         kind: "financial_snapshot",
         rows,
         watermark,
+        skipped: None,
     })
 }
 
@@ -438,7 +591,9 @@ fn persist_capital_changes(
     run_id: i64,
 ) -> Result<TypedOutcome, StoreError> {
     let Some(records) = payload.get("records").and_then(Value::as_array) else {
-        return Ok(TypedOutcome::none());
+        return Ok(TypedOutcome::skipped(
+            "capital-change payload has no `records` array — gateway contract drifted",
+        ));
     };
     let exchange = payload
         .get("exchange")
@@ -446,7 +601,9 @@ fn persist_capital_changes(
         .unwrap_or("");
     let raw_code = payload.get("code").and_then(Value::as_str).unwrap_or("");
     if raw_code.is_empty() {
-        return Ok(TypedOutcome::none());
+        return Ok(TypedOutcome::skipped(
+            "capital-change payload has no `code` — gateway contract drifted",
+        ));
     }
     let code = prefixed_code(exchange, raw_code);
     let mut rows = 0_i64;
@@ -486,6 +643,7 @@ fn persist_capital_changes(
         kind: "capital_change",
         rows,
         watermark,
+        skipped: None,
     })
 }
 
@@ -629,9 +787,158 @@ mod tests {
     }
 
     #[test]
-    fn unknown_datasets_and_odd_payloads_are_ignored() {
+    fn multi_code_kline_map_projects_every_security() {
+        // `bars.get` with an array `code` answers with a per-code map. Every
+        // projection looks for `bars` at the top level, so an unfolded map used
+        // to store the raw payload and write zero typed rows — which is exactly
+        // what a full-market run does.
         let store = store();
+        let payload = json!({
+            "sz000001": {
+                "code": "000001",
+                "exchange": "sz",
+                "period_name": "day",
+                "adjust_mode": "none",
+                "bars": [{"time": "2026-11-27T15:00:00+08:00", "close": 12.23}]
+            },
+            "sh600000": {
+                "code": "600000",
+                "exchange": "sh",
+                "period_name": "day",
+                "adjust_mode": "none",
+                "bars": [{"time": "2026-11-26T15:00:00+08:00", "close": 10.67}]
+            }
+        });
         let outcome = match persist_typed(
+            &store,
+            "kline.daily",
+            &payload,
+            &json!({}),
+            "2026-11-28",
+            11,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("persist: {error}"),
+        };
+        assert_eq!(outcome.kind, "kline");
+        assert_eq!(outcome.rows, 2);
+        assert_eq!(outcome.watermark.as_deref(), Some("2026-11-27"));
+        let sz = match store.list_klines(Some("sz000001"), Some("day"), 10, 0) {
+            Ok(rows) => rows,
+            Err(error) => panic!("list: {error}"),
+        };
+        assert_eq!(sz.len(), 1);
+        assert_eq!(sz[0].close, Some(12.23));
+        let sh = match store.list_klines(Some("sh600000"), Some("day"), 10, 0) {
+            Ok(rows) => rows,
+            Err(error) => panic!("list: {error}"),
+        };
+        assert_eq!(sh.len(), 1);
+        assert_eq!(sh[0].close, Some(10.67));
+    }
+
+    #[test]
+    fn multi_code_minute_and_tick_maps_project_every_security() {
+        let store = store();
+        let minutes = json!({
+            "sz000001": {
+                "code": "000001",
+                "exchange": "sz",
+                "points": [{"time_label": "09:31", "price": 12.3, "volume": 100}]
+            },
+            "sh600000": {
+                "code": "600000",
+                "exchange": "sh",
+                "points": [{"time_label": "09:31", "price": 10.6, "volume": 200}]
+            }
+        });
+        let outcome = match persist_typed(
+            &store,
+            "minute.today",
+            &minutes,
+            &json!({}),
+            "2026-11-28",
+            12,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("persist: {error}"),
+        };
+        assert_eq!(outcome.kind, "minute");
+        assert_eq!(outcome.rows, 2);
+
+        let ticks = json!({
+            "sz000001": {
+                "code": "000001",
+                "exchange": "sz",
+                "ticks": [{"absolute_index": 1, "time_label": "09:31", "price": 12.3}]
+            },
+            "sh600000": {
+                "code": "600000",
+                "exchange": "sh",
+                "ticks": [{"absolute_index": 2, "time_label": "09:31", "price": 10.6}]
+            }
+        });
+        let outcome =
+            match persist_typed(&store, "trade.tick", &ticks, &json!({}), "2026-11-28", 13) {
+                Ok(outcome) => outcome,
+                Err(error) => panic!("persist: {error}"),
+            };
+        assert_eq!(outcome.kind, "tick");
+        assert_eq!(outcome.rows, 2);
+    }
+
+    #[test]
+    fn envelopes_are_not_mistaken_for_a_code_map() {
+        // `{"records": [...]}` / `{"entry": ...}` / `{"result": ...}` must reach
+        // their adapter untouched; only security-keyed maps are unfolded.
+        assert!(expand_code_map(&json!({"records": [{"a": 1}]})).is_none());
+        assert!(expand_code_map(&json!({"entry": "x", "raw": {}})).is_none());
+        assert!(expand_code_map(&json!({"result": {}})).is_none());
+        assert!(expand_code_map(&json!({})).is_none());
+        assert!(expand_code_map(&json!([])).is_none());
+        // A date-keyed map is 8 characters but its prefix is not an exchange.
+        assert!(expand_code_map(&json!({"20261127": {"bars": []}})).is_none());
+        // A mixed map (one security, one envelope key) is left alone as well.
+        assert!(expand_code_map(&json!({"sz000001": {}, "extra": {}})).is_none());
+        assert_eq!(
+            expand_code_map(&json!({"sz000001": {}, "600000": {}})).map(|items| items.len()),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn grouped_rows_are_counted_per_security() {
+        // The shard row count used to report 1 for a whole basket of codes.
+        let payload = json!({
+            "sz000001": {"code": "000001", "bars": [{"time": "2026-11-27T15:00:00+08:00"}]},
+            "sh600000": {
+                "code": "600000",
+                "bars": [
+                    {"time": "2026-11-26T15:00:00+08:00"},
+                    {"time": "2026-11-27T15:00:00+08:00"}
+                ]
+            }
+        });
+        assert_eq!(crate::collect::count_rows(&payload), 3);
+        assert_eq!(crate::collect::count_rows(&json!({"records": [1, 2]})), 2);
+        // `points` / `ticks` are series envelopes too; leaving them out made a
+        // 1.3 MB tick page report a single row.
+        assert_eq!(crate::collect::count_rows(&json!({"points": [1, 2, 3]})), 3);
+        assert_eq!(crate::collect::count_rows(&json!({"ticks": [1, 2]})), 2);
+        assert_eq!(
+            crate::collect::count_rows(&json!({
+                "sz000001": {"code": "000001", "points": [1, 2]},
+                "sh600000": {"code": "600000", "points": [1, 2, 3]}
+            })),
+            5
+        );
+    }
+
+    #[test]
+    fn unknown_dataset_is_silent_but_shape_mismatch_is_reported() {
+        let store = store();
+        // A dataset with no typed table at all: silence is the correct answer.
+        let unmapped = match persist_typed(
             &store,
             "unmapped.dataset",
             &json!({"a": 1}),
@@ -642,8 +949,14 @@ mod tests {
             Ok(outcome) => outcome,
             Err(error) => panic!("persist: {error}"),
         };
-        assert_eq!(outcome.rows, 0);
-        assert_eq!(outcome.kind, "raw");
+        assert_eq!(unmapped.rows, 0);
+        assert_eq!(unmapped.kind, "raw");
+        assert_eq!(unmapped.skipped, None);
+
+        // A dataset that *does* own a typed table but whose payload no longer
+        // matches it. This is the case that used to be indistinguishable from
+        // the one above — the exact failure mode that let `trade.today` report
+        // nine million successful rows into an empty table.
         let mismatched = match persist_typed(
             &store,
             "quote.snapshot",
@@ -656,6 +969,14 @@ mod tests {
             Err(error) => panic!("persist: {error}"),
         };
         assert_eq!(mismatched.rows, 0);
+        assert!(
+            mismatched
+                .skipped
+                .is_some_and(|reason| reason.contains("not an array")),
+            "shape mismatch must be reported, got {:?}",
+            mismatched.skipped
+        );
+
         let no_bars = match persist_typed(
             &store,
             "kline.daily",
@@ -668,6 +989,63 @@ mod tests {
             Err(error) => panic!("persist: {error}"),
         };
         assert_eq!(no_bars.rows, 0);
+        assert!(
+            no_bars
+                .skipped
+                .is_some_and(|reason| reason.contains("bars")),
+            "missing bars array must be reported, got {:?}",
+            no_bars.skipped
+        );
+
+        // A multi-code map whose members are all malformed must still surface
+        // the reason: the per-security recursion is where the 9.3M-row case
+        // went wrong, so the fold has to propagate it.
+        let grouped = match persist_typed(
+            &store,
+            "kline.daily",
+            &json!({
+                "sz000001": {"code": "000001", "exchange": "sz"},
+                "sz000002": {"code": "000002", "exchange": "sz"},
+            }),
+            &json!({}),
+            "2026-11-28",
+            1,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("persist: {error}"),
+        };
+        assert_eq!(grouped.rows, 0);
+        assert!(
+            grouped.skipped.is_some(),
+            "a grouped fold with zero rows must keep the reason"
+        );
+    }
+
+    #[test]
+    fn a_successful_projection_clears_the_skip_reason() {
+        let store = store();
+        // One good member among bad ones: the contract is proven, so the fold
+        // must report success rather than a skip.
+        let mixed = match persist_typed(
+            &store,
+            "kline.daily",
+            &json!({
+                "sz000001": {"code": "000001", "exchange": "sz"},
+                "sz000002": {
+                    "code": "000002",
+                    "exchange": "sz",
+                    "bars": [{"time": "2026-11-28", "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 10.0, "amount": 15.0}]
+                },
+            }),
+            &json!({}),
+            "2026-11-28",
+            1,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("persist: {error}"),
+        };
+        assert!(mixed.rows > 0);
+        assert_eq!(mixed.skipped, None);
     }
 
     #[test]
@@ -703,6 +1081,47 @@ mod tests {
         assert_eq!(rows[0].minute, "09:31");
         assert_eq!(rows[0].price, Some(12.45));
         assert_eq!(rows[0].avg_price, Some(12.4391));
+    }
+
+    #[test]
+    fn every_trade_dataset_spelling_reaches_the_tick_table() {
+        // The failure this covers is silent: the shard still succeeds and its
+        // row count is right, because that count comes from the payload, so an
+        // operator only notices when `trade_ticks` turns out to be empty.
+        let page = json!({
+            "code": "000001",
+            "exchange": "sz",
+            "ticks": [
+                {"index": 0, "absolute_index": 0, "time_label": "13:28", "price": 12.26, "volume": 107.0, "side": "sell"}
+            ]
+        });
+        for dataset in [
+            "tick.today",
+            "trade.tick.today",
+            "trade.today",
+            "trades.today",
+        ] {
+            let store = store();
+            if let Err(error) = persist_typed(
+                &store,
+                dataset,
+                &page,
+                &json!({"code": "sz000001"}),
+                "2026-11-28",
+                3,
+            ) {
+                panic!("persist {dataset}: {error}");
+            }
+            let rows = match store.list_ticks(Some("sz000001"), Some("2026-11-28"), 10, 0) {
+                Ok(rows) => rows,
+                Err(error) => panic!("list {dataset}: {error}"),
+            };
+            assert_eq!(
+                rows.len(),
+                1,
+                "dataset {dataset} did not project a tick row"
+            );
+        }
     }
 
     #[test]

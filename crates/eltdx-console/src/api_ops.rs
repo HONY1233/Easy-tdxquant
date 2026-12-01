@@ -49,6 +49,109 @@ pub fn routes() -> Router<Arc<ConsoleState>> {
         )
         .route("/api/sql", post(run_sql))
         .route("/api/sql/schema", get(sql_schema))
+        .route("/api/news/categories", get(list_categories))
+        .route("/api/news/classification", get(classification_stats))
+        .route("/api/news/classify", post(classify_news))
+}
+
+// —— 分类 ——
+
+async fn list_categories(State(state): State<Arc<ConsoleState>>) -> Response {
+    let store = state.store_handle();
+    let loaded = tokio::task::spawn_blocking(move || store.list_categories()).await;
+    match loaded {
+        Ok(Ok(categories)) => {
+            let items: Vec<Value> = categories
+                .into_iter()
+                .map(|category| {
+                    json!({
+                        "code": category.code,
+                        "parent": category.parent,
+                        "name": category.name,
+                        "level": category.level,
+                        "applies_to": category.applies_to,
+                    })
+                })
+                .collect();
+            Json(json!({ "items": items })).into_response()
+        }
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn classification_stats(State(state): State<Arc<ConsoleState>>) -> Response {
+    let store = state.store_handle();
+    let loaded = tokio::task::spawn_blocking(move || store.classification_stats()).await;
+    match loaded {
+        Ok(Ok(stats)) => {
+            let unclassified = stats
+                .iter()
+                .find(|(bucket, _)| bucket == "<unclassified>")
+                .map(|(_, count)| *count)
+                .unwrap_or(0);
+            let buckets: Vec<Value> = stats
+                .into_iter()
+                .map(|(category, count)| json!({ "category": category, "count": count }))
+                .collect();
+            Json(json!({ "buckets": buckets, "unclassified": unclassified })).into_response()
+        }
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ClassifyRequest {
+    limit: Option<i64>,
+    /// Re-runs rows that already carry a category. Needed after a rule change;
+    /// without it a version bump would only affect new articles.
+    all: Option<bool>,
+}
+
+/// Classifies one batch and reports what is left.
+///
+/// Bounded on purpose: a first pass over a year of history is hundreds of
+/// thousands of rows, and one request that runs for minutes will be killed by
+/// the client long before it answers. Callers loop until `remaining` is zero.
+async fn classify_news(
+    State(state): State<Arc<ConsoleState>>,
+    _headers: HeaderMap,
+    Json(request): Json<ClassifyRequest>,
+) -> Response {
+    let limit = request.limit.unwrap_or(1_000).clamp(1, 20_000);
+    let all = request.all.unwrap_or(false);
+    let store = state.store_handle();
+    let run = tokio::task::spawn_blocking(move || -> Result<Value, eltdx_store::StoreError> {
+        // Shared with the post-collection hook: one implementation, so a rule
+        // change reaches both paths.
+        let summary = crate::classify::classify_pending(&store, limit, all)?;
+        let mut payload = serde_json::to_value(&summary)?;
+        if let Some(map) = payload.as_object_mut() {
+            map.insert(
+                "rule_version".to_owned(),
+                json!(crate::classify::RULE_VERSION),
+            );
+        }
+        Ok(payload)
+    })
+    .await;
+    match run {
+        Ok(Ok(payload)) => {
+            let actor = crate::server::require_actor();
+            audit(
+                &state,
+                &actor,
+                "news.classify",
+                "news_articles",
+                payload.clone(),
+                None,
+            );
+            Json(payload).into_response()
+        }
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
 }
 
 // —— 新闻渠道 ——

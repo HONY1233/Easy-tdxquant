@@ -80,16 +80,33 @@ struct ShardOutcome {
     watermark: Option<String>,
     bytes: i64,
     retries: u32,
+    /// Set when the dataset owns a typed table but the payload did not match
+    /// it. Carried up to the run so the skip becomes auditable instead of
+    /// disappearing into a successful-looking shard.
+    typed_skipped: Option<&'static str>,
 }
 
-/// Splits `codes` into fixed-size shards; anything else is a single unit.
+/// Splits a code list into fixed-size shards; anything else is a single unit.
+///
+/// The shard key has to match what the gateway method actually declares. Every
+/// series method binds `code` (singular) and accepts either a string or an
+/// array, and `Arguments::bind` rejects any keyword outside the signature — so a
+/// `codes` parameter reaches the method as `unexpected keyword argument` and no
+/// shard can ever succeed. `codes` stays readable as a fallback for tasks
+/// written before this, and the key is preserved on write so old checkpoints
+/// keep their identity. A string `code` is never sharded: the gateway returns a
+/// bare object for a string and a per-code map for an array, and splitting would
+/// silently change that shape.
 pub fn build_shards(task: &CollectionTask) -> Vec<(String, Value)> {
-    let codes = task
-        .params
-        .get("codes")
-        .and_then(Value::as_array)
-        .filter(|codes| !codes.is_empty());
-    let Some(codes) = codes else {
+    let found = ["code", "codes"].into_iter().find_map(|key| {
+        let codes = task
+            .params
+            .get(key)?
+            .as_array()
+            .filter(|items| !items.is_empty())?;
+        Some((key, codes))
+    });
+    let Some((key, codes)) = found else {
         return vec![("all".to_owned(), task.params.clone())];
     };
     let size = usize::try_from(task.shard_size.max(1)).unwrap_or(1);
@@ -98,26 +115,37 @@ pub fn build_shards(task: &CollectionTask) -> Vec<(String, Value)> {
         .map(|chunk| {
             let mut params = task.params.clone();
             if let Some(map) = params.as_object_mut() {
-                map.insert("codes".to_owned(), Value::Array(chunk.to_vec()));
+                map.insert(key.to_owned(), Value::Array(chunk.to_vec()));
             }
             let first = chunk
                 .first()
                 .and_then(Value::as_str)
                 .unwrap_or("unknown")
                 .to_owned();
-            (format!("codes:{first}"), params)
+            (format!("{key}:{first}"), params)
         })
         .collect()
 }
 
 /// Rows carried by a gateway result: the array length, a known envelope's
 /// array, or one scalar record.
+///
+/// A multi-code response is a map of per-security objects, so counting it as a
+/// single record would under-report the shard by the whole basket. The map is
+/// unfolded first and each security counted on its own.
 pub fn count_rows(value: &Value) -> i64 {
+    if let Some(items) = crate::datasets::expand_code_map(value) {
+        return items.iter().map(count_rows).sum();
+    }
     match value {
         Value::Null => 0,
         Value::Array(items) => items.len() as i64,
         Value::Object(map) => {
-            for key in ["rows", "items", "records", "bars", "data", "list"] {
+            // `points` (minutes) and `ticks` (trades) are the series envelopes;
+            // omitting them made a 1.3 MB tick page count as a single record.
+            for key in [
+                "rows", "items", "records", "bars", "data", "list", "points", "ticks",
+            ] {
                 if let Some(Value::Array(items)) = map.get(key) {
                     return items.len() as i64;
                 }
@@ -146,8 +174,13 @@ pub async fn start_run(
     let total_shards = i64::try_from(build_shards(&task).len()).map_or(i64::MAX, |count| count);
     let trigger = options.trigger.clone();
     let resumed_from = options.resumed_from;
-    let run_id = tokio::task::spawn_blocking(move || {
-        store.begin_run(
+    let dataset = task.dataset.clone();
+    let scope_key = format!("port:{}", task.port);
+    // The run row and the dataset state are written in one blocking hop: a
+    // `running` state that lags its run by a scheduler tick would show a stale
+    // green while the shards are already in flight.
+    let run_id = tokio::task::spawn_blocking(move || -> Result<i64, StoreError> {
+        let run_id = store.begin_run(
             task.id,
             &trigger,
             task.mode,
@@ -156,7 +189,9 @@ pub async fn start_run(
             None,
             resumed_from,
             Some(total_shards),
-        )
+        )?;
+        store.mark_dataset_running(&dataset, &scope_key, run_id)?;
+        Ok(run_id)
     })
     .await
     .map_err(|error| StoreError::Invalid(error.to_string()))??;
@@ -195,6 +230,10 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
             Some(&error.to_string()),
         )
         .await?;
+        // The pre-flight rejection is a failed attempt like any other: leaving
+        // the state at its previous `success` is the exact false green that
+        // `last_attempt_at` exists to prevent.
+        record_dataset_failure(&store, &task, run_id, &error.to_string()).await;
         return Err(error);
     }
 
@@ -210,6 +249,11 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
     let mut retries = 0_u32;
     let mut first_error: Option<String> = None;
     let mut cancelled = false;
+    // A dataset whose typed table stayed empty while the payload arrived is a
+    // contract drift, not a normal outcome. Collected per run so it lands in the
+    // audit log exactly once instead of once per shard.
+    let mut typed_skipped: Option<&'static str> = None;
+    let mut typed_skipped_shards = 0_usize;
 
     for batch in shards.chunks(concurrency) {
         if cancel.load(Ordering::SeqCst) {
@@ -229,6 +273,12 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
             match joined {
                 Ok(Ok(outcome)) => {
                     succeeded += 1;
+                    if outcome.typed_skipped.is_some() {
+                        typed_skipped_shards += 1;
+                        if typed_skipped.is_none() {
+                            typed_skipped = outcome.typed_skipped;
+                        }
+                    }
                     rows += outcome.rows;
                     typed_rows += outcome.typed_rows;
                     if let Some(value) = outcome.watermark {
@@ -280,13 +330,16 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
         Some("cancelled before the remaining shards ran".to_owned())
     } else {
         first_error.map(|message| {
-            if failed > 1 {
+            // Quantify every partial failure, not just multi-shard ones: a run
+            // where one shard of two failed used to report only the bare error,
+            // which reads exactly like a total outage in the monitor.
+            if failed >= shards.len() {
+                message
+            } else {
                 format!(
                     "{failed}/{} shards failed; first error: {message}",
                     shards.len()
                 )
-            } else {
-                message
             }
         })
     };
@@ -300,6 +353,8 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
     let error_for_run = error.clone();
     let advance = task.watermark_type.is_some() && failed == 0 && !cancelled;
     let watermark_after = if advance { watermark.clone() } else { None };
+    let skipped_reason = typed_skipped;
+    let skipped_shards = typed_skipped_shards;
     tokio::task::spawn_blocking(move || -> Result<(), StoreError> {
         store_write.finish_run(
             run_id,
@@ -309,8 +364,26 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
             error_for_run.as_deref(),
             watermark_after.as_deref(),
         )?;
+        // Best effort: the run row is already final, and an audit write that
+        // fails must not turn a completed collection into an error.
+        if let Some(reason) = skipped_reason {
+            let _ = store_write.append_audit(
+                "system",
+                "collect.typed_skipped",
+                &format!("dataset:{dataset}"),
+                &json!({
+                    "dataset": dataset.clone(),
+                    "reason": reason,
+                    "shards_skipped": skipped_shards,
+                    "shards_total": shard_total,
+                    "run_id": run_id,
+                    "rows": rows,
+                }),
+                None,
+            );
+        }
+        let scope_key = format!("port:{port}");
         if failed == 0 && !cancelled {
-            let scope_key = format!("port:{port}");
             if mode == CollectionMode::Full {
                 store_write.mark_full(&dataset, &scope_key, run_id, rows)?;
             } else {
@@ -323,6 +396,9 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
                     last_run_id: Some(run_id),
                     status: "success".to_owned(),
                     rows,
+                    last_attempt_at: Some(now_iso()),
+                    last_error: None,
+                    consecutive_failures: 0,
                     updated_at: now_iso(),
                 };
                 store_write.upsert_dataset_state(&state)?;
@@ -330,11 +406,26 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
             if let Some(value) = watermark_after.as_deref() {
                 store_write.advance_watermark(&dataset, &scope_key, value, run_id)?;
             }
+        } else {
+            // Partial and cancelled runs are failures for the dataset, not
+            // successes: the shard set is incomplete, so `status` must stop
+            // reading `success` and the attempt must be counted.
+            let message = error_for_run
+                .clone()
+                .unwrap_or_else(|| "run finished without a clean shard set".to_owned());
+            store_write.mark_dataset_failed(&dataset, &scope_key, run_id, &message)?;
         }
         Ok(())
     })
     .await
     .map_err(|error| StoreError::Invalid(error.to_string()))??;
+
+    // News arrives unlabelled; classifying it here is what makes the category
+    // tree usable without anyone remembering to press a button. Incremental by
+    // construction — the pass only touches rows with no category.
+    if status == RunStatus::Success && is_news_dataset(&task.dataset) {
+        classify_after_collect(&store, &task.dataset).await;
+    }
 
     Ok(RunReport {
         run_id,
@@ -351,6 +442,84 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
         duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         error,
     })
+}
+
+/// Datasets whose rows the classifier can label.
+fn is_news_dataset(dataset: &str) -> bool {
+    dataset.starts_with("news")
+}
+
+/// Runs one bounded classification pass after a successful news collection.
+///
+/// Best effort by design: the collection already succeeded, and a classifier
+/// problem must not turn that into a failed run. Failures are audited instead
+/// of swallowed, because "the categories stopped updating" is otherwise
+/// indistinguishable from "no news arrived".
+async fn classify_after_collect(store: &Arc<Store>, dataset: &str) {
+    let store_settings = Arc::clone(store);
+    let limit = tokio::task::spawn_blocking(move || -> Option<i64> {
+        let flag = store_settings
+            .get_setting("news.classify.after_collect")
+            .ok()
+            .flatten();
+        if matches!(flag.as_deref().map(str::trim), Some("0" | "false" | "off")) {
+            return None;
+        }
+        Some(
+            store_settings
+                .get_setting("news.classify.batch")
+                .ok()
+                .flatten()
+                .and_then(|value| value.trim().parse::<i64>().ok())
+                .unwrap_or(2_000)
+                .clamp(1, 20_000),
+        )
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(limit) = limit else {
+        return;
+    };
+
+    let store_pass = Arc::clone(store);
+    let outcome = tokio::task::spawn_blocking(move || {
+        crate::classify::classify_pending(&store_pass, limit, false)
+    })
+    .await;
+    let (action, detail) = match outcome {
+        Ok(Ok(summary)) => {
+            // Nothing to say when there was nothing to do: an idle pass would
+            // otherwise write one audit row per collection run, all identical.
+            if summary.classified == 0 {
+                return;
+            }
+            (
+                "news.classify.auto",
+                json!({
+                    "classified": summary.classified,
+                    "fallback": summary.fallback,
+                    "remaining": summary.remaining,
+                    "rules": summary.rules,
+                    "invalid_rules": summary.invalid_rules.len(),
+                }),
+            )
+        }
+        Ok(Err(error)) => (
+            "news.classify.auto_failed",
+            json!({ "error": error.to_string() }),
+        ),
+        Err(error) => (
+            "news.classify.auto_failed",
+            json!({ "error": error.to_string() }),
+        ),
+    };
+    let store_audit = Arc::clone(store);
+    let target = format!("dataset:{dataset}");
+    let _ = tokio::task::spawn_blocking(move || {
+        store_audit.append_audit("system", action, &target, &detail, None)
+    })
+    .await;
 }
 
 /// Explicit paging declaration carried in `params.page`.
@@ -440,6 +609,7 @@ async fn run_shard<R: Rpc>(
         watermark: None,
         bytes: 0,
         retries: 0,
+        typed_skipped: None,
     };
 
     for page in 0..pages {
@@ -465,6 +635,9 @@ async fn run_shard<R: Rpc>(
         total.typed_rows += outcome.typed_rows;
         total.bytes += outcome.bytes;
         total.retries += retries + outcome.retries;
+        if total.typed_skipped.is_none() {
+            total.typed_skipped = outcome.typed_skipped;
+        }
         if let Some(value) = outcome.watermark {
             if total
                 .watermark
@@ -542,13 +715,17 @@ async fn persist(
         .map_err(|error| error.to_string())?
         .len() as i64;
     let params_hash = hash_params(params);
-    let code = params
-        .get("codes")
-        .and_then(Value::as_array)
-        .and_then(|codes| codes.first())
-        .and_then(Value::as_str)
-        .unwrap_or(shard_key)
-        .to_owned();
+    // Series methods bind `code` (string or array); batch methods such as
+    // `quotes.get_snapshots` bind `codes`. The payload row records whichever the
+    // task actually sent, falling back to the shard key without its `key:` prefix.
+    let code = ["code", "codes"]
+        .into_iter()
+        .find_map(|key| match params.get(key)? {
+            Value::String(single) => Some(single.clone()),
+            Value::Array(list) => list.first()?.as_str().map(str::to_owned),
+            _ => None,
+        })
+        .unwrap_or_else(|| shard_key.rsplit(':').next().unwrap_or(shard_key).to_owned());
     let trade_date = requested_trade_date(params).unwrap_or_else(shanghai_date);
 
     let store = Arc::clone(store);
@@ -605,6 +782,7 @@ async fn persist(
         watermark: typed.watermark,
         bytes,
         retries: 0,
+        typed_skipped: typed.skipped,
     })
 }
 
@@ -624,6 +802,28 @@ async fn finish(
     .await
     .map_err(|error| StoreError::Invalid(error.to_string()))??;
     Ok(())
+}
+
+/// Records a failed attempt against the dataset state.
+///
+/// Deliberately best-effort: the run row already carries the error, and a state
+/// write that fails must not replace the collection error that caused it. The
+/// cost of a lost state write is a stale status until the next run; the cost of
+/// propagating it here is reporting the wrong failure to the caller.
+async fn record_dataset_failure(
+    store: &Arc<Store>,
+    task: &CollectionTask,
+    run_id: i64,
+    error: &str,
+) {
+    let store = Arc::clone(store);
+    let dataset = task.dataset.clone();
+    let scope_key = format!("port:{}", task.port);
+    let error = error.to_owned();
+    let _ = tokio::task::spawn_blocking(move || {
+        store.mark_dataset_failed(&dataset, &scope_key, run_id, &error)
+    })
+    .await;
 }
 
 /// Loads a task, opens a run and executes it in one call (CLI and tests).
@@ -695,6 +895,21 @@ mod tests {
         )
     }
 
+    /// Round-trips through the store so `build_shards` sees the stored shape.
+    fn stored(params: Value, shard_size: i64) -> CollectionTask {
+        let store = store();
+        let mut task = task(params);
+        task.shard_size = shard_size;
+        let id = match store.create_task(&task) {
+            Ok(id) => id,
+            Err(error) => panic!("create task: {error}"),
+        };
+        match store.get_task(id) {
+            Ok(Some(task)) => task,
+            _ => panic!("task must exist"),
+        }
+    }
+
     #[derive(Clone)]
     struct MockRpc {
         calls: Arc<AtomicU32>,
@@ -741,6 +956,30 @@ mod tests {
                 ))
             })
         }
+    }
+
+    #[test]
+    fn shards_use_the_gateway_singular_key() {
+        // `bars.get` declares `code`, and bind rejects `codes`, so the shard key
+        // must be the singular one or every shard fails at the gateway.
+        let task = stored(json!({"code": ["sz000001", "sz000002", "sh600000"]}), 2);
+        let shards = build_shards(&task);
+        assert_eq!(shards.len(), 2);
+        assert_eq!(shards[0].0, "code:sz000001");
+        assert_eq!(shards[1].0, "code:sh600000");
+        assert_eq!(shards[0].1["code"].as_array().map(Vec::len), Some(2));
+        assert!(shards[0].1.get("codes").is_none());
+    }
+
+    #[test]
+    fn a_string_code_stays_one_unit() {
+        // A string `code` makes the gateway return a bare object; splitting it
+        // into an array would silently change the response shape.
+        let task = stored(json!({"code": "sz000001"}), 100);
+        let shards = build_shards(&task);
+        assert_eq!(shards.len(), 1);
+        assert_eq!(shards[0].0, "all");
+        assert_eq!(shards[0].1["code"], json!("sz000001"));
     }
 
     #[test]
@@ -840,6 +1079,111 @@ mod tests {
         let checkpoints = store.list_checkpoints(report.run_id).unwrap_or_default();
         assert_eq!(checkpoints.len(), 1);
         assert_eq!(checkpoints[0].status, "failed");
+    }
+
+    #[tokio::test]
+    async fn a_failed_run_is_visible_and_a_recovery_clears_it() {
+        let store = store();
+        let new_task = task(json!({"codes": ["sz000001"]}));
+        let id = match store.create_task(&new_task) {
+            Ok(id) => id,
+            Err(error) => panic!("create task: {error}"),
+        };
+
+        // 1. Failure must be written, not silently skipped. The old code only
+        //    wrote `dataset_state` on success, so a permanently broken task
+        //    kept showing the green of its last good run.
+        let report = match run_task(
+            Arc::clone(&store),
+            MockRpc::new(99),
+            id,
+            RunOptions::default(),
+        )
+        .await
+        {
+            Ok(report) => report,
+            Err(error) => panic!("run failed unexpectedly: {error}"),
+        };
+        assert_eq!(report.status, "failed");
+        let failed_state = store
+            .get_dataset_state("quote.snapshot", "port:7709")
+            .unwrap_or(None)
+            .unwrap_or_else(|| panic!("a failed run must still write dataset_state"));
+        assert_eq!(failed_state.status, "failed");
+        assert_eq!(failed_state.consecutive_failures, 1);
+        assert!(failed_state.last_attempt_at.is_some());
+        let first_error = failed_state
+            .last_error
+            .clone()
+            .unwrap_or_else(|| panic!("last_error must name the failure"));
+        assert!(
+            first_error.contains("synthetic transport failure"),
+            "unexpected error text: {first_error}"
+        );
+
+        // 2. A later success must clear the failure counter and the error, or
+        //    the panel never returns to green.
+        let report = match run_task(
+            Arc::clone(&store),
+            MockRpc::new(0),
+            id,
+            RunOptions::default(),
+        )
+        .await
+        {
+            Ok(report) => report,
+            Err(error) => panic!("recovery run failed: {error}"),
+        };
+        assert_eq!(report.status, "success");
+        let recovered = store
+            .get_dataset_state("quote.snapshot", "port:7709")
+            .unwrap_or(None)
+            .unwrap_or_else(|| panic!("dataset state must exist"));
+        assert_eq!(recovered.status, "success");
+        assert_eq!(recovered.consecutive_failures, 0);
+        assert!(recovered.last_error.is_none());
+        assert!(recovered.last_attempt_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_partial_failure_reports_how_many_shards_are_bad() {
+        let store = store();
+        let mut new_task = task(json!({"codes": ["sz000001", "sz000002"]}));
+        new_task.shard_size = 1;
+        // One attempt per shard, serial, so exactly one shard sees the
+        // synthetic failure and the other succeeds.
+        new_task.retry = 0;
+        new_task.concurrency = 1;
+        let id = match store.create_task(&new_task) {
+            Ok(id) => id,
+            Err(error) => panic!("create task: {error}"),
+        };
+        let report = match run_task(
+            Arc::clone(&store),
+            MockRpc::new(1),
+            id,
+            RunOptions::default(),
+        )
+        .await
+        {
+            Ok(report) => report,
+            Err(error) => panic!("run failed unexpectedly: {error}"),
+        };
+        assert_eq!(report.status, "failed");
+        assert_eq!((report.succeeded, report.failed), (1, 1));
+        let state = store
+            .get_dataset_state("quote.snapshot", "port:7709")
+            .unwrap_or(None)
+            .unwrap_or_else(|| panic!("dataset state must exist"));
+        assert_eq!(state.status, "failed");
+        assert_eq!(state.consecutive_failures, 1);
+        let message = state.last_error.unwrap_or_default();
+        // "all shards bad" and "1 of 2 bad" need to look different, otherwise
+        // the operator cannot tell a dead gateway from one bad symbol.
+        assert!(
+            message.contains("1/2"),
+            "partial failure must be quantified: {message}"
+        );
     }
 
     #[tokio::test]
