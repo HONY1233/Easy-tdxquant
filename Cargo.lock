@@ -407,6 +407,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "consolex"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd807c4441779d21fc6fe5fbd0c5aec856fa6bea84614f826b65031bcdcfd8ae"
+dependencies = [
+ "thiserror 2.0.20",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "cookie"
 version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -728,6 +738,7 @@ version = "3.6.0"
 dependencies = [
  "axum",
  "clap",
+ "consolex",
  "eltdx",
  "eltdx-console",
  "eltdx-store",
