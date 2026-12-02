@@ -14,7 +14,7 @@ from eltdx.protocol import COMMANDS
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PATH = REPO_ROOT / "docs" / "assets" / "interface-catalog-data.js"
-README_BANNER_RELATIVE = ".github/assets/eltdx-readme-banner-v3.5.0.png"
+README_BANNER_RELATIVE = ".github/assets/eltdx-readme-banner-v3.6.0.png"
 README_BANNER_PATH = REPO_ROOT / README_BANNER_RELATIVE
 SPONSOR_BANNER_PATH = REPO_ROOT / "docs" / "assets" / "astlane-sponsor.svg"
 
@@ -132,7 +132,7 @@ def test_catalog_labels_every_multi_call_entry() -> None:
 
 def test_market_news_catalog_entries_link_complete_individual_docs() -> None:
     catalog = _catalog()
-    assert catalog["release"]["mcp_tools"] == 35
+    assert catalog["release"]["mcp_tools"] == 42
     items = {item["id"]: item for item in catalog["items"]}
     for item_id, method in (
         ("f10-market-news", "market_news"),

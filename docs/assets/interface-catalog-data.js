@@ -1,12 +1,12 @@
 window.ELTDX_CATALOG = {
   "schema_version": 16,
   "release": {
-    "version": "3.5.0",
+    "version": "3.6.0",
     "status": "stable",
     "backend": "Rust native 7709 protocol and transport engine",
     "python_api": "compatible modular API and dataclasses",
     "native_commands": 25,
-    "mcp_tools": 35,
+    "mcp_tools": 42,
     "mcp_resources": 8,
     "native_extensions": 1,
     "pure_python_7709_fallback": false

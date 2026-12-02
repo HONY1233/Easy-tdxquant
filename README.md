@@ -19,7 +19,7 @@
 </p>
 
 <a href="https://electkismet.github.io/eltdx/">
-  <img alt="eltdx 接口目录预览" src=".github/assets/eltdx-readme-banner-v3.5.0.png">
+  <img alt="eltdx 接口目录预览" src=".github/assets/eltdx-readme-banner-v3.6.0.png">
 </a>
 
 <p align="center">
@@ -40,7 +40,7 @@
 
 感谢 [injoyai/tdx](https://github.com/injoyai/tdx) 及 [rainx/pytdx](https://github.com/rainx/pytdx) 的启发。
 
-本分支面向 [v3.6.0 草案](docs/releases/v3.6.0.md)；已发布稳定版为 [v3.5.0](docs/releases/v3.5.0.md)。Python 用户安装 Python 包，Rust 用户添加 Cargo 依赖。
+本分支为 [v3.6.0 草案](docs/releases/v3.6.0.md)，上一版本为 [v3.5.0](docs/releases/v3.5.0.md)。Python 用户安装 Python 包，Rust 用户添加 Cargo 依赖。
 
 ## 功能地图
 
@@ -92,8 +92,8 @@ eltdx 默认按“想拿什么数据”组织入口。普通调用优先使用�
 pip install eltdx
 ```
 
-> PyPI 上的稳定版目前是 **3.3.7**（3.4.x 只发布过 `3.4.0b1`–`b4` 预发布）。本分支对应的
-> 3.5.0 尚未发布到 PyPI；需要本版能力时请先从源码安装（见下），发布后本段会更新。
+> PyPI 上的稳定版目前是 **3.3.7**（3.4.x 只发布过 `3.4.0b1`–`b4` 预发布）。3.5.0 与本分支的
+> 3.6.0 草案均尚未发布到 PyPI；需要本版能力时请先从源码安装（见下），发布后本段会更新。
 
 为 CPython 3.10-3.14 提供 Windows x64、manylinux x64/ARM64、macOS x64/ARM64 五个 `cp310-abi3` wheel。匹配 wheel 时不需要安装 Rust。没有匹配 wheel 的平台会尝试从 sdist 编译，需要 Rust 1.89 工具链；不提供纯 Python 7709 fallback。PyPy、free-threaded CPython、musllinux 和其他未列出的组合不在当前支持范围。
 
@@ -151,7 +151,7 @@ python -m pytest
 需要 Rust 1.89 或更新版本。在仓库根目录运行：
 
 ```bash
-cargo build --locked --release -p eltdx-tools
+cargo build --locked --release -p eltdx-app
 ./target/release/eltdx --help
 ./target/release/eltdx-http --host 127.0.0.1 --port 8000
 ```
