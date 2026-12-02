@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 
 use eltdx::types::{
-    AdjustMode, AuctionQuery, DelistedQuery, KlinePeriod, KlineQuery, MarketDateChoice,
+    AdjustMode, AuctionQuery, DelistedQuery, KlineKind, KlinePeriod, KlineQuery, MarketDateChoice,
     PageOptions, ResultMeta, TradeQuery,
 };
 use eltdx::{
@@ -119,6 +119,59 @@ impl Clients {
                         "adjust_mode": args["adjust"].as_str().unwrap_or("none"),
                         "anchor_date": row.anchor_date().map(|date| format!("{date}")),
                         "raw_payload": raw_payload(row.meta()),
+                    }))
+                })
+            }
+            // Index close series comes from the ordinary 7709 index K-line,
+            // not from the unverified F10 ReqId=200134 object request: the
+            // latter needs a `zq` parameter no probe has satisfied, while the
+            // K-line channel returns real bars for sh000300.
+            "index_close" => {
+                let (ids, single) = code_argument(args)?;
+                let count = integer(args, "count", 250, 1, 800)?;
+                let start_date = date_bound(&args["start_date"])?;
+                let end_date = date_bound(&args["end_date"])?;
+                if let (Some(start), Some(end)) = (&start_date, &end_date) {
+                    if start > end {
+                        return Err("start_date must not be after end_date".into());
+                    }
+                }
+                let query = KlineQuery::new()
+                    .with_period(KlinePeriod::Day)?
+                    .with_count(count)?
+                    .with_adjust(AdjustMode::None)?
+                    .with_kind(KlineKind::Index)?;
+                let result = client.klines().page_many(&ids, &query, options)?;
+                per_code(&result, single, |row| {
+                    let (exchange, market_id, code) = identity(row.id());
+                    let bars: Vec<Value> = row
+                        .bars()
+                        .items()
+                        .iter()
+                        .filter_map(|bar| {
+                            let day = bar.time().date().map(|date| format!("{date}"))?;
+                            if start_date
+                                .as_deref()
+                                .is_some_and(|start| day.as_str() < start)
+                                || end_date.as_deref().is_some_and(|end| day.as_str() > end)
+                            {
+                                return None;
+                            }
+                            Some(json!({
+                                "trade_date": day,
+                                "open": bar.open().as_f64(),
+                                "close": bar.close().as_f64(),
+                                "high": bar.high().as_f64(),
+                                "low": bar.low().as_f64(),
+                                "volume_lots": bar.volume().value().as_f64(),
+                                "amount": bar.amount().value().as_f64(),
+                            }))
+                        })
+                        .collect();
+                    Ok(json!({
+                        "exchange": exchange, "market_id": market_id, "code": code,
+                        "period_name": "day", "kind": "index", "adjust_mode": "none",
+                        "request_count": query.count(), "bars": bars,
                     }))
                 })
             }
@@ -635,6 +688,25 @@ fn codes(value: &Value, maximum: usize) -> Result<Vec<SecurityId>, Box<dyn std::
 fn code_argument(args: &Value) -> Result<(Vec<SecurityId>, bool), Box<dyn std::error::Error>> {
     integer(args, "batch_size", 200, 1, 200)?;
     Ok((codes(&args["code"], 200)?, args["code"].is_string()))
+}
+
+/// Normalizes an optional `YYYY-MM-DD` / `YYYYMMDD` bound to `YYYY-MM-DD`
+/// so string comparison against bar timestamps is date-valid.
+fn date_bound(value: &Value) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let text = value.as_str().ok_or("Expected YYYY-MM-DD or YYYYMMDD")?;
+    let compact = text.replace('-', "");
+    if compact.len() != 8 || !compact.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err("Expected YYYY-MM-DD or YYYYMMDD".into());
+    }
+    Ok(Some(format!(
+        "{}-{}-{}",
+        &compact[..4],
+        &compact[4..6],
+        &compact[6..]
+    )))
 }
 
 fn date(value: &Value) -> Result<Option<TradingDate>, Box<dyn std::error::Error>> {

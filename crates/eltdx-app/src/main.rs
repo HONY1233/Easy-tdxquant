@@ -4,6 +4,8 @@ mod bundle;
 mod cli;
 #[path = "unified/doctor.rs"]
 mod doctor;
+#[path = "unified/health_probe.rs"]
+mod health_probe;
 #[path = "eltdx-http.rs"]
 mod http_entry;
 #[path = "eltdx-mcp.rs"]

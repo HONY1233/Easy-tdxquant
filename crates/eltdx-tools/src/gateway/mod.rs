@@ -21,7 +21,7 @@ mod tests {
             Some(methods) => methods,
             None => panic!("methods must be an array"),
         };
-        assert_eq!(methods.len(), 266);
+        assert_eq!(methods.len(), 272);
         assert_eq!(
             payload["websocket_only"],
             json!(["quotes.subscribe", "quotes.unsubscribe"])

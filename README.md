@@ -40,7 +40,7 @@
 
 感谢 [injoyai/tdx](https://github.com/injoyai/tdx) 及 [rainx/pytdx](https://github.com/rainx/pytdx) 的启发。
 
-本分支对应 [v3.5.0 正式版](docs/releases/v3.5.0.md)。Python 用户安装 Python 包，Rust 用户添加 Cargo 依赖。
+本分支面向 [v3.6.0 草案](docs/releases/v3.6.0.md)；已发布稳定版为 [v3.5.0](docs/releases/v3.5.0.md)。Python 用户安装 Python 包，Rust 用户添加 Cargo 依赖。
 
 ## 功能地图
 

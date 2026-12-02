@@ -82,6 +82,8 @@ Windows 上找不到脚本时，可以直接指定安装 `eltdx` 的 Python：
 | `eltdx_limit_board_ladder` | `eltdx_limit_up_down_list` 的兼容名称 |
 | `eltdx_company_profile` | 查询 F10 公司概况 |
 | `eltdx_hot_topics` | 查询 F10 热点题材明细 |
+| `eltdx_etf_basket` | 查询 ETF 申赎成分证券与最新 `ZXRQ`（`skef10_jj_fxsy` / `etfsscfzq`） |
+| `eltdx_index_close` | 查询指数日线收盘序列：走 7709 指数 K 线（`kind=index`），`code` 传 `sh000300` 这类指数代码，`start_date`/`end_date` 按日期过滤，`count` 限制抓取条数 |
 | `eltdx_finance_report` | 查询 F10 财务报表 |
 | `eltdx_company_news` | 查询 F10 公司资讯或研报 |
 | `eltdx_market_news` | 查询资讯首页要闻流（滚动 / 今日焦点 / 要闻速递 / 正面 / 负面 / 精华 / 最新提示 / 机构调研） |
@@ -104,7 +106,10 @@ F10 工具保留服务端返回的原始字段名，同时在每个 `result_sets
 
 ### 本地数据集
 
-以下 3 个工具由 Rust `eltdx-mcp` 提供，读取控制台采集库，不访问 7709/7615：
+Rust 与 Python 两个 `eltdx-mcp` 都注册 42 个工具；`eltdx_index_close` 在两边都走 7709 指数日线，
+不再依赖未确认的 `ReqId=200134`。`eltdx_delisted_kline` 两边都使用 `start`/`count` 分页。
+
+以下 3 个工具在 Rust 与 Python 的 `eltdx-mcp` 中都提供，读取控制台采集库，不访问 7709/7615：
 
 | 工具 | 作用 |
 | --- | --- |
@@ -112,7 +117,7 @@ F10 工具保留服务端返回的原始字段名，同时在每个 `result_sets
 | `eltdx_data_status` | 返回数据集水位、最近成功/尝试、状态与 `latest_change_seq`（`dataset` 可选） |
 | `eltdx_data_changes` | 按 `since_seq` 读取 `change_log`，返回 `changes`、`next_seq`（`dataset` 可选） |
 
-数据库路径按 `--db PATH` → `ELTDX_CONSOLE_DB` → 控制台默认路径（Windows
+数据库路径按 `--db PATH`（仅 Rust）→ `ELTDX_CONSOLE_DB` → `ELTDX_DATA_DIR/console.db` → 控制台默认路径（Windows
 `%APPDATA%\eltdx\console.db`，Linux `$XDG_DATA_HOME/eltdx/console.db` 或
 `~/.local/share/eltdx/console.db`）的顺序解析。文件不存在时行情/F10 工具照常可用，只有这 3 个
 工具返回“local database is not configured”。`data_query` 没有 SQL 透传：表名、过滤键和列名固定，

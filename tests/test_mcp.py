@@ -989,7 +989,7 @@ def test_mcp_sdk2_lists_tools_and_reads_resources() -> None:
         async with Client(create_mcp_server()) as client:
             tools = await client.list_tools()
             tool_names = {tool.name for tool in tools.tools}
-            assert len(tool_names) == 35
+            assert len(tool_names) == 42
             assert {
                 "eltdx_quote",
                 "eltdx_kline",
@@ -1049,7 +1049,7 @@ def test_mcp_sdk2_real_stdio_process() -> None:
         )
         async with Client(stdio_client(parameters), mode="legacy") as client:
             tools = await client.list_tools()
-            assert len(tools.tools) == 35
+            assert len(tools.tools) == 42
             result = await client.call_tool("eltdx_docs_index", {})
             assert result.structured_content["MCP"] == "eltdx://docs/mcp"
             document = await client.read_resource("eltdx://docs/mcp")
@@ -1115,3 +1115,71 @@ def test_mcp_sdk2_reports_bounded_input_errors() -> None:
             } or "at most 200" in result.content[0].text
 
     asyncio.run(exercise())
+
+
+def test_data_query_reads_only_whitelisted_tables_and_columns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    from eltdx import mcp as mcp_module
+
+    database = tmp_path / "console.db"
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute(
+            "CREATE TABLE kline_bars(code TEXT, source TEXT, period TEXT, adjust TEXT, "
+            "trade_date TEXT, open REAL, high REAL, low REAL, close REAL, "
+            "volume REAL, amount REAL)"
+        )
+        connection.execute(
+            "INSERT INTO kline_bars VALUES('sz000001','tdx','day','none','2026-12-02',"
+            "12.0,12.5,11.9,12.4,100,1200)"
+        )
+        connection.execute(
+            "CREATE TABLE dataset_state(dataset TEXT, scope_key TEXT, watermark TEXT, "
+            "last_full_at TEXT, last_incremental_at TEXT, last_run_id INTEGER, "
+            "status TEXT, rows INTEGER, last_attempt_at TEXT, last_error TEXT, "
+            "consecutive_failures INTEGER, updated_at TEXT)"
+        )
+        connection.execute(
+            "CREATE TABLE change_log(seq INTEGER PRIMARY KEY, dataset TEXT, "
+            "scope_key TEXT, op TEXT, row_key TEXT, payload_json TEXT, created_at TEXT)"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    monkeypatch.setenv("ELTDX_CONSOLE_DB", str(database))
+
+    page = mcp_module.data_query("klines", {"code": "sz000001"}, limit=10)
+    assert page["columns"][0] == "code"
+    assert page["rows"][0]["trade_date"] == "2026-12-02"
+    assert page["next_cursor"] is None
+
+    projected = mcp_module.data_query(
+        "klines", {"code": "sz000001"}, fields=["code", "close"]
+    )
+    assert projected["columns"] == ["code", "close"]
+    assert projected["rows"][0]["close"] == 12.4
+
+    with pytest.raises(ValueError, match="unknown field"):
+        mcp_module.data_query("klines", fields=["nope"])
+    with pytest.raises(ValueError, match="unknown filter"):
+        mcp_module.data_query("klines", {"nope": "x"})
+    with pytest.raises(ValueError, match="unknown dataset"):
+        mcp_module.data_query("nope")
+
+    status = mcp_module.data_status()
+    assert status["latest_change_seq"] == 0
+    changes = mcp_module.data_changes(limit=5)
+    assert changes["next_seq"] == 0
+
+
+def test_date_bounds_are_normalized_and_validated() -> None:
+    from eltdx import mcp as mcp_module
+
+    assert mcp_module._date_bound("2026-11-01", "start_date") == "2026-11-01"
+    assert mcp_module._date_bound("20261231", "end_date") == "2026-12-31"
+    assert mcp_module._date_bound(None, "start_date") is None
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        mcp_module._date_bound("2026/12/31", "start_date")

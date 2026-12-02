@@ -122,14 +122,19 @@ fn mcp_entry(name: &str) -> CatalogEntry {
         "7615"
     };
     let family = name.split_once('_').map_or(name, |(head, _)| head);
-    let note = match name {
-        "data_query" | "data_status" | "data_changes" => {
-            Some("查本地采集库，不是实时行情；需控制台数据库")
-        }
-        "docs_index" => Some("返回 eltdx://docs/* resource URI"),
-        _ => None,
+    let (status, note) = match name {
+        "index_close" => (
+            STATUS_AVAILABLE,
+            Some("走 7709 指数日线（kind=index）；不依赖未确认的 ReqId=200134"),
+        ),
+        "data_query" | "data_status" | "data_changes" => (
+            STATUS_AVAILABLE,
+            Some("查本地采集库，不是实时行情；需控制台数据库"),
+        ),
+        "docs_index" => (STATUS_AVAILABLE, Some("返回 eltdx://docs/* resource URI")),
+        _ => (STATUS_AVAILABLE, None),
     };
-    entry(name, "mcp", port, family, STATUS_AVAILABLE, &["mcp"], note)
+    entry(name, "mcp", port, family, status, &["mcp"], note)
 }
 
 /// REST/WS surfaces that are not gateway methods. Kept deliberately short:
@@ -152,7 +157,9 @@ fn console_entries() -> Vec<CatalogEntry> {
             "data-out",
             STATUS_AVAILABLE,
             &["ws"],
-            Some("subscribe/data.change/ping；不占 7709 连接"),
+            Some(
+                "subscribe/data.change/data.snapshot/task.subscribe/stream.lagged；不占 7709 连接",
+            ),
         ),
         entry(
             "GET /api/datasets",
@@ -211,49 +218,6 @@ fn console_entries() -> Vec<CatalogEntry> {
     ]
 }
 
-/// Known gaps. They are listed so the UI can show an honest `○` instead of
-/// pretending the surface is complete; S5 is the stage that closes them.
-fn planned_gaps() -> Vec<CatalogEntry> {
-    let rpc = [
-        ("bond_issuer", "7615", "S5 可转债发行人"),
-        ("bond_same_issuer", "7615", "S5 同发行人转债"),
-        ("bond_top_holders", "7615", "S5 可转债十大持有人"),
-        ("bond_issue", "7615", "S5 可转债发行条款"),
-        ("bond_cash_flow", "7615", "S5 可转债现金流"),
-        ("helpers.bond_premium", "7709", "S5 可转债溢价率"),
-    ];
-    let mut out = rpc
-        .into_iter()
-        .map(|(id, port, note)| entry(id, "rpc", port, "planned", STATUS_MISSING, &[], Some(note)))
-        .collect::<Vec<_>>();
-    for (id, note) in [
-        ("etf_basket", "S5 MCP ETF 篮子"),
-        ("index_close", "S5 MCP 指数收盘"),
-    ] {
-        out.push(entry(
-            id,
-            "mcp",
-            "7615",
-            "planned",
-            STATUS_MISSING,
-            &[],
-            Some(note),
-        ));
-    }
-    for id in ["data.snapshot", "task.subscribe", "stream.lagged"] {
-        out.push(entry(
-            id,
-            "ws",
-            "local",
-            "planned",
-            STATUS_MISSING,
-            &[],
-            Some("S3 未实现；当前以 subscribe/data.change 轮询替代"),
-        ));
-    }
-    out
-}
-
 pub fn entries() -> Vec<CatalogEntry> {
     let mut out = registry::gateway_methods()
         .iter()
@@ -261,7 +225,6 @@ pub fn entries() -> Vec<CatalogEntry> {
         .collect::<Vec<_>>();
     out.extend(registry::mcp_tool_names().into_iter().map(mcp_entry));
     out.extend(console_entries());
-    out.extend(planned_gaps());
     out
 }
 
@@ -364,7 +327,7 @@ mod tests {
         assert_eq!(counts.mcp, registry::mcp_tool_names().len());
         assert_eq!(
             counts.total,
-            counts.rpc + counts.mcp + counts.rest + counts.ws + counts.partial + counts.missing
+            counts.rpc + counts.mcp + counts.rest + counts.ws + counts.missing
         );
         assert_eq!(
             counts.total,
@@ -373,14 +336,15 @@ mod tests {
     }
 
     #[test]
-    fn known_gaps_are_missing_not_available() {
+    fn index_close_uses_the_7709_kline_channel() {
         let entries = entries();
-        let gap = entries
+        let index = entries
             .iter()
-            .find(|entry| entry.id == "bond_issue")
-            .expect("planned gap is listed");
-        assert_eq!(gap.status, STATUS_MISSING);
-        assert!(gap.channels.is_empty());
+            .find(|entry| entry.id == "index_close")
+            .expect("index close is listed");
+        assert_eq!(index.status, STATUS_AVAILABLE);
+        assert_eq!(index.port, "7709");
+        assert!(index.note.is_some());
 
         let stream = entries
             .iter()

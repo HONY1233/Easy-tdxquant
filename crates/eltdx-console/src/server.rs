@@ -415,6 +415,11 @@ async fn health(State(state): State<Arc<ConsoleState>>) -> Response {
             "auto_vacuum": auto_vacuum,
             // 2 is the only mode where pruning reclaims file space.
             "space_reclaimable": auto_vacuum == 2,
+            // Where the data actually lives. The desktop app reports it too so
+            // a second launch can tell whether an already-running console owns
+            // the same directory instead of starting a duplicate collector.
+            "path": path.display().to_string(),
+            "portable": std::env::var_os("ELTDX_DATA_DIR").is_some(),
         },
         "disk": disk.map(|(free, total)| json!({
             "free_bytes": free,
@@ -1400,6 +1405,7 @@ pub(crate) fn audit(
     }
 }
 
+#[derive(Debug)]
 pub struct ApiError {
     status: StatusCode,
     code: &'static str,

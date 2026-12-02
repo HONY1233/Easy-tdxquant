@@ -38,6 +38,9 @@ const SIGNATURES: &[(&str, &str)] = &[
     ("sb_capital", "code section=:gbjg"),
     ("sb_shareholders", "code section=:sdgd"),
     ("sb_industry_compare", "code section=:hyxx"),
+    ("bond_issuer bond_same_issuer", "code"),
+    ("bond_top_holders", "code report_date"),
+    ("bond_issue bond_cash_flow", "code"),
     ("bond_rating zczq_rating kjhz_rating", "code section=:pjzst"),
     ("bond_conversion", "code section=:zgjg"),
     ("bond_rate kjhz_rate", "code section=:zqll"),
@@ -201,6 +204,10 @@ pub(super) fn call(client: &TdxClient, method: &str, params: Value) -> Result<Va
                 &options,
             )?
         }
+        "bond_issuer" | "bond_same_issuer" | "bond_top_holders" => {
+            return bond_holder(&sdk, method, &args)
+        }
+        "bond_issue" | "bond_cash_flow" => return bond_cash(&sdk, method, &args),
         _ => {
             if let Some(response) = report(&sdk, method, &args, &section)? {
                 return project(&response);
@@ -481,6 +488,57 @@ fn object_body(method: &str, args: &Arguments) -> Result<Option<Value>> {
         body.extend(extra);
     }
     Ok(Some(Value::Object(body)))
+}
+
+fn params_call(sdk: &F10Client, entry: &str, values: Vec<Value>) -> Result<Value> {
+    let mut params = Vec::with_capacity(values.len());
+    for value in values {
+        let bytes =
+            serde_json::to_vec(&value).map_err(|error| RpcError::internal(error.to_string()))?;
+        params.push(JsonValue::parse(&bytes)?);
+    }
+    let query = CallQuery::new(EntryName::new(entry)?, RequestPayload::Params(params));
+    project(&sdk.call(&query, &with_payload())?)
+}
+
+/// Convertible-bond issuer / same-issuer / top-holder sections share one entry.
+fn bond_holder(sdk: &F10Client, method: &str, args: &Arguments) -> Result<Value> {
+    let code = args.get::<String>("code")?;
+    let bond = f10::BondCode::new(&code)?.as_str().to_owned();
+    let mut values = match method {
+        "bond_issuer" => vec![json!("fhrjbzl")],
+        "bond_same_issuer" => vec![json!("xtfhr")],
+        _ => {
+            let report = args.get::<String>("report_date")?.replace('-', "");
+            if report.is_empty() {
+                return Err(RpcError::value(
+                    "bond_top_holders requires report_date such as 20260630",
+                ));
+            }
+            vec![json!("sdcyr"), json!(bond), json!(report)]
+        }
+    };
+    if method != "bond_top_holders" {
+        values.push(json!(bond));
+        values.push(json!(""));
+    }
+    params_call(sdk, "CWServ.skef10_bond_kzz_zqgk", values)
+}
+
+/// Issue terms (`fxqk`) and cash-flow (`xjlfx`) sections.
+fn bond_cash(sdk: &F10Client, method: &str, args: &Arguments) -> Result<Value> {
+    let code = args.get::<String>("code")?;
+    let bond = f10::BondCode::new(&code)?.as_str().to_owned();
+    let selector = if method == "bond_issue" {
+        "fxqk"
+    } else {
+        "xjlfx"
+    };
+    params_call(
+        sdk,
+        "CWServ.skef10_bond_kzz_fxqk",
+        vec![json!(selector), json!(bond)],
+    )
 }
 
 fn execute(sdk: &F10Client, entry: &str, body: Value) -> Result<Value> {

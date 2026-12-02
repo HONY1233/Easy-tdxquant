@@ -6,6 +6,14 @@ export interface Health {
   service: string;
   version: string;
   schema_version: number;
+  db?: {
+    writable: boolean;
+    auto_vacuum: number;
+    /** 数据库绝对路径；单实例判定与运维页都靠它。 */
+    path: string;
+    /** 由 ELTDX_DATA_DIR 启动的便携模式。 */
+    portable: boolean;
+  };
 }
 
 export interface Overview {
@@ -216,4 +224,27 @@ export interface CatalogCounts {
 export interface CatalogPayload {
   entries: CatalogEntry[];
   counts: CatalogCounts;
+}
+export interface BackupFile {
+  name: string;
+  bytes: number;
+  /** Unix 秒；按设备本地时区展示。 */
+  modified: number;
+}
+
+export interface BackupList {
+  directory: string;
+  backups: BackupFile[];
+}
+
+export interface BackupCreated {
+  name: string;
+  path: string;
+  bytes: number | null;
+}
+
+export interface RestoreResult {
+  restored: string;
+  safety: string;
+  restart_recommended: boolean;
 }

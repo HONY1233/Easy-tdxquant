@@ -998,6 +998,19 @@ fn window_config(task: &CollectionTask) -> Option<WindowConfig> {
     None
 }
 
+/// True when the task already pins a fixed-adjustment mode, which is the only
+/// mode that accepts `anchor_date`.
+fn fixed_adjust(params: &Value) -> bool {
+    matches!(
+        params
+            .get("adjust")
+            .and_then(Value::as_str)
+            .map(|value| value.trim().to_ascii_lowercase())
+            .as_deref(),
+        Some("fixed_qfq" | "fixed_front" | "fixed_hfq" | "fixed_back")
+    )
+}
+
 /// `YYYY-MM-DD` shifted by whole days; `None` when the text is not a date.
 fn shift_date(value: &str, days: i64) -> Option<String> {
     let date = value.trim().get(..10)?;
@@ -1058,11 +1071,24 @@ async fn resolve_window(
                 ),
             });
         }
+        if explicit_anchor && !fixed_adjust(&task.params) {
+            return Err(CollectError::InvalidWindow {
+                task_id: task.id,
+                detail: "anchor_date requires adjust=fixed_qfq or fixed_hfq".to_owned(),
+            });
+        }
         return Ok(None);
     }
     let Some(config) = config else {
         return Ok(None);
     };
+    // Anchor-based windows only exist for fixed-adjustment K-line queries; the
+    // gateway rejects `anchor_date` together with adjust=none. Switching the
+    // adjustment mode behind the operator's back would change the prices they
+    // store, so run the template unchanged instead.
+    if config.anchor_param.as_deref() == Some("anchor_date") && !fixed_adjust(&task.params) {
+        return Ok(None);
+    }
     let has = |param: &Option<String>| {
         param
             .as_ref()
@@ -1308,6 +1334,19 @@ async fn persist(
                 &call_params,
                 &typed_date,
                 run_id,
+            )?;
+            batch.append_change(
+                &dataset,
+                &code,
+                "upsert",
+                &shard,
+                &json!({
+                    "dataset": dataset,
+                    "code": code,
+                    "rows": rows,
+                    "typed_rows": typed.rows,
+                    "kind": typed.kind,
+                }),
             )?;
             batch.save_checkpoint(
                 run_id,
@@ -2019,6 +2058,51 @@ mod tests {
             params[0].get("window").is_none(),
             "the console-only window block must not reach the gateway"
         );
+    }
+
+    #[tokio::test]
+    async fn incremental_bars_without_fixed_adjust_skips_the_anchor() {
+        let store = store();
+        let mut new_task = task(json!({"codes": ["sz000001"]}));
+        new_task.dataset = "kline.day".to_owned();
+        new_task.method = "bars.get".to_owned();
+        new_task.watermark_type = Some("trade_date".to_owned());
+        new_task.overlap_days = 3;
+        let id = match store.create_task(&new_task) {
+            Ok(id) => id,
+            Err(error) => panic!("create task: {error}"),
+        };
+        let seed = match store.start_run(&RunStart {
+            task_id: id,
+            trigger: "seed",
+            mode: CollectionMode::Full,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        }) {
+            Ok(run) => run,
+            Err(error) => panic!("seed run: {error}"),
+        };
+        if let Err(error) = store.advance_watermark("kline.day", "port:7709", "2026-11-20", seed) {
+            panic!("seed watermark: {error}");
+        }
+        if let Err(error) = store.finish_run(seed, RunStatus::Success, 0, 0, None, None) {
+            panic!("finish seed: {error}");
+        }
+
+        let rpc = CaptureRpc::default();
+        let report =
+            match run_task(Arc::clone(&store), rpc.clone(), id, RunOptions::default()).await {
+                Ok(report) => report,
+                Err(error) => panic!("run failed: {error}"),
+            };
+        assert_eq!(report.status, "success");
+        let params = rpc.captured();
+        assert_eq!(params.len(), 1);
+        // adjust=none cannot carry anchor_date; the request stays a plain
+        // latest-N query instead of turning into a gateway error.
+        assert!(params[0].get("anchor_date").is_none(), "{:?}", params[0]);
     }
 
     #[tokio::test]

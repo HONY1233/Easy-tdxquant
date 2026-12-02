@@ -30,7 +30,7 @@ mod tests {
     #[test]
     fn gateway_methods_keep_their_baseline_contract() {
         let methods = gateway_methods();
-        assert_eq!(methods.len(), 266);
+        assert_eq!(methods.len(), 272);
         assert!(methods.windows(2).all(|pair| pair[0] <= pair[1]));
         assert!(methods
             .iter()
@@ -42,7 +42,7 @@ mod tests {
     #[test]
     fn mcp_tools_keep_their_baseline_contract() {
         let names = mcp_tool_names();
-        assert_eq!(names.len(), 40);
+        assert_eq!(names.len(), 42);
         assert_eq!(names.first().copied(), Some("quote"));
         assert_eq!(names.last().copied(), Some("docs_index"));
 

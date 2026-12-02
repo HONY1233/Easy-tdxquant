@@ -2314,6 +2314,323 @@
           "asname": null
         }
       ]
+    },
+    "src/eltdx/mcp.py": {
+      "imports": [
+        {
+          "source": null,
+          "level": 0,
+          "name": "json",
+          "asname": null
+        },
+        {
+          "source": null,
+          "level": 0,
+          "name": "os",
+          "asname": null
+        },
+        {
+          "source": null,
+          "level": 0,
+          "name": "sqlite3",
+          "asname": null
+        },
+        {
+          "source": "protocol.unit",
+          "level": 1,
+          "name": "normalize_code",
+          "asname": null
+        }
+      ],
+      "functions": [
+        {
+          "name": "index_close",
+          "async": false,
+          "signature": "index_close(code: str, start_date: str | None=None, end_date: str | None=None, count: int=250, timeout: float=8.0, host: str | None=None) -> Any",
+          "parameters": [
+            {
+              "name": "code",
+              "kind": "positional_or_keyword",
+              "annotation": "str",
+              "has_default": false,
+              "default_expr": null
+            },
+            {
+              "name": "start_date",
+              "kind": "positional_or_keyword",
+              "annotation": "str | None",
+              "has_default": true,
+              "default_expr": "None"
+            },
+            {
+              "name": "end_date",
+              "kind": "positional_or_keyword",
+              "annotation": "str | None",
+              "has_default": true,
+              "default_expr": "None"
+            },
+            {
+              "name": "count",
+              "kind": "positional_or_keyword",
+              "annotation": "int",
+              "has_default": true,
+              "default_expr": "250"
+            },
+            {
+              "name": "timeout",
+              "kind": "positional_or_keyword",
+              "annotation": "float",
+              "has_default": true,
+              "default_expr": "8.0"
+            },
+            {
+              "name": "host",
+              "kind": "positional_or_keyword",
+              "annotation": "str | None",
+              "has_default": true,
+              "default_expr": "None"
+            }
+          ],
+          "returns": "Any",
+          "decorators": []
+        },
+        {
+          "name": "delisted_kline",
+          "async": false,
+          "signature": "delisted_kline(code: str, start: int=0, count: int=250, all_pages: bool=False, page_size: int=800, max_pages: int=200, timeout: float=8.0, host: str | None=None) -> dict[str, Any]",
+          "parameters": [
+            {
+              "name": "code",
+              "kind": "positional_or_keyword",
+              "annotation": "str",
+              "has_default": false,
+              "default_expr": null
+            },
+            {
+              "name": "start",
+              "kind": "positional_or_keyword",
+              "annotation": "int",
+              "has_default": true,
+              "default_expr": "0"
+            },
+            {
+              "name": "count",
+              "kind": "positional_or_keyword",
+              "annotation": "int",
+              "has_default": true,
+              "default_expr": "250"
+            },
+            {
+              "name": "all_pages",
+              "kind": "positional_or_keyword",
+              "annotation": "bool",
+              "has_default": true,
+              "default_expr": "False"
+            },
+            {
+              "name": "page_size",
+              "kind": "positional_or_keyword",
+              "annotation": "int",
+              "has_default": true,
+              "default_expr": "800"
+            },
+            {
+              "name": "max_pages",
+              "kind": "positional_or_keyword",
+              "annotation": "int",
+              "has_default": true,
+              "default_expr": "200"
+            },
+            {
+              "name": "timeout",
+              "kind": "positional_or_keyword",
+              "annotation": "float",
+              "has_default": true,
+              "default_expr": "8.0"
+            },
+            {
+              "name": "host",
+              "kind": "positional_or_keyword",
+              "annotation": "str | None",
+              "has_default": true,
+              "default_expr": "None"
+            }
+          ],
+          "returns": "dict[str, Any]",
+          "decorators": []
+        },
+        {
+          "name": "company_info",
+          "async": false,
+          "signature": "company_info(code: str, section: str | None=None, filename: str | None=None, offset: int=0, length: int=8192, timeout: float=8.0, host: str | None=None) -> dict[str, Any]",
+          "parameters": [
+            {
+              "name": "code",
+              "kind": "positional_or_keyword",
+              "annotation": "str",
+              "has_default": false,
+              "default_expr": null
+            },
+            {
+              "name": "section",
+              "kind": "positional_or_keyword",
+              "annotation": "str | None",
+              "has_default": true,
+              "default_expr": "None"
+            },
+            {
+              "name": "filename",
+              "kind": "positional_or_keyword",
+              "annotation": "str | None",
+              "has_default": true,
+              "default_expr": "None"
+            },
+            {
+              "name": "offset",
+              "kind": "positional_or_keyword",
+              "annotation": "int",
+              "has_default": true,
+              "default_expr": "0"
+            },
+            {
+              "name": "length",
+              "kind": "positional_or_keyword",
+              "annotation": "int",
+              "has_default": true,
+              "default_expr": "8192"
+            },
+            {
+              "name": "timeout",
+              "kind": "positional_or_keyword",
+              "annotation": "float",
+              "has_default": true,
+              "default_expr": "8.0"
+            },
+            {
+              "name": "host",
+              "kind": "positional_or_keyword",
+              "annotation": "str | None",
+              "has_default": true,
+              "default_expr": "None"
+            }
+          ],
+          "returns": "dict[str, Any]",
+          "decorators": []
+        },
+        {
+          "name": "etf_basket",
+          "async": false,
+          "signature": "etf_basket(code: str, timeout: float=8.0) -> Any",
+          "parameters": [
+            {
+              "name": "code",
+              "kind": "positional_or_keyword",
+              "annotation": "str",
+              "has_default": false,
+              "default_expr": null
+            },
+            {
+              "name": "timeout",
+              "kind": "positional_or_keyword",
+              "annotation": "float",
+              "has_default": true,
+              "default_expr": "8.0"
+            }
+          ],
+          "returns": "Any",
+          "decorators": []
+        },
+        {
+          "name": "data_query",
+          "async": false,
+          "signature": "data_query(dataset: str, filters: Mapping[str, Any] | None=None, limit: int=100, cursor: str | None=None, fields: Sequence[str] | None=None) -> dict[str, Any]",
+          "parameters": [
+            {
+              "name": "dataset",
+              "kind": "positional_or_keyword",
+              "annotation": "str",
+              "has_default": false,
+              "default_expr": null
+            },
+            {
+              "name": "filters",
+              "kind": "positional_or_keyword",
+              "annotation": "Mapping[str, Any] | None",
+              "has_default": true,
+              "default_expr": "None"
+            },
+            {
+              "name": "limit",
+              "kind": "positional_or_keyword",
+              "annotation": "int",
+              "has_default": true,
+              "default_expr": "100"
+            },
+            {
+              "name": "cursor",
+              "kind": "positional_or_keyword",
+              "annotation": "str | None",
+              "has_default": true,
+              "default_expr": "None"
+            },
+            {
+              "name": "fields",
+              "kind": "positional_or_keyword",
+              "annotation": "Sequence[str] | None",
+              "has_default": true,
+              "default_expr": "None"
+            }
+          ],
+          "returns": "dict[str, Any]",
+          "decorators": []
+        },
+        {
+          "name": "data_status",
+          "async": false,
+          "signature": "data_status(dataset: str | None=None) -> dict[str, Any]",
+          "parameters": [
+            {
+              "name": "dataset",
+              "kind": "positional_or_keyword",
+              "annotation": "str | None",
+              "has_default": true,
+              "default_expr": "None"
+            }
+          ],
+          "returns": "dict[str, Any]",
+          "decorators": []
+        },
+        {
+          "name": "data_changes",
+          "async": false,
+          "signature": "data_changes(since_seq: int=0, limit: int=100, dataset: str | None=None) -> dict[str, Any]",
+          "parameters": [
+            {
+              "name": "since_seq",
+              "kind": "positional_or_keyword",
+              "annotation": "int",
+              "has_default": true,
+              "default_expr": "0"
+            },
+            {
+              "name": "limit",
+              "kind": "positional_or_keyword",
+              "annotation": "int",
+              "has_default": true,
+              "default_expr": "100"
+            },
+            {
+              "name": "dataset",
+              "kind": "positional_or_keyword",
+              "annotation": "str | None",
+              "has_default": true,
+              "default_expr": "None"
+            }
+          ],
+          "returns": "dict[str, Any]",
+          "decorators": []
+        }
+      ]
     }
   }
 }

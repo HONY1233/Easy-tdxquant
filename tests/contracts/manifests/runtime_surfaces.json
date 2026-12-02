@@ -392,6 +392,41 @@
         "method": "macro_data",
         "signature": "(codes, period='monthly', history=False, timeout=10.0)",
         "output": "object"
+      },
+      "eltdx_index_close": {
+        "method": "index_close",
+        "signature": "(code, start_date=None, end_date=None, count=250, timeout=8.0, host=None)",
+        "output": "object"
+      },
+      "eltdx_delisted_kline": {
+        "method": "delisted_kline",
+        "signature": "(code, start=0, count=250, all_pages=False, page_size=800, max_pages=200, timeout=8.0, host=None)",
+        "output": "object"
+      },
+      "eltdx_company_info": {
+        "method": "company_info",
+        "signature": "(code, section=None, filename=None, offset=0, length=8192, timeout=8.0, host=None)",
+        "output": "object"
+      },
+      "eltdx_etf_basket": {
+        "method": "etf_basket",
+        "signature": "(code, timeout=8.0)",
+        "output": "object"
+      },
+      "eltdx_data_query": {
+        "method": "data_query",
+        "signature": "(dataset, filters=None, limit=100, cursor=None, fields=None)",
+        "output": "object"
+      },
+      "eltdx_data_status": {
+        "method": "data_status",
+        "signature": "(dataset=None)",
+        "output": "object"
+      },
+      "eltdx_data_changes": {
+        "method": "data_changes",
+        "signature": "(since_seq=0, limit=100, dataset=None)",
+        "output": "object"
       }
     },
     "resources": {

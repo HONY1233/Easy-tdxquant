@@ -93,6 +93,10 @@ fn database_path() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("ELTDX_CONSOLE_DB") {
         return Some(PathBuf::from(path));
     }
+    // Portable mode: same rule as the desktop GUI.
+    if let Some(directory) = std::env::var_os("ELTDX_DATA_DIR") {
+        return Some(PathBuf::from(directory).join("console.db"));
+    }
     if cfg!(windows) {
         std::env::var_os("APPDATA").map(|base| PathBuf::from(base).join("eltdx").join("console.db"))
     } else {

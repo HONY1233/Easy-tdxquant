@@ -11,16 +11,16 @@
 //! * nothing here can touch trading: this is a data console.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use axum::extract::{Json, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use eltdx_store::{CollectionMode, NewTask, StoreError};
+use eltdx_store::{CollectionMode, NewTask, Store, StoreError};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
@@ -56,6 +56,9 @@ pub fn routes() -> Router<Arc<ConsoleState>> {
         .route("/api/news/classification", get(classification_stats))
         .route("/api/news/classify", post(classify_news))
         .route("/api/news/seed", post(seed_news_tasks))
+        .route("/api/backup", post(create_backup))
+        .route("/api/backups", get(list_backups))
+        .route("/api/restore", post(restore_backup))
 }
 
 // —— 新闻任务播种 ——
@@ -678,5 +681,226 @@ fn cached_schema() -> Option<Value> {
 fn store_schema(body: &Value) {
     if let Ok(mut guard) = schema_cache().lock() {
         *guard = Some((Instant::now(), body.clone()));
+    }
+}
+
+// —— 备份与恢复 ——
+
+/// Backups sit next to the database, so a portable directory carries them
+/// along. `Store::backup_to` creates the directory on demand; the read side
+/// still has to tolerate it not existing yet.
+fn backups_dir(db: &FsPath) -> PathBuf {
+    db.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map_or_else(|| PathBuf::from("."), FsPath::to_path_buf)
+        .join("backups")
+}
+
+/// Restricts a backup to one plain file name inside the backup directory.
+///
+/// Both create and restore go through this: accepting a path would let a
+/// request read or overwrite arbitrary files, which matters even for a
+/// localhost console because the SQL explorer already proves requests are not
+/// trusted input.
+fn backup_file_name(raw: &str) -> Result<String, ApiError> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err(ApiError::bad_request("备份文件名不能为空"));
+    }
+    if name.len() > 128
+        || name.starts_with('.')
+        || name.contains('/')
+        || name.contains('\\')
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err(ApiError::bad_request(
+            "备份文件名只能包含字母、数字、-、_、.，且不能是路径",
+        ));
+    }
+    Ok(if name.ends_with(".db") {
+        name.to_owned()
+    } else {
+        format!("{name}.db")
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct BackupRequest {
+    /// Optional label; a timestamped `console-<epoch>.db` is used when absent.
+    name: Option<String>,
+}
+
+async fn create_backup(
+    State(state): State<Arc<ConsoleState>>,
+    Json(request): Json<BackupRequest>,
+) -> Response {
+    let fallback = format!("console-{}.db", crate::clock::now_epoch());
+    let requested = request.name.as_deref().unwrap_or(fallback.as_str());
+    let name = match backup_file_name(requested) {
+        Ok(name) => name,
+        Err(error) => return error.into_response(),
+    };
+    let target = backups_dir(state.store().path()).join(&name);
+    let store = state.store_handle();
+    let write_to = target.clone();
+    let written = tokio::task::spawn_blocking(move || store.backup_to(&write_to)).await;
+    match written {
+        Ok(Ok(())) => {
+            let bytes = std::fs::metadata(&target).map(|meta| meta.len()).ok();
+            let body = json!({
+                "name": name,
+                "path": target.display().to_string(),
+                "bytes": bytes,
+            });
+            audit(
+                &state,
+                &require_actor(),
+                "db.backup",
+                &target.display().to_string(),
+                body.clone(),
+                None,
+            );
+            Json(body).into_response()
+        }
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn list_backups(State(state): State<Arc<ConsoleState>>) -> Response {
+    let directory = backups_dir(state.store().path());
+    let entries = match std::fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        // An untouched install has no backup directory; that is an empty list,
+        // not an error the UI has to explain away.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Json(json!({
+                "directory": directory.display().to_string(),
+                "backups": [],
+            }))
+            .into_response();
+        }
+        Err(error) => return ApiError::internal(error.to_string()).into_response(),
+    };
+    let mut backups: Vec<Value> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("db") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|stamp| stamp.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |delta| delta.as_secs() as i64);
+        backups.push(json!({
+            "name": entry.file_name().to_string_lossy(),
+            "bytes": meta.len(),
+            "modified": modified,
+        }));
+    }
+    backups.sort_by(|left, right| right["modified"].as_i64().cmp(&left["modified"].as_i64()));
+    Json(json!({
+        "directory": directory.display().to_string(),
+        "backups": backups,
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct RestoreRequest {
+    file: String,
+}
+
+/// Restores a named backup over the live database.
+///
+/// The pre-restore snapshot is unconditional: a restore is the one operation
+/// that can destroy an afternoon of collection with a single click, and the
+/// operator may pick the wrong file. Runs are refused while collection is
+/// active because replacing the file under a writer would leave the engine
+/// writing into a database nobody will read again.
+async fn restore_backup(
+    State(state): State<Arc<ConsoleState>>,
+    Json(request): Json<RestoreRequest>,
+) -> Response {
+    let active = state.runs().active_tasks();
+    if active > 0 {
+        return ApiError::new(
+            StatusCode::CONFLICT,
+            "collection_active",
+            format!("仍有 {active} 个采集任务在运行，请停止后再恢复"),
+        )
+        .into_response();
+    }
+    let name = match backup_file_name(&request.file) {
+        Ok(name) => name,
+        Err(error) => return error.into_response(),
+    };
+    let directory = backups_dir(state.store().path());
+    let source = directory.join(&name);
+    if !source.is_file() {
+        return ApiError::bad_request(format!("备份不存在：{name}")).into_response();
+    }
+    let safety = directory.join(format!(
+        "console-before-restore-{}.db",
+        crate::clock::now_epoch()
+    ));
+    let target = state.store().path().to_path_buf();
+    let store = state.store_handle();
+    let restore_from = source.clone();
+    let snapshot = safety.clone();
+    let restore_target = target.clone();
+    let restored = tokio::task::spawn_blocking(move || -> Result<(), StoreError> {
+        store.backup_to(&snapshot)?;
+        Store::restore_database(&restore_from, &restore_target)?;
+        Ok(())
+    })
+    .await;
+    match restored {
+        Ok(Ok(())) => {
+            let body = json!({
+                "restored": name,
+                "safety": safety.display().to_string(),
+                // Connections already in the pool keep their old pages until
+                // reopened, so the operator should restart to see the restored
+                // data everywhere.
+                "restart_recommended": true,
+            });
+            audit(
+                &state,
+                &require_actor(),
+                "db.restore",
+                &target.display().to_string(),
+                body.clone(),
+                None,
+            );
+            Json(body).into_response()
+        }
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+
+    #[test]
+    fn backup_names_stay_inside_the_backup_directory() {
+        assert_eq!(backup_file_name("nightly").unwrap(), "nightly.db");
+        assert_eq!(backup_file_name("console-1.db").unwrap(), "console-1.db");
+        for bad in ["", "  ", "../etc/passwd", "a/b", "a\\b", ".hidden", "a b"] {
+            assert!(backup_file_name(bad).is_err(), "{bad}");
+        }
     }
 }

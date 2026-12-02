@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import math
+import os
+import sqlite3
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -23,6 +26,7 @@ from .protocol.constants import (
     MAX_KLINE_PAGE_SIZE,
     MAX_TRADE_PAGE_SIZE,
 )
+from .protocol.unit import normalize_code
 from .serialization import to_jsonable
 
 _MAX_CODES = 200
@@ -1529,6 +1533,512 @@ class _McpTools:
 
         return macro_data(codes, period=period, history=history, timeout=timeout)
 
+    def index_close(
+        self,
+        code: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        count: int = 250,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Query an index daily close series (7709 K-line, kind=index)."""
+
+        return index_close(
+            code,
+            start_date=start_date,
+            end_date=end_date,
+            count=count,
+            timeout=timeout,
+            host=host,
+        )
+
+    def delisted_kline(
+        self,
+        code: str,
+        start: int = 0,
+        count: int = 250,
+        all_pages: bool = False,
+        page_size: int = 800,
+        max_pages: int = 200,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Query delisted-security daily bars (0x052B)."""
+
+        return delisted_kline(
+            code,
+            start=start,
+            count=count,
+            all_pages=all_pages,
+            page_size=page_size,
+            max_pages=max_pages,
+            timeout=timeout,
+            host=host,
+        )
+
+    def company_info(
+        self,
+        code: str,
+        section: str | None = None,
+        filename: str | None = None,
+        offset: int = 0,
+        length: int = 8192,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """List company-info sections or read one section (0x02CF/0x02D0)."""
+
+        return company_info(
+            code,
+            section=section,
+            filename=filename,
+            offset=offset,
+            length=length,
+            timeout=timeout,
+            host=host,
+        )
+
+    def etf_basket(self, code: str, timeout: float = 8.0) -> dict[str, Any]:
+        """Query the ETF subscription basket."""
+
+        return etf_basket(code, timeout=timeout)
+
+    def data_query(
+        self,
+        dataset: str,
+        filters: Mapping[str, Any] | None = None,
+        limit: int = 100,
+        cursor: str | None = None,
+        fields: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        """Read one whitelisted page from the local console database."""
+
+        return data_query(
+            dataset, filters=filters, limit=limit, cursor=cursor, fields=fields
+        )
+
+    def data_status(self, dataset: str | None = None) -> dict[str, Any]:
+        """Dataset watermarks from the local console database."""
+
+        return data_status(dataset=dataset)
+
+    def data_changes(
+        self, since_seq: int = 0, limit: int = 100, dataset: str | None = None
+    ) -> dict[str, Any]:
+        """Read the local change log since a sequence number."""
+
+        return data_changes(since_seq=since_seq, limit=limit, dataset=dataset)
+
+
+def _date_bound(value: str | None, name: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string")
+    compact = value.strip().replace("-", "")
+    if len(compact) != 8 or not compact.isdigit():
+        raise ValueError(f"{name} must be YYYY-MM-DD or YYYYMMDD")
+    return f"{compact[:4]}-{compact[4:6]}-{compact[6:]}"
+
+
+def _filter_bars(payload: Any, start: str | None, end: str | None) -> Any:
+    """Keep only bars inside the requested date range.
+
+    The 7709 channel pages by offset from the latest bar, not by date, so the
+    range is applied after the bounded fetch.
+    """
+
+    if not isinstance(payload, dict) or not isinstance(payload.get("bars"), list):
+        return payload
+    if start is None and end is None:
+        return payload
+
+    def day(bar: Mapping[str, Any]) -> str:
+        stamp = bar.get("time")
+        return stamp[:10] if isinstance(stamp, str) else ""
+
+    bars = [
+        bar
+        for bar in payload["bars"]
+        if (start is None or day(bar) >= start) and (end is None or day(bar) <= end)
+    ]
+    filtered = dict(payload)
+    filtered["bars"] = bars
+    return filtered
+
+
+def index_close(
+    code: str,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    count: int = 250,
+    timeout: float = 8.0,
+    host: str | None = None,
+) -> Any:
+    """Index daily closes through the 7709 index K-line (kind=index)."""
+
+    count = _bounded_int("count", count, minimum=1, maximum=_MAX_KLINE_COUNT)
+    start = _date_bound(start_date, "start_date")
+    end = _date_bound(end_date, "end_date")
+    if start and end and start > end:
+        raise ValueError("start_date must not be after end_date")
+    payload = _call_once(
+        lambda client: client.bars.get(
+            code, period="day", count=count, kind="index"
+        ),
+        timeout=timeout,
+        host=host,
+    )
+    return _filter_bars(payload, start, end)
+
+
+def delisted_kline(
+    code: str,
+    start: int = 0,
+    count: int = 250,
+    all_pages: bool = False,
+    page_size: int = 800,
+    max_pages: int = 200,
+    timeout: float = 8.0,
+    host: str | None = None,
+) -> dict[str, Any]:
+    """Delisted daily bars (0x052B), unadjusted; same paging as Rust MCP."""
+
+    start = _bounded_int("start", start, minimum=0, maximum=0xFFFF)
+    count = _bounded_int("count", count, minimum=1, maximum=_MAX_KLINE_COUNT)
+    page_size = _bounded_int("page_size", page_size, minimum=1, maximum=_MAX_KLINE_COUNT)
+    max_pages = _bounded_int("max_pages", max_pages, minimum=1, maximum=200)
+    return _call_once(
+        lambda client: client.delisted_bars.get(
+            code,
+            period="day",
+            start=start,
+            count=count,
+            adjust=None,
+            all_pages=all_pages,
+            page_size=page_size,
+            max_pages=max_pages,
+        ),
+        timeout=timeout,
+        host=host,
+    )
+
+
+def company_info(
+    code: str,
+    section: str | None = None,
+    filename: str | None = None,
+    offset: int = 0,
+    length: int = 8192,
+    timeout: float = 8.0,
+    host: str | None = None,
+) -> dict[str, Any]:
+    """Company-info catalog (0x02CF) or one GBK-decoded section (0x02D0)."""
+
+    normalized = normalize_code(code)
+    market, digits = normalized[:2], normalized[2:]
+
+    def operation(client: TdxClient) -> dict[str, Any]:
+        if filename is not None:
+            content = client.company_info.content(
+                digits, market, filename, int(offset), int(length)
+            )
+            return {
+                "code": normalized,
+                "filename": filename,
+                "offset": int(offset),
+                "length": int(length),
+                "content": content,
+            }
+        sections = client.company_info.category(digits, market)
+        listing = [
+            {
+                "name": item.name,
+                "filename": item.filename,
+                "offset": item.start,
+                "length": item.length,
+            }
+            for item in sections
+        ]
+        if section is None:
+            return {"code": normalized, "sections": listing}
+        target = next(
+            (item for item in sections if item.name.lower() == section.strip().lower()),
+            None,
+        )
+        if target is None:
+            names = ", ".join(item.name for item in sections)
+            raise ValueError(f"unknown section {section!r}; available: {names}")
+        content = client.company_info.content(
+            digits, market, target.filename, target.start, target.length
+        )
+        return {
+            "code": normalized,
+            "section": target.name,
+            "filename": target.filename,
+            "offset": target.start,
+            "length": target.length,
+            "content": content,
+        }
+
+    return _call_once(operation, timeout=timeout, host=host)
+
+
+def etf_basket(code: str, timeout: float = 8.0) -> Any:
+    """ETF subscription basket through CWServ.skef10_jj_fxsy."""
+
+    return _call_once(
+        lambda client: client.f10.call(
+            "CWServ.skef10_jj_fxsy", params=["etfsscfzq", code, ""]
+        ),
+        timeout=timeout,
+        host=None,
+        connect=False,
+    )
+
+
+def _console_db_path() -> Path | None:
+    explicit = os.environ.get("ELTDX_CONSOLE_DB")
+    if explicit:
+        return Path(explicit)
+    data_dir = os.environ.get("ELTDX_DATA_DIR")
+    if data_dir:
+        return Path(data_dir) / "console.db"
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA")
+        return Path(appdata) / "eltdx" / "console.db" if appdata else None
+    xdg = os.environ.get("XDG_DATA_HOME")
+    if xdg:
+        return Path(xdg) / "eltdx" / "console.db"
+    home = os.environ.get("HOME")
+    return Path(home) / ".local/share/eltdx/console.db" if home else None
+
+
+@contextmanager
+def _console_connection() -> Iterator[sqlite3.Connection]:
+    path = _console_db_path()
+    if path is None or not path.is_file():
+        raise RuntimeError(
+            "local database is not configured; pass ELTDX_CONSOLE_DB or set ELTDX_DATA_DIR"
+        )
+    uri = f"file:{path.as_posix()}?mode=ro"
+    connection = sqlite3.connect(uri, uri=True, timeout=10.0)
+    connection.row_factory = sqlite3.Row
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+#: Dataset → (table, columns, allowed filters, ORDER BY). Identifiers are
+#: constants here; only filter values are bound, so no SQL text is taken from
+#: the caller.
+_DATA_QUERIES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...], str]] = {
+    "klines": (
+        "kline_bars",
+        (
+            "code", "source", "period", "adjust", "trade_date",
+            "open", "high", "low", "close", "volume", "amount",
+        ),
+        ("code", "period"),
+        "trade_date DESC, code",
+    ),
+    "quotes": (
+        "quote_snapshots",
+        ("code", "ts", "price", "pre_close", "open", "high", "low", "volume", "amount"),
+        ("code",),
+        "ts DESC",
+    ),
+    "minutes": (
+        "minute_bars",
+        ("code", "trade_date", "minute", "price", "volume", "amount", "avg_price"),
+        ("code", "trade_date"),
+        "trade_date DESC, minute DESC",
+    ),
+    "ticks": (
+        "trade_ticks",
+        ("code", "trade_date", "seq", "time", "price", "volume", "side"),
+        ("code", "trade_date"),
+        "trade_date DESC, seq DESC",
+    ),
+    "f10": (
+        "f10_documents",
+        ("code", "entry", "section", "payload_json", "fetched_at"),
+        ("code", "entry"),
+        "fetched_at DESC",
+    ),
+    "financials": (
+        "financial_snapshots",
+        (
+            "code", "updated_date", "ipo_date", "eps", "bvps", "total_assets",
+            "net_assets", "revenue", "net_profit", "operating_profit",
+            "total_shares", "float_shares", "shareholders",
+        ),
+        ("code",),
+        "updated_date DESC",
+    ),
+    "capital_changes": (
+        "capital_changes",
+        ("code", "change_date", "category", "category_name", "c1", "c2", "c3", "c4"),
+        ("code",),
+        "change_date DESC",
+    ),
+    "news": (
+        "news_articles",
+        (
+            "id", "dataset", "source", "scope_type", "scope_key", "code",
+            "channel_id", "kind", "rec_id", "title", "published_at",
+            "summary", "is_research", "category",
+        ),
+        ("code", "dataset"),
+        "published_at DESC",
+    ),
+    "payloads": (
+        "collected_payloads",
+        ("id", "run_id", "port", "dataset", "code", "trade_date", "fetched_at"),
+        ("code", "dataset"),
+        "fetched_at DESC",
+    ),
+}
+
+_DATA_ALIASES = {
+    "kline_bars": "klines",
+    "quote_snapshots": "quotes",
+    "minute_bars": "minutes",
+    "trade_ticks": "ticks",
+    "f10_documents": "f10",
+    "financial_snapshots": "financials",
+    "news_articles": "news",
+    "collected_payloads": "payloads",
+}
+
+
+def data_query(
+    dataset: str,
+    filters: Mapping[str, Any] | None = None,
+    limit: int = 100,
+    cursor: str | None = None,
+    fields: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Read one whitelisted page from the local console database."""
+
+    if not isinstance(dataset, str):
+        raise TypeError("dataset must be a string")
+    key = _DATA_ALIASES.get(dataset, dataset)
+    if key not in _DATA_QUERIES:
+        available = ", ".join(sorted(_DATA_QUERIES))
+        raise ValueError(f"unknown dataset {dataset!r}; available: {available}")
+    table, columns, allowed, order = _DATA_QUERIES[key]
+    limit = _bounded_int("limit", limit, minimum=1, maximum=1000)
+    offset = 0
+    if cursor is not None:
+        try:
+            offset = max(int(cursor), 0)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("cursor must be a non-negative integer") from exc
+    values = dict(filters or {})
+    unknown = set(values) - set(allowed)
+    if unknown:
+        raise ValueError(
+            f"unknown filter(s) {sorted(unknown)}; available: {list(allowed)}"
+        )
+    clauses: list[str] = []
+    params: list[Any] = []
+    for name in allowed:
+        value = values.get(name)
+        if value is None:
+            continue
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"filter {name} must be a non-empty string")
+        clauses.append(f"{name} = ?")
+        params.append(value.strip())
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    projected = list(columns)
+    if fields is not None:
+        wanted = list(fields)
+        bad = [field for field in wanted if field not in columns]
+        if bad:
+            raise ValueError(
+                f"unknown field(s) {bad}; available: {list(columns)}"
+            )
+        projected = wanted
+    sql = (
+        f"SELECT {', '.join(projected)} FROM {table}{where} "
+        f"ORDER BY {order} LIMIT ? OFFSET ?"
+    )
+    with _console_connection() as connection:
+        cursor_obj = connection.execute(sql, [*params, limit, offset])
+        rows = [dict(row) for row in cursor_obj.fetchall()]
+    next_cursor = str(offset + limit) if len(rows) == limit else None
+    return {
+        "dataset": key,
+        "columns": projected,
+        "rows": rows,
+        "next_cursor": next_cursor,
+    }
+
+
+def data_status(dataset: str | None = None) -> dict[str, Any]:
+    """Dataset watermarks and the latest local change sequence."""
+
+    sql = (
+        "SELECT dataset, scope_key, watermark, last_full_at, last_incremental_at, "
+        "last_run_id, status, rows, last_attempt_at, last_error, "
+        "consecutive_failures, updated_at FROM dataset_state"
+    )
+    params: list[Any] = []
+    if dataset:
+        sql += " WHERE dataset = ?"
+        params.append(dataset)
+    sql += " ORDER BY dataset, scope_key"
+    with _console_connection() as connection:
+        states = [dict(row) for row in connection.execute(sql, params).fetchall()]
+        latest = connection.execute(
+            "SELECT COALESCE(MAX(seq), 0) FROM change_log"
+        ).fetchone()[0]
+    return {"datasets": states, "latest_change_seq": latest}
+
+
+def data_changes(
+    since_seq: int = 0,
+    limit: int = 100,
+    dataset: str | None = None,
+) -> dict[str, Any]:
+    """Local change log since a sequence number."""
+
+    since_seq = _bounded_int("since_seq", since_seq, minimum=0, maximum=2**53 - 1)
+    limit = _bounded_int("limit", limit, minimum=1, maximum=1000)
+    sql = (
+        "SELECT seq, dataset, scope_key, op, row_key, payload_json, created_at "
+        "FROM change_log WHERE seq > ?"
+    )
+    params: list[Any] = [since_seq]
+    if dataset:
+        sql += " AND dataset = ?"
+        params.append(dataset)
+    sql += " ORDER BY seq LIMIT ?"
+    params.append(limit)
+    with _console_connection() as connection:
+        raw_rows = connection.execute(sql, params).fetchall()
+    changes = []
+    for row in raw_rows:
+        item = dict(row)
+        payload = item.get("payload_json")
+        if isinstance(payload, str):
+            try:
+                item["payload_json"] = json.loads(payload)
+            except ValueError:
+                pass
+        changes.append(item)
+    next_seq = changes[-1]["seq"] if changes else since_seq
+    return {
+        "changes": changes,
+        "since_seq": since_seq,
+        "next_seq": next_seq,
+        "limit": limit,
+    }
+
 
 def create_mcp_server():
     """Create the MCP SDK 2 server."""
@@ -1591,6 +2101,13 @@ def create_mcp_server():
         ("eltdx_stock_analysis", tools.stock_analysis),
         ("eltdx_macro_indicators", tools.macro_indicators),
         ("eltdx_macro_data", tools.macro_data),
+        ("eltdx_index_close", tools.index_close),
+        ("eltdx_delisted_kline", tools.delisted_kline),
+        ("eltdx_company_info", tools.company_info),
+        ("eltdx_etf_basket", tools.etf_basket),
+        ("eltdx_data_query", tools.data_query),
+        ("eltdx_data_status", tools.data_status),
+        ("eltdx_data_changes", tools.data_changes),
         ("eltdx_hot_topics", tools.hot_topics),
         ("eltdx_finance_report", tools.finance_report),
         ("eltdx_company_news", tools.company_news),

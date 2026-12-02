@@ -289,6 +289,27 @@ impl<'a> Batch<'a> {
         )?;
         Ok(())
     }
+
+    /// Appends one row to `change_log` inside the same transaction as the data.
+    ///
+    /// Collection used to write `change_log` only from the news path, so REST
+    /// and WS replay silently skipped every other dataset.
+    pub fn append_change(
+        &self,
+        dataset: &str,
+        scope_key: &str,
+        op: &str,
+        row_key: &str,
+        payload: &Value,
+    ) -> Result<i64> {
+        let payload_json = serde_json::to_string(payload)?;
+        self.conn.execute(
+            "INSERT INTO change_log(dataset, scope_key, op, row_key, payload_json, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+            params![dataset, scope_key, op, row_key, payload_json],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
 }
 
 /// Borrowed form of a financial snapshot write, shared by `Store` and `Batch`.

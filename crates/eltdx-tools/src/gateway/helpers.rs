@@ -9,9 +9,10 @@ use eltdx::types::{BatchItemState, TradeSide};
 use eltdx::{
     Amount, AuctionDataQuery, BatchItem, BatchOutcome, BoardCategory, BoardId, BoardMember,
     BoardQuery, BoardQuote, CategoryQuote, DailyLimitsQuery, DailySharesQuery, FinanceRecord,
-    HelperService, LadderQuery, LimitRule, LimitStatus, Price, ProfileQuery, Quantity, QuoteSort,
-    RankQuery, Ratio, Security, SecurityId, SecuritySelection, ShortlineIndicator, ShortlineQuery,
-    StatsAlignment, StatsQuery, StockTopicsQuery, TdxClient, ThemeStrengthQuery, TopicStocksQuery,
+    HelperService, LadderQuery, LimitRule, LimitStatus, OperationOptions, Price, ProfileQuery,
+    Quantity, QuoteSort, RankQuery, Ratio, Security, SecurityId, SecuritySelection,
+    ShortlineIndicator, ShortlineQuery, StatsAlignment, StatsQuery, StockTopicsQuery, TdxClient,
+    ThemeStrengthQuery, TopicStocksQuery,
 };
 use serde_json::{json, Value};
 
@@ -50,6 +51,7 @@ pub(super) const METHODS: &[&str] = &[
     "helpers.auction_data",
     "helpers.market_stat",
     "helpers.today_fund_flow",
+    "helpers.bond_premium",
 ];
 
 type CollectionKey = (String, String);
@@ -133,6 +135,7 @@ pub(super) fn call(
         "theme_strength_rank" | "stock_theme_strength_rank" => &["codes", ";", "count"],
         "stock_profile_table" => &["codes", ";", "include_security", "include_finance"],
         "stock_topics" | "today_fund_flow" => &["code"],
+        "bond_premium" => &["code", "stock_code", "conversion_price", ";", "include_raw"],
         "topic_stocks" => &[
             "seed_code",
             ";",
@@ -251,12 +254,59 @@ pub(super) fn call(
                 "medium_out": amount(row.medium_out()), "small_out": amount(row.small_out())}),
             )
         }
+        "bond_premium" => bond_premium(client, &args, &options),
         _ => Err(RpcError::unknown(method)),
     }
 }
 
 fn amount(value: Amount) -> f64 {
     value.value().as_f64()
+}
+
+/// Conversion premium: bond price / (100 / conversion price * stock price) - 1.
+///
+/// The conversion price and underlying stock are explicit inputs: the bond F10
+/// entry names its conversion-price column only in `docs/TDX_TQ_CAPABILITY_MAP.md`,
+/// and the underlying code sits in a different section, so guessing them would
+/// quietly turn a missing section into a wrong number.
+fn conversion_premium(bond: f64, stock: f64, conversion: f64) -> Option<f64> {
+    if bond <= 0.0 || stock <= 0.0 || conversion <= 0.0 {
+        return None;
+    }
+    let conversion_value = 100.0 / conversion * stock;
+    Some(bond / conversion_value - 1.0)
+}
+
+fn bond_premium(client: &TdxClient, args: &Arguments, options: &OperationOptions) -> Result<Value> {
+    let bond = security(&args.get::<String>("code")?)?;
+    let stock = security(&args.get::<String>("stock_code")?)?;
+    let conversion: f64 = args.get("conversion_price")?;
+    if !conversion.is_finite() || conversion <= 0.0 {
+        return Err(RpcError::value("conversion_price must be positive"));
+    }
+    let batch = client
+        .quotes()
+        .snapshots(&[bond.clone(), stock.clone()], options)?;
+    let price = |id: &SecurityId| {
+        batch.items().iter().find_map(|item| match item.state() {
+            BatchItemState::Present(row) if item.security() == id => Some(row.last().as_f64()),
+            _ => None,
+        })
+    };
+    let bond_price = price(&bond).ok_or_else(|| RpcError::value("bond snapshot missing"))?;
+    let stock_price = price(&stock).ok_or_else(|| RpcError::value("stock snapshot missing"))?;
+    let premium = conversion_premium(bond_price, stock_price, conversion)
+        .ok_or_else(|| RpcError::value("prices and conversion price must be positive"))?;
+    Ok(json!({
+        "code": format!("{bond}"),
+        "stock_code": format!("{stock}"),
+        "bond_price": bond_price,
+        "stock_price": stock_price,
+        "conversion_price": conversion,
+        "conversion_value": 100.0 / conversion * stock_price,
+        "premium_rate": premium,
+        "premium_pct": premium * 100.0,
+    }))
 }
 
 fn quantity(value: Quantity) -> f64 {
@@ -801,5 +851,18 @@ mod tests {
             .get_or_load("index_etfs", "sh000300", false, unavailable)
             .is_err());
         Ok(())
+    }
+
+    #[test]
+    fn conversion_premium_matches_the_confirmed_formula() {
+        // 18.36 conversion price, 12.00 stock, 115.00 bond:
+        // conversion value = 100 / 18.36 * 12 = 65.359..., premium = 75.95%.
+        let value = match conversion_premium(115.0, 12.0, 18.36) {
+            Some(value) => value,
+            None => panic!("positive inputs must produce a premium"),
+        };
+        assert!((value - (115.0 / (100.0 / 18.36 * 12.0) - 1.0)).abs() < 1e-12);
+        assert!(conversion_premium(0.0, 12.0, 18.36).is_none());
+        assert!(conversion_premium(115.0, 12.0, 0.0).is_none());
     }
 }

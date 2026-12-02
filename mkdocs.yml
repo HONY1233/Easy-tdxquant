@@ -62,8 +62,10 @@ extra_javascript:
 nav:
   - 接口目录: index.md
   - 本地控制台: CONSOLE.md
+  - v3.6.0 验收记录: acceptance/v3.6.0.md
   - 使用指南:
       - 产品与能力: PRODUCT.md
+      - v3.6.0 发布说明（草案）: releases/v3.6.0.md
       - v3.5.0 发布说明: releases/v3.5.0.md
       - v3.4.9 发布说明: releases/v3.4.9.md
       - v3.4.8 发布说明: releases/v3.4.8.md

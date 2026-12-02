@@ -38,6 +38,18 @@ impl RunRegistry {
             .contains(&task_id)
     }
 
+    /// Number of tasks currently claimed by a runner.
+    ///
+    /// Restore refuses to run while this is non-zero: swapping the database out
+    /// from under a writer would leave the collection engine pushing rows into
+    /// a file nobody will read again.
+    pub fn active_tasks(&self) -> usize {
+        self.tasks
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .len()
+    }
+
     /// Creates (or reuses) the cancellation flag for a run.
     pub fn register_run(&self, run_id: i64) -> Arc<AtomicBool> {
         let mut cancels = self

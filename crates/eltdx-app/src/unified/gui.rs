@@ -6,7 +6,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eltdx_console::{run as run_console, ConsoleConfig};
@@ -66,9 +66,22 @@ code{background:#f2f3f5;padding:2px 6px;border-radius:4px;font-size:13px}
 
 /// Start the console in-process, then open a WebView2 window on it.
 pub fn run() -> io::Result<()> {
-    let port = pick_port();
-    start_console(port);
-    let ready = wait_for_health(port);
+    let db_path = data_dir().join("console.db");
+    let (port, ready) = match pick_port(&db_path) {
+        Startup::Start(port) => {
+            start_console(port);
+            (port, wait_for_health(port))
+        }
+        Startup::Reuse(port) => {
+            // Another process already serves this data directory. A second
+            // collector would double-fetch every task, so this window just
+            // attaches to the console that is already running.
+            eprintln!(
+                "ELTDX_INSTANCE=reuse http://127.0.0.1:{port}/ 本窗口复用已在运行的实例（不重复采集）"
+            );
+            (port, true)
+        }
+    };
     let url = format!("http://127.0.0.1:{port}/");
     let smoke = std::env::var_os("ELTDX_GUI_SMOKE").is_some();
 
@@ -176,6 +189,13 @@ fn start_console(port: u16) {
 }
 
 fn data_dir() -> PathBuf {
+    // Portable mode wins: a copied directory keeps its database instead of
+    // silently falling back to the machine-wide `%APPDATA%` location.
+    if let Some(directory) = std::env::var_os("ELTDX_DATA_DIR") {
+        let directory = PathBuf::from(directory);
+        let _ = std::fs::create_dir_all(&directory);
+        return directory;
+    }
     if let Some(appdata) = std::env::var_os("APPDATA") {
         let directory = PathBuf::from(appdata).join("eltdx");
         let _ = std::fs::create_dir_all(&directory);
@@ -187,22 +207,48 @@ fn data_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn pick_port() -> u16 {
+/// What a launch should do with a port.
+enum Startup {
+    /// Nothing owns this port: start the console here.
+    Start(u16),
+    /// An eltdx console already serves our data directory on this port.
+    Reuse(u16),
+}
+
+/// Picks the console port, or finds the instance that already owns this data.
+///
+/// Two processes pointed at one `console.db` would both run the scheduler and
+/// double-fetch every task, so the default port doubles as the single-instance
+/// guard: an eltdx console answering there with the same database path wins.
+/// A port held by unrelated software is skipped rather than reported as ours.
+fn pick_port(db: &Path) -> Startup {
     for port in DEFAULT_PORT..DEFAULT_PORT.saturating_add(PORT_SCAN_LIMIT) {
         if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() {
-            return port;
+            return Startup::Start(port);
+        }
+        if serves_database(port, db) {
+            return Startup::Reuse(port);
         }
     }
+    // Every candidate is taken; take whatever the OS gives us. The store is
+    // still protected from double collectors by the check above on the common
+    // path, and this branch keeps the app usable when the range is crowded.
     TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .and_then(|listener| listener.local_addr())
-        .map(|address| address.port())
-        .unwrap_or(DEFAULT_PORT)
+        .map_or(Startup::Start(DEFAULT_PORT), |address| {
+            Startup::Start(address.port())
+        })
+}
+
+/// True when the console on `port` reports itself as eltdx and names `db`.
+fn serves_database(port: u16, db: &Path) -> bool {
+    health_body(port).is_some_and(|response| crate::health_probe::owns_database(&response, db))
 }
 
 fn wait_for_health(port: u16) -> bool {
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     while Instant::now() < deadline {
-        if health_ok(port) {
+        if health_body(port).is_some() {
             return true;
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -210,20 +256,18 @@ fn wait_for_health(port: u16) -> bool {
     false
 }
 
-fn health_ok(port: u16) -> bool {
+/// Reads `/api/health`, returning the raw response only on HTTP 200.
+fn health_body(port: u16) -> Option<String> {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(400)) else {
-        return false;
-    };
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(1200)));
+    let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(400)).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_millis(1200)))
+        .ok()?;
     let request =
         format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
-    if stream.write_all(request.as_bytes()).is_err() {
-        return false;
-    }
+    stream.write_all(request.as_bytes()).ok()?;
     let mut response = String::new();
-    if stream.read_to_string(&mut response).is_err() {
-        return false;
-    }
-    response.starts_with("HTTP/1.1 200") || response.starts_with("HTTP/1.0 200")
+    stream.read_to_string(&mut response).ok()?;
+    (response.starts_with("HTTP/1.1 200") || response.starts_with("HTTP/1.0 200"))
+        .then_some(response)
 }

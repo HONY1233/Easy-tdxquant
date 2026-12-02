@@ -10,7 +10,7 @@
 - **采集编排**：把「代码 → 网关方法」拆成分片，按超时/重试/并发执行，落库并记录水位。
 - **数据浏览**：查看原始载荷、K 线、快照、新闻，并导出 CSV。
 - **运行治理**：调度、取消、保留清理、审计。
-- **数据面代理**：可直接调用与 HTTP 网关相同的 266 个方法。
+- **数据面代理**：可直接调用与 HTTP 网关相同的 272 个方法。
 
 协议细节仍由 `eltdx` / `eltdx-runtime` 负责，控制台不重复实现 7709 与 7615。
 
@@ -48,7 +48,11 @@ npm run build          # 产出 dist/index.html（单文件，约 430 KB）
 
 ## Windows 单文件版
 
-`eltdx.exe` 是单文件程序。无参数启动时，它在本进程内用后台运行时启动控制台服务（监听 `127.0.0.1`，端口从 8787 起取第一个空闲值，数据库落在 `%APPDATA%\eltdx\console.db`），前台线程用内嵌 WebView2 打开该页面。窗口里有七个导航视图（驾驶舱、采集、数据、MCP、审计、行情、目录），没有额外的原生工具栏。
+`eltdx.exe` 是单文件程序。无参数启动时，它在本进程内用后台运行时启动控制台服务（监听 `127.0.0.1`，端口从 8787 起取第一个空闲值，数据库落在 `%APPDATA%\eltdx\console.db`），前台线程用内嵌 WebView2 打开该页面。窗口里有八个导航视图（驾驶舱、采集、数据、MCP、审计、行情、目录、运维），没有额外的原生工具栏。
+
+- 便携模式：设置 `ELTDX_DATA_DIR=<目录>` 后，数据库、备份与 MCP 数据工具都用该目录下的 `console.db`，整目录拷到另一台机器即可继续使用；未设置时回落到 `%APPDATA%\eltdx`，目录不可写时健康检查会报告 `db.writable=false`。
+- 单实例：启动时若 8787 起第一个响应 `/api/health` 且 `db.path` 与本进程相同的控制台已在运行，新窗口只连接到该实例，不再启动第二套采集；端口被其他软件占用则顺延到下一个。
+
 
 - 不需要额外文件或目录结构；`eltdx cli`、HTTP 网关与 MCP stdio 都在同一个可执行文件内。
 - 发布页直接提供裸 `eltdx.exe`，不解压、不附带说明文件：运行说明、许可全文与构建信息都编译在二进制内，用 `eltdx usage`、`eltdx license`、`eltdx about` 查看。
@@ -67,8 +71,8 @@ npm run build          # 产出 dist/index.html（单文件，约 430 KB）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/` | 控制台页面（驾驶舱/采集/数据/MCP/审计/行情） |
-| `GET` | `/api/health` | 版本、schema 版本 |
+| `GET` | `/` | 控制台页面（驾驶舱/采集/数据/MCP/审计/行情/目录/运维） |
+| `GET` | `/api/health` | 版本、schema 版本、数据库路径/可写性/便携标记 |
 | `GET` | `/api/methods` | 网关方法名列表 |
 | `GET` | `/api/overview` | 计数、最近运行、审计摘要 |
 | `POST` | `/api/rpc` | 代理数据面 `{method, params}` |
@@ -111,7 +115,7 @@ npm run build          # 产出 dist/index.html（单文件，约 430 KB）
 | `GET` | `/api/data/capital-changes` | 股本变迁（`code` `format=csv`） |
 | `GET` | `/api/data/news` | 新闻（`format=csv`） |
 | `GET` | `/api/data/changes` | 按 `since_seq` 读取 `change_log`，返回 `changes` 与游标 `next_seq`（`dataset` `limit`） |
-| `WS` | `/api/data/stream` | 本地变更推送；发送 `{"type":"subscribe","since_seq":0,"dataset":"klines","poll_ms":1000}`，服务端回 `subscribed` 后推送 `data.change` |
+| `WS` | `/api/data/stream` | 本地变更推送；`subscribe`（可带 `snapshot`）、`task.subscribe`、`task.unsubscribe`；事件 `data.change`、`data.snapshot`、`task.progress`、`task.finished`、`stream.lagged` |
 | `GET` | `/api/audit` | 审计日志（`limit`） |
 | `GET` | `/api/mcp/tools` | MCP 工具目录、启停状态与网关方法清单 |
 | `GET` | `/api/catalog` | 端口目录：RPC/MCP/REST/WS 条目、端口与家族、状态（可用/部分/未实现）与计数 |
@@ -119,16 +123,21 @@ npm run build          # 产出 dist/index.html（单文件，约 430 KB）
 | `GET` | `/api/mcp/calls` | 工具调用记录 |
 | `GET` `PUT` | `/api/maintenance/policy` | 读取 / 局部更新保留策略 |
 | `POST` | `/api/maintenance/prune` | 立即执行保留清理并返回计数 |
+| `POST` | `/api/backup` | 备份数据库到同级 `backups/`；`{"name":"..."}` 可空，默认按时间命名 |
+| `GET` | `/api/backups` | 列出备份文件（名称、字节数、修改时间） |
+| `POST` | `/api/restore` | `{"file":"..."}` 用指定备份覆盖当前库；恢复前强制快照，采集运行中返回 409 |
 
 CSV 导出带 UTF-8 BOM，字段按 RFC 4180 转义，便于 Excel 直接打开。
 
 `/api/data/stream` 只读本地 `change_log`，不占用 7709 连接，也不需要 `--stream-conns`；它的
 `since_seq` 与 `GET /api/data/changes` 是同一个游标，客户端断线后从最后收到的 `next_seq` 续订即可。
+`subscribe` 带 `snapshot=true` 时先回一条 `data.snapshot`（水位/状态）；`task.subscribe` 后按运行状态
+变化推送 `task.progress` / `task.finished`。单次 tick 发送达到上限时补一条 `stream.lagged`（含
+`next_seq`），客户端应从该游标继续。
 `poll_ms` 取 `250..60000`，默认为 1000。实时行情推送仍是独立的 `/api/stream`（需要预留连接）。
 
 `/api/catalog` 由 `eltdx_tools::catalog` 从注册表生成：RPC 方法按 `f10.*` 归到 7615，其余归到
-7709；MCP 的 `data_*` 归到 local。`missing` 条目只列计划项（S5 的方法与未实现的 WS 事件），
-不计入可用计数。`catalog::validate()` 在测试中强制“每个注册方法/工具恰好一条目录项”，新增方法
+7709；MCP 的 `data_*` 归到 local。`missing` 条目只列计划项，不计入可用计数；当前全部条目为 `available`（322 条），`index_close` 改走 7709 指数日线后不再是 `partial`。`catalog::validate()` 在测试中强制“每个注册方法/工具恰好一条目录项”，新增方法
 而未登记会直接失败。
 
 `/api/sql` 用**独立的只读连接**（`SQLITE_OPEN_READ_ONLY`）打开同一个数据库文件，写语句由
@@ -225,6 +234,14 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 - 存储的时间戳无法解析时**不会**触发（避免紧循环重启），手动触发仍然可用。
 - 非法表达式不会静默忽略：写入 `schedule.invalid` 审计（每任务每进程一次）。
 - 调度器每 6 小时自动执行一次保留清理。
+
+## 备份与恢复
+
+备份写在数据库同级的 `backups/` 目录，随便携目录一起迁移。恢复前无条件再拍一张
+`console-before-restore-<epoch>.db`：误选文件的代价是一次点击，而重新采集一整天的代价远高于一份快照。
+采集任务运行中拒绝恢复（409），避免把数据库从写入方脚下换走；恢复成功后连接池里的旧连接仍持有旧页，
+接口返回 `restart_recommended=true`，重启控制台即可全部生效。`POST /api/backup`、`GET /api/backups`、
+`POST /api/restore` 三个动作都写 `audit_log`（`db.backup` / `db.restore`）。
 
 ## 保留策略
 

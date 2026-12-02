@@ -1418,6 +1418,32 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn batch_append_change_is_visible_to_changes_since() -> Result<()> {
+        let store = store();
+        store.write_batch(|batch| {
+            batch.append_change(
+                "quote.snapshot",
+                "sz000001",
+                "upsert",
+                "codes:sz000001",
+                &json!({"rows": 1}),
+            )?;
+            batch.append_change(
+                "klines",
+                "sz000001",
+                "upsert",
+                "codes:sz000001",
+                &json!({"rows": 2}),
+            )
+        })?;
+        let changes = store.changes_since(0, None, 10)?;
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].dataset, "quote.snapshot");
+        assert_eq!(changes[1].seq, changes[0].seq + 1);
+        Ok(())
+    }
+
     fn remove_database(path: &std::path::Path) {
         let _ = fs::remove_file(path);
         let _ = fs::remove_file(path.with_extension("db-wal"));

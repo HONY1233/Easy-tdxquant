@@ -46,6 +46,7 @@ fn f10_tool(
                     .collect(),
             ));
         }
+        "etf_basket" => return etf_basket(client, args, options),
         "limit_up_down_list" | "limit_board_ladder" => {
             let query = LimitUpDownListQuery::new()
                 .with_dates(date_arg(args, "start_date")?, date_arg(args, "end_date")?)?
@@ -421,6 +422,20 @@ fn macro_quote_value(quote: &Quote, index: usize, field: u8) -> Option<f32> {
     let offset = 68 + slot.slot * 4;
     let bytes = row.get(offset..offset + 4)?.try_into().ok()?;
     Some(f32::from_le_bytes(bytes))
+}
+
+/// `CWServ.skef10_jj_fxsy` with `etfsscfzq`: table1 is the component basket and
+/// table2 carries the latest `ZXRQ` date. Confirmed against 510300/588000/159915.
+fn etf_basket(client: &F10Client, args: &Value, options: &OperationOptions) -> Result<Value> {
+    let code = required_text(args, "code")?;
+    let body = json!({"Params": ["etfsscfzq", code, ""]});
+    let bytes = serde_json::to_vec(&body)?;
+    let query = CallQuery::new(
+        EntryName::new("CWServ.skef10_jj_fxsy")?,
+        RequestPayload::Body(JsonValue::parse(&bytes)?),
+    );
+    let response = client.call(&query, options)?;
+    response_json(&response)
 }
 
 fn response_json(response: &Response) -> Result<Value> {
