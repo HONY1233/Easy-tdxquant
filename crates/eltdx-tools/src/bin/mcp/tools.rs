@@ -25,6 +25,8 @@ static TOOLS: &[Tool] = &[
     tool!(capital_changes, true, "Query capital-change and corporate-action records.", "codes:c! include_raw:b batch_size:i"),
     tool!(adjustment_factors, true, "Calculate adjustment coefficients from capital-change records.", "codes:c! anchor_date:d start_date:d batch_size:i"),
     tool!(money_flow, true, "Query recent daily money-flow records.", "codes:c! include_raw:b batch_size:i"),
+    tool!(delisted_kline, true, "Query delisted daily K-line bars (unadjusted).", "code:c! start:i count:i all_pages:b page_size:i max_pages:i include_raw:b batch_size:i"),
+    tool!(company_info, true, "Query a company-info section directory or its text.", "code:s! section:s filename:s offset:i length:i include_raw:b"),
     tool!(daily_price_limits, true, "Calculate daily price limits for a trading date.", "codes:c trade_date:d!"),
     tool!(minute, true, "Query current or historical minute data.", "code:c! trading_date:d include_raw:b batch_size:i"),
     tool!(trades, true, "Query one page of current or historical trades.", "code:c! trading_date:d start:i count:i include_raw:b batch_size:i"),
@@ -53,13 +55,31 @@ static TOOLS: &[Tool] = &[
     tool!(market_news, false, "Query the market news feed.", "tab:i page:i page_size:i"),
     tool!(channel_news, false, "Query news from a numbered channel.", "channel:i! page:i page_size:i"),
     tool!(news_channels, false, "List all supported news channel IDs and names.", ""),
+    tool!(
+        data_query,
+        false,
+        "Query one page from the local collected SQLite database (not live quotes).",
+        "dataset:s! filters:o fields:a limit:i cursor:s"
+    ),
+    tool!(
+        data_status,
+        false,
+        "Report dataset watermarks, freshness and the latest change sequence from the local database.",
+        "dataset:s"
+    ),
+    tool!(
+        data_changes,
+        false,
+        "Read local change-log rows after since_seq; the cursor for resuming.",
+        "dataset:s since_seq:d limit:i"
+    ),
     tool!(docs_index, false, "Locate the bundled eltdx documentation.", ""),
 ];
 
 impl Tool {
     fn fields(&self) -> impl Iterator<Item = (&str, &str, bool)> {
         let extras = match self.name {
-            "docs_index" | "news_channels" => "",
+            "docs_index" | "news_channels" | "data_query" | "data_status" | "data_changes" => "",
             _ if self.hq => "timeout:n host:s",
             _ => "timeout:n",
         };
@@ -93,6 +113,8 @@ pub fn schemas() -> Vec<Value> {
                 "i" => json!({"type": "integer"}),
                 "n" => json!({"type": "number"}),
                 "b" => json!({"type": "boolean"}),
+                "o" => json!({"type": "object"}),
+                "a" => json!({"type": "array", "items": {"type": "string"}}),
                 _ => json!({"type": "string"}),
             };
             if mandatory {
@@ -130,6 +152,10 @@ pub fn validate(tool: &Tool, args: &Value) -> Result<(), Box<dyn std::error::Err
             "i" => value.is_i64() || value.is_u64(),
             "n" => value.is_number(),
             "b" => value.is_boolean(),
+            "o" => value.is_object(),
+            "a" => value
+                .as_array()
+                .is_some_and(|items| items.iter().all(Value::is_string)),
             _ => value.is_string(),
         };
         if !(valid || !mandatory && value.is_null()) {

@@ -1,3 +1,4 @@
+pub mod catalog;
 pub mod gateway;
 pub mod mac_ex;
 #[path = "bin/mcp/tools.rs"]

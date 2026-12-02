@@ -1,6 +1,6 @@
 //! Forward-only SQLite schema for the local console.
 
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 
 pub const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -892,4 +892,28 @@ pub const MIGRATION_12: &str = r#"
 INSERT OR IGNORE INTO settings(key, value, updated_at) VALUES
     ('news.classify.after_collect', '1',    strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     ('news.classify.batch',         '2000', strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+"#;
+
+/// v13: allow `paused` on `dataset_state`.
+///
+/// A cooperative pause is not a failed attempt, and calling it `failed` would
+/// bump `consecutive_failures` and turn the freshness panel red for an operator
+/// decision. The trigger from v7 only knew idle/running/success/failed.
+pub const MIGRATION_13: &str = r#"
+DROP TRIGGER IF EXISTS trg_dataset_state_status_insert;
+DROP TRIGGER IF EXISTS trg_dataset_state_status_update;
+
+CREATE TRIGGER IF NOT EXISTS trg_dataset_state_status_insert
+BEFORE INSERT ON dataset_state
+WHEN NEW.status NOT IN ('idle', 'running', 'success', 'failed', 'paused')
+BEGIN
+    SELECT RAISE(ABORT, 'dataset_state.status must be idle/running/success/failed/paused');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_dataset_state_status_update
+BEFORE UPDATE OF status ON dataset_state
+WHEN NEW.status NOT IN ('idle', 'running', 'success', 'failed', 'paused')
+BEGIN
+    SELECT RAISE(ABORT, 'dataset_state.status must be idle/running/success/failed/paused');
+END;
 "#;

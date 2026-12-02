@@ -10,6 +10,7 @@
 //!   of a second write path;
 //! * nothing here can touch trading: this is a data console.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,11 +20,13 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
+use eltdx_store::{CollectionMode, NewTask, StoreError};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::news::{channel_scopes, home_scopes, scope_from_params, NewsScope};
 use crate::server::{audit, require_actor, ApiError, ConsoleState};
 
 /// Hard ceilings for the SQL explorer. They keep one careless query from
@@ -52,6 +55,89 @@ pub fn routes() -> Router<Arc<ConsoleState>> {
         .route("/api/news/categories", get(list_categories))
         .route("/api/news/classification", get(classification_stats))
         .route("/api/news/classify", post(classify_news))
+        .route("/api/news/seed", post(seed_news_tasks))
+}
+
+// —— 新闻任务播种 ——
+
+fn scope_json(scope: &NewsScope) -> Value {
+    match scope {
+        NewsScope::Home { tab } => json!({"kind": "home", "tab": tab}),
+        NewsScope::Channel { channel_id } => json!({"kind": "channel", "channel": channel_id}),
+        NewsScope::Company { code, kind } => {
+            json!({"kind": "company", "code": code, "section": kind})
+        }
+    }
+}
+
+/// Creates one disabled task per home tab and enabled news channel.
+///
+/// Explicit operator action rather than a startup side effect: seeding 8 home
+/// tabs plus up to 84 channels would otherwise turn a first launch into a
+/// large, unattended crawl. Existing scopes are skipped by `scope_key`.
+async fn seed_news_tasks(State(state): State<Arc<ConsoleState>>, _headers: HeaderMap) -> Response {
+    let store = state.store_handle();
+    let outcome = tokio::task::spawn_blocking(move || -> Result<Value, StoreError> {
+        let channels = store.list_news_channels(true)?;
+        let mut scopes = home_scopes();
+        scopes.extend(channel_scopes(
+            channels.iter().map(|channel| channel.channel_id),
+        ));
+        let tasks = store.list_tasks()?;
+        let existing: HashSet<String> = tasks
+            .iter()
+            .filter_map(|task| {
+                scope_from_params(&task.dataset, &task.method, &task.params)
+                    .ok()
+                    .flatten()
+                    .map(|scope| scope.scope_key())
+            })
+            .collect();
+        let mut created = Vec::new();
+        let mut skipped = Vec::new();
+        for scope in scopes {
+            let key = scope.scope_key();
+            if existing.contains(&key) {
+                skipped.push(key);
+                continue;
+            }
+            let mut task = NewTask::new(
+                format!("news {key}"),
+                7615,
+                scope.dataset(),
+                scope.method(),
+                json!({"news_scope": scope_json(&scope)}),
+                CollectionMode::Incremental,
+            );
+            task.max_pages = Some(20);
+            task.schedule_kind = "manual".to_owned();
+            let id = store.create_task(&task)?;
+            store.set_task_enabled(id, false)?;
+            created.push(json!({"id": id, "scope_key": key}));
+        }
+        Ok(json!({
+            "created": created,
+            "skipped": skipped,
+            "enabled_channels": channels.len(),
+        }))
+    })
+    .await;
+    match outcome {
+        Ok(Ok(report)) => {
+            let actor = require_actor();
+            audit(
+                &state,
+                &actor,
+                "news.seed",
+                "collection_tasks",
+                report.clone(),
+                None,
+            );
+            Json(report).into_response()
+        }
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
 }
 
 // —— 分类 ——

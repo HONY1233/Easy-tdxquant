@@ -158,6 +158,106 @@ fn normalized_company_kind(kind: &str) -> &'static str {
     }
 }
 
+/// Parses the news scope a collection task describes.
+///
+/// Preferred form is `params.news_scope`; the older "method + params" shape is
+/// still accepted so existing hand-written tasks keep working. Anything that
+/// starts with `news` but cannot name a scope is an error, not a silent
+/// fall-through to the generic gateway path.
+pub fn scope_from_params(
+    dataset: &str,
+    method: &str,
+    params: &Value,
+) -> Result<Option<NewsScope>, String> {
+    if let Some(scope) = params.get("news_scope") {
+        let object = scope
+            .as_object()
+            .ok_or_else(|| "params.news_scope must be an object".to_owned())?;
+        let kind = object
+            .get("kind")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "params.news_scope.kind is required".to_owned())?;
+        return match kind {
+            "home" => {
+                let tab = object
+                    .get("tab")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "params.news_scope.tab is required".to_owned())?;
+                Ok(Some(NewsScope::Home { tab }))
+            }
+            "channel" => {
+                let channel_id = object
+                    .get("channel")
+                    .or_else(|| object.get("channel_id"))
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| "params.news_scope.channel is required".to_owned())?;
+                Ok(Some(NewsScope::Channel { channel_id }))
+            }
+            "company" => {
+                let code = object
+                    .get("code")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+                    .ok_or_else(|| "params.news_scope.code is required".to_owned())?;
+                let section = object
+                    .get("section")
+                    .or_else(|| object.get("feed"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("news");
+                Ok(Some(NewsScope::Company {
+                    code: code.to_owned(),
+                    kind: section.to_owned(),
+                }))
+            }
+            other => Err(format!("unknown params.news_scope.kind {other:?}")),
+        };
+    }
+
+    if !dataset.starts_with("news") {
+        return Ok(None);
+    }
+    let code = || {
+        params
+            .get("code")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| "news company task requires params.code".to_owned())
+    };
+    match method {
+        "f10.market_news" => {
+            let tab = params.get("tab").and_then(Value::as_i64).unwrap_or(3);
+            Ok(Some(NewsScope::Home { tab }))
+        }
+        "f10.channel_news" => {
+            let channel_id = params
+                .get("channel")
+                .or_else(|| params.get("channel_id"))
+                .and_then(Value::as_i64)
+                .ok_or_else(|| "news channel task requires params.channel".to_owned())?;
+            Ok(Some(NewsScope::Channel { channel_id }))
+        }
+        "f10.company_news" => Ok(Some(NewsScope::Company {
+            code: code()?,
+            kind: "news".to_owned(),
+        })),
+        "f10.announcements" => Ok(Some(NewsScope::Company {
+            code: code()?,
+            kind: "announcement".to_owned(),
+        })),
+        "f10.roadshows" => Ok(Some(NewsScope::Company {
+            code: code()?,
+            kind: "roadshow".to_owned(),
+        })),
+        "f10.digest" => Ok(Some(NewsScope::Company {
+            code: code()?,
+            kind: "digest".to_owned(),
+        })),
+        "" => Err("news task needs params.news_scope or a news method".to_owned()),
+        other => Err(format!("unknown news method {other:?}")),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct NewsPage {
     pub items: Vec<NewsArticleInput>,
@@ -394,6 +494,8 @@ pub enum StopReason {
     MaxPages,
     OlderThanWatermark,
     SinglePage,
+    Cancelled,
+    Paused,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -715,5 +817,54 @@ mod tests {
         let old = decide_page(1, 20, &rows, &HashSet::new(), Some("2026-11-28 10:00:00"));
         assert_eq!(old.reason, StopReason::OlderThanWatermark);
         assert!(old.stop);
+    }
+
+    #[test]
+    fn news_scope_parses_explicit_and_legacy_task_shapes() {
+        let explicit = json!({"news_scope": {"kind": "home", "tab": 3}});
+        assert_eq!(
+            scope_from_params("news.market", "", &explicit),
+            Ok(Some(NewsScope::Home { tab: 3 }))
+        );
+
+        let channel = json!({"news_scope": {"kind": "channel", "channel": 201}});
+        assert_eq!(
+            scope_from_params("news.market", "", &channel),
+            Ok(Some(NewsScope::Channel { channel_id: 201 }))
+        );
+
+        let company = json!({"news_scope": {"kind": "company", "code": "000034", "section": "announcements"}});
+        assert_eq!(
+            scope_from_params("news.announcement", "", &company),
+            Ok(Some(NewsScope::Company {
+                code: "000034".to_owned(),
+                kind: "announcements".to_owned(),
+            }))
+        );
+
+        // Legacy shape: dataset + method + flat params.
+        assert_eq!(
+            scope_from_params(
+                "news.company",
+                "f10.company_news",
+                &json!({"code": "000034"})
+            ),
+            Ok(Some(NewsScope::Company {
+                code: "000034".to_owned(),
+                kind: "news".to_owned(),
+            }))
+        );
+        assert_eq!(
+            scope_from_params("news.market", "f10.channel_news", &json!({"channel": 101})),
+            Ok(Some(NewsScope::Channel { channel_id: 101 }))
+        );
+
+        // A news dataset that names no scope is an error, not a generic call.
+        assert!(scope_from_params("news.market", "", &json!({})).is_err());
+        assert!(scope_from_params("news.market", "f10.channel_news", &json!({})).is_err());
+        assert_eq!(
+            scope_from_params("kline.day", "bars.get", &json!({})),
+            Ok(None)
+        );
     }
 }

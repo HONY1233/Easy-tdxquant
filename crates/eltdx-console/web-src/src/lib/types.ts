@@ -185,3 +185,35 @@ export interface RunShardDetail {
   failed_shards: { shard_key: string; error: string | null; rows: number; updated_at: string }[];
   failed_shards_truncated: boolean;
 }
+
+// —— 端口目录 ——
+
+export type CatalogSurface = "rpc" | "mcp" | "rest" | "ws";
+export type CatalogStatus = "available" | "partial" | "missing";
+
+export interface CatalogEntry {
+  id: string;
+  surface: CatalogSurface;
+  port: string;
+  family: string;
+  status: CatalogStatus;
+  channels: string[];
+  note?: string;
+}
+
+export interface CatalogCounts {
+  total: number;
+  rpc: number;
+  mcp: number;
+  rest: number;
+  ws: number;
+  available: number;
+  partial: number;
+  missing: number;
+  ports: Record<string, number>;
+}
+
+export interface CatalogPayload {
+  entries: CatalogEntry[];
+  counts: CatalogCounts;
+}

@@ -22,9 +22,10 @@ use crate::model::{
     TickRow,
 };
 use crate::schema::{
-    MIGRATION_1, MIGRATION_10, MIGRATION_11, MIGRATION_11_ADD_COLUMNS, MIGRATION_12, MIGRATION_2,
-    MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_6_ADD_SHARDS, MIGRATION_7,
-    MIGRATION_7_ADD_COLUMNS, MIGRATION_8, MIGRATION_9, MIGRATION_9_ADD_COLUMNS, SCHEMA_VERSION,
+    MIGRATION_1, MIGRATION_10, MIGRATION_11, MIGRATION_11_ADD_COLUMNS, MIGRATION_12, MIGRATION_13,
+    MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_6_ADD_SHARDS,
+    MIGRATION_7, MIGRATION_7_ADD_COLUMNS, MIGRATION_8, MIGRATION_9, MIGRATION_9_ADD_COLUMNS,
+    SCHEMA_VERSION,
 };
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -361,6 +362,14 @@ impl Store {
                 "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
                  VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
                 params![12],
+            )?;
+        }
+        if version < 13 {
+            tx.execute_batch(MIGRATION_13)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![13],
             )?;
         }
         tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -1335,7 +1344,11 @@ impl Store {
                  consecutive_failures, updated_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, {NOW}) \
                  ON CONFLICT(dataset, scope_key) DO UPDATE SET \
-                 watermark = excluded.watermark, last_full_at = excluded.last_full_at, \
+                 watermark = CASE \
+                   WHEN excluded.watermark IS NULL THEN dataset_state.watermark \
+                   WHEN dataset_state.watermark IS NULL OR excluded.watermark > dataset_state.watermark \
+                   THEN excluded.watermark ELSE dataset_state.watermark END, \
+                 last_full_at = excluded.last_full_at, \
                  last_incremental_at = excluded.last_incremental_at, \
                  last_run_id = excluded.last_run_id, status = excluded.status, \
                  rows = excluded.rows, last_attempt_at = excluded.last_attempt_at, \
@@ -1409,6 +1422,55 @@ impl Store {
         Ok(())
     }
 
+    /// Closes a successful run without touching the watermark.
+    ///
+    /// News writes its watermark inside the page loop, so the generic
+    /// incremental close would either overwrite it with `NULL` or advance it a
+    /// second time. This only records "the attempt succeeded".
+    pub fn mark_dataset_success(
+        &self,
+        dataset: &str,
+        scope_key: &str,
+        run_id: i64,
+        rows: i64,
+    ) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            &format!(
+                "INSERT INTO dataset_state(dataset, scope_key, last_run_id, status, rows, \
+                 last_incremental_at, last_attempt_at, consecutive_failures, updated_at) \
+                 VALUES (?1, ?2, ?3, 'success', ?4, {NOW}, {NOW}, 0, {NOW}) \
+                 ON CONFLICT(dataset, scope_key) DO UPDATE SET \
+                 last_run_id = excluded.last_run_id, status = 'success', rows = excluded.rows, \
+                 last_incremental_at = excluded.last_incremental_at, \
+                 last_attempt_at = excluded.last_attempt_at, last_error = NULL, \
+                 consecutive_failures = 0, updated_at = excluded.updated_at"
+            ),
+            params![dataset, scope_key, run_id, rows],
+        )?;
+        Ok(())
+    }
+
+    /// Closes the attempt window as a cooperative pause.
+    ///
+    /// A pause is not a failure: it must not bump `consecutive_failures`, and
+    /// the previous watermark stays in place so a resume continues from it.
+    pub fn mark_dataset_paused(&self, dataset: &str, scope_key: &str, run_id: i64) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            &format!(
+                "INSERT INTO dataset_state(dataset, scope_key, last_run_id, status, rows, \
+                 last_attempt_at, consecutive_failures, updated_at) \
+                 VALUES (?1, ?2, ?3, 'paused', 0, {NOW}, 0, {NOW}) \
+                 ON CONFLICT(dataset, scope_key) DO UPDATE SET \
+                 last_run_id = excluded.last_run_id, status = 'paused', \
+                 last_attempt_at = excluded.last_attempt_at, updated_at = excluded.updated_at"
+            ),
+            params![dataset, scope_key, run_id],
+        )?;
+        Ok(())
+    }
+
     /// Advance an incremental watermark. Call only after the batch transaction commits.
     pub fn advance_watermark(
         &self,
@@ -1424,7 +1486,10 @@ impl Store {
                  last_run_id, status, rows, last_attempt_at, consecutive_failures, updated_at) \
                  VALUES (?1, ?2, ?3, {NOW}, ?4, 'success', 0, {NOW}, 0, {NOW}) \
                  ON CONFLICT(dataset, scope_key) DO UPDATE SET \
-                 watermark = excluded.watermark, last_incremental_at = excluded.last_incremental_at, \
+                 watermark = CASE \
+                   WHEN dataset_state.watermark IS NULL OR excluded.watermark > dataset_state.watermark \
+                   THEN excluded.watermark ELSE dataset_state.watermark END, \
+                 last_incremental_at = excluded.last_incremental_at, \
                  last_run_id = excluded.last_run_id, status = 'success', \
                  last_attempt_at = excluded.last_attempt_at, last_error = NULL, \
                  consecutive_failures = 0, updated_at = excluded.updated_at"
@@ -1611,12 +1676,23 @@ impl Store {
     }
 
     pub fn recent_changes(&self, after_seq: i64, limit: i64) -> Result<Vec<ChangeEntry>> {
+        self.changes_since(after_seq, None, limit)
+    }
+
+    /// Change rows after `after_seq`, optionally narrowed to one dataset.
+    pub fn changes_since(
+        &self,
+        after_seq: i64,
+        dataset: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<ChangeEntry>> {
         let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT seq, dataset, scope_key, op, row_key, payload_json, created_at \
-             FROM change_log WHERE seq > ?1 ORDER BY seq LIMIT ?2",
+             FROM change_log WHERE seq > ?1 AND (?2 IS NULL OR dataset = ?2) \
+             ORDER BY seq LIMIT ?3",
         )?;
-        let mut rows = statement.query(params![after_seq, limit])?;
+        let mut rows = statement.query(params![after_seq, dataset, limit.clamp(1, 1000)])?;
         let mut changes = Vec::new();
         while let Some(row) = rows.next()? {
             let payload_json: String = row.get(5)?;
@@ -2369,6 +2445,38 @@ impl Store {
         Ok(out)
     }
 
+    /// Distinct stored trading dates for one code, for coverage reports.
+    pub fn distinct_kline_dates(&self, code: &str, from: &str, to: &str) -> Result<Vec<String>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT DISTINCT trade_date FROM kline_bars \
+             WHERE code = ?1 AND trade_date >= ?2 AND trade_date <= ?3 \
+             ORDER BY trade_date",
+        )?;
+        let mut rows = statement.query(params![code, from, to])?;
+        let mut dates = Vec::new();
+        while let Some(row) = rows.next()? {
+            dates.push(row.get(0)?);
+        }
+        Ok(dates)
+    }
+
+    /// Distinct publication dates present in the news tables.
+    pub fn distinct_news_dates(&self, from: &str, to: &str) -> Result<Vec<String>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT DISTINCT substr(published_at, 1, 10) AS day FROM news_articles \
+             WHERE substr(published_at, 1, 10) >= ?1 AND substr(published_at, 1, 10) <= ?2 \
+             ORDER BY day",
+        )?;
+        let mut rows = statement.query(params![from, to])?;
+        let mut dates = Vec::new();
+        while let Some(row) = rows.next()? {
+            dates.push(row.get(0)?);
+        }
+        Ok(dates)
+    }
+
     pub fn list_quote_snapshots(
         &self,
         code: Option<&str>,
@@ -2415,6 +2523,16 @@ impl Store {
             });
         }
         Ok(out)
+    }
+
+    /// Whether an MCP tool may run. Unknown tools default to enabled, which is
+    /// what the console already shows before an operator changes anything.
+    pub fn mcp_tool_enabled(&self, tool_name: &str) -> Result<bool> {
+        let states = self.list_mcp_tool_states()?;
+        Ok(states
+            .iter()
+            .find(|state| state.tool_name == tool_name)
+            .is_none_or(|state| state.enabled))
     }
 
     pub fn set_mcp_tool_enabled(&self, tool_name: &str, enabled: bool) -> Result<()> {

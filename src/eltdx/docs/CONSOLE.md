@@ -10,7 +10,7 @@
 - **采集编排**：把「代码 → 网关方法」拆成分片，按超时/重试/并发执行，落库并记录水位。
 - **数据浏览**：查看原始载荷、K 线、快照、新闻，并导出 CSV。
 - **运行治理**：调度、取消、保留清理、审计。
-- **数据面代理**：可直接调用与 HTTP 网关相同的 261 个方法。
+- **数据面代理**：可直接调用与 HTTP 网关相同的 266 个方法。
 
 协议细节仍由 `eltdx` / `eltdx-runtime` 负责，控制台不重复实现 7709 与 7615。
 
@@ -48,7 +48,7 @@ npm run build          # 产出 dist/index.html（单文件，约 430 KB）
 
 ## Windows 单文件版
 
-`eltdx.exe` 是单文件程序。无参数启动时，它在本进程内用后台运行时启动控制台服务（监听 `127.0.0.1`，端口从 8787 起取第一个空闲值，数据库落在 `%APPDATA%\eltdx\console.db`），前台线程用内嵌 WebView2 打开该页面。窗口里就是本控制台的五个视图，没有额外的原生工具栏。
+`eltdx.exe` 是单文件程序。无参数启动时，它在本进程内用后台运行时启动控制台服务（监听 `127.0.0.1`，端口从 8787 起取第一个空闲值，数据库落在 `%APPDATA%\eltdx\console.db`），前台线程用内嵌 WebView2 打开该页面。窗口里有七个导航视图（驾驶舱、采集、数据、MCP、审计、行情、目录），没有额外的原生工具栏。
 
 - 不需要额外文件或目录结构；`eltdx cli`、HTTP 网关与 MCP stdio 都在同一个可执行文件内。
 - 发布页直接提供裸 `eltdx.exe`，不解压、不附带说明文件：运行说明、许可全文与构建信息都编译在二进制内，用 `eltdx usage`、`eltdx license`、`eltdx about` 查看。
@@ -67,8 +67,9 @@ npm run build          # 产出 dist/index.html（单文件，约 430 KB）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/` | 控制台页面（概览/任务/数据/MCP/审计） |
+| `GET` | `/` | 控制台页面（驾驶舱/采集/数据/MCP/审计/行情） |
 | `GET` | `/api/health` | 版本、schema 版本 |
+| `GET` | `/api/methods` | 网关方法名列表 |
 | `GET` | `/api/overview` | 计数、最近运行、审计摘要 |
 | `POST` | `/api/rpc` | 代理数据面 `{method, params}` |
 | `GET` `POST` | `/api/tasks` | 任务列表 / 创建任务；列表附带 `last_run_at`、`next_run_at`、`running` |
@@ -76,10 +77,22 @@ npm run build          # 产出 dist/index.html（单文件，约 430 KB）
 | `POST` | `/api/tasks/{id}/toggle` | 启用或停用 |
 | `POST` | `/api/tasks/{id}/run` | 立即运行，202 返回 `run_id`；已在运行返回 409 |
 | `GET` | `/api/runs` | 最近运行（`limit`），每条附带 `total_shards` 供进度条使用 |
+| `GET` | `/api/runs/{id}` | 单次运行详情与分片检查点 |
 | `POST` | `/api/runs/{id}/cancel` | 请求取消运行中的任务 |
+| `POST` | `/api/runs/{id}/pause` | 请求暂停；当前批次结束后生效 |
+| `POST` | `/api/runs/{id}/resume` | 从暂停/失败/取消的运行续跑；跳过已提交分片 |
+| `GET` | `/api/datasets` | 数据集水位、最近成功/尝试、滞后与新鲜度 |
+| `GET` | `/api/datasets/{dataset}/coverage` | 交易日覆盖：`code`（K 线必填）、`from`、`to`；返回缺失日期 |
+| `GET` | `/api/schedule` | 任务的下次运行时间 |
 | `GET` `POST` | `/api/news/channels` | 新闻渠道列表 / 新增或覆盖（`source` `channel_id` `name` `group_name` `enabled`） |
+| `POST` | `/api/news/seed` | 按 8 个首页栏目 + 已启用频道播种停用任务；已存在的 `scope_key` 跳过 |
 | `POST` | `/api/news/channels/{source}/{channel_id}/toggle` | 启用或停用渠道 |
 | `DELETE` | `/api/news/channels/{source}/{channel_id}` | 删除渠道 |
+| `GET` | `/api/news/categories` | 资讯分类字典 |
+| `GET` | `/api/news/classification` | 已分类/未分类统计 |
+| `POST` | `/api/news/classify` | 对未分类文章执行一次规则分类 |
+| `GET` `POST` | `/api/watchlist` | 实时行情自选列表 / 新增 |
+| `DELETE` | `/api/watchlist/{code}` | 移除自选 |
 | `POST` | `/api/sql` | 只读 SQL：单条 `SELECT`/`WITH`/`EXPLAIN`，最多 500 行，5 秒中断 |
 | `GET` | `/api/sql/schema` | 全部表的列名与类型（缓存 60 秒，`?refresh=true` 可绕过） |
 | `GET` | `/api/data/payloads` | 原始载荷列表（`dataset` `code` `limit` `offset` `format=csv`） |
@@ -97,14 +110,26 @@ npm run build          # 产出 dist/index.html（单文件，约 430 KB）
 | `POST` | `/api/financial/sync` | 下载并解析财报归档；`{"file":"gpcwYYYYMMDD.zip"}` 可指定，缺省取最新可解析归档 |
 | `GET` | `/api/data/capital-changes` | 股本变迁（`code` `format=csv`） |
 | `GET` | `/api/data/news` | 新闻（`format=csv`） |
+| `GET` | `/api/data/changes` | 按 `since_seq` 读取 `change_log`，返回 `changes` 与游标 `next_seq`（`dataset` `limit`） |
+| `WS` | `/api/data/stream` | 本地变更推送；发送 `{"type":"subscribe","since_seq":0,"dataset":"klines","poll_ms":1000}`，服务端回 `subscribed` 后推送 `data.change` |
 | `GET` | `/api/audit` | 审计日志（`limit`） |
 | `GET` | `/api/mcp/tools` | MCP 工具目录、启停状态与网关方法清单 |
+| `GET` | `/api/catalog` | 端口目录：RPC/MCP/REST/WS 条目、端口与家族、状态（可用/部分/未实现）与计数 |
 | `POST` | `/api/mcp/tools/{name}/toggle` | 启停单个 MCP 工具 |
 | `GET` | `/api/mcp/calls` | 工具调用记录 |
-| `GET` | `/api/maintenance/policy` | 当前保留策略 |
+| `GET` `PUT` | `/api/maintenance/policy` | 读取 / 局部更新保留策略 |
 | `POST` | `/api/maintenance/prune` | 立即执行保留清理并返回计数 |
 
 CSV 导出带 UTF-8 BOM，字段按 RFC 4180 转义，便于 Excel 直接打开。
+
+`/api/data/stream` 只读本地 `change_log`，不占用 7709 连接，也不需要 `--stream-conns`；它的
+`since_seq` 与 `GET /api/data/changes` 是同一个游标，客户端断线后从最后收到的 `next_seq` 续订即可。
+`poll_ms` 取 `250..60000`，默认为 1000。实时行情推送仍是独立的 `/api/stream`（需要预留连接）。
+
+`/api/catalog` 由 `eltdx_tools::catalog` 从注册表生成：RPC 方法按 `f10.*` 归到 7615，其余归到
+7709；MCP 的 `data_*` 归到 local。`missing` 条目只列计划项（S5 的方法与未实现的 WS 事件），
+不计入可用计数。`catalog::validate()` 在测试中强制“每个注册方法/工具恰好一条目录项”，新增方法
+而未登记会直接失败。
 
 `/api/sql` 用**独立的只读连接**（`SQLITE_OPEN_READ_ONLY`）打开同一个数据库文件，写语句由
 SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验、500 行截断与 5 秒 watchdog 中断。
@@ -114,7 +139,22 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 
 - **分片**：`params.codes` 按 `shard_size` 切片，分片键为 `codes:<首个代码>`；没有 `codes` 时整体作为一片。
 - **执行**：每片一次网关调用，`timeout_ms` 超时，失败按 `retry` 重试（250ms 递增退避）。
-- **并发**：按 `concurrency` 分批并发，批次之间检查取消标志。
+- **并发**：按 `concurrency` 分批并发，批次之间检查取消与暂停标志。
+- **模式**：
+  - `full`：按模板请求，不注入窗口，成功后记 `last_full_at`。
+  - `incremental`：读取 `dataset_state.watermark`，自动注入 `start = 水位 - overlap_days`、`end = 今日`；没有水位时按模板跑第一次。
+  - `backfill`：不读水位，必须显式提供窗口起点（`start_param` 或 `anchor_param`），否则运行前直接失败。
+  - `refresh`：只取最新一页/最新报告期，不注入历史窗口。
+- **窗口声明**：任务可在 `params.window` 声明参数名；未声明时按常见形状推断（K 线用 `anchor_date`，F10/资讯/资金流用 `start_date`/`end_date`）：
+
+  ```json
+  {"window": {"start_param": "start_date", "end_param": "end_date", "end": "today"}}
+  ```
+
+  该 `window` 块只用于编排，不会发给网关；任务里显式写的起止参数优先，控制台不覆盖。
+- **续跑与暂停**：`POST /api/runs/{id}/pause` 在当前批次结束后把运行置为 `paused`，不推进水位、不计失败；`POST /api/runs/{id}/resume` 新建运行并跳过上一运行已 `success` 的分片/页。
+- **记录上限**：`max_records > 0` 时在分片边界停止，并写 `collect.max_records` 审计。
+- **覆盖对账**：`GET /api/datasets/{dataset}/coverage` 用交易所日历对比已存日期；K 线需 `code`，资讯按发布日期，其余数据集明确返回不支持。
 - **分页**：需要显式声明，未声明的任务保持单页——控制台不猜各方法的游标参数名：
 
   ```json
@@ -143,7 +183,35 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 - **水位**：`dataset_state.watermark` 在 `watermark_type` 非空且整轮成功时推进——
   K 线取最大 `trade_date`，快照取最大时间戳，分时/逐笔取交易日；`collection_runs.watermark_after` 同步记录。
 - **收尾**：全部分片成功 → `success` 并更新 `dataset_state`（`full` 模式记 `last_full_at`）；
-  任一分片失败 → `failed` 且记录 `n/m shards failed`。部分成功不记为成功。
+  任一分片失败 → `failed` 且记录 `n/m shards failed`；暂停 → `paused`，保留水位与已完成分片，可续跑。
+  部分成功不记为成功。
+
+## 新闻采集
+
+数据集以 `news.` 开头时，执行器不再走通用“一片一次调用”的路径，而是进入专用分页循环
+（解析 `result_sets`、去重、判停、水位、可选正文）。
+
+- **作用域**：任务用 `params.news_scope` 声明：
+
+  ```json
+  {"kind": "home", "tab": 3}
+  {"kind": "channel", "channel": 201}
+  {"kind": "company", "code": "000034", "section": "announcements"}
+  ```
+
+  `section` 可取 `announcements` / `news` / `roadshows` / `digest`。旧的“dataset + method + 扁平参数”
+  写法仍然兼容。
+- **播种**：`POST /api/news/seed` 为 8 个首页栏目和已启用频道各建一个**停用**任务，已存在的
+  `scope_key` 跳过；不会在启动时自动外呼。
+- **去重**：唯一键 `(source, scope_key, article_key)`；重复只更新 `last_seen_at`，标题/摘要/链接
+  变化才写 `change_log`。
+- **分页与检查点**：命中 `max_pages`、暂停或取消时保存当前页检查点并保留水位；续跑从下一页开始，
+  不会重复请求已成功页。自然结束（空页/全部已见/早于水位/单页）才推进水位。
+- **正文**：默认关闭。只有 `news.body.enabled=1` 且 `news.body.detail_type` 非空时才调用
+  `f10.detail` 抓正文；未配置类型时不猜，写 `news.body_unknown` 审计，只保留摘要。
+- **分类**：成功采集后自动执行一次规则分类；暂停/取消/失败不触发。
+
+正文类型必须来自实测来源（例如热点题材用 `sjqd`），不同列表可能不同；没有确认前不要开启。
 
 ## 调度语义
 
@@ -166,27 +234,36 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 | --- | --- | --- |
 | `data.retention.raw_days` | 7 | `collected_payloads` |
 | `data.retention.snapshot_days` | 30 | `quote_snapshots` |
-| `data.retention.news_days` | 365 | 新闻文章与正文 |
+| `data.retention.news_days` | 365 | 新闻文章 |
+| `data.retention.news_body_days` | 90 | 新闻正文 |
 | `data.retention.audit_days` | 90 | `audit_log` |
 | `data.retention.change_keep` | 10000 | `change_log` 保留条数 |
+| `data.retention.ticks_days` | -1 | `trade_ticks`（默认保留） |
+| `data.retention.ticks_days_watch` | 60 | 自选代码的 `trade_ticks` |
+| `data.retention.minutes_days` | 365 | `minute_bars` |
+| `data.retention.klines_days` | -1 | K 线（默认保留） |
 
 `days < 0` 表示该类别不清理；清理后执行 `PRAGMA incremental_vacuum`。
 
 ## 数据表
 
 `schema_migrations`、`settings`、`collection_tasks`、
-`collection_runs`、`dataset_state`、`collection_checkpoints`、`collected_payloads`、
-`quote_snapshots`、`kline_bars`、`minute_bars`、`trade_ticks`、`f10_documents`、
+`collection_runs`、`dataset_state`、`dataset_expectations`、`collection_checkpoints`、`collected_payloads`、
+`quote_snapshots`、`kline_bars`（视图，底层 `kline_bars_v2` + `kline_bars_legacy`）、`minute_bars`、`trade_ticks`、`f10_documents`、
 `financial_snapshots`、`capital_changes`、`financial_reports`、`financial_archives`、
-`news_channels`、`news_articles`、`news_bodies`、`change_log`、`mcp_tools`、`mcp_call_log`、`audit_log`。
+`news_channels`、`news_articles`、`news_bodies`、`news_categories`、`news_article_tags`、`news_classify_rules`、
+`watch_codes`、`change_log`、`mcp_tools`、`mcp_call_log`、`audit_log`。
 
 `admin_users` 与 `admin_sessions` 是 3.4.8 之前登录体系留下的历史表，代码中已无任何读写。
 schema v6 迁移会 `DROP TABLE IF EXISTS` 把两者删掉；升级前 `Store` 会在数据库旁写入
 `<库名>.pre-v6.bak`，删除不可撤销时仍有一份可回退的副本。
 
-schema 版本当前为 6，迁移只向前（v3 新增 `financial_snapshots` 与 `capital_changes`，
-v4 新增 `financial_reports` 与 `financial_archives`，v5 补 `collected_payloads(fetched_at)`
-索引，v6 增加 `collection_runs.total_shards` 快照与状态触发器）。
+schema 版本当前为 **13**，迁移只向前。v3–v6 增加财务/股本/索引与运行分片快照；
+v7 增加数据集尝试与新鲜度字段、`dataset_expectations`；v8 增加 `watch_codes`、行情明细保留策略与索引清理；
+v9 增加资讯分类字典/标签/规则与未分类视图；v10 把 `kline_bars` 重建为双时态表（`kline_bars_v2` + 视图）；
+v11 增加载荷压缩（`payload_enc` / `payload_raw_bytes`）；v12 播种资讯分类开关；
+v13 允许 `dataset_state.status='paused'`，使暂停不再被记为失败。
+升级前自动写 `<库名>.pre-vN.bak`，已有快照则复用。
 
 财务与股本的单位口径按 [`methods/7709-财务基础信息.md`](methods/7709-财务基础信息.md) 与
 [`methods/7709-股本变迁GBBQ.md`](methods/7709-股本变迁GBBQ.md) 换算后入库：
@@ -212,9 +289,11 @@ v4 新增 `financial_reports` 与 `financial_archives`，v5 补 `collected_paylo
   （如 `881319`）；需要结构化列时先确认列序含义再加适配器。
 - **财务是截面不是报表**：`corporate.finance_batch` 的每条记录是「财务数据更新日」的当期快照，
   没有报告期字段；需要分报告期报表请走 `eltdx.financial` 的 gpcw 文件，控制台暂不接入。
-- **取消是合作式的**：只在批次之间生效，在途请求会跑完并保留已取数据，run 记为 `cancelled`。
-- **MCP 调用日志**：`mcp_call_log` 由实际执行 MCP 调用的一方写入；控制台自身只代理网关 RPC，
-  不会自动产生工具调用记录。
+- **取消与暂停是合作式的**：都在批次之间生效，在途请求会跑完并保留已取数据；取消记为 `cancelled`，
+  暂停记为 `paused` 且不推进水位，可从暂停点续跑。
+- **MCP 调用日志**：Rust 版 `eltdx-mcp` 每次 `tools/call` 都写 `mcp_call_log`（工具名、参数摘要、
+  耗时、成功与否、错误码），并在调用前读取 `mcp_tools` 的启停状态，被停用的工具直接返回
+  `-32602`。控制台只代理网关 RPC，不会自动产生工具调用记录。
 - **无账号体系**：没有用户、角色、会话与登录接口；面向本机单人使用，所有变更在 `audit_log`
   里记为 `local`。
 - **仅回环**：默认绑定 `127.0.0.1`，`--bind` 传非回环地址会以退出码 2 拒绝启动。未内置 TLS，

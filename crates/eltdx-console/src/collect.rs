@@ -7,6 +7,7 @@
 //! page must be modelled explicitly rather than guessed from a response shape,
 //! so nothing here silently drops later pages.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,8 +21,12 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::clock::{format_iso_utc, now_epoch, shanghai_date as shanghai_date_at};
+use crate::clock::{
+    civil_from_days, days_from_civil, format_iso_utc, now_epoch, shanghai_date as shanghai_date_at,
+};
 use crate::datasets::TypedOutcome;
+use crate::news::{scope_from_params, NewsScope, StopReason};
+use crate::news_collect::{collect_news_scope, NewsBodyOptions, NewsRpc, NewsRunOptions};
 
 /// Boxed RPC future so the engine can stay object-safe and spawnable.
 pub type RpcFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
@@ -42,6 +47,12 @@ pub enum CollectError {
     TaskDisabled { task_id: i64 },
     #[error("task {task_id} has no gateway method")]
     MissingMethod { task_id: i64 },
+    #[error("task {task_id}: {detail}")]
+    InvalidWindow { task_id: i64, detail: String },
+    #[error("task {task_id}: {detail}")]
+    InvalidNewsScope { task_id: i64, detail: String },
+    #[error("news: {0}")]
+    News(String),
 }
 
 #[derive(Debug, Clone)]
@@ -86,6 +97,14 @@ struct ShardOutcome {
     /// it. Carried up to the run so the skip becomes auditable instead of
     /// disappearing into a successful-looking shard.
     typed_skipped: Option<&'static str>,
+}
+
+#[derive(Clone, Copy)]
+struct ShardLimits<'a> {
+    /// Rows left before `max_records` stops this shard's paging.
+    remaining: Option<i64>,
+    /// Shard/page keys a resumed run already committed.
+    skip: &'a HashSet<String>,
 }
 
 /// Splits a code list into fixed-size shards; anything else is a single unit.
@@ -223,6 +242,47 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
     run_id: i64,
     cancel: Arc<AtomicBool>,
 ) -> Result<RunReport, CollectError> {
+    execute_run_controlled(
+        store,
+        rpc,
+        task,
+        run_id,
+        cancel,
+        Arc::new(AtomicBool::new(false)),
+        None,
+    )
+    .await
+}
+
+/// Full execution entry point: cancellation, cooperative pause and optional
+/// resume from an earlier run's successful checkpoints.
+pub async fn execute_run_controlled<R: Rpc + Clone + 'static>(
+    store: Arc<Store>,
+    rpc: R,
+    mut task: CollectionTask,
+    run_id: i64,
+    cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
+    resume_from: Option<i64>,
+) -> Result<RunReport, CollectError> {
+    // News datasets use the dedicated page loop, not the generic one-call-per-
+    // shard path: only that loop knows the page/dedup/watermark rules.
+    let news_scope = match scope_from_params(&task.dataset, &task.method, &task.params) {
+        Ok(scope) => scope,
+        Err(detail) => {
+            let error = CollectError::InvalidNewsScope {
+                task_id: task.id,
+                detail,
+            };
+            let message = error.to_string();
+            finish(&store, run_id, RunStatus::Failed, 0, 0, Some(&message)).await?;
+            record_dataset_failure(&store, &task, run_id, &message).await;
+            return Err(error);
+        }
+    };
+    if let Some(scope) = news_scope {
+        return execute_news_run(store, rpc, task, run_id, cancel, pause, resume_from, scope).await;
+    }
     if task.method.trim().is_empty() {
         let error = CollectError::MissingMethod { task_id: task.id };
         finish(
@@ -241,6 +301,35 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
         return Err(error);
     }
 
+    // Resolve the request window before sharding: every shard inherits the same
+    // start/end, and an explicit task parameter always wins over the watermark.
+    let window = match resolve_window(&store, &task).await {
+        Ok(window) => window,
+        Err(error) => {
+            let message = error.to_string();
+            finish(&store, run_id, RunStatus::Failed, 0, 0, Some(&message)).await?;
+            record_dataset_failure(&store, &task, run_id, &message).await;
+            return Err(error);
+        }
+    };
+    let resume_skip = match load_resume_skip(&store, resume_from).await {
+        Ok(skip) => skip,
+        Err(error) => {
+            let message = error.to_string();
+            finish(&store, run_id, RunStatus::Failed, 0, 0, Some(&message)).await?;
+            record_dataset_failure(&store, &task, run_id, &message).await;
+            return Err(error);
+        }
+    };
+    if let Some(plan) = window {
+        if let Some(map) = task.params.as_object_mut() {
+            for (key, value) in plan {
+                map.insert(key, value);
+            }
+        }
+    }
+    let record_cap = task.max_records.filter(|value| *value > 0);
+
     let started = Instant::now();
     let shards = build_shards(&task);
     let concurrency = usize::try_from(task.concurrency.max(1)).unwrap_or(1);
@@ -253,6 +342,8 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
     let mut retries = 0_u32;
     let mut first_error: Option<String> = None;
     let mut cancelled = false;
+    let mut paused = false;
+    let mut capped = false;
     // A dataset whose typed table stayed empty while the payload arrived is a
     // contract drift, not a normal outcome. Collected per run so it lands in the
     // audit log exactly once instead of once per shard.
@@ -264,6 +355,15 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
             cancelled = true;
             break;
         }
+        if pause.load(Ordering::SeqCst) {
+            paused = true;
+            break;
+        }
+        if record_cap.is_some_and(|cap| rows >= cap) {
+            capped = true;
+            break;
+        }
+        let remaining = record_cap.map(|cap| (cap - rows).max(1));
         let mut set = tokio::task::JoinSet::new();
         for (key, params) in batch {
             let store = Arc::clone(&store);
@@ -271,7 +371,14 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
             let task = task.clone();
             let key = key.clone();
             let params = params.clone();
-            set.spawn(async move { run_shard(&store, &rpc, &task, run_id, &key, params).await });
+            let skip = resume_skip.clone();
+            set.spawn(async move {
+                let limits = ShardLimits {
+                    remaining,
+                    skip: &skip,
+                };
+                run_shard(&store, &rpc, &task, run_id, &key, params, limits).await
+            });
         }
         while let Some(joined) = set.join_next().await {
             match joined {
@@ -323,6 +430,8 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
 
     let status = if cancelled {
         RunStatus::Cancelled
+    } else if paused {
+        RunStatus::Paused
     } else if failed == 0 {
         RunStatus::Success
     } else {
@@ -332,6 +441,12 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
     };
     let error = if cancelled {
         Some("cancelled before the remaining shards ran".to_owned())
+    } else if paused {
+        Some(format!(
+            "paused after {}/{} shards; resume to finish the rest",
+            succeeded + failed,
+            shards.len()
+        ))
     } else {
         first_error.map(|message| {
             // Quantify every partial failure, not just multi-shard ones: a run
@@ -354,8 +469,10 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
     let mode = task.mode;
     let shard_total = shards.len();
     let success = succeeded;
+    let was_paused = paused;
+    let was_capped = capped;
     let error_for_run = error.clone();
-    let advance = task.watermark_type.is_some() && failed == 0 && !cancelled;
+    let advance = task.watermark_type.is_some() && failed == 0 && !cancelled && !paused;
     let watermark_after = if advance { watermark.clone() } else { None };
     let skipped_reason = typed_skipped;
     let skipped_shards = typed_skipped_shards;
@@ -387,7 +504,26 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
             );
         }
         let scope_key = format!("port:{port}");
-        if failed == 0 && !cancelled {
+        if was_capped {
+            let _ = store_write.append_audit(
+                "system",
+                "collect.max_records",
+                &format!("dataset:{dataset}"),
+                &json!({
+                    "dataset": dataset.clone(),
+                    "run_id": run_id,
+                    "rows": rows,
+                    "max_records": task.max_records,
+                    "shards_total": shard_total,
+                }),
+                None,
+            );
+        }
+        if was_paused {
+            // A pause is an intentional stop, not a failed attempt: keep the
+            // watermark where it was and leave the dataset status resumable.
+            store_write.mark_dataset_paused(&dataset, &scope_key, run_id)?;
+        } else if failed == 0 && !cancelled {
             if mode == CollectionMode::Full {
                 store_write.mark_full(&dataset, &scope_key, run_id, rows)?;
             } else {
@@ -443,6 +579,202 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
         typed_rows,
         bytes,
         retries,
+        duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        error,
+    })
+}
+
+/// Adapter from the generic gateway boundary to the news page loop.
+struct NewsRpcAdapter<'a, R: Rpc> {
+    inner: &'a R,
+}
+
+impl<R: Rpc> NewsRpc for NewsRpcAdapter<'_, R> {
+    async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.inner.call(method, params).await
+    }
+}
+
+/// Executes one news scope through the page/dedup/watermark loop.
+#[allow(clippy::too_many_arguments)]
+async fn execute_news_run<R: Rpc + Clone + 'static>(
+    store: Arc<Store>,
+    rpc: R,
+    task: CollectionTask,
+    run_id: i64,
+    cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
+    resume_from: Option<i64>,
+    scope: NewsScope,
+) -> Result<RunReport, CollectError> {
+    let started = Instant::now();
+    let scope_key = scope.scope_key();
+    let dataset = scope.dataset().to_owned();
+
+    let settings_store = Arc::clone(&store);
+    let (body_enabled, detail_type) = tokio::task::spawn_blocking(move || {
+        let enabled = settings_store
+            .get_setting("news.body.enabled")?
+            .map(|value| {
+                matches!(
+                    value.trim().to_ascii_lowercase().as_str(),
+                    "1" | "true" | "on" | "yes"
+                )
+            })
+            .unwrap_or(false);
+        let detail_type = settings_store
+            .get_setting("news.body.detail_type")?
+            .unwrap_or_default();
+        Ok::<_, StoreError>((enabled, detail_type))
+    })
+    .await
+    .map_err(|error| StoreError::Invalid(error.to_string()))??;
+
+    let mut start_page = task
+        .params
+        .get("start_page")
+        .and_then(Value::as_i64)
+        .unwrap_or(1)
+        .max(1);
+    if let Some(previous) = resume_from {
+        let checkpoint_store = Arc::clone(&store);
+        let key = scope_key.clone();
+        let checkpoints =
+            tokio::task::spawn_blocking(move || checkpoint_store.list_checkpoints(previous))
+                .await
+                .map_err(|error| StoreError::Invalid(error.to_string()))??;
+        if let Some(checkpoint) = checkpoints
+            .into_iter()
+            .find(|point| point.shard_key == key && point.status != "success")
+        {
+            if let Some(page) = checkpoint.cursor.get("page").and_then(Value::as_i64) {
+                start_page = page + 1;
+            }
+        }
+    }
+
+    let body = body_enabled
+        .then_some(NewsBodyOptions {
+            detail_type: detail_type.clone(),
+        })
+        .filter(|body| !body.detail_type.trim().is_empty());
+    let body_unknown = body_enabled && body.is_none();
+
+    let options = NewsRunOptions {
+        page_size: task
+            .params
+            .get("page_size")
+            .and_then(Value::as_i64)
+            .unwrap_or(50)
+            .clamp(1, 200),
+        max_pages: task.max_pages.unwrap_or(20).clamp(1, 1000),
+        start_page,
+        watermark: None,
+        run_id: Some(run_id),
+        advance_watermark: true,
+        save_checkpoints: true,
+        cancel: Some(Arc::clone(&cancel)),
+        pause: Some(Arc::clone(&pause)),
+        body,
+    };
+
+    let adapter = NewsRpcAdapter { inner: &rpc };
+    let report = match collect_news_scope(store.as_ref(), &adapter, &scope, &options).await {
+        Ok(report) => report,
+        Err(error) => {
+            let message = error.to_string();
+            finish(&store, run_id, RunStatus::Failed, 0, 0, Some(&message)).await?;
+            record_dataset_failure(&store, &task, run_id, &message).await;
+            return Err(CollectError::News(message));
+        }
+    };
+
+    let status = match report.stop_reason {
+        StopReason::Cancelled => RunStatus::Cancelled,
+        StopReason::Paused => RunStatus::Paused,
+        _ => RunStatus::Success,
+    };
+    let rows = i64::try_from(report.items).unwrap_or(i64::MAX);
+    let error = match status {
+        RunStatus::Cancelled => Some("cancelled before the news feed finished".to_owned()),
+        RunStatus::Paused => Some("paused between news pages; resume to continue".to_owned()),
+        _ => None,
+    };
+    let store_write = Arc::clone(&store);
+    let dataset_write = dataset.clone();
+    let key_write = scope_key.clone();
+    let error_write = error.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), StoreError> {
+        store_write.finish_run(run_id, status, rows, 0, error_write.as_deref(), None)?;
+        match status {
+            RunStatus::Success => {
+                store_write.mark_dataset_success(&dataset_write, &key_write, run_id, rows)?
+            }
+            RunStatus::Paused => {
+                store_write.mark_dataset_paused(&dataset_write, &key_write, run_id)?
+            }
+            _ => store_write.mark_dataset_failed(
+                &dataset_write,
+                &key_write,
+                run_id,
+                error_write.as_deref().unwrap_or("news run did not finish"),
+            )?,
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| StoreError::Invalid(error.to_string()))??;
+
+    let audit_store = Arc::clone(&store);
+    let target = format!("dataset:{dataset}");
+    let detail = json!({
+        "scope_key": scope_key,
+        "pages": report.pages,
+        "items": report.items,
+        "inserted": report.inserted,
+        "refreshed": report.refreshed,
+        "skipped": report.skipped,
+        "bodies": report.bodies,
+        "body_failures": report.body_failures,
+        "stop_reason": format!("{:?}", report.stop_reason),
+        "watermark_after": report.watermark_after,
+    });
+    let _ = tokio::task::spawn_blocking(move || {
+        audit_store.append_audit("system", "news.collect", &target, &detail, None)
+    })
+    .await;
+    if body_unknown {
+        let audit_store = Arc::clone(&store);
+        let target = format!("dataset:{dataset}");
+        let _ = tokio::task::spawn_blocking(move || {
+            audit_store.append_audit(
+                "system",
+                "news.body_unknown",
+                &target,
+                &json!({
+                    "reason": "news.body.enabled is on but news.body.detail_type is empty",
+                }),
+                None,
+            )
+        })
+        .await;
+    }
+    if status == RunStatus::Success {
+        classify_after_collect(&store, &dataset).await;
+    }
+
+    Ok(RunReport {
+        run_id,
+        task_id: task.id,
+        status: status.as_str().to_owned(),
+        shards: 1,
+        succeeded: 1,
+        failed: 0,
+        cancelled: status == RunStatus::Cancelled,
+        rows,
+        typed_rows: i64::try_from(report.inserted).unwrap_or(i64::MAX),
+        bytes: 0,
+        retries: 0,
         duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         error,
     })
@@ -573,11 +905,12 @@ fn page_plan(task: &CollectionTask) -> Option<PagePlan> {
     })
 }
 
-/// Task params minus the console-only `page` block.
+/// Task params minus the console-only `page` and `window` blocks.
 fn gateway_params(params: &Value) -> Value {
     let mut params = params.clone();
     if let Some(map) = params.as_object_mut() {
         map.remove("page");
+        map.remove("window");
     }
     params
 }
@@ -596,6 +929,211 @@ fn requested_trade_date(params: &Value) -> Option<String> {
         })
 }
 
+/// Declares how a dataset turns its watermark into request parameters.
+///
+/// Kept explicit instead of guessing every method's cursor names: a task can
+/// provide `params.window`, and a few common shapes infer a sensible default.
+/// An unrecognised shape gets no injection rather than a wrong one.
+#[derive(Debug, Clone)]
+struct WindowConfig {
+    start_param: Option<String>,
+    end_param: Option<String>,
+    anchor_param: Option<String>,
+    /// Literal end value, or `today` (default) for the current Shanghai date.
+    end_value: String,
+}
+
+fn window_config(task: &CollectionTask) -> Option<WindowConfig> {
+    if let Some(config) = task.params.get("window").and_then(Value::as_object) {
+        let string = |key: &str| {
+            config
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        };
+        let start_param = string("start_param");
+        let anchor_param = string("anchor_param");
+        if start_param.is_none() && anchor_param.is_none() {
+            return None;
+        }
+        return Some(WindowConfig {
+            start_param,
+            end_param: string("end_param"),
+            anchor_param,
+            end_value: string("end").unwrap_or_else(|| "today".to_owned()),
+        });
+    }
+
+    // Inferred shapes: the task already names the parameter, or the method
+    // family has one canonical shape.
+    if task.params.get("start_date").is_some() || task.params.get("end_date").is_some() {
+        return Some(WindowConfig {
+            start_param: Some("start_date".to_owned()),
+            end_param: Some("end_date".to_owned()),
+            anchor_param: None,
+            end_value: "today".to_owned(),
+        });
+    }
+    if task.params.get("anchor_date").is_some() || task.method.starts_with("bars.") {
+        return Some(WindowConfig {
+            start_param: None,
+            end_param: None,
+            anchor_param: Some("anchor_date".to_owned()),
+            end_value: "today".to_owned(),
+        });
+    }
+    let dated = task.dataset.starts_with("news")
+        || task.method.starts_with("f10.")
+        || task.method.contains("money_flow");
+    if dated {
+        return Some(WindowConfig {
+            start_param: Some("start_date".to_owned()),
+            end_param: Some("end_date".to_owned()),
+            anchor_param: None,
+            end_value: "today".to_owned(),
+        });
+    }
+    None
+}
+
+/// `YYYY-MM-DD` shifted by whole days; `None` when the text is not a date.
+fn shift_date(value: &str, days: i64) -> Option<String> {
+    let date = value.trim().get(..10)?;
+    let mut parts = date.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: u32 = parts.next()?.parse().ok()?;
+    let day: u32 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let (year, month, day) = civil_from_days(days_from_civil(year, month, day) + days);
+    Some(format!("{year:04}-{month:02}-{day:02}"))
+}
+
+/// Resolves the request window for this run.
+///
+/// `full` and `refresh` never inject a window. `incremental` starts at
+/// `watermark - overlap_days`; `backfill` must already carry its explicit range
+/// and fails loudly when it does not. Explicit task parameters always win.
+async fn resolve_window(
+    store: &Arc<Store>,
+    task: &CollectionTask,
+) -> Result<Option<Vec<(String, Value)>>, CollectError> {
+    if matches!(task.mode, CollectionMode::Full | CollectionMode::Refresh) {
+        return Ok(None);
+    }
+    let config = window_config(task);
+    if task.mode == CollectionMode::Backfill {
+        let Some(config) = config else {
+            return Err(CollectError::InvalidWindow {
+                task_id: task.id,
+                detail: "backfill requires an explicit start_date/anchor_date or params.window; \
+                         use mode=full to run the template as-is"
+                    .to_owned(),
+            });
+        };
+        let has = |param: &Option<String>| {
+            param
+                .as_ref()
+                .is_some_and(|name| task.params.get(name).is_some())
+        };
+        let explicit_start = has(&config.start_param);
+        let explicit_anchor = has(&config.anchor_param);
+        let missing = [
+            config.start_param.as_ref().filter(|_| !explicit_start),
+            config.anchor_param.as_ref().filter(|_| !explicit_anchor),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|name| name.as_str())
+        .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            return Err(CollectError::InvalidWindow {
+                task_id: task.id,
+                detail: format!(
+                    "backfill requires explicit {}; add it to params or use mode=full",
+                    missing.join("/")
+                ),
+            });
+        }
+        return Ok(None);
+    }
+    let Some(config) = config else {
+        return Ok(None);
+    };
+    let has = |param: &Option<String>| {
+        param
+            .as_ref()
+            .is_some_and(|name| task.params.get(name).is_some())
+    };
+    let explicit_start = has(&config.start_param);
+    let explicit_end = has(&config.end_param);
+    let explicit_anchor = has(&config.anchor_param);
+
+    // Incremental: an explicit bound is the operator's decision, not ours.
+    if explicit_start || explicit_anchor {
+        return Ok(None);
+    }
+    let store = Arc::clone(store);
+    let dataset = task.dataset.clone();
+    let scope_key = format!("port:{}", task.port);
+    let state = tokio::task::spawn_blocking(move || store.get_dataset_state(&dataset, &scope_key))
+        .await
+        .map_err(|error| StoreError::Invalid(error.to_string()))??;
+    let Some(watermark) = state.and_then(|state| state.watermark) else {
+        // First incremental run: behave like the template, then record a
+        // watermark from the rows that arrive.
+        return Ok(None);
+    };
+    let today = shanghai_date_at(now_epoch());
+    let end_value = if config.end_value == "today" {
+        today.clone()
+    } else {
+        config.end_value.clone()
+    };
+    let mut inserts = Vec::new();
+    if let Some(param) = config.start_param {
+        let start = shift_date(&watermark, -task.overlap_days).ok_or_else(|| {
+            CollectError::InvalidWindow {
+                task_id: task.id,
+                detail: format!(
+                    "watermark {watermark:?} is not a date; set params.window or watermark_type"
+                ),
+            }
+        })?;
+        inserts.push((param, Value::String(start)));
+    }
+    if let Some(param) = config.end_param {
+        if !explicit_end {
+            inserts.push((param, Value::String(end_value.clone())));
+        }
+    }
+    if let Some(param) = config.anchor_param {
+        inserts.push((param, Value::String(end_value)));
+    }
+    Ok((!inserts.is_empty()).then_some(inserts))
+}
+
+async fn load_resume_skip(
+    store: &Arc<Store>,
+    resume_from: Option<i64>,
+) -> Result<HashSet<String>, CollectError> {
+    let Some(run_id) = resume_from else {
+        return Ok(HashSet::new());
+    };
+    let store = Arc::clone(store);
+    let checkpoints = tokio::task::spawn_blocking(move || store.list_checkpoints(run_id))
+        .await
+        .map_err(|error| StoreError::Invalid(error.to_string()))??;
+    Ok(checkpoints
+        .into_iter()
+        .filter(|point| point.status == "success")
+        .map(|point| point.shard_key)
+        .collect())
+}
+
 async fn run_shard<R: Rpc>(
     store: &Arc<Store>,
     rpc: &R,
@@ -603,6 +1141,7 @@ async fn run_shard<R: Rpc>(
     run_id: i64,
     shard_key: &str,
     params: Value,
+    limits: ShardLimits<'_>,
 ) -> Result<ShardOutcome, String> {
     let plan = page_plan(task);
     let pages = plan.as_ref().map(|plan| plan.max_pages).unwrap_or(1);
@@ -632,6 +1171,12 @@ async fn run_shard<R: Rpc>(
         } else {
             shard_key.to_owned()
         };
+        // Resume skips work that a previous run already committed. Checkpoint
+        // keys are page-level, so a half-finished shard only redoes the failed
+        // and later pages.
+        if limits.skip.contains(&key) {
+            continue;
+        }
         let (value, retries) =
             call_with_retry(store, rpc, task, run_id, &key, &page_params).await?;
         let outcome = persist(store, task, run_id, &key, &page_params, &value).await?;
@@ -650,6 +1195,9 @@ async fn run_shard<R: Rpc>(
             {
                 total.watermark = Some(value);
             }
+        }
+        if limits.remaining.is_some_and(|limit| total.rows >= limit) {
+            break;
         }
         if let Some(plan) = plan.as_ref() {
             // A short page means the cursor ran out; stop instead of asking for
@@ -873,9 +1421,10 @@ fn now_iso() -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::Mutex;
 
-    use eltdx_store::{CollectionMode, NewTask};
+    use eltdx_store::{CollectionMode, NewTask, RunStart, RunStatus};
     use serde_json::json;
 
     use super::*;
@@ -958,6 +1507,85 @@ mod tests {
                         .map(|index| json!({ "ok": true, "index": index }))
                         .collect(),
                 ))
+            })
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct CaptureRpc {
+        params: Arc<Mutex<Vec<Value>>>,
+        pause_after_first: Option<Arc<AtomicBool>>,
+    }
+
+    impl CaptureRpc {
+        fn captured(&self) -> Vec<Value> {
+            self.params
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone()
+        }
+    }
+
+    impl Rpc for CaptureRpc {
+        fn call(&self, _method: &str, params: Value) -> RpcFuture<'_> {
+            let index = self
+                .params
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .len();
+            self.params
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .push(params.clone());
+            if index == 0 {
+                if let Some(pause) = self.pause_after_first.as_ref() {
+                    pause.store(true, Ordering::SeqCst);
+                }
+            }
+            let rows = params
+                .get("codes")
+                .and_then(Value::as_array)
+                .map(Vec::len)
+                .unwrap_or(1);
+            Box::pin(async move {
+                Ok(Value::Array(
+                    (0..rows)
+                        .map(|index| json!({ "ok": true, "index": index }))
+                        .collect(),
+                ))
+            })
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct NewsMockRpc {
+        calls: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Rpc for NewsMockRpc {
+        fn call(&self, method: &str, _params: Value) -> RpcFuture<'_> {
+            let index = {
+                let mut calls = self.calls.lock().unwrap_or_else(|error| error.into_inner());
+                let index = calls.len();
+                calls.push(method.to_owned());
+                index
+            };
+            let method = method.to_owned();
+            Box::pin(async move {
+                if method != "f10.channel_news" {
+                    return Ok(json!({}));
+                }
+                let rows = if index == 0 {
+                    json!([{
+                        "rec_id": "a",
+                        "Title": "标题A",
+                        "Issue_date": "2026-11-28 10:00:00",
+                        "Summary": "摘要"
+                    }])
+                } else {
+                    json!([])
+                };
+                Ok(json!({"result_sets": [{}, {"rows": rows}]}))
             })
         }
     }
@@ -1337,5 +1965,307 @@ mod tests {
             Ok(_) => panic!("disabled task must not run"),
             Err(error) => assert!(matches!(error, CollectError::TaskDisabled { .. })),
         }
+    }
+
+    #[tokio::test]
+    async fn incremental_injects_watermark_window_with_overlap() {
+        let store = store();
+        let mut new_task = task(json!({
+            "codes": ["sz000001", "sh600000"],
+            "window": {"start_param": "start_date", "end_param": "end_date"}
+        }));
+        new_task.dataset = "kline.day".to_owned();
+        new_task.method = "bars.get".to_owned();
+        new_task.watermark_type = Some("trade_date".to_owned());
+        new_task.overlap_days = 3;
+        let id = match store.create_task(&new_task) {
+            Ok(id) => id,
+            Err(error) => panic!("create task: {error}"),
+        };
+        let seed = match store.start_run(&RunStart {
+            task_id: id,
+            trigger: "seed",
+            mode: CollectionMode::Full,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        }) {
+            Ok(run) => run,
+            Err(error) => panic!("seed run: {error}"),
+        };
+        if let Err(error) = store.advance_watermark("kline.day", "port:7709", "2026-11-20", seed) {
+            panic!("seed watermark: {error}");
+        }
+        if let Err(error) = store.finish_run(seed, RunStatus::Success, 0, 0, None, None) {
+            panic!("finish seed: {error}");
+        }
+
+        let rpc = CaptureRpc::default();
+        let report =
+            match run_task(Arc::clone(&store), rpc.clone(), id, RunOptions::default()).await {
+                Ok(report) => report,
+                Err(error) => panic!("run failed: {error}"),
+            };
+        assert_eq!(report.status, "success");
+        let params = rpc.captured();
+        assert_eq!(params.len(), 1, "two codes fit in one default shard");
+        assert_eq!(params[0]["start_date"], json!("2026-11-17"));
+        assert_eq!(
+            params[0]["end_date"],
+            json!(crate::clock::shanghai_date(crate::clock::now_epoch()))
+        );
+        assert!(
+            params[0].get("window").is_none(),
+            "the console-only window block must not reach the gateway"
+        );
+    }
+
+    #[tokio::test]
+    async fn backfill_without_an_explicit_range_fails_before_any_call() {
+        let store = store();
+        let mut new_task = task(json!({
+            "codes": ["sz000001"],
+            "window": {"start_param": "start_date"}
+        }));
+        new_task.mode = CollectionMode::Backfill;
+        let id = match store.create_task(&new_task) {
+            Ok(id) => id,
+            Err(error) => panic!("create task: {error}"),
+        };
+        let rpc = CaptureRpc::default();
+        match run_task(Arc::clone(&store), rpc.clone(), id, RunOptions::default()).await {
+            Ok(_) => panic!("backfill without a range must not run"),
+            Err(error) => assert!(matches!(error, CollectError::InvalidWindow { .. })),
+        }
+        assert!(rpc.captured().is_empty(), "no gateway call may happen");
+        let runs = store.recent_runs(1).unwrap_or_default();
+        assert_eq!(runs.first().map(|run| run.status.as_str()), Some("failed"));
+    }
+
+    #[tokio::test]
+    async fn backfill_without_any_window_is_rejected() {
+        let store = store();
+        let mut new_task = task(json!({"codes": ["sz000001"]}));
+        new_task.mode = CollectionMode::Backfill;
+        let id = match store.create_task(&new_task) {
+            Ok(id) => id,
+            Err(error) => panic!("create task: {error}"),
+        };
+        match run_task(
+            Arc::clone(&store),
+            CaptureRpc::default(),
+            id,
+            RunOptions::default(),
+        )
+        .await
+        {
+            Ok(_) => panic!("backfill without any range must not run"),
+            Err(error) => assert!(matches!(error, CollectError::InvalidWindow { .. })),
+        }
+    }
+
+    #[tokio::test]
+    async fn max_records_stops_before_the_next_shard() {
+        let store = store();
+        let mut new_task = task(json!({"codes": ["sz000001", "sh600000"]}));
+        new_task.shard_size = 1;
+        new_task.max_records = Some(1);
+        new_task.concurrency = 1;
+        let id = match store.create_task(&new_task) {
+            Ok(id) => id,
+            Err(error) => panic!("create task: {error}"),
+        };
+        let rpc = MockRpc::new(0);
+        let report =
+            match run_task(Arc::clone(&store), rpc.clone(), id, RunOptions::default()).await {
+                Ok(report) => report,
+                Err(error) => panic!("run failed: {error}"),
+            };
+        assert_eq!(report.rows, 1);
+        assert_eq!(rpc.calls(), 1, "the record cap must stop further shards");
+        assert_eq!(report.shards, 2);
+    }
+
+    #[tokio::test]
+    async fn pause_stops_between_batches_and_keeps_the_watermark() {
+        let store = store();
+        let mut new_task = task(json!({"codes": ["sz000001", "sh600000"]}));
+        new_task.shard_size = 1;
+        new_task.concurrency = 1;
+        new_task.watermark_type = Some("trade_date".to_owned());
+        let id = match store.create_task(&new_task) {
+            Ok(id) => id,
+            Err(error) => panic!("create task: {error}"),
+        };
+        let task = match store.get_task(id) {
+            Ok(Some(task)) => task,
+            _ => panic!("task must exist"),
+        };
+        let run_id = match start_run(&store, &task, &RunOptions::default()).await {
+            Ok(run_id) => run_id,
+            Err(error) => panic!("start run: {error}"),
+        };
+        let pause = Arc::new(AtomicBool::new(false));
+        let rpc = CaptureRpc {
+            params: Arc::default(),
+            pause_after_first: Some(Arc::clone(&pause)),
+        };
+        let report = match execute_run_controlled(
+            Arc::clone(&store),
+            rpc.clone(),
+            task,
+            run_id,
+            Arc::new(AtomicBool::new(false)),
+            pause,
+            None,
+        )
+        .await
+        {
+            Ok(report) => report,
+            Err(error) => panic!("run failed: {error}"),
+        };
+        assert_eq!(report.status, "paused");
+        assert_eq!(report.succeeded, 1);
+        assert_eq!(rpc.captured().len(), 1);
+        let state = store
+            .get_dataset_state("quote.snapshot", "port:7709")
+            .unwrap_or(None)
+            .unwrap_or_else(|| panic!("dataset state must exist"));
+        assert_eq!(state.status, "paused");
+        assert_eq!(state.consecutive_failures, 0);
+    }
+
+    #[tokio::test]
+    async fn resume_skips_successful_checkpoints_from_the_previous_run() {
+        let store = store();
+        let mut new_task = task(json!({"codes": ["sz000001", "sh600000"]}));
+        new_task.shard_size = 1;
+        new_task.concurrency = 1;
+        let id = match store.create_task(&new_task) {
+            Ok(id) => id,
+            Err(error) => panic!("create task: {error}"),
+        };
+        let task = match store.get_task(id) {
+            Ok(Some(task)) => task,
+            _ => panic!("task must exist"),
+        };
+        let previous = match start_run(&store, &task, &RunOptions::default()).await {
+            Ok(run_id) => run_id,
+            Err(error) => panic!("start previous: {error}"),
+        };
+        if let Err(error) =
+            store.save_checkpoint(previous, "codes:sz000001", &json!({}), "success", 1)
+        {
+            panic!("save checkpoint: {error}");
+        }
+        if let Err(error) = store.finish_run(previous, RunStatus::Failed, 1, 0, Some("stop"), None)
+        {
+            panic!("finish previous: {error}");
+        }
+
+        let run_id = match start_run(&store, &task, &RunOptions::default()).await {
+            Ok(run_id) => run_id,
+            Err(error) => panic!("start resume: {error}"),
+        };
+        let rpc = CaptureRpc::default();
+        let report = match execute_run_controlled(
+            Arc::clone(&store),
+            rpc.clone(),
+            task,
+            run_id,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+            Some(previous),
+        )
+        .await
+        {
+            Ok(report) => report,
+            Err(error) => panic!("run failed: {error}"),
+        };
+        assert_eq!(report.status, "success");
+        let params = rpc.captured();
+        assert_eq!(params.len(), 1, "only the unfinished shard is requested");
+        assert_eq!(params[0]["codes"], json!(["sh600000"]));
+        let checkpoints = store.list_checkpoints(run_id).unwrap_or_default();
+        assert_eq!(
+            checkpoints.len(),
+            1,
+            "only the re-run shard writes a checkpoint"
+        );
+        assert_eq!(checkpoints[0].shard_key, "codes:sh600000");
+    }
+
+    #[tokio::test]
+    async fn news_tasks_use_the_page_loop_and_store_articles() {
+        let store = store();
+        let mut new_task = NewTask::new(
+            "channel news",
+            7615,
+            "news.market",
+            "f10.channel_news",
+            json!({"news_scope": {"kind": "channel", "channel": 201}}),
+            CollectionMode::Incremental,
+        );
+        new_task.max_pages = Some(5);
+        let id = match store.create_task(&new_task) {
+            Ok(id) => id,
+            Err(error) => panic!("create task: {error}"),
+        };
+        let rpc = NewsMockRpc::default();
+        let report =
+            match run_task(Arc::clone(&store), rpc.clone(), id, RunOptions::default()).await {
+                Ok(report) => report,
+                Err(error) => panic!("news run failed: {error}"),
+            };
+        assert_eq!(report.status, "success");
+        assert_eq!(report.rows, 1);
+        assert_eq!(report.typed_rows, 1);
+        assert_eq!(store.count_news_articles().unwrap_or(-1), 1);
+        let state = store
+            .get_dataset_state("news.market", "news:channel:201")
+            .unwrap_or(None)
+            .unwrap_or_else(|| panic!("dataset state must exist"));
+        assert_eq!(state.status, "success");
+        assert!(state.watermark.is_some());
+        let checkpoints = store.list_checkpoints(report.run_id).unwrap_or_default();
+        assert!(checkpoints.iter().any(|point| point.status == "success"));
+        assert_eq!(
+            rpc.calls
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .len(),
+            2,
+            "one data page plus one empty page"
+        );
+    }
+
+    #[tokio::test]
+    async fn news_task_without_a_scope_fails_before_any_call() {
+        let store = store();
+        let new_task = NewTask::new(
+            "broken news",
+            7615,
+            "news.market",
+            "f10.unknown_news",
+            json!({}),
+            CollectionMode::Incremental,
+        );
+        let id = match store.create_task(&new_task) {
+            Ok(id) => id,
+            Err(error) => panic!("create task: {error}"),
+        };
+        let rpc = NewsMockRpc::default();
+        match run_task(Arc::clone(&store), rpc.clone(), id, RunOptions::default()).await {
+            Ok(_) => panic!("news task without a scope must not run"),
+            Err(error) => assert!(matches!(error, CollectError::InvalidNewsScope { .. })),
+        }
+        assert!(rpc
+            .calls
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .is_empty());
+        let runs = store.recent_runs(1).unwrap_or_default();
+        assert_eq!(runs.first().map(|run| run.status.as_str()), Some("failed"));
     }
 }

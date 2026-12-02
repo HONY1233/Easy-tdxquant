@@ -2,12 +2,13 @@ use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 
 use eltdx::types::{
-    AdjustMode, AuctionQuery, KlinePeriod, KlineQuery, MarketDateChoice, ResultMeta, TradeQuery,
+    AdjustMode, AuctionQuery, DelistedQuery, KlinePeriod, KlineQuery, MarketDateChoice,
+    PageOptions, ResultMeta, TradeQuery,
 };
 use eltdx::{
-    AuctionDataQuery, BatchItemState, BatchOutcome, CapitalQuery, DailyLimitsQuery, FactorQuery,
-    OperationOptions, Price, ProfileQuery, SecurityId, SecuritySelection, ShortlineQuery, Snapshot,
-    StatsQuery, TdxClient, TradingDate,
+    AuctionDataQuery, BatchItemState, BatchOutcome, CapitalQuery, CompanySectionQuery,
+    DailyLimitsQuery, FactorQuery, OperationOptions, Price, ProfileQuery, SecurityId,
+    SecuritySelection, ShortlineQuery, Snapshot, StatsQuery, TdxClient, TradingDate,
 };
 use serde_json::{json, Map, Value};
 
@@ -228,6 +229,101 @@ impl Clients {
                     }
                 }
                 Ok(json!({"blocks": blocks}))
+            }
+            "delisted_kline" => {
+                let ids = codes(&args["code"], 200)?;
+                let batch_size = integer(args, "batch_size", 1, 1, 200)?;
+                let all = args["all_pages"].as_bool().unwrap_or(false);
+                let count = integer(args, if all { "page_size" } else { "count" }, 800, 1, 800)?;
+                let start = integer(args, "start", 0, 0, u16::MAX as usize)? as u16;
+                let mut query = DelistedQuery::new().with_start(start)?.with_count(count)?;
+                if all {
+                    let maximum = integer(args, "max_pages", 20, 1, 10_000)?;
+                    query = query.with_pages(PageOptions::new(
+                        count,
+                        maximum,
+                        count.saturating_mul(maximum),
+                    )?)?;
+                }
+                let mut rows = Map::new();
+                for chunk in ids.chunks(batch_size) {
+                    let outcome = if all {
+                        client
+                            .klines()
+                            .delisted_collect_many(chunk, &query, options)?
+                    } else {
+                        client.klines().delisted_page_many(chunk, &query, options)?
+                    };
+                    if let Value::Array(items) = batch_array(&outcome, |series| {
+                        let (exchange, market_id, code) = identity(series.id());
+                        Ok(json!({
+                            "exchange": exchange, "market_id": market_id, "code": code,
+                            "source": "delisted", "adjust": "none",
+                            "bars": series.bars().items().iter().map(|bar| json!({
+                                "time": bar.time().date().map(|date| format!("{date}")),
+                                "open": bar.open().as_f64(), "close": bar.close().as_f64(),
+                                "high": bar.high().as_f64(), "low": bar.low().as_f64(),
+                                "last_close": bar.last_close().map(Price::as_f64),
+                                "volume_raw": bar.volume_word(), "amount_raw": bar.amount_word(),
+                                "volume_wire_value": bar.volume().source_value().as_f64(),
+                            })).collect::<Vec<_>>(),
+                        }))
+                    })? {
+                        for item in items {
+                            let key = item["code"].as_str().unwrap_or_default().to_owned();
+                            rows.insert(key, item);
+                        }
+                    }
+                }
+                if rows.len() == 1 && args["code"].is_string() {
+                    return Ok(rows.into_values().next().unwrap_or(Value::Null));
+                }
+                Ok(json!({"responses": rows}))
+            }
+            "company_info" => {
+                let id = codes(&args["code"], 1)?
+                    .into_iter()
+                    .next()
+                    .ok_or("code is required")?;
+                if let Some(filename) = args["filename"].as_str().filter(|value| !value.is_empty())
+                {
+                    let offset = integer(args, "offset", 0, 0, u32::MAX as usize)? as u32;
+                    let length = integer(args, "length", 8192, 1, 1_048_576)? as u32;
+                    let query = CompanySectionQuery::new(filename.to_owned(), offset, length)?;
+                    let text = client.company_info().content(&id, &query, options)?;
+                    return Ok(json!({
+                        "code": format!("{id}"), "filename": text.filename(),
+                        "offset": text.offset(), "requested_length": text.requested_length(),
+                        "decoding_had_errors": text.decoding_had_errors(), "text": text.text(),
+                    }));
+                }
+                let table = client.company_info().category(&id, options)?;
+                if let Some(section) = args["section"].as_str().filter(|value| !value.is_empty()) {
+                    let row = table
+                        .rows()
+                        .iter()
+                        .find(|row| row.name().eq_ignore_ascii_case(section))
+                        .ok_or_else(|| format!("unknown company section: {section:?}"))?;
+                    let query = CompanySectionQuery::new(
+                        row.filename().to_owned(),
+                        row.offset(),
+                        row.length(),
+                    )?;
+                    let text = client.company_info().content(&id, &query, options)?;
+                    return Ok(json!({
+                        "code": format!("{id}"), "section": section,
+                        "filename": text.filename(), "offset": text.offset(),
+                        "requested_length": text.requested_length(),
+                        "decoding_had_errors": text.decoding_had_errors(), "text": text.text(),
+                    }));
+                }
+                Ok(json!({
+                    "code": format!("{id}"),
+                    "sections": table.rows().iter().map(|row| json!({
+                        "name": row.name(), "filename": row.filename(),
+                        "offset": row.offset(), "length": row.length(),
+                    })).collect::<Vec<_>>(),
+                }))
             }
             "daily_price_limits" => {
                 let mut query = DailyLimitsQuery::new(

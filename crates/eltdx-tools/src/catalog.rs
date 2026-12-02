@@ -1,0 +1,421 @@
+//! Machine-readable port catalog.
+//!
+//! The registry answers "what exists"; this module adds the operator-facing
+//! context: which port it speaks, which family it belongs to, where it can be
+//! used, and what is still missing. The console serves it at `/api/catalog`,
+//! and [`validate`] is the contract test that keeps it honest as methods are
+//! added.
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+use crate::{mcp_registry, registry};
+
+pub const STATUS_AVAILABLE: &str = "available";
+pub const STATUS_PARTIAL: &str = "partial";
+pub const STATUS_MISSING: &str = "missing";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CatalogEntry {
+    /// Method name (`f10.company_profile`), MCP name (`data_query`) or route
+    /// (`GET /api/catalog`).
+    pub id: String,
+    /// `rpc` / `mcp` / `rest` / `ws`.
+    pub surface: &'static str,
+    /// `7709`, `7615` or `local`.
+    pub port: &'static str,
+    pub family: String,
+    pub status: &'static str,
+    pub channels: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Counts {
+    pub total: usize,
+    pub rpc: usize,
+    pub mcp: usize,
+    pub rest: usize,
+    pub ws: usize,
+    pub available: usize,
+    pub partial: usize,
+    pub missing: usize,
+    pub ports: BTreeMap<String, usize>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Catalog {
+    pub entries: Vec<CatalogEntry>,
+    pub counts: Counts,
+}
+
+fn entry(
+    id: impl Into<String>,
+    surface: &'static str,
+    port: &'static str,
+    family: impl Into<String>,
+    status: &'static str,
+    channels: &[&'static str],
+    note: Option<&'static str>,
+) -> CatalogEntry {
+    CatalogEntry {
+        id: id.into(),
+        surface,
+        port,
+        family: family.into(),
+        status,
+        channels: channels.to_vec(),
+        note,
+    }
+}
+
+fn rpc_entry(method: &str) -> CatalogEntry {
+    let port = if method.starts_with("f10.") || method == "money_flow.history" {
+        "7615"
+    } else {
+        "7709"
+    };
+    let family = if method.contains('.') {
+        method
+            .split_once('.')
+            .map_or("session", |(service, _)| service)
+    } else {
+        // `ping` / `clear_cache` are session-level, not their own family.
+        "session"
+    };
+    let channels: &[&str] = if method == "quotes.subscribe" {
+        &["ws"]
+    } else if method.starts_with("session.")
+        || matches!(method, "ping" | "clear_cache")
+        || method.starts_with("resources.")
+        || method.starts_with("workdays.")
+    {
+        &["rpc"]
+    } else {
+        &["rpc", "collect"]
+    };
+    let note = match method {
+        "quotes.subscribe" => Some("网关 WS；需 --stream-conns>0"),
+        "quotes.poll_push" | "quotes.drain_pushes" => Some("读取订阅推送缓存，需先订阅"),
+        _ => None,
+    };
+    entry(
+        method,
+        "rpc",
+        port,
+        family,
+        STATUS_AVAILABLE,
+        channels,
+        note,
+    )
+}
+
+fn mcp_entry(name: &str) -> CatalogEntry {
+    let hq = mcp_registry::lookup(name).is_some_and(|tool| tool.hq);
+    let port = if name.starts_with("data_") {
+        "local"
+    } else if hq {
+        "7709"
+    } else {
+        "7615"
+    };
+    let family = name.split_once('_').map_or(name, |(head, _)| head);
+    let note = match name {
+        "data_query" | "data_status" | "data_changes" => {
+            Some("查本地采集库，不是实时行情；需控制台数据库")
+        }
+        "docs_index" => Some("返回 eltdx://docs/* resource URI"),
+        _ => None,
+    };
+    entry(name, "mcp", port, family, STATUS_AVAILABLE, &["mcp"], note)
+}
+
+/// REST/WS surfaces that are not gateway methods. Kept deliberately short:
+/// this is the data-out and operations surface an operator needs to discover.
+fn console_entries() -> Vec<CatalogEntry> {
+    vec![
+        entry(
+            "GET /api/data/changes",
+            "rest",
+            "local",
+            "data-out",
+            STATUS_AVAILABLE,
+            &["rest"],
+            Some("change_log 分页读取；since_seq/next_seq 续传"),
+        ),
+        entry(
+            "WS /api/data/stream",
+            "ws",
+            "local",
+            "data-out",
+            STATUS_AVAILABLE,
+            &["ws"],
+            Some("subscribe/data.change/ping；不占 7709 连接"),
+        ),
+        entry(
+            "GET /api/datasets",
+            "rest",
+            "local",
+            "monitor",
+            STATUS_AVAILABLE,
+            &["rest"],
+            None,
+        ),
+        entry(
+            "GET /api/datasets/{dataset}/coverage",
+            "rest",
+            "local",
+            "monitor",
+            STATUS_AVAILABLE,
+            &["rest"],
+            Some("仅 K 线与新闻支持日期对账"),
+        ),
+        entry(
+            "GET /api/runs",
+            "rest",
+            "local",
+            "runs",
+            STATUS_AVAILABLE,
+            &["rest"],
+            None,
+        ),
+        entry(
+            "GET /api/mcp/tools",
+            "rest",
+            "local",
+            "mcp",
+            STATUS_AVAILABLE,
+            &["rest"],
+            None,
+        ),
+        entry(
+            "GET /api/mcp/calls",
+            "rest",
+            "local",
+            "mcp",
+            STATUS_AVAILABLE,
+            &["rest"],
+            Some("由 eltdx-mcp 进程写入"),
+        ),
+        entry(
+            "GET /api/catalog",
+            "rest",
+            "local",
+            "catalog",
+            STATUS_AVAILABLE,
+            &["rest"],
+            Some("本清单；计数与注册表一致"),
+        ),
+    ]
+}
+
+/// Known gaps. They are listed so the UI can show an honest `○` instead of
+/// pretending the surface is complete; S5 is the stage that closes them.
+fn planned_gaps() -> Vec<CatalogEntry> {
+    let rpc = [
+        ("bond_issuer", "7615", "S5 可转债发行人"),
+        ("bond_same_issuer", "7615", "S5 同发行人转债"),
+        ("bond_top_holders", "7615", "S5 可转债十大持有人"),
+        ("bond_issue", "7615", "S5 可转债发行条款"),
+        ("bond_cash_flow", "7615", "S5 可转债现金流"),
+        ("helpers.bond_premium", "7709", "S5 可转债溢价率"),
+    ];
+    let mut out = rpc
+        .into_iter()
+        .map(|(id, port, note)| entry(id, "rpc", port, "planned", STATUS_MISSING, &[], Some(note)))
+        .collect::<Vec<_>>();
+    for (id, note) in [
+        ("etf_basket", "S5 MCP ETF 篮子"),
+        ("index_close", "S5 MCP 指数收盘"),
+    ] {
+        out.push(entry(
+            id,
+            "mcp",
+            "7615",
+            "planned",
+            STATUS_MISSING,
+            &[],
+            Some(note),
+        ));
+    }
+    for id in ["data.snapshot", "task.subscribe", "stream.lagged"] {
+        out.push(entry(
+            id,
+            "ws",
+            "local",
+            "planned",
+            STATUS_MISSING,
+            &[],
+            Some("S3 未实现；当前以 subscribe/data.change 轮询替代"),
+        ));
+    }
+    out
+}
+
+pub fn entries() -> Vec<CatalogEntry> {
+    let mut out = registry::gateway_methods()
+        .iter()
+        .map(|method| rpc_entry(method))
+        .collect::<Vec<_>>();
+    out.extend(registry::mcp_tool_names().into_iter().map(mcp_entry));
+    out.extend(console_entries());
+    out.extend(planned_gaps());
+    out
+}
+
+pub fn counts(entries: &[CatalogEntry]) -> Counts {
+    let mut counts = Counts {
+        total: entries.len(),
+        ..Counts::default()
+    };
+    for entry in entries {
+        // Surface counts answer "what can I call today"; planned gaps are only
+        // in `missing`, so a 7709 count never includes a method that 404s.
+        if entry.status == STATUS_MISSING {
+            counts.missing += 1;
+        } else {
+            match entry.surface {
+                "rpc" => counts.rpc += 1,
+                "mcp" => counts.mcp += 1,
+                "rest" => counts.rest += 1,
+                "ws" => counts.ws += 1,
+                _ => {}
+            }
+        }
+        match entry.status {
+            STATUS_AVAILABLE => counts.available += 1,
+            STATUS_PARTIAL => counts.partial += 1,
+            _ => {}
+        }
+        *counts.ports.entry(entry.port.to_owned()).or_default() += 1;
+    }
+    counts
+}
+
+pub fn catalog() -> Catalog {
+    let entries = entries();
+    let counts = counts(&entries);
+    Catalog { entries, counts }
+}
+
+/// Contract check shared by the test suite and any caller that wants to fail
+/// closed when the catalog drifts from the registry.
+pub fn validate() -> Result<(), String> {
+    let entries = entries();
+    let mut seen = std::collections::HashSet::new();
+    for entry in &entries {
+        if entry.port.is_empty() || entry.family.is_empty() {
+            return Err(format!("{} has an empty port or family", entry.id));
+        }
+        if !seen.insert((entry.surface, entry.id.clone())) {
+            return Err(format!(
+                "duplicate catalog entry {}/{}",
+                entry.surface, entry.id
+            ));
+        }
+    }
+
+    let methods = registry::gateway_methods();
+    for method in &methods {
+        let matches = entries
+            .iter()
+            .filter(|entry| entry.surface == "rpc" && entry.id == *method)
+            .count();
+        if matches != 1 {
+            return Err(format!("rpc {method} has {matches} catalog entries"));
+        }
+    }
+    for name in registry::mcp_tool_names() {
+        let matches = entries
+            .iter()
+            .filter(|entry| entry.surface == "mcp" && entry.id == name)
+            .count();
+        if matches != 1 {
+            return Err(format!("mcp {name} has {matches} catalog entries"));
+        }
+    }
+    let registered = entries
+        .iter()
+        .filter(|entry| matches!(entry.surface, "rpc" | "mcp") && entry.status != STATUS_MISSING)
+        .count();
+    let (rpc, mcp) = registry::counts();
+    if registered != rpc + mcp {
+        return Err(format!(
+            "catalog has {registered} registered rpc/mcp entries, registry has {}",
+            rpc + mcp
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+
+    #[test]
+    fn catalog_matches_the_registry() {
+        validate().expect("catalog must cover every registered method and tool");
+        let counts = catalog().counts;
+        assert_eq!(counts.rpc, registry::gateway_methods().len());
+        assert_eq!(counts.mcp, registry::mcp_tool_names().len());
+        assert_eq!(
+            counts.total,
+            counts.rpc + counts.mcp + counts.rest + counts.ws + counts.partial + counts.missing
+        );
+        assert_eq!(
+            counts.total,
+            counts.available + counts.partial + counts.missing
+        );
+    }
+
+    #[test]
+    fn known_gaps_are_missing_not_available() {
+        let entries = entries();
+        let gap = entries
+            .iter()
+            .find(|entry| entry.id == "bond_issue")
+            .expect("planned gap is listed");
+        assert_eq!(gap.status, STATUS_MISSING);
+        assert!(gap.channels.is_empty());
+
+        let stream = entries
+            .iter()
+            .find(|entry| entry.id == "WS /api/data/stream")
+            .expect("data stream is listed");
+        assert_eq!(stream.status, STATUS_AVAILABLE);
+        assert_eq!(stream.port, "local");
+    }
+
+    #[test]
+    fn local_data_tools_are_marked_local() {
+        let entries = entries();
+        for name in ["data_query", "data_status", "data_changes"] {
+            let entry = entries
+                .iter()
+                .find(|entry| entry.surface == "mcp" && entry.id == name)
+                .expect("data tool is listed");
+            assert_eq!(entry.port, "local");
+            assert_eq!(entry.channels, vec!["mcp"]);
+        }
+    }
+
+    #[test]
+    fn subscribe_is_ws_only_and_f10_is_7615() {
+        let entries = entries();
+        let subscribe = entries
+            .iter()
+            .find(|entry| entry.id == "quotes.subscribe")
+            .expect("subscribe is listed");
+        assert_eq!(subscribe.channels, vec!["ws"]);
+        let profile = entries
+            .iter()
+            .find(|entry| entry.id == "f10.company_profile")
+            .expect("f10 profile is listed");
+        assert_eq!(profile.port, "7615");
+        assert_eq!(profile.family, "f10");
+    }
+}

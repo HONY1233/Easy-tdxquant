@@ -7,6 +7,7 @@
 
 pub mod batch;
 pub mod compress;
+pub mod data_query;
 pub mod error;
 pub mod maintenance;
 pub mod model;
@@ -354,6 +355,75 @@ mod tests {
             None,
             Some("2026-11-27"),
         )?;
+        Ok(())
+    }
+
+    #[test]
+    fn watermark_never_moves_backwards_and_pause_is_not_a_failure() -> Result<()> {
+        let store = store();
+        let task = NewTask::new(
+            "watermark",
+            7709,
+            "kline",
+            "bars.get",
+            json!({}),
+            CollectionMode::Incremental,
+        );
+        let task_id = store.create_task(&task)?;
+        let run_id = store.start_run(&RunStart {
+            task_id,
+            trigger: "manual",
+            mode: CollectionMode::Incremental,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        })?;
+
+        store.advance_watermark("kline", "port:7709", "2026-11-27", run_id)?;
+        // A backfill of an older range must not rewind the incremental cursor.
+        store.advance_watermark("kline", "port:7709", "2026-11-20", run_id)?;
+        let state = store
+            .get_dataset_state("kline", "port:7709")?
+            .unwrap_or_else(|| panic!("state must exist"));
+        assert_eq!(state.watermark.as_deref(), Some("2026-11-27"));
+
+        // Even a full upsert with an older watermark keeps the newer value.
+        let mut stale = state.clone();
+        stale.watermark = Some("2026-11-01".to_owned());
+        store.upsert_dataset_state(&stale)?;
+        let state = store
+            .get_dataset_state("kline", "port:7709")?
+            .unwrap_or_else(|| panic!("state must exist"));
+        assert_eq!(state.watermark.as_deref(), Some("2026-11-27"));
+
+        store.mark_dataset_paused("kline", "port:7709", run_id)?;
+        let state = store
+            .get_dataset_state("kline", "port:7709")?
+            .unwrap_or_else(|| panic!("state must exist"));
+        assert_eq!(state.status, "paused");
+        assert_eq!(state.consecutive_failures, 0);
+        assert_eq!(state.watermark.as_deref(), Some("2026-11-27"));
+        Ok(())
+    }
+
+    #[test]
+    fn coverage_lists_distinct_kline_days_in_range() -> Result<()> {
+        let store = store();
+        let mut first = bar(12.3);
+        first.trade_date = "2026-11-27".to_owned();
+        let mut second = bar(12.4);
+        second.trade_date = "2026-11-28".to_owned();
+        let mut outside = bar(12.5);
+        outside.trade_date = "2026-12-01".to_owned();
+        store.write_batch(|batch| batch.upsert_klines(&[first, second, outside], Some(1)))?;
+        assert_eq!(
+            store.distinct_kline_dates("sz000001", "2026-11-01", "2026-11-30")?,
+            vec!["2026-11-27".to_owned(), "2026-11-28".to_owned()]
+        );
+        assert!(store
+            .distinct_kline_dates("sh600000", "2026-11-01", "2026-11-30")?
+            .is_empty());
         Ok(())
     }
 

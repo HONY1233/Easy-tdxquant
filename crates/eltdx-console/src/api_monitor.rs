@@ -10,17 +10,20 @@
 //! Freshness therefore needs an anchor (watermark, then last success, then last
 //! attempt) and an expectation (how long this dataset family is allowed to lag).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use eltdx_store::{DatasetExpectation, DatasetState, StoreError};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::clock::{format_iso_utc, now_epoch, parse_iso_utc};
+use crate::collect::Rpc;
 use crate::schedule::{next_due, Schedule};
 use crate::server::{ApiError, ConsoleState};
 
@@ -31,6 +34,7 @@ const MAX_FAILED_SHARDS: usize = 50;
 pub fn routes() -> Router<Arc<ConsoleState>> {
     Router::new()
         .route("/api/datasets", get(list_datasets))
+        .route("/api/datasets/{dataset}/coverage", get(dataset_coverage))
         .route("/api/runs/{id}", get(run_detail))
         .route("/api/schedule", get(list_schedule))
 }
@@ -178,6 +182,107 @@ fn parse_any(value: &str) -> Option<i64> {
 }
 
 // —— /api/runs/{id} ——
+
+#[derive(Debug, Deserialize)]
+struct CoverageQuery {
+    code: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+}
+
+/// Compares stored dates with the exchange calendar.
+///
+/// Only datasets whose rows carry a day can be checked: K-line series (per
+/// code) and news (global). Anything else returns `unsupported` instead of
+/// inventing a denominator from row counts.
+async fn dataset_coverage(
+    State(state): State<Arc<ConsoleState>>,
+    Path(dataset): Path<String>,
+    Query(query): Query<CoverageQuery>,
+) -> Response {
+    let Some(from) = query.from.filter(|value| value.len() == 10) else {
+        return ApiError::bad_request("from must be YYYY-MM-DD").into_response();
+    };
+    let Some(to) = query.to.filter(|value| value.len() == 10) else {
+        return ApiError::bad_request("to must be YYYY-MM-DD").into_response();
+    };
+    if from > to {
+        return ApiError::bad_request("from must not be after to").into_response();
+    }
+
+    let code = query.code.clone();
+    let store = state.store_handle();
+    let dataset_key = dataset.clone();
+    let from_key = from.clone();
+    let to_key = to.clone();
+    let code_key = code.clone();
+    let kind = if dataset_key.starts_with("kline") || dataset_key.contains("bar") {
+        let Some(code) = code_key.clone() else {
+            return ApiError::bad_request("code is required for K-line coverage").into_response();
+        };
+        match tokio::task::spawn_blocking(move || {
+            store.distinct_kline_dates(&code, &from_key, &to_key)
+        })
+        .await
+        {
+            Ok(Ok(dates)) => ("kline", dates),
+            Ok(Err(error)) => return ApiError::internal(error.to_string()).into_response(),
+            Err(error) => return ApiError::internal(error.to_string()).into_response(),
+        }
+    } else if dataset_key.starts_with("news") {
+        match tokio::task::spawn_blocking(move || store.distinct_news_dates(&from_key, &to_key))
+            .await
+        {
+            Ok(Ok(dates)) => ("news", dates),
+            Ok(Err(error)) => return ApiError::internal(error.to_string()).into_response(),
+            Err(error) => return ApiError::internal(error.to_string()).into_response(),
+        }
+    } else {
+        return ApiError::bad_request(format!(
+            "coverage is only defined for kline* and news* datasets, not {dataset_key}"
+        ))
+        .into_response();
+    };
+
+    let expected = state
+        .rpc()
+        .call(
+            "workdays.range",
+            json!({ "start": from.clone(), "end": to.clone() }),
+        )
+        .await;
+    let expected = match expected {
+        Ok(Value::Array(items)) => items
+            .into_iter()
+            .filter_map(|item| item.as_str().map(str::to_owned))
+            .collect::<Vec<_>>(),
+        Ok(other) => {
+            return ApiError::internal(format!("workdays.range returned {other}")).into_response()
+        }
+        Err(error) => {
+            return ApiError::internal(format!("workdays.range failed: {error}")).into_response()
+        }
+    };
+
+    let present: HashSet<String> = kind.1.into_iter().collect();
+    let missing = expected
+        .iter()
+        .filter(|day| !present.contains(*day))
+        .cloned()
+        .collect::<Vec<_>>();
+    Json(json!({
+        "dataset": dataset,
+        "code": code,
+        "from": from,
+        "to": to,
+        "calendar": "workdays",
+        "expected": expected.len(),
+        "present": expected.len().saturating_sub(missing.len()),
+        "missing": missing,
+        "missing_count": missing.len(),
+    }))
+    .into_response()
+}
 
 async fn run_detail(State(state): State<Arc<ConsoleState>>, Path(run_id): Path<i64>) -> Response {
     let store = state.store_handle();

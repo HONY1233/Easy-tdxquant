@@ -38,9 +38,59 @@ pub fn routes() -> Router<Arc<ConsoleState>> {
         .route("/api/financial/archives", get(financial_archives))
         .route("/api/financial/sync", post(financial_sync))
         .route("/api/data/news", get(news))
+        .route("/api/data/changes", get(changes))
+        .route("/api/catalog", get(catalog))
         .route("/api/mcp/tools", get(mcp_tools))
         .route("/api/mcp/tools/{name}/toggle", post(toggle_mcp_tool))
         .route("/api/mcp/calls", get(mcp_calls))
+}
+
+#[derive(Debug, Deserialize)]
+struct ChangesQuery {
+    dataset: Option<String>,
+    since_seq: Option<i64>,
+    limit: Option<i64>,
+}
+
+/// Read-side of `change_log`: the REST fallback for clients that cannot hold a
+/// WebSocket. `next_seq` is the cursor to pass into the next request.
+async fn changes(
+    State(state): State<Arc<ConsoleState>>,
+    _headers: HeaderMap,
+    Query(query): Query<ChangesQuery>,
+) -> Response {
+    let since_seq = query.since_seq.unwrap_or(0).max(0);
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let dataset = query.dataset.filter(|value| !value.trim().is_empty());
+    let store = state.store_handle();
+    let loaded = tokio::task::spawn_blocking(move || {
+        store.changes_since(since_seq, dataset.as_deref(), limit)
+    })
+    .await;
+    match loaded {
+        Ok(Ok(changes)) => {
+            let next_seq = changes.last().map(|change| change.seq).unwrap_or(since_seq);
+            Json(json!({
+                "changes": changes,
+                "next_seq": next_seq,
+                "since_seq": since_seq,
+                "limit": limit,
+            }))
+            .into_response()
+        }
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+/// Port catalog: every registered RPC method and MCP tool plus the console's
+/// own REST/WS surface and the known gaps. Generated from the registry, so the
+/// counts cannot drift from `/api/methods` and `/api/mcp/tools`.
+async fn catalog() -> Response {
+    match serde_json::to_value(eltdx_tools::catalog::catalog()) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
 }
 
 #[derive(Debug, Deserialize)]

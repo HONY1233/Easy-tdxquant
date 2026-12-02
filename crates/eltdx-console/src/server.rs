@@ -22,8 +22,9 @@ use thiserror::Error;
 
 use crate::clock::{format_iso_utc, now_epoch};
 use crate::collect::{
-    build_shards, execute_run_cancellable, start_run, CollectError, Rpc, RunOptions,
+    build_shards, execute_run_controlled, start_run, CollectError, Rpc, RunOptions,
 };
+use crate::news::scope_from_params;
 use crate::retention::{prune, RetentionPolicy, RetentionReport};
 use crate::rpc::ThrottledRpc;
 use crate::runs::RunRegistry;
@@ -240,12 +241,15 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
         .route("/api/tasks/{id}/run", post(run_task_now))
         .route("/api/runs", get(list_runs))
         .route("/api/runs/{id}/cancel", post(cancel_run))
+        .route("/api/runs/{id}/pause", post(pause_run))
+        .route("/api/runs/{id}/resume", post(resume_run))
         .route("/api/maintenance/prune", post(prune_now))
         .route(
             "/api/maintenance/policy",
             get(retention_policy).put(update_retention_policy),
         )
         .merge(crate::api_data::routes())
+        .merge(crate::api_events::routes())
         .merge(crate::api_monitor::routes())
         .merge(crate::api_ops::routes())
         .merge(crate::api_watchlist::routes())
@@ -631,11 +635,28 @@ impl TaskRequest {
         // 「—」，而 scheduler 只在审计日志里报一次，界面上看起来只是「还没到点」。
         Schedule::parse(self.schedule_kind.trim(), self.schedule_expr.as_deref())
             .map_err(|error| ApiError::bad_request(format!("schedule: {error}")))?;
+        // News tasks may omit `method` and describe only `params.news_scope`;
+        // derive the gateway method here so the stored task stays self-describing.
+        let mut method = self.method.trim().to_owned();
+        if method.is_empty() {
+            if self.dataset.starts_with("news") {
+                match scope_from_params(&self.dataset, "", &self.params) {
+                    Ok(Some(scope)) => method = scope.method().to_owned(),
+                    Ok(None) => {}
+                    Err(detail) => return Err(ApiError::bad_request(detail)),
+                }
+            }
+            if method.is_empty() {
+                return Err(ApiError::bad_request(
+                    "method is required unless the news task declares params.news_scope",
+                ));
+            }
+        }
         let mut task = NewTask::new(
             self.name,
             self.port,
             self.dataset,
-            self.method,
+            method,
             self.params,
             mode,
         );
@@ -926,6 +947,7 @@ async fn run_task_now(
         }
     };
     let flag = state.runs.register_run(run_id);
+    let pause = state.runs.pause_flag(run_id);
 
     let background = Arc::clone(&state);
     let pending = task.clone();
@@ -933,7 +955,9 @@ async fn run_task_now(
         let store = Arc::clone(&background.store);
         let gateway = background.rpc();
         let task_id = pending.id;
-        if let Err(error) = execute_run_cancellable(store, gateway, pending, run_id, flag).await {
+        if let Err(error) =
+            execute_run_controlled(store, gateway, pending, run_id, flag, pause, None).await
+        {
             let store = Arc::clone(&background.store);
             let message = error.to_string();
             let _ = tokio::task::spawn_blocking(move || {
@@ -1030,6 +1054,15 @@ fn collect_error(error: CollectError) -> Response {
         CollectError::MissingMethod { task_id } => {
             ApiError::bad_request(format!("task {task_id} has no gateway method")).into_response()
         }
+        CollectError::InvalidWindow { task_id, detail } => {
+            ApiError::bad_request(format!("task {task_id}: {detail}")).into_response()
+        }
+        CollectError::InvalidNewsScope { task_id, detail } => {
+            ApiError::bad_request(format!("task {task_id}: {detail}")).into_response()
+        }
+        CollectError::News(message) => {
+            ApiError::new(StatusCode::BAD_GATEWAY, "news_collect_failed", message).into_response()
+        }
     }
 }
 
@@ -1057,6 +1090,157 @@ async fn cancel_run(
     (
         StatusCode::ACCEPTED,
         Json(json!({ "run_id": id, "cancel": "requested" })),
+    )
+        .into_response()
+}
+
+async fn pause_run(
+    State(state): State<Arc<ConsoleState>>,
+    _headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    if !state.runs.pause_run(id) {
+        return ApiError::new(
+            StatusCode::CONFLICT,
+            "run_not_active",
+            format!("run {id} is not active in this process"),
+        )
+        .into_response();
+    }
+    audit(
+        &state,
+        LOCAL_ACTOR,
+        "run.pause",
+        &format!("collection_runs/{id}"),
+        json!({}),
+        None,
+    );
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({ "run_id": id, "pause": "requested" })),
+    )
+        .into_response()
+}
+
+async fn resume_run(
+    State(state): State<Arc<ConsoleState>>,
+    _headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    let run = {
+        let store = state.store_handle();
+        match tokio::task::spawn_blocking(move || store.get_run(id)).await {
+            Ok(Ok(Some(run))) => run,
+            Ok(Ok(None)) => {
+                return ApiError::new(
+                    StatusCode::NOT_FOUND,
+                    "run_not_found",
+                    format!("run {id} does not exist"),
+                )
+                .into_response()
+            }
+            Ok(Err(error)) => return ApiError::internal(error.to_string()).into_response(),
+            Err(error) => return ApiError::internal(error.to_string()).into_response(),
+        }
+    };
+    if !matches!(run.status.as_str(), "paused" | "failed" | "cancelled") {
+        return ApiError::new(
+            StatusCode::CONFLICT,
+            "run_not_resumable",
+            format!("run {id} is {}", run.status),
+        )
+        .into_response();
+    }
+    let task = {
+        let store = state.store_handle();
+        let task_id = run.task_id;
+        match tokio::task::spawn_blocking(move || store.get_task(task_id)).await {
+            Ok(Ok(Some(task))) => task,
+            Ok(Ok(None)) => {
+                return ApiError::new(
+                    StatusCode::NOT_FOUND,
+                    "task_not_found",
+                    format!("task {} does not exist", run.task_id),
+                )
+                .into_response()
+            }
+            Ok(Err(error)) => return ApiError::internal(error.to_string()).into_response(),
+            Err(error) => return ApiError::internal(error.to_string()).into_response(),
+        }
+    };
+    if !task.enabled {
+        return ApiError::new(
+            StatusCode::CONFLICT,
+            "task_disabled",
+            format!("task {} is disabled", task.id),
+        )
+        .into_response();
+    }
+    if !state.runs.claim_task(task.id) {
+        return ApiError::new(
+            StatusCode::CONFLICT,
+            "task_running",
+            format!("task {} is already running", task.id),
+        )
+        .into_response();
+    }
+
+    let run_id = match start_run(
+        &state.store,
+        &task,
+        &RunOptions {
+            trigger: "resume".to_owned(),
+            resumed_from: Some(id),
+        },
+    )
+    .await
+    {
+        Ok(run_id) => run_id,
+        Err(error) => {
+            state.runs.release_task(task.id);
+            return collect_error(error);
+        }
+    };
+    let flag = state.runs.register_run(run_id);
+    let pause = state.runs.pause_flag(run_id);
+
+    let background = Arc::clone(&state);
+    let pending = task.clone();
+    tokio::spawn(async move {
+        let store = Arc::clone(&background.store);
+        let gateway = background.rpc();
+        let task_id = pending.id;
+        if let Err(error) =
+            execute_run_controlled(store, gateway, pending, run_id, flag, pause, Some(id)).await
+        {
+            let store = Arc::clone(&background.store);
+            let message = error.to_string();
+            let _ = tokio::task::spawn_blocking(move || {
+                store.append_audit(
+                    "system",
+                    "task.resume_error",
+                    &format!("collection_runs/{run_id}"),
+                    &json!({ "error": message }),
+                    None,
+                )
+            })
+            .await;
+        }
+        background.runs.finish_run(run_id);
+        background.runs.release_task(task_id);
+    });
+
+    audit(
+        &state,
+        LOCAL_ACTOR,
+        "run.resume",
+        &format!("collection_runs/{id}"),
+        json!({ "run_id": run_id }),
+        None,
+    );
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({ "run_id": run_id, "resumed_from": id, "status": "running" })),
     )
         .into_response()
 }

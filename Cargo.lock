@@ -730,6 +730,7 @@ dependencies = [
  "clap",
  "eltdx",
  "eltdx-console",
+ "eltdx-store",
  "eltdx-tools",
  "serde",
  "serde_json",

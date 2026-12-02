@@ -468,7 +468,7 @@ pub struct AuditEntry {
     pub ip: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ChangeEntry {
     pub seq: i64,
     pub dataset: String,

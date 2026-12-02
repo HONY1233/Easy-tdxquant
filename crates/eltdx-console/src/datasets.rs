@@ -482,6 +482,13 @@ fn persist_klines(
         .get("adjust_mode")
         .and_then(Value::as_str)
         .unwrap_or("none");
+    // `delisted_bars.get` marks its payloads; ordinary K-line payloads omit the
+    // field and keep the historical `tdx` label.
+    let source = payload
+        .get("source")
+        .and_then(Value::as_str)
+        .unwrap_or("tdx")
+        .to_owned();
     let mut rows: Vec<KlineRow> = Vec::with_capacity(bars.len());
     let mut watermark: Option<String> = None;
     for bar in bars {
@@ -493,7 +500,7 @@ fn persist_klines(
         };
         rows.push(KlineRow {
             code: code.clone(),
-            source: "tdx".to_owned(),
+            source: source.clone(),
             period: period.to_owned(),
             adjust: adjust.to_owned(),
             trade_date: trade_date.to_owned(),
@@ -797,6 +804,40 @@ mod tests {
         assert_eq!(rows[0].trade_date, "2026-11-27");
         assert_eq!(rows[0].adjust, "qfq");
         assert_eq!(rows[0].close, Some(12.23));
+    }
+
+    #[test]
+    fn delisted_kline_payload_keeps_its_source_label() {
+        let store = store();
+        let payload = json!({
+            "code": "000001",
+            "exchange": "sz",
+            "source": "delisted",
+            "period_name": "day",
+            "adjust_mode": "none",
+            "bars": [
+                {"time": "2020-12-31T15:00:00+08:00", "open": 3.1, "high": 3.2, "low": 3.0, "close": 3.15, "volume_lots": 100.0, "amount": 315.0}
+            ]
+        });
+        let outcome = match persist_typed(
+            &store,
+            "kline.delisted",
+            &payload,
+            &json!({}),
+            "2026-12-02",
+            21,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("persist: {error}"),
+        };
+        assert_eq!(outcome.rows, 1);
+        let rows = match store.list_klines(Some("sz000001"), Some("day"), 10, 0) {
+            Ok(rows) => rows,
+            Err(error) => panic!("list: {error}"),
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].source, "delisted");
+        assert_eq!(rows[0].adjust, "none");
     }
 
     #[test]

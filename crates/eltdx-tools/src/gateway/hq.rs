@@ -7,7 +7,7 @@ use eltdx::{
     EventTimeSource, MissingPolicy, OperationOptions, PageOptions, QuoteCategory, QuoteSort,
     RawPolicy, Security, SpecialLimitQuery, StatsQuery, TdxClient, TradingDate,
 };
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use super::quote::{self, hex, identity, raw, record};
 use super::{date, market, securities, Arguments, Result, RpcError};
@@ -75,6 +75,11 @@ pub(super) const METHODS: &[&str] = &[
     "corporate.capital_changes",
     "corporate.adjustment_factors",
     "corporate.finance_batch",
+    "money_flow.daily",
+    "money_flow.history",
+    "delisted_bars.get",
+    "company_info.category",
+    "company_info.content",
     "limits.special",
     "limits.scan_special",
     "workdays.today",
@@ -102,6 +107,9 @@ pub(super) fn call(client: &TdxClient, method: &str, params: Value) -> Result<Va
         }
         "limits" => limits(client, name, params),
         "workdays" => workdays(client, name, params),
+        "money_flow" => money_flow(client, name, params),
+        "delisted_bars" => delisted_bars(client, params),
+        "company_info" => company_info(client, name, params),
         _ => {
             Arguments::bind(params, &[])?;
             let session = client.session();
@@ -134,6 +142,319 @@ pub(super) fn call(client: &TdxClient, method: &str, params: Value) -> Result<Va
                 _ => Err(RpcError::internal("unregistered session method")),
             }
         }
+    }
+}
+
+fn f10_value(value: &eltdx::f10::JsonValue) -> Result<Value> {
+    let bytes = value
+        .to_json_bytes()
+        .map_err(|error| RpcError::internal(error.to_string()))?;
+    serde_json::from_slice(&bytes).map_err(|error| RpcError::internal(error.to_string()))
+}
+
+fn raw_options(args: &Arguments) -> Result<OperationOptions> {
+    let policy = if args.default("include_raw", false)? {
+        RawPolicy::RetainPayload
+    } else {
+        RawPolicy::Omit
+    };
+    Ok(OperationOptions::default().with_raw(policy))
+}
+
+fn money_flow(client: &TdxClient, name: &str, params: Value) -> Result<Value> {
+    match name {
+        "daily" => {
+            let args = Arguments::bind(params, &["codes", "include_raw", "batch_size"])?;
+            let code = args.required("codes")?;
+            let ids = securities(code)?;
+            let single = code.is_string();
+            let batch_size = args.optional::<usize>("batch_size")?.unwrap_or(75);
+            if batch_size == 0 || batch_size > 200 {
+                return Err(RpcError::value("batch_size must be between 1 and 200"));
+            }
+            let options = raw_options(&args)?;
+            let mut blocks = Map::new();
+            for chunk in ids.chunks(batch_size) {
+                let outcome = client.money_flow().daily_many(chunk, &options)?;
+                for item in outcome.items() {
+                    let BatchItemState::Present(row) = item.state() else {
+                        return Err(RpcError::value(format!(
+                            "missing code: {}",
+                            item.security()
+                        )));
+                    };
+                    let records = row
+                        .records()
+                        .iter()
+                        .map(|record| {
+                            let [super_large, large, medium, small] = record.main_size_net();
+                            let [buy_super_large, buy_large, buy_medium, buy_small] =
+                                record.main_buy_size_net();
+                            json!({
+                                "date_raw": record.date_raw(),
+                                "date": record.date().map(|date| format!("{date}")),
+                                "total_amount": record.total_amount().value().as_f64(),
+                                "buckets": record.buckets(),
+                                "main_net": record.main_net().value().as_f64(),
+                                "main_ratio": record.main_ratio().value().as_f64(),
+                                "main_buy_net": record.main_buy_net().value().as_f64(),
+                                "main_buy_ratio": record.main_buy_ratio().value().as_f64(),
+                                "main_super_large_net": super_large.value().as_f64(),
+                                "main_large_net": large.value().as_f64(),
+                                "main_medium_net": medium.value().as_f64(),
+                                "main_small_net": small.value().as_f64(),
+                                "main_buy_super_large_net": buy_super_large.value().as_f64(),
+                                "main_buy_large_net": buy_large.value().as_f64(),
+                                "main_buy_medium_net": buy_medium.value().as_f64(),
+                                "main_buy_small_net": buy_small.value().as_f64(),
+                                "raw": record.raw_values(),
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    blocks.insert(format!("{}", item.security()), Value::Array(records));
+                }
+            }
+            if single && blocks.len() == 1 {
+                return Ok(blocks.into_values().next().unwrap_or(Value::Null));
+            }
+            Ok(Value::Object(blocks))
+        }
+        "history" => {
+            let args = Arguments::bind(params, &["code", "days", "start", "count", "include_raw"])?;
+            let code = args.required("code")?;
+            if !code.is_string() {
+                return Err(RpcError::value(
+                    "money_flow.history accepts exactly one code",
+                ));
+            }
+            let id = securities(code)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| RpcError::value("code is required"))?;
+            let code_label = format!("{id}");
+            let days = args.default("days", 20u32)?;
+            let start = args.default("start", 0usize)?;
+            let count = args.optional::<u32>("count")?;
+            let count = count
+                .map(|value| {
+                    NonZeroU32::new(value).ok_or_else(|| RpcError::value("count must be positive"))
+                })
+                .transpose()?;
+            let query = eltdx::services::MoneyFlowHistoryQuery::new(id.into())
+                .with_days(days)?
+                .with_start(start)
+                .with_count(count)?;
+            let options = raw_options(&args)?;
+            let series = client
+                .f10()
+                .money_flow_history()
+                .history(&query, &options)?;
+            let rows = series
+                .rows()
+                .iter()
+                .map(|row| -> Result<Value> {
+                    let mut object = Map::new();
+                    for (name, value) in row.raw().python_projection() {
+                        let value = f10_value(value)?;
+                        object.insert(name, value);
+                    }
+                    object.insert(
+                        "trade_date".to_owned(),
+                        json!(row.trade_date().map(|date| format!("{date}"))),
+                    );
+                    object.insert(
+                        "listing_date".to_owned(),
+                        json!(row.listing_date().map(|date| format!("{date}"))),
+                    );
+                    Ok(Value::Object(object))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Ok(json!({
+                "code": code_label,
+                "days": days,
+                "start": start,
+                "source_row_count": series.source_row_count(),
+                "rows": rows,
+            }))
+        }
+        _ => Err(RpcError::internal("unregistered money_flow method")),
+    }
+}
+
+fn delisted_bars(client: &TdxClient, params: Value) -> Result<Value> {
+    use eltdx::types::DelistedQuery;
+    let args = Arguments::bind(
+        params,
+        &[
+            "code",
+            "start",
+            "count",
+            "include_raw",
+            "all_pages",
+            "page_size",
+            "max_pages",
+            "batch_size",
+        ],
+    )?;
+    let code = args.required("code")?;
+    let ids = securities(code)?;
+    let batch_size = args.optional::<usize>("batch_size")?.unwrap_or(1);
+    if batch_size == 0 || batch_size > 200 {
+        return Err(RpcError::value("batch_size must be between 1 and 200"));
+    }
+    let all = args.default("all_pages", false)?;
+    let count = args.default(if all { "page_size" } else { "count" }, 800usize)?;
+    let start = args.default("start", 0u16)?;
+    let mut query = DelistedQuery::new().with_start(start)?.with_count(count)?;
+    if all {
+        let size = count;
+        let maximum = match args.value("max_pages") {
+            Some(Value::Null) => (u16::MAX as usize / size.max(1)) + 2,
+            Some(_) => args.get("max_pages")?,
+            None => 20,
+        };
+        query = query.with_pages(PageOptions::new(
+            size,
+            maximum,
+            size.saturating_mul(maximum),
+        )?)?;
+    }
+    let options = raw_options(&args)?;
+    let mut rows = Map::new();
+    for chunk in ids.chunks(batch_size) {
+        let outcome = if all {
+            client
+                .klines()
+                .delisted_collect_many(chunk, &query, &options)?
+        } else {
+            client
+                .klines()
+                .delisted_page_many(chunk, &query, &options)?
+        };
+        for item in outcome.items() {
+            let BatchItemState::Present(series) = item.state() else {
+                return Err(RpcError::value(format!(
+                    "missing code: {}",
+                    item.security()
+                )));
+            };
+            let bars = series
+                .bars()
+                .items()
+                .iter()
+                .map(|bar| {
+                    json!({
+                        "time": event_time(bar.time()),
+                        "open": bar.open().as_f64(),
+                        "close": bar.close().as_f64(),
+                        "high": bar.high().as_f64(),
+                        "low": bar.low().as_f64(),
+                        "last_close": bar.last_close().map(|price| price.as_f64()),
+                        "volume_raw": bar.volume_word(),
+                        "amount_raw": bar.amount_word(),
+                        "volume_wire_value": bar.volume().source_value().as_f64(),
+                        "volume_lots": bar.volume().value().as_f64(),
+                        "amount": bar.amount().value().as_f64(),
+                    })
+                })
+                .collect::<Vec<_>>();
+            rows.insert(
+                format!("{}", item.security()),
+                json!({
+                    "code": format!("{}", item.security()),
+                    "exchange": item.security().market().code(),
+                    "source": "delisted",
+                    "period_name": "day",
+                    "adjust_mode": "none",
+                    "bars": bars,
+                }),
+            );
+        }
+    }
+    if code.is_string() && rows.len() == 1 {
+        return Ok(rows.into_values().next().unwrap_or(Value::Null));
+    }
+    Ok(Value::Object(rows))
+}
+
+fn company_info(client: &TdxClient, name: &str, params: Value) -> Result<Value> {
+    use eltdx::CompanySectionQuery;
+    match name {
+        "category" => {
+            let args = Arguments::bind(params, &["code", "include_raw"])?;
+            let code = args.required("code")?;
+            let id = securities(code)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| RpcError::value("code is required"))?;
+            let options = raw_options(&args)?;
+            let table = client.company_info().category(&id, &options)?;
+            let rows = table
+                .rows()
+                .iter()
+                .map(|row| {
+                    json!({
+                        "name": row.name(),
+                        "filename": row.filename(),
+                        "offset": row.offset(),
+                        "length": row.length(),
+                    })
+                })
+                .collect::<Vec<_>>();
+            Ok(json!({"code": format!("{id}"), "sections": rows}))
+        }
+        "content" => {
+            let args = Arguments::bind(
+                params,
+                &[
+                    "code",
+                    "section",
+                    "filename",
+                    "offset",
+                    "length",
+                    "include_raw",
+                ],
+            )?;
+            let code = args.required("code")?;
+            let id = securities(code)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| RpcError::value("code is required"))?;
+            let section = args.optional::<String>("section")?;
+            let filename = args.optional::<String>("filename")?;
+            let options = raw_options(&args)?;
+            let (filename, offset, length) = if let Some(filename) = filename {
+                (
+                    filename,
+                    args.default("offset", 0u32)?,
+                    args.default("length", 8192u32)?,
+                )
+            } else {
+                let section = section.ok_or_else(|| {
+                    RpcError::value("company_info.content needs section or filename")
+                })?;
+                let table = client.company_info().category(&id, &options)?;
+                let row = table
+                    .rows()
+                    .iter()
+                    .find(|row| row.name().eq_ignore_ascii_case(&section))
+                    .ok_or_else(|| {
+                        RpcError::value(format!("unknown company section: {section:?}"))
+                    })?;
+                (row.filename().to_owned(), row.offset(), row.length())
+            };
+            let query = CompanySectionQuery::new(filename, offset, length)?;
+            let text = client.company_info().content(&id, &query, &options)?;
+            Ok(json!({
+                "code": format!("{id}"),
+                "filename": text.filename(),
+                "offset": text.offset(),
+                "requested_length": text.requested_length(),
+                "decoding_had_errors": text.decoding_had_errors(),
+                "text": text.text(),
+            }))
+        }
+        _ => Err(RpcError::internal("unregistered company_info method")),
     }
 }
 

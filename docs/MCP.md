@@ -55,6 +55,8 @@ Windows 上找不到脚本时，可以直接指定安装 `eltdx` 的 Python：
 | `eltdx_capital_changes` | 查询标签 1..15 的股本变迁和权息资料，默认每批 75 只 |
 | `eltdx_adjustment_factors` | 根据权息资料计算本地前、后复权系数，默认每批 75 只 |
 | `eltdx_money_flow` | 查询最近日资金流向、主力/主买净额和两种口径的四档净额，默认每批 75 只 |
+| `eltdx_delisted_kline` | 查询退市日线（不复权）；`start`/`count` 分页，`all_pages` 连续翻页 |
+| `eltdx_company_info` | 查询公司信息目录；给 `section` 或 `filename` 时返回正文（GBK 严格解码） |
 | `eltdx_daily_price_limits` | 按指定交易日的日线、权息和市场规则计算涨跌停价；`trade_date` 必填 |
 | `eltdx_minute` | 查询当前或指定日期分时；`code` 可传单只或多只证券，列表时 `batch_size` 控制并发数 |
 | `eltdx_trades` | 查询一页当前或历史成交明细；`code` 可传单只或多只证券，列表时 `batch_size` 控制并发数 |
@@ -99,6 +101,25 @@ F10 工具保留服务端返回的原始字段名，同时在每个 `result_sets
 | 工具 | 作用 |
 | --- | --- |
 | `eltdx_docs_index` | 返回项目主要文档的 `eltdx://docs/*` resource URI |
+
+### 本地数据集
+
+以下 3 个工具由 Rust `eltdx-mcp` 提供，读取控制台采集库，不访问 7709/7615：
+
+| 工具 | 作用 |
+| --- | --- |
+| `eltdx_data_query` | 分页读取白名单数据集（`dataset` 必填；`filters`、`fields`、`limit`、`cursor` 可选） |
+| `eltdx_data_status` | 返回数据集水位、最近成功/尝试、状态与 `latest_change_seq`（`dataset` 可选） |
+| `eltdx_data_changes` | 按 `since_seq` 读取 `change_log`，返回 `changes`、`next_seq`（`dataset` 可选） |
+
+数据库路径按 `--db PATH` → `ELTDX_CONSOLE_DB` → 控制台默认路径（Windows
+`%APPDATA%\eltdx\console.db`，Linux `$XDG_DATA_HOME/eltdx/console.db` 或
+`~/.local/share/eltdx/console.db`）的顺序解析。文件不存在时行情/F10 工具照常可用，只有这 3 个
+工具返回“local database is not configured”。`data_query` 没有 SQL 透传：表名、过滤键和列名固定，
+`filters`、`limit`、`cursor` 由工具校验，`fields` 只做列投影。
+
+服务每次 `tools/call` 都会写 `mcp_call_log`，并在执行前读取控制台的 `mcp_tools` 启停状态；被停用
+的工具返回 JSON-RPC 错误 `-32602`（`Tool disabled by the local console`）。
 
 服务还发布 `eltdx://docs/*` MCP resources，可直接读取 MCP、API、方法、字段、7709 命令、F10 和 Helper 文档。
 
