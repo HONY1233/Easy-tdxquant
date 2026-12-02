@@ -93,6 +93,48 @@ jobs:
           }
           "GUI smoke: $($out.Trim())"
 
+      # Portable mode and the backup/restore endpoints only exist inside the
+      # packaged EXE, so they are exercised here against the real console
+      # server rather than in a unit test.
+      - name: Portable data directory, backup and restore
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD "target\x86_64-pc-windows-msvc\release\eltdx.exe"
+          $portable = Join-Path $env:RUNNER_TEMP 'eltdx-portable'
+          New-Item -ItemType Directory -Path $portable -Force | Out-Null
+          $env:ELTDX_DATA_DIR = $portable
+          $gui = Start-Process -FilePath $exe -PassThru
+          try {
+            $base = $null
+            for ($i = 0; $i -lt 60; $i++) {
+              foreach ($port in 8787..8794) {
+                try {
+                  $health = Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/health" -TimeoutSec 1
+                  if ($health.ok -eq $true -and $health.db.path.StartsWith($portable, [StringComparison]::OrdinalIgnoreCase)) {
+                    $base = "http://127.0.0.1:$port"
+                    break
+                  }
+                } catch {}
+              }
+              if ($base) { break }
+              Start-Sleep -Milliseconds 500
+            }
+            if (-not $base) { throw "portable console did not start under $portable" }
+            if (-not $health.db.portable) { throw "portable flag missing from health: $health" }
+            $created = Invoke-RestMethod -Method Post -Uri "$base/api/backup" -ContentType 'application/json' -Body '{"name":"ci"}'
+            if ($created.name -ne 'ci.db') { throw "backup name mismatch: $created" }
+            $list = Invoke-RestMethod -Uri "$base/api/backups"
+            if (-not ($list.backups | Where-Object { $_.name -eq 'ci.db' })) { throw "backup not listed: $list" }
+            $restored = Invoke-RestMethod -Method Post -Uri "$base/api/restore" -ContentType 'application/json' -Body '{"file":"ci.db"}'
+            if ($restored.restored -ne 'ci.db' -or -not $restored.restart_recommended) { throw "restore mismatch: $restored" }
+            "Portable mode and backup/restore: $base"
+          } finally {
+            if (-not $gui.HasExited) { Stop-Process -Id $gui.Id -Force }
+            $gui.WaitForExit()
+            Remove-Item Env:\ELTDX_DATA_DIR
+          }
+          "GUI smoke: $($out.Trim())"
+
       - name: Smoke test CLI, MCP, HTTP and GUI startup
         shell: pwsh
         run: |
