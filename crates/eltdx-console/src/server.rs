@@ -5,11 +5,13 @@
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::extract::{Json, Path, State};
+use axum::extract::{Json, Path, Request, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
@@ -91,6 +93,52 @@ pub const STREAM_CODES_PER_SOCKET: usize = 100;
 /// 8; beyond that the win is small and the upstream starts looking like abuse.
 pub const MAX_POOL_SIZE: usize = 32;
 
+/// Which data-out surfaces answer right now.
+///
+/// Atomic rather than a router rebuild: axum routers are immutable once built,
+/// so a toggle writes a flag here and the gates below turn it into 404. That
+/// also keeps the endpoint list stable for the UI — no "route disappeared".
+pub struct Egress {
+    rest: AtomicBool,
+    csv: AtomicBool,
+    stream: AtomicBool,
+    quotes: AtomicBool,
+    mcp: AtomicBool,
+}
+
+impl Egress {
+    fn from_store(store: &Store) -> Self {
+        let read = |key: &str| AtomicBool::new(crate::api_settings::effective_bool(store, key));
+        Self {
+            rest: read("egress.rest.enabled"),
+            csv: read("egress.csv.enabled"),
+            stream: read("egress.stream.enabled"),
+            quotes: read("egress.quotes.enabled"),
+            mcp: read("egress.mcp.enabled"),
+        }
+    }
+
+    pub fn rest(&self) -> bool {
+        self.rest.load(Ordering::Relaxed)
+    }
+
+    pub fn csv(&self) -> bool {
+        self.csv.load(Ordering::Relaxed)
+    }
+
+    pub fn stream(&self) -> bool {
+        self.stream.load(Ordering::Relaxed)
+    }
+
+    pub fn quotes(&self) -> bool {
+        self.quotes.load(Ordering::Relaxed)
+    }
+
+    pub fn mcp(&self) -> bool {
+        self.mcp.load(Ordering::Relaxed)
+    }
+}
+
 pub struct ConsoleState {
     store: Arc<Store>,
     gateway: GatewayHandle,
@@ -101,6 +149,13 @@ pub struct ConsoleState {
     /// Sockets reserved for the live-quote endpoint; zero means it is not
     /// mounted and collection owns the whole pool.
     stream_conns: usize,
+    /// Gateway connections this process owns.
+    pool_size: usize,
+    /// Data-out switches, read by the router gates on every request.
+    egress: Egress,
+    /// Port this process actually bound, so the settings API can tell a saved
+    /// port apart from the one still in effect.
+    port: u16,
 }
 
 /// Table counters are full scans; the console polls the overview every 15 s.
@@ -150,13 +205,20 @@ impl ConsoleState {
         gateway: GatewayHandle,
         pool_size: usize,
         stream_conns: usize,
+        egress: Egress,
+        port: u16,
     ) -> Self {
         // A subscription pins its sockets for its whole lifetime and never
         // passes through the gate, so the budget collection is allowed to use
         // has to exclude them up front. Passing the full pool here is what
         // produced `operation deadline elapsed` on 6 of 8 shards before the gate
-        // existed.
-        let collect_conns = pool_size.saturating_sub(stream_conns);
+        // existed. When live quotes are switched off those sockets are free and
+        // collection gets the whole pool back.
+        let collect_conns = if egress.quotes() {
+            pool_size.saturating_sub(stream_conns)
+        } else {
+            pool_size
+        };
         let rpc = ThrottledRpc::new(gateway.clone(), collect_conns);
         Self {
             store,
@@ -166,7 +228,57 @@ impl ConsoleState {
             started: Instant::now(),
             counts: Mutex::new(CountCache::default()),
             stream_conns,
+            pool_size,
+            egress,
+            port,
         }
+    }
+
+    /// Port this process actually bound.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Data-out switches, read on every request by the router gates.
+    pub fn egress(&self) -> &Egress {
+        &self.egress
+    }
+
+    /// Re-reads the switches from `settings` and rebalances the collection
+    /// gate. Called after any settings write so `PUT /api/settings` and
+    /// `/api/egress` cannot disagree about what is enabled.
+    pub fn reload_egress(&self) {
+        let read = |key: &str| crate::api_settings::effective_bool(&self.store, key);
+        self.egress
+            .rest
+            .store(read("egress.rest.enabled"), Ordering::Relaxed);
+        self.egress
+            .csv
+            .store(read("egress.csv.enabled"), Ordering::Relaxed);
+        self.egress
+            .stream
+            .store(read("egress.stream.enabled"), Ordering::Relaxed);
+        self.egress
+            .quotes
+            .store(read("egress.quotes.enabled"), Ordering::Relaxed);
+        self.egress
+            .mcp
+            .store(read("egress.mcp.enabled"), Ordering::Relaxed);
+        self.rpc.set_capacity(self.collection_capacity());
+    }
+
+    /// Connections collection may use right now. Reserved quote sockets only
+    /// count against it while the quote endpoint is actually enabled.
+    fn collection_capacity(&self) -> usize {
+        if self.egress.quotes() {
+            self.pool_size.saturating_sub(self.stream_conns)
+        } else {
+            self.pool_size
+        }
+    }
+
+    pub(crate) fn stream_conns(&self) -> usize {
+        self.stream_conns
     }
 
     pub fn store(&self) -> &Store {
@@ -226,6 +338,16 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
     // Taken before `state` is moved into `with_state`. Both sides are `Router<()>`
     // afterwards, so the merge is by path rather than by nesting.
     let stream = state.stream_router();
+    let rest = crate::api_data::data_routes().layer(middleware::from_fn_with_state(
+        Arc::clone(&state),
+        gate_rest,
+    ));
+    let mcp = crate::api_data::mcp_routes()
+        .layer(middleware::from_fn_with_state(Arc::clone(&state), gate_mcp));
+    let events = crate::api_events::routes().layer(middleware::from_fn_with_state(
+        Arc::clone(&state),
+        gate_stream,
+    ));
     let app = Router::new()
         .route("/", get(index))
         .route("/api/health", get(health))
@@ -248,16 +370,77 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
             "/api/maintenance/policy",
             get(retention_policy).put(update_retention_policy),
         )
-        .merge(crate::api_data::routes())
-        .merge(crate::api_events::routes())
+        .merge(rest)
+        .merge(events)
+        .merge(mcp)
         .merge(crate::api_monitor::routes())
         .merge(crate::api_ops::routes())
-        .merge(crate::api_watchlist::routes())
-        .with_state(state);
-    match stream {
+        .merge(crate::api_egress::routes())
+        .merge(crate::api_presets::routes())
+        .merge(crate::api_settings::routes())
+        .merge(crate::api_watchlist::routes());
+    // The live-quote router is built by the gateway and has no state type, so
+    // it gets a closure gate instead of `from_fn_with_state`.
+    let quotes = stream.map(|router| {
+        let state = Arc::clone(&state);
+        router.layer(middleware::from_fn(move |request: Request, next: Next| {
+            let state = Arc::clone(&state);
+            async move {
+                if state.egress().quotes() {
+                    next.run(request).await
+                } else {
+                    StatusCode::NOT_FOUND.into_response()
+                }
+            }
+        }))
+    });
+    let app = app.with_state(state);
+    match quotes {
         Some(stream) => app.merge(stream),
         None => app,
     }
+}
+
+/// Data-out gate: 404 rather than 403, so a disabled surface does not tell a
+/// caller that it exists.
+async fn gate_rest(
+    State(state): State<Arc<ConsoleState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if !state.egress().rest() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if !state.egress().csv() && wants_csv(request.uri().query()) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    next.run(request).await
+}
+
+fn wants_csv(query: Option<&str>) -> bool {
+    query.is_some_and(|query| query.split('&').any(|pair| pair == "format=csv"))
+}
+
+async fn gate_mcp(
+    State(state): State<Arc<ConsoleState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if !state.egress().mcp() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    next.run(request).await
+}
+
+async fn gate_stream(
+    State(state): State<Arc<ConsoleState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if !state.egress().stream() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    next.run(request).await
 }
 
 /// Opens every pool connection before the first real request needs one.
@@ -314,10 +497,17 @@ async fn warm_pool(rpc: ThrottledRpc, pool_size: usize) {
 /// Builds the shared state, binds the listener and serves until shutdown.
 pub async fn run(config: ConsoleConfig) -> Result<(), ConsoleError> {
     let store = Arc::new(Store::open(&config.db_path)?);
-    if let Some(port) = store.get_setting("console.port")? {
-        if port.parse::<u16>().ok() != Some(config.port) {
-            store.set_setting("console.port", &config.port.to_string())?;
-        }
+    // Seed the block only when it is missing or unusable. A valid stored port
+    // is the operator's preference for the next GUI launch; overwriting it with
+    // whatever port this process happened to bind would silently lose that
+    // choice.
+    let stored_port = store.get_setting(crate::api_settings::CONSOLE_PORT)?;
+    let stored_port_usable = stored_port
+        .as_deref()
+        .and_then(|value| value.trim().parse::<u16>().ok())
+        .is_some_and(|port| port >= 1024);
+    if !stored_port_usable {
+        store.set_setting(crate::api_settings::CONSOLE_PORT, &config.port.to_string())?;
     }
     if config.pool_size == 0 || config.pool_size > MAX_POOL_SIZE {
         return Err(ConsoleError::Invalid(format!(
@@ -333,6 +523,7 @@ pub async fn run(config: ConsoleConfig) -> Result<(), ConsoleError> {
         )));
     }
     let client = TdxClient::builder().pool_size(config.pool_size).build()?;
+    let egress = Egress::from_store(&store);
     let state = Arc::new(ConsoleState::new(
         store,
         // The subscription limit mirrors the reservation: one group per reserved
@@ -342,6 +533,8 @@ pub async fn run(config: ConsoleConfig) -> Result<(), ConsoleError> {
         GatewayHandle::new(client).with_subscription_groups(config.stream_conns),
         config.pool_size,
         config.stream_conns,
+        egress,
+        config.port,
     ));
     let app = router(Arc::clone(&state));
     // Before serving: a request that arrives first would otherwise pay the
@@ -1454,3 +1647,38 @@ impl IntoResponse for ApiError {
 const INDEX_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/index.html"));
 #[cfg(not(console_web_dist))]
 const INDEX_HTML: &str = include_str!("web/index.html");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn csv_suffix_is_detected_only_as_a_format_value() {
+        assert!(wants_csv(Some("format=csv")));
+        assert!(wants_csv(Some("code=sh600519&format=csv")));
+        assert!(!wants_csv(Some("format=csvx")));
+        assert!(!wants_csv(Some("code=format=csv")));
+        assert!(!wants_csv(None));
+    }
+
+    #[test]
+    fn egress_flags_default_to_on_and_follow_settings() {
+        let store = match Store::open_in_memory() {
+            Ok(store) => store,
+            Err(error) => panic!("in-memory store: {error}"),
+        };
+        let defaults = Egress::from_store(&store);
+        assert!(defaults.rest());
+        assert!(defaults.csv());
+        assert!(defaults.stream());
+        assert!(defaults.quotes());
+        assert!(defaults.mcp());
+
+        if let Err(error) = store.set_setting("egress.rest.enabled", "false") {
+            panic!("write setting: {error}");
+        }
+        let updated = Egress::from_store(&store);
+        assert!(!updated.rest());
+        assert!(updated.csv());
+    }
+}

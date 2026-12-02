@@ -212,6 +212,27 @@ fn data_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Port stored through the settings API, or the built-in default.
+///
+/// Read-only and best-effort: a missing or unreadable database must not stop
+/// the window from opening, and an out-of-range value is ignored rather than
+/// trusted. The stored value is a preference, not a guarantee — if it is busy,
+/// `pick_port` still falls through to the next free port.
+fn preferred_port(db: &Path) -> u16 {
+    let stored = eltdx_store::Store::open_readonly(db)
+        .ok()
+        .and_then(|store| {
+            store
+                .get_setting(eltdx_console::api_settings::CONSOLE_PORT)
+                .ok()
+                .flatten()
+        });
+    stored
+        .and_then(|value| value.trim().parse::<u16>().ok())
+        .filter(|port| *port >= 1024)
+        .unwrap_or(DEFAULT_PORT)
+}
+
 /// What a launch should do with a port.
 enum Startup {
     /// Nothing owns this port: start the console here.
@@ -227,7 +248,8 @@ enum Startup {
 /// guard: an eltdx console answering there with the same database path wins.
 /// A port held by unrelated software is skipped rather than reported as ours.
 fn pick_port(db: &Path) -> Startup {
-    for port in DEFAULT_PORT..DEFAULT_PORT.saturating_add(PORT_SCAN_LIMIT) {
+    let preferred = preferred_port(db);
+    for port in preferred..preferred.saturating_add(PORT_SCAN_LIMIT) {
         if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() {
             return Startup::Start(port);
         }

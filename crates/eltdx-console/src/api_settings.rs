@@ -1,0 +1,382 @@
+//! Runtime settings: the single write path for operator-tunable behaviour.
+//!
+//! The table below is the contract. A key that is not declared here is
+//! rejected instead of stored: a typo that saves successfully is worse than an
+//! error, because the console would then report a setting it never honours.
+//!
+//! Reads fall back to the declared default when a key has never been written,
+//! so a fresh database needs no seed row for every option.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use eltdx_store::Store;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+
+use crate::server::{audit, require_actor, ApiError, ConsoleState};
+
+/// Port the console binds on the next start.
+pub const CONSOLE_PORT: &str = "console.port";
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Bool,
+    Int { min: i64, max: i64 },
+    Enum(&'static [&'static str]),
+}
+
+struct Spec {
+    key: &'static str,
+    kind: Kind,
+    default: &'static str,
+    restart_required: bool,
+}
+
+/// Declared options. `restart_required` is not cosmetic: the UI uses it to say
+/// "重启后生效" instead of implying an immediate effect that will not happen.
+const SPECS: &[Spec] = &[
+    Spec {
+        key: CONSOLE_PORT,
+        kind: Kind::Int {
+            min: 1024,
+            max: 65535,
+        },
+        default: "8787",
+        restart_required: true,
+    },
+    Spec {
+        key: "egress.rest.enabled",
+        kind: Kind::Bool,
+        default: "true",
+        restart_required: false,
+    },
+    Spec {
+        key: "egress.csv.enabled",
+        kind: Kind::Bool,
+        default: "true",
+        restart_required: false,
+    },
+    Spec {
+        key: "egress.stream.enabled",
+        kind: Kind::Bool,
+        default: "true",
+        restart_required: false,
+    },
+    Spec {
+        key: "egress.quotes.enabled",
+        kind: Kind::Bool,
+        default: "true",
+        restart_required: false,
+    },
+    Spec {
+        key: "egress.mcp.enabled",
+        kind: Kind::Bool,
+        default: "true",
+        restart_required: false,
+    },
+    Spec {
+        key: "egress.rate_limit",
+        kind: Kind::Int { min: 1, max: 600 },
+        default: "60",
+        restart_required: false,
+    },
+    Spec {
+        key: "backup.enabled",
+        kind: Kind::Bool,
+        default: "false",
+        restart_required: false,
+    },
+    Spec {
+        key: "backup.keep",
+        kind: Kind::Int { min: 1, max: 30 },
+        default: "5",
+        restart_required: false,
+    },
+    Spec {
+        key: "backup.hour",
+        kind: Kind::Int { min: 0, max: 23 },
+        default: "2",
+        restart_required: false,
+    },
+    Spec {
+        key: "ui.theme",
+        kind: Kind::Enum(&["auto", "dark", "light"]),
+        default: "auto",
+        restart_required: false,
+    },
+    Spec {
+        key: "ui.advanced_mode",
+        kind: Kind::Bool,
+        default: "false",
+        restart_required: false,
+    },
+    Spec {
+        key: "ui.start_minimized",
+        kind: Kind::Bool,
+        default: "false",
+        restart_required: false,
+    },
+];
+
+fn spec(key: &str) -> Option<&'static Spec> {
+    SPECS.iter().find(|entry| entry.key == key)
+}
+
+fn type_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Bool => "bool",
+        Kind::Int { .. } => "int",
+        Kind::Enum(_) => "enum",
+    }
+}
+
+/// Converts a JSON value to the canonical string stored in `settings`.
+///
+/// Strict on purpose: `"true"` is not a bool and `"8787"` is not a port. The
+/// console's own UI sends typed values, and accepting loose forms here would
+/// create rows that readers have to guess how to parse.
+fn normalize(spec: &Spec, value: &Value) -> Result<String, String> {
+    match spec.kind {
+        Kind::Bool => value
+            .as_bool()
+            .map(|flag| flag.to_string())
+            .ok_or_else(|| "需要 true 或 false".to_string()),
+        Kind::Int { min, max } => {
+            let number = value.as_i64().ok_or_else(|| "需要整数".to_string())?;
+            if number < min || number > max {
+                return Err(format!("需要在 {min}–{max} 之间"));
+            }
+            Ok(number.to_string())
+        }
+        Kind::Enum(choices) => {
+            let text = value.as_str().ok_or_else(|| "需要字符串".to_string())?;
+            if !choices.contains(&text) {
+                return Err(format!("只能是 {}", choices.join(" / ")));
+            }
+            Ok(text.to_string())
+        }
+    }
+}
+
+fn typed(spec: &Spec, stored: &str) -> Value {
+    match spec.kind {
+        Kind::Bool => json!(stored == "true"),
+        Kind::Int { .. } => stored.parse::<i64>().map_or(Value::Null, |n| json!(n)),
+        Kind::Enum(_) => json!(stored),
+    }
+}
+
+/// Effective boolean value of a declared key.
+///
+/// Used by the router gates, which must answer on every request and therefore
+/// cannot fail. A deleted or unreadable row falls back to the declared default
+/// rather than disabling a surface silently.
+pub fn effective_bool(store: &Store, key: &str) -> bool {
+    let fallback = spec(key).is_some_and(|entry| entry.default == "true");
+    store
+        .get_setting(key)
+        .ok()
+        .flatten()
+        .map_or(fallback, |value| value == "true")
+}
+
+/// The value this process is actually running with, for keys where the stored
+/// value can differ from the live one until a restart.
+fn running_value(state: &ConsoleState, key: &str) -> Option<String> {
+    match key {
+        CONSOLE_PORT => Some(state.port().to_string()),
+        _ => None,
+    }
+}
+
+pub fn routes() -> Router<Arc<ConsoleState>> {
+    Router::new().route("/api/settings", get(list).put(update))
+}
+
+async fn list(State(state): State<Arc<ConsoleState>>) -> Response {
+    let store = state.store_handle();
+    let rows = tokio::task::spawn_blocking(move || store.list_settings()).await;
+    let rows = match rows {
+        Ok(Ok(rows)) => rows,
+        Ok(Err(error)) => return ApiError::internal(error.to_string()).into_response(),
+        Err(error) => return ApiError::internal(error.to_string()).into_response(),
+    };
+    let stored: HashMap<String, String> = rows
+        .into_iter()
+        .map(|(key, value, _updated_at)| (key, value))
+        .collect();
+
+    let items: Vec<Value> = SPECS
+        .iter()
+        .map(|spec| {
+            let value = stored
+                .get(spec.key)
+                .map(String::as_str)
+                .unwrap_or(spec.default);
+            json!({
+                "key": spec.key,
+                "value": typed(spec, value),
+                "type": type_name(spec.kind),
+                "restart_required": spec.restart_required,
+            })
+        })
+        .collect();
+
+    let restart_pending = SPECS
+        .iter()
+        .filter(|spec| spec.restart_required)
+        .any(|spec| {
+            let value = stored
+                .get(spec.key)
+                .map(String::as_str)
+                .unwrap_or(spec.default);
+            running_value(&state, spec.key).is_some_and(|live| live != value)
+        });
+
+    Json(json!({ "items": items, "restart_pending": restart_pending })).into_response()
+}
+
+#[derive(Deserialize)]
+struct UpdateRequest {
+    items: Map<String, Value>,
+}
+
+async fn update(
+    State(state): State<Arc<ConsoleState>>,
+    Json(body): Json<UpdateRequest>,
+) -> Response {
+    if body.items.is_empty() {
+        return invalid_items(vec![("(空)".to_string(), "没有需要保存的设置".to_string())]);
+    }
+
+    let mut accepted: Vec<(String, String, bool)> = Vec::new();
+    let mut errors: Vec<(String, String)> = Vec::new();
+    for (key, value) in &body.items {
+        match spec(key) {
+            None => errors.push((key.clone(), "未知的设置项".to_string())),
+            Some(entry) => match normalize(entry, value) {
+                Ok(text) => accepted.push((key.clone(), text, entry.restart_required)),
+                Err(message) => errors.push((key.clone(), message)),
+            },
+        }
+    }
+    if !errors.is_empty() {
+        return invalid_items(errors);
+    }
+    accepted.sort_by(|left, right| left.0.cmp(&right.0));
+
+    let store = state.store_handle();
+    let writes = accepted.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        for (key, value, _) in &writes {
+            store.set_setting(key, value)?;
+        }
+        Ok::<_, eltdx_store::StoreError>(())
+    })
+    .await;
+    match result {
+        Ok(Ok(())) => {
+            let applied: Vec<&str> = accepted.iter().map(|(key, _, _)| key.as_str()).collect();
+            let restart: Vec<&str> = accepted
+                .iter()
+                .filter(|(_, _, restart)| *restart)
+                .map(|(key, _, _)| key.as_str())
+                .collect();
+            // `egress.*` keys are read by the router gates; re-read them here
+            // so this endpoint and `/api/egress` cannot drift apart.
+            state.reload_egress();
+            audit(
+                &state,
+                &require_actor(),
+                "settings.update",
+                "settings",
+                json!({ "keys": applied }),
+                None,
+            );
+            Json(json!({ "applied": applied, "restart_required": restart })).into_response()
+        }
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+fn invalid_items(errors: Vec<(String, String)>) -> Response {
+    let items: Vec<Value> = errors
+        .into_iter()
+        .map(|(key, message)| json!({ "key": key, "message": message }))
+        .collect();
+    (StatusCode::BAD_REQUEST, Json(json!({ "errors": items }))).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn normalized(key: &str, value: Value) -> Result<String, String> {
+        match spec(key) {
+            Some(entry) => normalize(entry, &value),
+            None => Err(format!("{key} is not declared")),
+        }
+    }
+
+    #[test]
+    fn port_accepts_only_the_valid_range() {
+        assert_eq!(
+            normalized(CONSOLE_PORT, json!(8787)).ok().as_deref(),
+            Some("8787")
+        );
+        assert!(normalized(CONSOLE_PORT, json!(80)).is_err());
+        assert!(normalized(CONSOLE_PORT, json!(70000)).is_err());
+        assert!(normalized(CONSOLE_PORT, json!("8787")).is_err());
+    }
+
+    #[test]
+    fn bool_and_enum_are_strict() {
+        assert_eq!(
+            normalized("egress.rest.enabled", json!(true))
+                .ok()
+                .as_deref(),
+            Some("true")
+        );
+        assert!(normalized("egress.rest.enabled", json!("true")).is_err());
+        assert_eq!(
+            normalized("ui.theme", json!("dark")).ok().as_deref(),
+            Some("dark")
+        );
+        assert!(normalized("ui.theme", json!("blue")).is_err());
+    }
+
+    #[test]
+    fn every_declared_key_is_unique() {
+        let mut keys: Vec<&str> = SPECS.iter().map(|spec| spec.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), SPECS.len());
+    }
+
+    #[test]
+    fn defaults_survive_a_normalize_round_trip() {
+        for spec in SPECS {
+            let parsed = match spec.kind {
+                Kind::Bool => json!(spec.default == "true"),
+                Kind::Int { .. } => match spec.default.parse::<i64>() {
+                    Ok(number) => json!(number),
+                    Err(_) => panic!("default for {} is not numeric", spec.key),
+                },
+                Kind::Enum(_) => json!(spec.default),
+            };
+            assert_eq!(
+                normalize(spec, &parsed).ok().as_deref(),
+                Some(spec.default),
+                "default for {} must round-trip",
+                spec.key
+            );
+        }
+    }
+}

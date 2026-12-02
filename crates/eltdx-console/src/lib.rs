@@ -7,9 +7,12 @@
 //! attributed to a local actor in the audit log.
 
 pub mod api_data;
+pub mod api_egress;
 pub mod api_events;
 pub mod api_monitor;
 pub mod api_ops;
+pub mod api_presets;
+pub mod api_settings;
 pub mod api_watchlist;
 pub mod classify;
 pub mod clock;

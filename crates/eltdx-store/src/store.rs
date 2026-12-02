@@ -448,6 +448,22 @@ impl Store {
             .optional()?)
     }
 
+    /// Every stored setting, ordered by key.
+    ///
+    /// Callers overlay their declared defaults; this returns only rows that
+    /// exist, so a value deleted by hand falls back rather than erroring.
+    pub fn list_settings(&self) -> Result<Vec<(String, String, String)>> {
+        let conn = self.read()?;
+        let mut statement =
+            conn.prepare("SELECT key, value, updated_at FROM settings ORDER BY key")?;
+        let mut rows = statement.query([])?;
+        let mut entries = Vec::new();
+        while let Some(row) = rows.next()? {
+            entries.push((row.get(0)?, row.get(1)?, row.get(2)?));
+        }
+        Ok(entries)
+    }
+
     pub fn create_task(&self, task: &NewTask) -> Result<i64> {
         validate_new_task(task)?;
         let params_json = serde_json::to_string(&task.params)?;

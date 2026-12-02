@@ -17,7 +17,11 @@ use serde_json::{json, Value};
 use crate::export::{cell, to_csv};
 use crate::server::{audit, require_actor, ApiError, ConsoleState};
 
-pub fn routes() -> Router<Arc<ConsoleState>> {
+/// Read-only data plane: local history, change feed, audit and catalog.
+///
+/// Split from the MCP routes so each surface can be gated independently — a
+/// user who turns off data-out keeps the AI tools working, and vice versa.
+pub fn data_routes() -> Router<Arc<ConsoleState>> {
     Router::new()
         .route("/api/audit", get(audit_log))
         .route("/api/data/payloads", get(payloads))
@@ -40,6 +44,11 @@ pub fn routes() -> Router<Arc<ConsoleState>> {
         .route("/api/data/news", get(news))
         .route("/api/data/changes", get(changes))
         .route("/api/catalog", get(catalog))
+}
+
+/// MCP inspection and per-tool toggles.
+pub fn mcp_routes() -> Router<Arc<ConsoleState>> {
+    Router::new()
         .route("/api/mcp/tools", get(mcp_tools))
         .route("/api/mcp/tools/{name}/toggle", post(toggle_mcp_tool))
         .route("/api/mcp/calls", get(mcp_calls))

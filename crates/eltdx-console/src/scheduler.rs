@@ -19,6 +19,9 @@ use crate::server::ConsoleState;
 
 const TICK: Duration = Duration::from_secs(30);
 const PRUNE_EVERY_SECONDS: i64 = 6 * 3600;
+/// How often the daily-backup condition is checked. The backup itself runs at
+/// most once per Shanghai day, so this only bounds how late it can start.
+const BACKUP_CHECK_SECONDS: i64 = 15 * 60;
 
 /// Tick interval; `ELTDX_CONSOLE_TICK_SECONDS` overrides it for tests and
 /// tuning, clamped to 1..=3600 seconds.
@@ -36,6 +39,7 @@ pub fn spawn(state: Arc<ConsoleState>) -> tokio::task::JoinHandle<()> {
         let mut ticker = tokio::time::interval(tick_interval());
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut last_prune = 0_i64;
+        let mut last_backup = 0_i64;
         let mut reported: HashSet<i64> = HashSet::new();
         loop {
             ticker.tick().await;
@@ -44,6 +48,10 @@ pub fn spawn(state: Arc<ConsoleState>) -> tokio::task::JoinHandle<()> {
             if now.saturating_sub(last_prune) >= PRUNE_EVERY_SECONDS {
                 last_prune = now;
                 prune_sweep(&state).await;
+            }
+            if now.saturating_sub(last_backup) >= BACKUP_CHECK_SECONDS {
+                last_backup = now;
+                backup_sweep(&state).await;
             }
         }
     })
@@ -155,4 +163,73 @@ async fn prune_sweep(state: &Arc<ConsoleState>) {
         )
     })
     .await;
+}
+
+/// Creates today's automatic backup when enabled and due.
+///
+/// The filename carries the Shanghai date, so "already done today" is a file
+/// existence check rather than extra process state that a restart would lose.
+async fn backup_sweep(state: &Arc<ConsoleState>) {
+    let store = state.store_handle();
+    if !crate::api_settings::effective_bool(&store, "backup.enabled") {
+        return;
+    }
+    let hour = setting_i64(&store, "backup.hour", 2).clamp(0, 23);
+    let keep = setting_i64(&store, "backup.keep", 5).clamp(1, 30) as usize;
+    let now = now_epoch();
+    if crate::clock::shanghai_seconds_of_day(now) < hour * 3600 {
+        return;
+    }
+    let date = crate::clock::shanghai_date(now);
+    let directory = crate::api_ops::backups_dir(store.path());
+    let target = directory.join(format!("auto-{date}.db"));
+    if target.exists() {
+        return;
+    }
+    let write_to = target.clone();
+    let written = tokio::task::spawn_blocking(move || store.backup_to(&write_to)).await;
+    match written {
+        Ok(Ok(())) => {
+            prune_auto_backups(&directory, keep);
+            let store = state.store_handle();
+            let target_text = target.display().to_string();
+            let detail = json!({ "auto": true, "keep": keep });
+            let _ = tokio::task::spawn_blocking(move || {
+                store.append_audit("system", "db.backup", &target_text, &detail, None)
+            })
+            .await;
+        }
+        Ok(Err(error)) => eprintln!("eltdx console: auto backup failed: {error}"),
+        Err(error) => eprintln!("eltdx console: auto backup task failed: {error}"),
+    }
+}
+
+fn setting_i64(store: &eltdx_store::Store, key: &str, fallback: i64) -> i64 {
+    store
+        .get_setting(key)
+        .ok()
+        .flatten()
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .unwrap_or(fallback)
+}
+
+/// Keeps the newest `keep` automatic backups. Manual backups are never touched.
+fn prune_auto_backups(directory: &std::path::Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    let mut automatic: Vec<std::path::PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("auto-") && name.ends_with(".db"))
+        })
+        .collect();
+    automatic.sort();
+    while automatic.len() > keep {
+        let oldest = automatic.remove(0);
+        let _ = std::fs::remove_file(oldest);
+    }
 }

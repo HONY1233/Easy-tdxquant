@@ -9,6 +9,7 @@ import { TaskDrawer } from "@/components/task-drawer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useRuns, useTaskActions, useTasks, statusLabel } from "@/api/collect";
+import { usePresets, usePresetToggle } from "@/api/presets";
 import {
   useNewsChannelActions,
   useNewsChannels,
@@ -60,6 +61,8 @@ export function CollectView() {
       />
 
       <ErrorLine error={tasks.isError ? tasks.error : null} />
+
+      <PresetPanel />
 
       <DatasetHealthPanel />
 
@@ -248,6 +251,53 @@ export function CollectView() {
         <RetentionPanel />
       </div>
     </div>
+  );
+}
+
+// 套餐：把一类任务收成一个开关；任务本身仍在下面的高级列表里。
+// 空套餐不显示“开启”，而是指向新建入口，避免点了没反应。
+function PresetPanel() {
+  const presets = usePresets();
+  const toggle = usePresetToggle();
+  return (
+    <Panel title="采集套餐" hint="一个开关控制一类数据；单项任务在下方仍可单独调整">
+      {presets.isError && <ErrorLine error={presets.error} />}
+      <div className="grid grid-cols-3 gap-3 max-xl:grid-cols-1">
+        {(presets.data ?? []).map((preset) => (
+          <div key={preset.id} className="rounded-[3px] border border-line-soft px-3 py-2.5">
+            <div className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate text-[12.5px] text-fg">{preset.name}</span>
+              <StatusSwitch
+                checked={preset.enabled}
+                disabled={preset.task_count === 0 || toggle.isPending}
+                aria-label={`启用 ${preset.name}`}
+                onCheckedChange={(enabled) =>
+                  toggle.mutate(
+                    { id: preset.id, enabled },
+                    {
+                      onSuccess: (result) =>
+                        notify(
+                          enabled
+                            ? `已开启${preset.name}（${result.changed} 个任务）`
+                            : `已暂停${preset.name}`,
+                          "ok",
+                        ),
+                      onError: (error) => notify(String(error), "err"),
+                    },
+                  )
+                }
+              />
+            </div>
+            <p className="mt-1 text-[11px] text-faint">
+              {preset.task_count === 0
+                ? "还没有这类任务，去下方高级列表新建"
+                : `${preset.enabled_count}/${preset.task_count} 个任务已启用`}
+            </p>
+          </div>
+        ))}
+        {presets.isLoading && <p className="text-[12px] text-muted">读取中…</p>}
+      </div>
+    </Panel>
   );
 }
 

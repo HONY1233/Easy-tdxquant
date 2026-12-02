@@ -8,6 +8,7 @@ import { NoticeBar } from "@/components/toast";
 import { OverviewView } from "@/views/overview";
 import { CollectView } from "@/views/collect";
 import { DataView } from "@/views/data";
+import { EgressView } from "@/views/egress";
 import { McpView } from "@/views/mcp";
 import { AuditView } from "@/views/audit";
 import { QuotesView } from "@/views/quotes";
@@ -17,12 +18,13 @@ import { OpsView } from "@/views/ops";
 const NAV = [
   { path: "/overview", label: "驾驶舱", code: "01" },
   { path: "/collect", label: "采集", code: "02" },
-  { path: "/data", label: "数据", code: "03" },
-  { path: "/mcp", label: "MCP", code: "04" },
-  { path: "/audit", label: "审计", code: "05" },
-  { path: "/quotes", label: "行情", code: "06" },
-  { path: "/catalog", label: "目录", code: "07" },
-  { path: "/ops", label: "运维", code: "08" },
+  { path: "/egress", label: "接出", code: "03" },
+  { path: "/data", label: "数据", code: "04" },
+  { path: "/mcp", label: "MCP", code: "05" },
+  { path: "/audit", label: "审计", code: "06" },
+  { path: "/quotes", label: "行情", code: "07" },
+  { path: "/catalog", label: "目录", code: "08" },
+  { path: "/ops", label: "运维", code: "09" },
 ];
 
 // 控制台只监听本机回环，无登录体系；打开即用。
@@ -60,6 +62,7 @@ export function App() {
           <Routes>
             <Route path="/overview" element={<OverviewView />} />
             <Route path="/collect" element={<CollectView />} />
+            <Route path="/egress" element={<EgressView />} />
             <Route path="/data" element={<DataView />} />
             <Route path="/mcp" element={<McpView />} />
             <Route path="/audit" element={<AuditView />} />

@@ -689,7 +689,7 @@ fn store_schema(body: &Value) {
 /// Backups sit next to the database, so a portable directory carries them
 /// along. `Store::backup_to` creates the directory on demand; the read side
 /// still has to tolerate it not existing yet.
-fn backups_dir(db: &FsPath) -> PathBuf {
+pub(crate) fn backups_dir(db: &FsPath) -> PathBuf {
     db.parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .map_or_else(|| PathBuf::from("."), FsPath::to_path_buf)
