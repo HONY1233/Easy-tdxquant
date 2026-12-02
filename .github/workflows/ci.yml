@@ -21,6 +21,21 @@ jobs:
       - run: cargo +1.89.0 clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo +1.89.0 test --workspace --locked
 
+  python-static:
+    name: Python lint and type check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.89.0 --profile minimal --component rustfmt,clippy
+      - name: Install project
+        run: python -m pip install ".[dev]"
+      - run: python -m ruff check src scripts tests
+      - run: python -m mypy src
+
   python-contract:
     name: Python ${{ matrix.python }} public contracts
     needs: rust-quality

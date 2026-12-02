@@ -4,13 +4,13 @@ on:
   # Version tags are handled by .github/workflows/publish.yml, which builds the
   # EXE together with the wheel/sdist artifacts and owns the GitHub Release.
   push:
-    branches: ["codex/unified-exe", "main"]
+    branches: ["main"]
   pull_request:
     branches: ["main"]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: windows-unified-exe-${{ github.ref }}
@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Validate release tag version
         shell: pwsh
@@ -133,7 +133,6 @@ jobs:
             $gui.WaitForExit()
             Remove-Item Env:\ELTDX_DATA_DIR
           }
-          "GUI smoke: $($out.Trim())"
 
       - name: Smoke test CLI, MCP, HTTP and GUI startup
         shell: pwsh
@@ -266,93 +265,27 @@ jobs:
           & $unicodeExe --version | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "Upgraded executable failed to start" }
 
-      - name: Package EXE, checksums, manifest and usage
+      - name: Package the single EXE
         shell: pwsh
         run: |
           $version = $env:workspace_version
           $exe = Join-Path $PWD "target\x86_64-pc-windows-msvc\release\eltdx.exe"
-          $dist = Join-Path $PWD "dist\eltdx-$version-windows-x86_64"
-          New-Item -ItemType Directory -Path $dist -Force | Out-Null
-          Copy-Item $exe (Join-Path $dist 'eltdx.exe')
-          Copy-Item (Join-Path $PWD 'LICENSE') (Join-Path $dist 'LICENSE')
-          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          $usage = @(
-            'eltdx 统一 Windows 工具'
-            ''
-            '直接运行：'
-            '  eltdx.exe'
-            '  无参数启动控制台窗口；gui 也可启动。'
-            ''
-            '命令行：'
-            '  eltdx.exe quote sz000001 --depth'
-            '  eltdx.exe cli kline sz000001 --count 100'
-            '  eltdx.exe http --host 127.0.0.1 --port 8000'
-            '  eltdx.exe mcp'
-            '  eltdx.exe doctor'
-            '  eltdx.exe upgrade status'
-            ''
-            'HTTP 文档：http://127.0.0.1:8000/docs'
-            ''
-            'MCP 配置：'
-            '  {"mcpServers":{"eltdx":{"command":"eltdx.exe 的完整路径","args":["mcp"]}}}'
-            ''
-            '本地升级：'
-            '  1. 从可信来源取得新版 eltdx.exe 和官方 SHA-256。'
-            '  2. 保存工作并关闭所有 eltdx 窗口及 HTTP 服务。'
-            '  3. 运行：'
-            '     eltdx.exe upgrade install --file "D:\updates\eltdx.exe" --sha256 "<官方哈希>"'
-            '  4. 保持当前命令窗口打开，辅助脚本会在本程序退出后先备份旧文件，再替换并校验。'
-            '  5. 结果和备份路径会打印在 JSON 中；失败时请保留日志与备份文件。'
-            ''
-            '说明：'
-            '  - 单文件原生 Rust 程序，不依赖 Python。'
-            '  - 无参数启动会在本进程内运行采集控制台，并用内嵌 WebView2 打开界面。'
-            '  - 仅限个人非商业学习与数据研究，详见 LICENSE。'
-            '  - 升级只安装用户指定的本地文件，不会自动下载或执行远程程序。'
-          )
-          Set-Content -Path (Join-Path $dist 'USAGE.txt') -Value $usage -Encoding utf8
-          $manifest = [ordered]@{
-            product = 'eltdx'
-            version = $version
-            target = 'x86_64-pc-windows-msvc'
-            static_crt = $true
-            commit = $env:GITHUB_SHA
-            built_at_utc = [DateTime]::UtcNow.ToString('o')
-            executable = 'eltdx.exe'
-            sha256 = $hash
-            components = @('gui','cli','http-websocket','mcp-stdio','doctor','local-upgrade')
-            python_required = $false
-            license = 'ELTDX Non-Commercial Learning and Data Research License'
-          }
-          $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $dist 'build-manifest.json') -Encoding utf8
-          "eltdx.exe  $hash" | Set-Content -Path (Join-Path $dist 'SHA256SUMS.txt') -Encoding ascii
-          $zip = Join-Path $PWD "dist\eltdx-$version-windows-x86_64.zip"
-          Compress-Archive -Path (Join-Path $dist '*') -DestinationPath $zip -Force
-          $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "eltdx-$version-windows-x86_64.zip  $zipHash" | Set-Content -Path (Join-Path $PWD 'dist\SHA256SUMS.txt') -Encoding ascii
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $asset = "dist\eltdx-$version-windows-x86_64.exe"
+          Copy-Item $exe $asset
+          $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  eltdx-$version-windows-x86_64.exe" | Set-Content 'dist\SHA256SUMS-windows-exe.txt' -Encoding ascii
+          "packaged $asset ($((Get-Item $asset).Length) bytes)"
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: eltdx-windows-x86_64
           path: |
-            dist/*.zip
-            dist/SHA256SUMS.txt
-            dist/*/build-manifest.json
+            dist/*.exe
+            dist/SHA256SUMS-windows-exe.txt
           if-no-files-found: error
           retention-days: 90
-
-      - name: Persist resolved lockfile on development branch
-        if: github.ref == 'refs/heads/codex/unified-exe'
-        shell: pwsh
-        run: |
-          git diff --quiet -- Cargo.lock
-          if ($LASTEXITCODE -eq 0) { exit 0 }
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add Cargo.lock
-          git commit -m 'chore: lock unified EXE dependencies'
-          git push origin 'HEAD:codex/unified-exe'
 
       # The Publish workflow owns the GitHub Release for version tags, so this
       # workflow only builds, smokes and uploads the artifact.
