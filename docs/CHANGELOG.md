@@ -6,7 +6,7 @@
 - 资讯：home/channel/company 作用域、分页检查点、正文双开关、停用态播种。
 - 数据接出：只读 `data_query`、`GET /api/data/changes`、`WS /api/data/stream`（snapshot/task/lagged）、3 个 MCP 数据工具（数据库路径解析、启停、调用日志）。
 - 修复采集不写 `change_log`：载荷、投影、检查点与变更记录同一事务。
-- 端口目录：`GET /api/catalog` 从注册表生成，272 个网关方法 / 42 个 MCP 工具，`index_close` 标 `partial`。
+- 端口目录：`GET /api/catalog` 从注册表生成，272 个网关方法 / 42 个 MCP 工具，`index_close` 改走 7709 指数日线后不再是 `partial`。
 - 桌面运维：`ELTDX_DATA_DIR` 便携模式、同库单实例复用、`/api/backup` `/api/backups` `/api/restore`（恢复前快照、运行中 409、审计）。
 - schema v13：允许 `dataset_state.status='paused'`。
 - 前端新增“目录”“运维”两页，导航共 8 个视图。
