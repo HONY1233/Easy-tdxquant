@@ -66,6 +66,11 @@ code{background:#f2f3f5;padding:2px 6px;border-radius:4px;font-size:13px}
 
 /// Start the console in-process, then open a WebView2 window on it.
 pub fn run() -> io::Result<()> {
+    // 统一 EXE 是控制台子系统程序，`cli`/`http`/`mcp` 需要标准输入输出；
+    // 图形界面用不到这个控制台。双击启动时控制台只属于本进程，断开后窗口
+    // 随之关闭；从终端启动时只断开本进程，终端窗口本身不受影响。
+    let _ = consolex::detach();
+
     let db_path = data_dir().join("console.db");
     let (port, ready) = match pick_port(&db_path) {
         Startup::Start(port) => {
