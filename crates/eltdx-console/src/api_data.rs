@@ -44,6 +44,8 @@ pub fn data_routes() -> Router<Arc<ConsoleState>> {
         .route("/api/data/news", get(news))
         .route("/api/data/changes", get(changes))
         .route("/api/catalog", get(catalog))
+        // 统一导出入口：CSV / ZIP，中文文件名。复用上面各数据集的 CSV 列。
+        .route("/api/export/{dataset}", get(crate::api_export::export))
 }
 
 /// MCP inspection and per-tool toggles.
@@ -103,41 +105,41 @@ async fn catalog() -> Response {
 }
 
 #[derive(Debug, Deserialize)]
-struct PageQuery {
-    limit: Option<i64>,
-    offset: Option<i64>,
-    format: Option<String>,
+pub(crate) struct PageQuery {
+    pub(crate) limit: Option<i64>,
+    pub(crate) offset: Option<i64>,
+    pub(crate) format: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-struct PayloadQuery {
-    dataset: Option<String>,
-    code: Option<String>,
-    limit: Option<i64>,
-    offset: Option<i64>,
-    format: Option<String>,
+pub(crate) struct PayloadQuery {
+    pub(crate) dataset: Option<String>,
+    pub(crate) code: Option<String>,
+    pub(crate) limit: Option<i64>,
+    pub(crate) offset: Option<i64>,
+    pub(crate) format: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-struct RangeQuery {
-    code: Option<String>,
-    period: Option<String>,
-    limit: Option<i64>,
-    offset: Option<i64>,
-    format: Option<String>,
+pub(crate) struct RangeQuery {
+    pub(crate) code: Option<String>,
+    pub(crate) period: Option<String>,
+    pub(crate) limit: Option<i64>,
+    pub(crate) offset: Option<i64>,
+    pub(crate) format: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
-struct TypedQuery {
-    code: Option<String>,
-    trade_date: Option<String>,
+pub(crate) struct TypedQuery {
+    pub(crate) code: Option<String>,
+    pub(crate) trade_date: Option<String>,
     /// Explicit alias so report lookups can read naturally as `report_date`.
-    report_date: Option<String>,
-    entry: Option<String>,
-    section: Option<String>,
-    limit: Option<i64>,
-    offset: Option<i64>,
-    format: Option<String>,
+    pub(crate) report_date: Option<String>,
+    pub(crate) entry: Option<String>,
+    pub(crate) section: Option<String>,
+    pub(crate) limit: Option<i64>,
+    pub(crate) offset: Option<i64>,
+    pub(crate) format: Option<String>,
 }
 
 fn limit_of(value: Option<i64>, default: i64, max: i64) -> i64 {
@@ -190,7 +192,7 @@ async fn audit_log(
     }
 }
 
-async fn payloads(
+pub(crate) async fn payloads(
     State(state): State<Arc<ConsoleState>>,
     _headers: HeaderMap,
     Query(query): Query<PayloadQuery>,
@@ -265,7 +267,7 @@ async fn payload_one(
     }
 }
 
-async fn klines(
+pub(crate) async fn klines(
     State(state): State<Arc<ConsoleState>>,
     _headers: HeaderMap,
     Query(query): Query<RangeQuery>,
@@ -324,7 +326,7 @@ async fn klines(
     }
 }
 
-async fn quotes(
+pub(crate) async fn quotes(
     State(state): State<Arc<ConsoleState>>,
     _headers: HeaderMap,
     Query(query): Query<RangeQuery>,
@@ -378,7 +380,7 @@ async fn quotes(
     }
 }
 
-async fn minutes(
+pub(crate) async fn minutes(
     State(state): State<Arc<ConsoleState>>,
     _headers: HeaderMap,
     Query(query): Query<TypedQuery>,
@@ -429,7 +431,7 @@ async fn minutes(
     }
 }
 
-async fn ticks(
+pub(crate) async fn ticks(
     State(state): State<Arc<ConsoleState>>,
     _headers: HeaderMap,
     Query(query): Query<TypedQuery>,
@@ -480,7 +482,7 @@ async fn ticks(
     }
 }
 
-async fn f10_list(
+pub(crate) async fn f10_list(
     State(state): State<Arc<ConsoleState>>,
     _headers: HeaderMap,
     Query(query): Query<TypedQuery>,
@@ -558,7 +560,7 @@ async fn f10_document(
     }
 }
 
-async fn financials(
+pub(crate) async fn financials(
     State(state): State<Arc<ConsoleState>>,
     _headers: HeaderMap,
     Query(query): Query<TypedQuery>,
@@ -624,7 +626,7 @@ async fn financials(
     }
 }
 
-async fn capital_changes(
+pub(crate) async fn capital_changes(
     State(state): State<Arc<ConsoleState>>,
     _headers: HeaderMap,
     Query(query): Query<TypedQuery>,
@@ -676,7 +678,7 @@ async fn capital_changes(
     }
 }
 
-async fn financial_reports(
+pub(crate) async fn financial_reports(
     State(state): State<Arc<ConsoleState>>,
     _headers: HeaderMap,
     Query(query): Query<TypedQuery>,
@@ -852,7 +854,7 @@ async fn financial_sync(
     }
 }
 
-async fn news(
+pub(crate) async fn news(
     State(state): State<Arc<ConsoleState>>,
     _headers: HeaderMap,
     Query(query): Query<PageQuery>,

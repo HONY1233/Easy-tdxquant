@@ -28,7 +28,7 @@ export function AuditView() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="05 / 审计"
+        eyebrow="09 / 操作审计"
         title="操作留痕"
         note="行为者固定为 local：控制台只监听本机回环，没有登录体系。"
         actions={

@@ -15,11 +15,11 @@ use crate::error::StoreError;
 use crate::maintenance::{CompressProgress, PageStats, PayloadStats, TableFootprint};
 use crate::model::{
     AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, Classification, ClassifyRule,
-    ClassifyTarget, CollectionMode, CollectionTask, DatasetExpectation, DatasetState, F10Row,
-    FinancialArchiveRow, FinancialReportRow, FinancialSnapshotRow, KlineRow, KlineVersion,
+    ClassifyTarget, CollectionMode, CollectionTask, CoverageBar, DatasetExpectation, DatasetState,
+    F10Row, FinancialArchiveRow, FinancialReportRow, FinancialSnapshotRow, KlineRow, KlineVersion,
     McpCallRow, McpToolState, MinuteRow, NewTask, NewsArticle, NewsArticleInput, NewsBody,
     NewsCategory, NewsChannel, PayloadRow, QuoteSnapshotRow, RunStart, RunStatus, RunSummary,
-    TickRow,
+    SymbolDataset, TickRow,
 };
 use crate::schema::{
     MIGRATION_1, MIGRATION_10, MIGRATION_11, MIGRATION_11_ADD_COLUMNS, MIGRATION_12, MIGRATION_13,
@@ -579,6 +579,31 @@ impl Store {
         let changed = conn.execute(
             &format!("UPDATE collection_tasks SET enabled = ?2, updated_at = {NOW} WHERE id = ?1"),
             params![id, i64::from(enabled)],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::Invalid(format!("task {id} not found")));
+        }
+        Ok(())
+    }
+
+    /// Applies a speed profile to one task, leaving every other field alone.
+    ///
+    /// The preset page edits throughput in bulk; rewriting the whole task
+    /// through [`update_task`] would also resend params and schedule, and a
+    /// single stale field there would silently change what gets collected.
+    pub fn set_task_speed(&self, id: i64, shard_size: i64, concurrency: i64) -> Result<()> {
+        if shard_size <= 0 || concurrency <= 0 {
+            return Err(StoreError::Invalid(
+                "shard_size and concurrency must be positive".to_owned(),
+            ));
+        }
+        let conn = self.conn()?;
+        let changed = conn.execute(
+            &format!(
+                "UPDATE collection_tasks SET shard_size = ?2, concurrency = ?3, \
+                 updated_at = {NOW} WHERE id = ?1"
+            ),
+            params![id, shard_size, concurrency],
         )?;
         if changed == 0 {
             return Err(StoreError::Invalid(format!("task {id} not found")));
@@ -1151,6 +1176,32 @@ impl Store {
         Ok(row)
     }
 
+    /// Rows written by the given tasks since an ISO-8601 timestamp.
+    ///
+    /// The caller owns the meaning of "since" (the console uses Shanghai
+    /// midnight), so this stays timezone-free. An empty task list is zero
+    /// rather than a query with `IN ()`.
+    pub fn rows_written_since(&self, task_ids: &[i64], since: &str) -> Result<i64> {
+        if task_ids.is_empty() {
+            return Ok(0);
+        }
+        let conn = self.read()?;
+        let placeholders = std::iter::repeat_n("?", task_ids.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT COALESCE(SUM(rows), 0) FROM collection_runs \
+             WHERE started_at >= ? AND task_id IN ({placeholders})"
+        );
+        let mut values: Vec<SqlValue> = Vec::with_capacity(task_ids.len() + 1);
+        values.push(SqlValue::Text(since.to_owned()));
+        values.extend(task_ids.iter().map(|id| SqlValue::Integer(*id)));
+        let total = conn.query_row(&sql, rusqlite::params_from_iter(values.iter()), |row| {
+            row.get(0)
+        })?;
+        Ok(total)
+    }
+
     /// The most recent run per task, keyed by task id.
     ///
     /// Used by the schedule endpoint as the interval anchor. One grouped query
@@ -1640,6 +1691,102 @@ impl Store {
     pub fn count_klines(&self) -> Result<i64> {
         let conn = self.read()?;
         Ok(conn.query_row("SELECT COUNT(*) FROM kline_bars", [], |row| row.get(0))?)
+    }
+
+    /// Distinct symbols with any stored K-line history.
+    ///
+    /// Backed by `idx_klines_code_date`, so the count walks an index rather
+    /// than the bar rows themselves. Used by the preset coverage card.
+    pub fn count_distinct_kline_codes(&self) -> Result<i64> {
+        let conn = self.read()?;
+        Ok(
+            conn.query_row("SELECT COUNT(DISTINCT code) FROM kline_bars", [], |row| {
+                row.get(0)
+            })?,
+        )
+    }
+
+    /// Distinct symbols with a stored financial snapshot.
+    pub fn count_distinct_financial_codes(&self) -> Result<i64> {
+        let conn = self.read()?;
+        Ok(conn.query_row(
+            "SELECT COUNT(DISTINCT code) FROM financial_snapshots",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Per-dataset row count and date span for one security.
+    ///
+    /// Every table is keyed by `code` first, so each lookup is an index range
+    /// scan. Datasets that have no rows for the code still appear, which is what
+    /// lets the page say "未采集" instead of silently omitting a row.
+    pub fn summarize_symbol(&self, code: &str) -> Result<Vec<SymbolDataset>> {
+        const DATASETS: &[(&str, &str, &str, &str)] = &[
+            ("klines", "日K线", "kline_bars", "trade_date"),
+            ("quotes", "行情快照", "quote_snapshots", "ts"),
+            ("minutes", "分时", "minute_bars", "trade_date"),
+            ("ticks", "逐笔成交", "trade_ticks", "trade_date"),
+            ("f10", "F10 资料", "f10_documents", "fetched_at"),
+            (
+                "financials",
+                "财务快照",
+                "financial_snapshots",
+                "updated_date",
+            ),
+            ("reports", "财务报表", "financial_reports", "report_date"),
+        ];
+        let conn = self.read()?;
+        let mut out = Vec::with_capacity(DATASETS.len());
+        for (key, label, table, column) in DATASETS {
+            let sql = format!(
+                "SELECT COUNT(*), MIN({column}), MAX({column}) FROM {table} WHERE code = ?1"
+            );
+            let (rows, from, to): (i64, Option<String>, Option<String>) =
+                conn.query_row(&sql, params![code], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
+            out.push(SymbolDataset {
+                key: (*key).to_owned(),
+                label: (*label).to_owned(),
+                rows,
+                from,
+                to,
+            });
+        }
+        Ok(out)
+    }
+
+    /// How many symbols each main table covers, with the K-line universe as the
+    /// denominator.
+    pub fn market_coverage(&self) -> Result<Vec<CoverageBar>> {
+        const TABLES: &[(&str, &str, &str)] = &[
+            ("klines", "日K线", "kline_bars"),
+            ("quotes", "行情快照", "quote_snapshots"),
+            ("minutes", "分时", "minute_bars"),
+            ("ticks", "逐笔成交", "trade_ticks"),
+            ("financials", "财务快照", "financial_snapshots"),
+        ];
+        let conn = self.read()?;
+        let total: i64 =
+            conn.query_row("SELECT COUNT(DISTINCT code) FROM kline_bars", [], |row| {
+                row.get(0)
+            })?;
+        let mut out = Vec::with_capacity(TABLES.len());
+        for (key, label, table) in TABLES {
+            let present: i64 = conn.query_row(
+                &format!("SELECT COUNT(DISTINCT code) FROM {table}"),
+                [],
+                |row| row.get(0),
+            )?;
+            out.push(CoverageBar {
+                key: (*key).to_owned(),
+                label: (*label).to_owned(),
+                present,
+                total,
+            });
+        }
+        Ok(out)
     }
 
     pub fn upsert_quote_snapshot(

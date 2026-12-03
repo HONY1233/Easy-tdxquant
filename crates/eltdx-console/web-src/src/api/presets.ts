@@ -10,6 +10,17 @@ export interface PresetFacet {
   enabled: boolean;
 }
 
+export interface PresetCoverage {
+  symbols: number | null;
+  /** 标的全集未知，暂为 null。 */
+  percent: number | null;
+  freshness_at: string | null;
+  rows_today: number;
+  datasets: { total: number; fresh: number; stale: number; dead: number; unknown: number };
+}
+
+export type PresetSpeed = "steady" | "fast" | "safe";
+
 export interface Preset {
   id: string;
   name: string;
@@ -18,6 +29,8 @@ export interface Preset {
   enabled: boolean;
   task_ids: number[];
   facets: PresetFacet[];
+  coverage?: PresetCoverage;
+  speed?: PresetSpeed;
 }
 
 export function usePresets() {
@@ -33,6 +46,21 @@ export function usePresetToggle() {
   return useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
       put<{ id: string; enabled: boolean; changed: number }>(`/api/presets/${id}`, { enabled }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["presets"] });
+      void client.invalidateQueries({ queryKey: ["tasks"] });
+    },
+  });
+}
+
+export function usePresetSpeed() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, speed }: { id: string; speed: PresetSpeed }) =>
+      put<{ id: string; speed: PresetSpeed; shard_size: number; concurrency: number; changed: number }>(
+        `/api/presets/${id}`,
+        { speed },
+      ),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["presets"] });
       void client.invalidateQueries({ queryKey: ["tasks"] });

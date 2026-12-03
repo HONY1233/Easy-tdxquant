@@ -13,7 +13,7 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use eltdx_store::Store;
 use serde::Deserialize;
@@ -90,6 +90,24 @@ const SPECS: &[Spec] = &[
         key: "egress.rate_limit",
         kind: Kind::Int { min: 1, max: 600 },
         default: "60",
+        restart_required: false,
+    },
+    Spec {
+        key: "preset.market.speed",
+        kind: Kind::Enum(&["steady", "fast", "safe"]),
+        default: "steady",
+        restart_required: false,
+    },
+    Spec {
+        key: "preset.financial.speed",
+        kind: Kind::Enum(&["steady", "fast", "safe"]),
+        default: "steady",
+        restart_required: false,
+    },
+    Spec {
+        key: "preset.news.speed",
+        kind: Kind::Enum(&["steady", "fast", "safe"]),
+        default: "steady",
         restart_required: false,
     },
     Spec {
@@ -192,6 +210,30 @@ pub fn effective_bool(store: &Store, key: &str) -> bool {
         .map_or(fallback, |value| value == "true")
 }
 
+/// Effective integer value of a declared key, clamped to its declared range.
+///
+/// Same contract as [`effective_bool`]: the gates that read this must answer on
+/// every request and cannot fail, so an unreadable row falls back to the
+/// declared default instead of turning a limit off by accident.
+pub fn effective_int(store: &Store, key: &str, fallback: u32) -> u32 {
+    let entry = spec(key);
+    let declared = entry.and_then(|entry| match entry.kind {
+        Kind::Int { .. } => entry.default.parse::<i64>().ok(),
+        _ => None,
+    });
+    let stored = store
+        .get_setting(key)
+        .ok()
+        .flatten()
+        .and_then(|value| value.trim().parse::<i64>().ok());
+    let resolved = stored.or(declared).unwrap_or(i64::from(fallback));
+    let clamped = match entry.map(|entry| entry.kind) {
+        Some(Kind::Int { min, max }) => resolved.clamp(min, max),
+        _ => resolved,
+    };
+    u32::try_from(clamped).unwrap_or(fallback)
+}
+
 /// The value this process is actually running with, for keys where the stored
 /// value can differ from the live one until a restart.
 fn running_value(state: &ConsoleState, key: &str) -> Option<String> {
@@ -202,7 +244,47 @@ fn running_value(state: &ConsoleState, key: &str) -> Option<String> {
 }
 
 pub fn routes() -> Router<Arc<ConsoleState>> {
-    Router::new().route("/api/settings", get(list).put(update))
+    Router::new()
+        .route("/api/settings", get(list).put(update))
+        .route("/api/console/restart", post(restart))
+}
+
+/// Stops the current listener; the supervisor loop re-reads the port and bind
+/// address and starts again. Modes without a supervisor get 409 instead of a
+/// request that silently does nothing.
+async fn restart(State(state): State<Arc<ConsoleState>>) -> Response {
+    match state.restart() {
+        Some(control) => {
+            // Tell the page where it will come back: a port change is the main
+            // reason to restart, and the browser tab must follow it.
+            let store = state.store_handle();
+            let stored = tokio::task::spawn_blocking(move || store.get_setting(CONSOLE_PORT))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .flatten();
+            let port = stored
+                .and_then(|value| value.trim().parse::<u16>().ok())
+                .filter(|port| *port >= 1024)
+                .unwrap_or_else(|| state.port());
+            control.request();
+            (
+                StatusCode::ACCEPTED,
+                Json(json!({ "status": "restarting", "port": port })),
+            )
+                .into_response()
+        }
+        None => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": {
+                    "code": "restart_unsupported",
+                    "message": "当前模式不支持重启控制台"
+                }
+            })),
+        )
+            .into_response(),
+    }
 }
 
 async fn list(State(state): State<Arc<ConsoleState>>) -> Response {
@@ -387,6 +469,28 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), SPECS.len());
+    }
+
+    #[test]
+    fn rate_limit_falls_back_and_is_clamped_to_its_declared_range() {
+        let store = match Store::open_in_memory() {
+            Ok(store) => store,
+            Err(error) => panic!("in-memory store: {error}"),
+        };
+        assert_eq!(effective_int(&store, "egress.rate_limit", 60), 60);
+        if let Err(error) = store.set_setting("egress.rate_limit", "5") {
+            panic!("write setting: {error}");
+        }
+        assert_eq!(effective_int(&store, "egress.rate_limit", 60), 5);
+        // 越界行（例如手改数据库）仍按声明范围夹住，不能把限流关掉。
+        if let Err(error) = store.set_setting("egress.rate_limit", "9999") {
+            panic!("write setting: {error}");
+        }
+        assert_eq!(effective_int(&store, "egress.rate_limit", 60), 600);
+        if let Err(error) = store.set_setting("egress.rate_limit", "-7") {
+            panic!("write setting: {error}");
+        }
+        assert_eq!(effective_int(&store, "egress.rate_limit", 60), 1);
     }
 
     #[test]

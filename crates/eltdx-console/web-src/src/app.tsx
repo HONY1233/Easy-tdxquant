@@ -2,6 +2,8 @@ import { HashRouter, Navigate, Route, Routes } from "react-router";
 import { useEffect, useState } from "react";
 import { useHealth } from "@/api/session";
 import { useOverview } from "@/api/collect";
+import { settingValue, useSettings, useUpdateSettings } from "@/api/settings";
+import { useSecurity } from "@/api/security";
 import { cn } from "@/components/ui/utils";
 import { StatusDot, type PipelinePhase } from "@/components/status";
 import { NoticeBar } from "@/components/toast";
@@ -15,23 +17,46 @@ import { QuotesView } from "@/views/quotes";
 import { CatalogView } from "@/views/catalog";
 import { OpsView } from "@/views/ops";
 import { SettingsView } from "@/views/settings";
+import { RpcConsole } from "@/views/rpc-console";
+import { SqlConsole } from "@/views/sql-console";
 
+// 五个常用页面是全部日常路径；其余都在"高级"里，默认收起。
 const NAV = [
-  { path: "/overview", label: "驾驶舱", code: "01" },
+  { path: "/overview", label: "首页", code: "01" },
   { path: "/collect", label: "采集", code: "02" },
   { path: "/egress", label: "接出", code: "03" },
-  { path: "/data", label: "数据", code: "04" },
-  { path: "/mcp", label: "MCP", code: "05" },
-  { path: "/audit", label: "审计", code: "06" },
-  { path: "/quotes", label: "行情", code: "07" },
-  { path: "/catalog", label: "目录", code: "08" },
-  { path: "/ops", label: "运维", code: "09" },
-  { path: "/settings", label: "设置", code: "10" },
+  { path: "/data", label: "我的数据", code: "04" },
+  { path: "/settings", label: "设置", code: "05" },
+];
+
+const ADVANCED_NAV = [
+  { path: "/quotes", label: "行情大屏", code: "06" },
+  { path: "/mcp", label: "MCP", code: "07" },
+  { path: "/ops", label: "运维与日志", code: "08" },
+  { path: "/audit", label: "操作审计", code: "09" },
+  { path: "/catalog", label: "接口目录", code: "10" },
+  { path: "/rpc", label: "RPC 控制台", code: "11" },
+  { path: "/sql", label: "SQL 查询", code: "12" },
 ];
 
 // 控制台只监听本机回环，无登录体系；打开即用。
 export function App() {
   const health = useHealth();
+  const settings = useSettings();
+  const updateSettings = useUpdateSettings();
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+
+  // 首屏从设置里恢复展开状态；之后本地点一下立即生效并回写设置。
+  const storedAdvanced = settingValue(settings.data, "ui.advanced_mode") === true;
+  useEffect(() => {
+    if (storedAdvanced) setAdvancedOpen(true);
+  }, [storedAdvanced]);
+
+  const toggleAdvanced = () => {
+    const next = !advancedOpen;
+    setAdvancedOpen(next);
+    updateSettings.mutate({ "ui.advanced_mode": next });
+  };
 
   if (health.isError) {
     return (
@@ -59,7 +84,7 @@ export function App() {
             <LiveClock />
           </span>
         </header>
-        <Sidebar />
+        <Sidebar advanced={advancedOpen} onToggleAdvanced={toggleAdvanced} />
         <main className="min-w-0 px-5 py-4">
           <Routes>
             <Route path="/overview" element={<OverviewView />} />
@@ -72,6 +97,9 @@ export function App() {
             <Route path="/catalog" element={<CatalogView />} />
             <Route path="/ops" element={<OpsView />} />
             <Route path="/settings" element={<SettingsView />} />
+            {/* 高级页：单独路由，刷新/收藏都能直接落到具体工具。 */}
+            <Route path="/rpc" element={<RpcConsole />} />
+            <Route path="/sql" element={<SqlConsole />} />
             <Route path="*" element={<Navigate to="/overview" replace />} />
           </Routes>
         </main>
@@ -81,39 +109,62 @@ export function App() {
   );
 }
 
-function Sidebar() {
+function Sidebar({
+  advanced,
+  onToggleAdvanced,
+}: {
+  advanced: boolean;
+  onToggleAdvanced: () => void;
+}) {
   const [path, setPath] = useState(window.location.hash.slice(1) || "/overview");
+  const security = useSecurity();
   useEffect(() => {
     const onHash = () => setPath(window.location.hash.slice(1) || "/overview");
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
+
+  const link = (item: { path: string; label: string; code: string }) => (
+    <a
+      key={item.path}
+      href={`#${item.path}`}
+      className={cn(
+        "flex items-center gap-2.5 border-l-2 px-[18px] py-2 text-[13px]",
+        path.startsWith(item.path)
+          ? "border-primary bg-gradient-to-r from-primary/10 to-transparent text-fg"
+          : "border-transparent text-muted hover:text-fg",
+      )}
+    >
+      {item.label}
+      <span
+        className={cn(
+          "ml-auto font-mono text-[11px]",
+          path.startsWith(item.path) ? "text-primary" : "text-faint",
+        )}
+      >
+        {item.code}
+      </span>
+    </a>
+  );
+
   return (
     <nav className="border-r border-line-soft bg-panel py-3 max-lg:border-r-0 max-lg:border-b">
-      {NAV.map((item) => (
-        <a
-          key={item.path}
-          href={`#${item.path}`}
-          className={cn(
-            "flex items-center gap-2.5 border-l-2 px-[18px] py-2 text-[13px]",
-            path.startsWith(item.path)
-              ? "border-primary bg-gradient-to-r from-primary/10 to-transparent text-fg"
-              : "border-transparent text-muted hover:text-fg",
-          )}
-        >
-          {item.label}
-          <span
-            className={cn(
-              "ml-auto font-mono text-[11px]",
-              path.startsWith(item.path) ? "text-primary" : "text-faint",
-            )}
-          >
-            {item.code}
-          </span>
-        </a>
-      ))}
+      {NAV.map(link)}
+      {advanced && (
+        <>
+          <p className="mt-4 px-4 text-[10.5px] font-medium tracking-wide text-faint">高级</p>
+          {ADVANCED_NAV.map(link)}
+        </>
+      )}
+      <button
+        type="button"
+        onClick={onToggleAdvanced}
+        className="mt-3 px-[18px] text-left text-[11px] text-faint hover:text-fg"
+      >
+        {advanced ? "隐藏高级页面" : "显示高级页面"}
+      </button>
       <p className="mt-4 px-4 text-[10.5px] leading-relaxed text-faint">
-        只监听 127.0.0.1
+        {security.data?.active_remote ? "已开放局域网访问" : "只监听 127.0.0.1"}
         <br />
         数据写入只走采集任务
       </p>

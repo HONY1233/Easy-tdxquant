@@ -83,8 +83,9 @@ fn main() -> ExitCode {
         pool_size: args.pool_size,
         stream_conns: args.stream_conns,
         // The standalone binary is a loopback developer tool; browser mode in
-        // the unified EXE is what turns on the token gate.
+        // the unified EXE is what turns on the token gate and restart loop.
         token: None,
+        restartable: false,
     };
     let collect_conns = args.pool_size - args.stream_conns;
     println!(
@@ -99,7 +100,7 @@ fn main() -> ExitCode {
     let served = runtime.block_on(run(config));
     runtime.shutdown_timeout(std::time::Duration::from_secs(5));
     match served {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("控制台退出: {error}");
             ExitCode::FAILURE

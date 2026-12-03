@@ -9,7 +9,7 @@ import { TaskDrawer } from "@/components/task-drawer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useRuns, useTaskActions, useTasks, statusLabel } from "@/api/collect";
-import { usePresets, usePresetToggle } from "@/api/presets";
+import { usePresetSpeed, usePresets, usePresetToggle, type PresetSpeed } from "@/api/presets";
 import {
   useNewsChannelActions,
   useNewsChannels,
@@ -17,7 +17,7 @@ import {
   useRetention,
 } from "@/api/platform";
 import { notify } from "@/components/toast";
-import { formatClock, formatDuration, formatBytes } from "@/lib/format";
+import { formatClock, formatCount, formatDateTime, formatDuration, formatBytes } from "@/lib/format";
 import { cn } from "@/components/ui/utils";
 import type { RunStatus, RunSummary, Task } from "@/lib/types";
 
@@ -257,9 +257,17 @@ export function CollectView() {
 
 // 套餐：把一类任务收成一个开关；任务本身仍在下面的高级列表里。
 // 空套餐不显示“开启”，而是指向新建入口，避免点了没反应。
+// 速度档的文案与后端 SPEEDS 表一致：省心 50×1、更快 100×4、更稳 20×1。
+const SPEED_OPTIONS: { id: PresetSpeed; name: string; hint: string }[] = [
+  { id: "steady", name: "省心", hint: "省心：每批 50 只，1 路并发" },
+  { id: "fast", name: "更快", hint: "更快：每批 100 只，4 路并发" },
+  { id: "safe", name: "更稳", hint: "更稳：每批 20 只，1 路并发" },
+];
+
 function PresetPanel() {
   const presets = usePresets();
   const toggle = usePresetToggle();
+  const speed = usePresetSpeed();
   return (
     <Panel title="采集套餐" hint="一个开关控制一类数据；单项任务在下方仍可单独调整">
       {presets.isError && <ErrorLine error={presets.error} />}
@@ -294,6 +302,23 @@ function PresetPanel() {
                 ? "还没有这类任务，去下方高级列表新建"
                 : `${preset.enabled_count}/${preset.task_count} 个任务已启用`}
             </p>
+            {preset.coverage && (
+              <p className="mt-1 text-[11px] text-muted">
+                {[
+                  preset.coverage.symbols !== null
+                    ? `覆盖 ${formatCount(preset.coverage.symbols)} 只`
+                    : null,
+                  preset.coverage.rows_today > 0
+                    ? `今日写入 ${formatCount(preset.coverage.rows_today)} 行`
+                    : null,
+                  preset.coverage.freshness_at
+                    ? `最近更新 ${formatDateTime(preset.coverage.freshness_at)}`
+                    : "还没采集过",
+                ]
+                  .filter((part): part is string => Boolean(part))
+                  .join(" · ")}
+              </p>
+            )}
             {preset.facets.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1">
                 {preset.facets.map((facet) => (
@@ -334,6 +359,41 @@ function PresetPanel() {
                 ))}
               </div>
             )}
+            <div className="mt-2 flex flex-wrap items-center gap-1">
+              <span className="text-[10.5px] text-faint">速度</span>
+              {SPEED_OPTIONS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-label={`${preset.name} 速度 ${option.name}`}
+                  disabled={preset.task_count === 0 || speed.isPending}
+                  title={option.hint}
+                  onClick={() =>
+                    speed.mutate(
+                      { id: preset.id, speed: option.id },
+                      {
+                        onSuccess: (result) =>
+                          notify(
+                            `${preset.name}已切到${option.name}：每批 ${result.shard_size} 只 × ${result.concurrency} 路`,
+                            "ok",
+                          ),
+                        onError: (error) => notify(String(error), "err"),
+                      },
+                    )
+                  }
+                  className={cn(
+                    "rounded-full border px-2 py-0.5 text-[10.5px] transition-colors",
+                    preset.task_count === 0
+                      ? "border-line-soft text-faint opacity-60"
+                      : preset.speed === option.id
+                        ? "border-primary/50 bg-primary/10 text-primary"
+                        : "border-line text-muted hover:text-fg",
+                  )}
+                >
+                  {option.name}
+                </button>
+              ))}
+            </div>
           </div>
         ))}
         {presets.isLoading && <p className="text-[12px] text-muted">读取中…</p>}

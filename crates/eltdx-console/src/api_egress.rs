@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::server::{audit, require_actor, ApiError, ConsoleState};
 
@@ -36,17 +36,36 @@ fn channel_key(channel: &str) -> Option<&'static str> {
 async fn snapshot(State(state): State<Arc<ConsoleState>>) -> Response {
     let host = format!("127.0.0.1:{}", state.port());
     let egress = state.egress();
+    let calls = state.stats().totals();
     Json(json!({
-        "rest": { "enabled": egress.rest(), "base_url": format!("http://{host}") },
-        "csv": { "enabled": egress.csv(), "base_url": format!("http://{host}") },
-        "stream": { "enabled": egress.stream(), "url": format!("ws://{host}/api/data/stream") },
+        "rest": {
+            "enabled": egress.rest(),
+            "base_url": format!("http://{host}"),
+            "calls_7d": calls.rest,
+        },
+        "csv": {
+            "enabled": egress.csv(),
+            "base_url": format!("http://{host}"),
+            "calls_7d": calls.csv,
+        },
+        "stream": {
+            "enabled": egress.stream(),
+            "url": format!("ws://{host}/api/data/stream"),
+            "calls_7d": calls.stream,
+        },
         "quotes": {
             "enabled": egress.quotes(),
             "url": format!("ws://{host}/api/stream"),
+            "ticket_url": "/api/ws-ticket",
             "capacity": state.stream_capacity().unwrap_or(0),
             "reserved_connections": state.stream_conns(),
+            "calls_7d": calls.quotes,
         },
-        "mcp": { "enabled": egress.mcp() },
+        // MCP runs over stdio inside the app process; the console never sees
+        // those calls, so it reports `null` instead of a misleading zero.
+        "mcp": { "enabled": egress.mcp(), "calls_7d": Value::Null },
+        // 每分钟每个 IP 的接出请求预算；0 表示不限（当前设置范围不接受 0）。
+        "rate_limit": { "per_minute": state.rate_limit(), "scope": "per_ip" },
     }))
     .into_response()
 }

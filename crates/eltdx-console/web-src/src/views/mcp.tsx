@@ -30,7 +30,7 @@ export function McpView() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="04 / MCP"
+        eyebrow="07 / MCP"
         title="工具与调用"
         note="启停即时生效；调用记录保留参数摘要与结果，不保留原始参数。"
       />

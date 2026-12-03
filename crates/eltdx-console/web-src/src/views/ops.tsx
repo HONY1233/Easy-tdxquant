@@ -23,7 +23,7 @@ export function OpsView() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="08 / 运维"
+        eyebrow="08 / 运维与日志"
         title="备份与恢复"
         note="备份写入数据库同级的 backups 目录；恢复前自动再拍一张快照，恢复后建议重启控制台。"
       />

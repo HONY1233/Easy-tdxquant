@@ -2,15 +2,15 @@
 //! data-plane proxy. No authentication layer: the CLI only accepts loopback
 //! bind addresses, so the console is unreachable from other hosts.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::extract::{Json, Path, Request, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{ConnectInfo, Json, Path, Request, State};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
@@ -78,6 +78,49 @@ pub struct ConsoleConfig {
     /// same-origin. Browser mode sets a per-process plaintext token; LAN mode
     /// sets a hash read from settings.
     pub token: Option<crate::auth::Token>,
+    /// Whether `POST /api/console/restart` may stop and rebind this process.
+    /// Only the browser entry point owns a supervisor loop; the desktop window
+    /// and the standalone binary leave it off.
+    pub restartable: bool,
+}
+
+/// Why `run` returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Served {
+    /// Shutdown requested (Ctrl+C or process end).
+    Stopped,
+    /// A restart was requested; the caller should start a new instance, which
+    /// re-reads the port and bind address from settings.
+    Restarted,
+}
+
+/// Lets a handler ask the caller to stop and start again.
+#[derive(Clone)]
+pub struct RestartControl {
+    requested: Arc<AtomicBool>,
+    sender: tokio::sync::watch::Sender<()>,
+}
+
+impl RestartControl {
+    fn new() -> (Self, tokio::sync::watch::Receiver<()>) {
+        let (sender, receiver) = tokio::sync::watch::channel(());
+        (
+            Self {
+                requested: Arc::new(AtomicBool::new(false)),
+                sender,
+            },
+            receiver,
+        )
+    }
+
+    pub fn request(&self) {
+        self.requested.store(true, Ordering::SeqCst);
+        let _ = self.sender.send(());
+    }
+
+    fn was_requested(&self) -> bool {
+        self.requested.load(Ordering::SeqCst)
+    }
 }
 
 /// Default gateway pool. Matches the per-task concurrency ceiling, so a task
@@ -151,6 +194,7 @@ pub struct RuntimeInfo {
     pub port: u16,
     pub remote_bind: bool,
     pub token: Option<crate::auth::Token>,
+    pub restart: Option<RestartControl>,
 }
 
 pub struct ConsoleState {
@@ -176,6 +220,21 @@ pub struct ConsoleState {
     /// Access token for browser/LAN mode; `None` keeps the historical loopback
     /// behaviour where the port is the only boundary.
     token: Option<crate::auth::Token>,
+    /// Present only when the caller can restart the process.
+    restart: Option<RestartControl>,
+    /// Per-IP request budget for the data-out plane, mirrored from settings so
+    /// the gate does not hit SQLite on every request.
+    rate_limit: AtomicU32,
+    limiter: crate::rate_limit::RateLimiter,
+    /// One-time tickets for WebSocket handshakes.
+    tickets: crate::ws_ticket::TicketStore,
+    /// Seven-day call counters shown on the egress page.
+    stats: crate::call_stats::CallStats,
+    /// Code → name index and market completeness cache for the data page.
+    stock_index: crate::api_stocks::StockIndex,
+    coverage: crate::api_stocks::CoverageCache,
+    /// Industry / concept boards from the gateway's resource files.
+    boards: crate::api_boards::BoardService,
 }
 
 /// Table counters are full scans; the console polls the overview every 15 s.
@@ -238,6 +297,7 @@ impl ConsoleState {
             info.pool_size
         };
         let rpc = ThrottledRpc::new(gateway.clone(), collect_conns);
+        let rate_limit = crate::api_settings::effective_int(&store, "egress.rate_limit", 60);
         Self {
             store,
             gateway,
@@ -251,12 +311,25 @@ impl ConsoleState {
             port: info.port,
             remote_bind: info.remote_bind,
             token: info.token,
+            restart: info.restart,
+            rate_limit: AtomicU32::new(rate_limit),
+            limiter: crate::rate_limit::RateLimiter::new(),
+            tickets: crate::ws_ticket::TicketStore::new(),
+            stats: crate::call_stats::CallStats::new(),
+            stock_index: crate::api_stocks::StockIndex::new(),
+            coverage: crate::api_stocks::CoverageCache::new(),
+            boards: crate::api_boards::BoardService::new(),
         }
     }
 
     /// Port this process actually bound.
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// Restart handle, or `None` when this mode cannot restart itself.
+    pub fn restart(&self) -> Option<&RestartControl> {
+        self.restart.as_ref()
     }
 
     /// Whether the listener is reachable from other hosts.
@@ -267,6 +340,41 @@ impl ConsoleState {
     /// Access token, when this instance requires one.
     pub fn token(&self) -> Option<&crate::auth::Token> {
         self.token.as_ref()
+    }
+
+    /// Requests per minute allowed for one client IP on the data-out plane.
+    pub fn rate_limit(&self) -> u32 {
+        self.rate_limit.load(Ordering::Relaxed)
+    }
+
+    /// Shared per-IP budget state.
+    pub fn limiter(&self) -> &crate::rate_limit::RateLimiter {
+        &self.limiter
+    }
+
+    /// One-time WebSocket ticket store.
+    pub fn tickets(&self) -> &crate::ws_ticket::TicketStore {
+        &self.tickets
+    }
+
+    /// Seven-day call counters for the egress page.
+    pub fn stats(&self) -> &crate::call_stats::CallStats {
+        &self.stats
+    }
+
+    /// Cached code → name index for the data page.
+    pub fn stock_index(&self) -> &crate::api_stocks::StockIndex {
+        &self.stock_index
+    }
+
+    /// Cached market completeness bars.
+    pub fn coverage(&self) -> &crate::api_stocks::CoverageCache {
+        &self.coverage
+    }
+
+    /// Cached industry / concept boards.
+    pub fn boards(&self) -> &crate::api_boards::BoardService {
+        &self.boards
     }
 
     /// Data-out switches, read on every request by the router gates.
@@ -294,6 +402,10 @@ impl ConsoleState {
         self.egress
             .mcp
             .store(read("egress.mcp.enabled"), Ordering::Relaxed);
+        self.rate_limit.store(
+            crate::api_settings::effective_int(&self.store, "egress.rate_limit", 60),
+            Ordering::Relaxed,
+        );
         self.rpc.set_capacity(self.collection_capacity());
     }
 
@@ -368,19 +480,34 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
     // Taken before `state` is moved into `with_state`. Both sides are `Router<()>`
     // afterwards, so the merge is by path rather than by nesting.
     let stream = state.stream_router();
-    let rest = crate::api_data::data_routes().layer(middleware::from_fn_with_state(
-        Arc::clone(&state),
-        gate_rest,
-    ));
+    let rest = crate::api_data::data_routes()
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            rate_gate,
+        ))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            gate_rest,
+        ));
     let mcp = crate::api_data::mcp_routes()
         .layer(middleware::from_fn_with_state(Arc::clone(&state), gate_mcp));
-    let events = crate::api_events::routes().layer(middleware::from_fn_with_state(
-        Arc::clone(&state),
-        gate_stream,
-    ));
+    let events = crate::api_events::routes()
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            rate_gate,
+        ))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            ws_ticket_gate,
+        ))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            gate_stream,
+        ));
     let app = Router::new()
         .route("/", get(index))
         .route("/api/health", get(health))
+        .route("/api/ws-ticket", post(ws_ticket))
         .route("/api/methods", get(methods))
         .route("/api/overview", get(overview))
         .route("/api/rpc", post(rpc))
@@ -409,6 +536,8 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
         .merge(crate::api_presets::routes())
         .merge(crate::api_security::routes())
         .merge(crate::api_settings::routes())
+        .merge(crate::api_stocks::routes())
+        .merge(crate::api_boards::routes())
         .merge(crate::api_watchlist::routes());
     // The live-quote router is built by the gateway and has no state type, so
     // it gets a closure gate instead of `from_fn_with_state`.
@@ -417,11 +546,16 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
         router.layer(middleware::from_fn(move |request: Request, next: Next| {
             let state = Arc::clone(&state);
             async move {
-                if state.egress().quotes() {
-                    next.run(request).await
-                } else {
-                    StatusCode::NOT_FOUND.into_response()
+                if !state.egress().quotes() {
+                    return StatusCode::NOT_FOUND.into_response();
                 }
+                if let Some(response) = ticket_gate(&state, &request) {
+                    return response;
+                }
+                if let Some(response) = rate_gate_response(&state, &request) {
+                    return response;
+                }
+                next.run(request).await
             }
         }))
     });
@@ -486,6 +620,140 @@ async fn gate_stream(
     next.run(request).await
 }
 
+/// Per-IP budget gate for route groups that carry state.
+async fn rate_gate(
+    State(state): State<Arc<ConsoleState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if let Some(response) = rate_gate_response(&state, &request) {
+        return response;
+    }
+    next.run(request).await
+}
+
+/// Ticket gate for the change feed. The live-quote router is built by the
+/// gateway and calls [`ticket_gate`] directly instead.
+async fn ws_ticket_gate(
+    State(state): State<Arc<ConsoleState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if let Some(response) = ticket_gate(&state, &request) {
+        return response;
+    }
+    next.run(request).await
+}
+
+fn rate_gate_response(state: &ConsoleState, request: &Request) -> Option<Response> {
+    let limit = state.rate_limit();
+    if limit > 0 {
+        let ip = client_ip(request).unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        if let Err(retry_after) = state.limiter().check(ip, limit) {
+            return Some(too_many_requests(retry_after));
+        }
+    }
+    // Counted only after the gate and the limit passed, so a disabled surface
+    // stays at zero and a throttled client cannot inflate the figure.
+    state.stats().record(data_channel(request));
+    None
+}
+
+fn data_channel(request: &Request) -> crate::call_stats::Channel {
+    use crate::call_stats::Channel;
+    let path = request.uri().path();
+    if path == STREAM_PATH {
+        Channel::Quotes
+    } else if path == "/api/data/stream" {
+        Channel::Stream
+    } else if path.starts_with("/api/export/") || wants_csv(request.uri().query()) {
+        Channel::Csv
+    } else {
+        Channel::Rest
+    }
+}
+
+/// Validates `?ticket=` when present. A missing ticket is not an error: the
+/// console page itself authenticates with the session cookie.
+fn ticket_gate(state: &ConsoleState, request: &Request) -> Option<Response> {
+    let ticket = query_param(request.uri().query(), "ticket")?;
+    let ip = client_ip(request).unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    (!state.tickets().consume(&ticket, ip)).then(ticket_invalid)
+}
+
+fn client_ip(request: &Request) -> Option<IpAddr> {
+    request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(address)| address.ip())
+}
+
+pub(crate) fn query_param(query: Option<&str>, name: &str) -> Option<String> {
+    query?.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        (key == name).then(|| value.to_owned())
+    })
+}
+
+fn too_many_requests(retry_after: u64) -> Response {
+    let mut response = (
+        StatusCode::TOO_MANY_REQUESTS,
+        Json(json!({
+            "error": {
+                "code": "rate_limited",
+                "message": format!("接出请求过于频繁，请 {retry_after} 秒后再试"),
+            }
+        })),
+    )
+        .into_response();
+    if let Ok(value) = axum::http::HeaderValue::from_str(&retry_after.to_string()) {
+        response.headers_mut().insert(header::RETRY_AFTER, value);
+    }
+    response
+}
+
+fn ticket_invalid() -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(json!({
+            "error": {
+                "code": "ticket_invalid",
+                "message": "连接票据无效或已过期，请重新获取",
+            }
+        })),
+    )
+        .into_response()
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct TicketRequest {
+    #[serde(default)]
+    channel: Option<String>,
+}
+
+/// Mints a one-time WebSocket ticket for the calling IP.
+///
+/// The caller is already authenticated (cookie, bearer or `?token=` on this
+/// plain GET); the ticket only exists so the handshake URL never has to carry
+/// the long-lived credential.
+async fn ws_ticket(
+    State(state): State<Arc<ConsoleState>>,
+    ConnectInfo(address): ConnectInfo<SocketAddr>,
+    Json(body): Json<TicketRequest>,
+) -> Response {
+    let channel = body.channel.unwrap_or_else(|| "quotes".to_owned());
+    if !matches!(channel.as_str(), "quotes" | "data") {
+        return ApiError::bad_request(format!("未知的通道 {channel}")).into_response();
+    }
+    let ticket = state.tickets().issue(address.ip());
+    Json(json!({
+        "ticket": ticket,
+        "expires_in": crate::ws_ticket::TICKET_TTL.as_secs(),
+        "channel": channel,
+    }))
+    .into_response()
+}
+
 /// Opens every pool connection before the first real request needs one.
 ///
 /// A fresh instance asked for 16 in-flight requests failed **every** shard with
@@ -538,7 +806,7 @@ async fn warm_pool(rpc: ThrottledRpc, pool_size: usize) {
 }
 
 /// Builds the shared state, binds the listener and serves until shutdown.
-pub async fn run(config: ConsoleConfig) -> Result<(), ConsoleError> {
+pub async fn run(config: ConsoleConfig) -> Result<Served, ConsoleError> {
     let store = Arc::new(Store::open(&config.db_path)?);
     // Seed the block only when it is missing or unusable. A valid stored port
     // is the operator's preference for the next GUI launch; overwriting it with
@@ -567,6 +835,12 @@ pub async fn run(config: ConsoleConfig) -> Result<(), ConsoleError> {
     }
     let client = TdxClient::builder().pool_size(config.pool_size).build()?;
     let egress = Egress::from_store(&store);
+    let (restart, restart_rx) = if config.restartable {
+        let (control, receiver) = RestartControl::new();
+        (Some(control), Some(receiver))
+    } else {
+        (None, None)
+    };
     let state = Arc::new(ConsoleState::new(
         store,
         // The subscription limit mirrors the reservation: one group per reserved
@@ -581,6 +855,7 @@ pub async fn run(config: ConsoleConfig) -> Result<(), ConsoleError> {
             port: config.port,
             remote_bind: !config.bind.is_loopback(),
             token: config.token.clone(),
+            restart: restart.clone(),
         },
     ));
     let app = router(Arc::clone(&state));
@@ -588,17 +863,39 @@ pub async fn run(config: ConsoleConfig) -> Result<(), ConsoleError> {
     // connection handshake inside its own 8 s deadline.
     warm_pool(state.rpc(), config.pool_size).await;
     crate::scheduler::spawn(Arc::clone(&state));
+    // 名称索引的首次拉取慢到可能失败；启动时先暖一遍，用户第一次搜索就能命中。
+    crate::api_stocks::spawn_prefetch(Arc::clone(&state));
     let listener = tokio::net::TcpListener::bind(SocketAddr::new(config.bind, config.port)).await?;
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
-    Ok(())
+    // Connect info carries the client IP the rate limit and WebSocket tickets
+    // are keyed on; without it every request would look like loopback.
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal(restart_rx))
+    .await?;
+    let restarted = restart.as_ref().is_some_and(RestartControl::was_requested);
+    Ok(if restarted {
+        Served::Restarted
+    } else {
+        Served::Stopped
+    })
 }
 
-async fn shutdown_signal() {
-    if tokio::signal::ctrl_c().await.is_err() {
-        // Without a signal handler the process simply serves until killed.
-        std::future::pending::<()>().await;
+async fn shutdown_signal(restart: Option<tokio::sync::watch::Receiver<()>>) {
+    match restart {
+        Some(mut receiver) => {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = receiver.changed() => {}
+            }
+        }
+        None => {
+            // Without a signal handler the process simply serves until killed.
+            if tokio::signal::ctrl_c().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
     }
 }
 

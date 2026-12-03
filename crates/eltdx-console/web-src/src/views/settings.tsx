@@ -9,9 +9,28 @@ import { StatusSwitch } from "@/components/status";
 import { notify } from "@/components/toast";
 import { useHealth } from "@/api/session";
 import { useBackups } from "@/api/maintenance";
-import { settingValue, useSettings, useUpdateSettings } from "@/api/settings";
+import { settingValue, useRestartConsole, useSettings, useUpdateSettings } from "@/api/settings";
 import { useRetention, useUpdateRetention } from "@/api/platform";
 import { useRotateToken, useSecurity, useSetRemote } from "@/api/security";
+
+function consoleBase(port: number) {
+  return `${window.location.protocol}//${window.location.hostname}:${port}`;
+}
+
+/// 重启会先关掉端口再重新绑定，中间这几秒 fetch 必然失败，属于预期。
+async function waitForConsole(port: number, timeoutMs = 20_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`${consoleBase(port)}/api/health`, { cache: "no-store" });
+      if (response.ok) return true;
+    } catch {
+      // 端口还没起来，继续等。
+    }
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  return false;
+}
 
 function copyText(text: string) {
   if (navigator.clipboard && window.isSecureContext) {
@@ -116,7 +135,9 @@ export function SettingsView() {
   const security = useSecurity();
   const setRemote = useSetRemote();
   const rotate = useRotateToken();
+  const restart = useRestartConsole();
   const [revealed, setRevealed] = useState<string | null>(null);
+  const [restarting, setRestarting] = useState(false);
 
   const snapshot = settings.data;
   const backupEnabled = Boolean(settingValue(snapshot, "backup.enabled"));
@@ -147,13 +168,46 @@ export function SettingsView() {
       },
     );
 
+  const restartConsole = () => {
+    setRestarting(true);
+    restart.mutate(undefined, {
+      onSuccess: (result) => {
+        notify("正在重启控制台，页面会自动恢复…", "ok");
+        void (async () => {
+          if (await waitForConsole(result.port)) {
+            // Cookie 不区分端口：端口没变就刷新，变了就带过去。
+            if (result.port === Number(window.location.port)) {
+              window.location.reload();
+            } else {
+              window.location.assign(`${consoleBase(result.port)}/`);
+            }
+            return;
+          }
+          setRestarting(false);
+          notify("控制台没有在预期时间内回来，请查看终端输出", "err");
+        })();
+      },
+      onError: (error) => {
+        setRestarting(false);
+        notify(String(error), "err");
+      },
+    });
+  };
+
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="10 / 设置"
+        eyebrow="05 / 设置"
         title="设置"
         note="全部点选，不用手填。改完即时生效，标注“重启”的除外。"
-        actions={snapshot?.restart_pending ? <Badge tone="warn">有设置等待重启</Badge> : undefined}
+        actions={
+          <div className="flex items-center gap-2">
+            {snapshot?.restart_pending && <Badge tone="warn">有设置等待重启</Badge>}
+            <Button size="sm" variant="ghost" disabled={restarting} onClick={restartConsole}>
+              {restarting ? "重启中…" : "重启控制台"}
+            </Button>
+          </div>
+        }
       />
 
       <ErrorLine error={settings.isError ? settings.error : null} />

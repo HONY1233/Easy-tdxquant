@@ -1,6 +1,6 @@
 // 运行设置：页面只按 key 读写声明过的项，未知 key 由后端拒绝。
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { get, put } from "@/lib/api-client";
+import { get, post, put } from "@/lib/api-client";
 
 export interface SettingItem {
   key: string;
@@ -33,4 +33,16 @@ export function useUpdateSettings() {
 
 export function settingValue(snapshot: SettingsSnapshot | undefined, key: string): unknown {
   return snapshot?.items.find((item) => item.key === key)?.value;
+}
+
+export interface RestartResult {
+  status: string;
+  // 重启后实际会使用的端口：端口改动就是靠这一步生效的。
+  port: number;
+}
+
+export function useRestartConsole() {
+  return useMutation({
+    mutationFn: () => post<RestartResult>("/api/console/restart"),
+  });
 }

@@ -99,9 +99,18 @@ pub fn check(state: &ConsoleState, request: &Request) -> Option<Response> {
 
     let path = request.uri().path();
 
+    // WebSocket handshakes: a browser attaches the session cookie itself, so
+    // the long-lived token never has to appear in the URL. Programmatic clients
+    // use a one-time `?ticket=`, which the ticket gate validates after this
+    // layer; `?token=` is deliberately not accepted on these paths.
+    let is_ws = is_websocket(path);
+    if is_ws && query_has(request.uri().query(), "ticket") {
+        return None;
+    }
+
     // Launch token: exchange it for a cookie on any GET. API callers may also
     // pass `?token=` directly and keep going without a redirect.
-    if *request.method() == Method::GET {
+    if *request.method() == Method::GET && !is_ws {
         if let Some(provided) = query_token(request.uri().query()) {
             if !token.matches(&provided) {
                 return Some(unauthorized());
@@ -181,6 +190,19 @@ fn query_token(query: Option<&str>) -> Option<String> {
         let (name, value) = pair.split_once('=')?;
         (name == QUERY).then(|| value.to_owned())
     })
+}
+
+fn query_has(query: Option<&str>, name: &str) -> bool {
+    query.is_some_and(|query| {
+        query
+            .split('&')
+            .any(|pair| pair.split_once('=').is_some_and(|(key, _)| key == name))
+    })
+}
+
+/// Paths served as a WebSocket upgrade. Both end up behind a ticket gate.
+fn is_websocket(path: &str) -> bool {
+    path == crate::server::STREAM_PATH || path == "/api/data/stream"
 }
 
 /// Compares two byte strings without early-exit, so a mismatch position is not
@@ -283,6 +305,17 @@ mod tests {
         assert_eq!(bearer(&map).as_deref(), Some("deadbeef"));
         let map = headers(&[("authorization", "Basic deadbeef")]);
         assert_eq!(bearer(&map), None);
+    }
+
+    #[test]
+    fn websocket_paths_accept_tickets_but_not_query_tokens() {
+        assert!(is_websocket("/api/stream"));
+        assert!(is_websocket("/api/data/stream"));
+        assert!(!is_websocket("/api/data/klines"));
+        assert!(query_has(Some("channel=quotes&ticket=abc"), "ticket"));
+        assert!(query_has(Some("ticket=abc"), "ticket"));
+        assert!(!query_has(Some("xticket=abc"), "ticket"));
+        assert!(!query_has(None, "ticket"));
     }
 
     #[test]

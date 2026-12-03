@@ -1,265 +1,308 @@
+// 我的数据：先搜一只票，再看它有什么、缺什么，直接导出或补齐。
+//
+// 不做数据集浏览器：按数据集翻页、写 SQL、调 RPC 都留在高级页。
+// 日常问题只有一个——"这只票的数据全不全"。
 import { useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader, Panel, ErrorLine } from "@/components/panel";
-import { DataTable } from "@/components/data-table";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input, Label, Select } from "@/components/ui/input";
-import { get } from "@/lib/api-client";
-import { DATASETS, type DatasetDef, type DatasetQuery } from "@/lib/datasets";
-import { csvUrl, useDatasetPage } from "@/api/platform";
-import { SqlConsole } from "@/views/sql-console";
-import { RpcConsole } from "@/views/rpc-console";
+import { Input } from "@/components/ui/input";
 import { notify } from "@/components/toast";
+import { useTaskActions, useTasks } from "@/api/collect";
+import {
+  useMarketCoverage,
+  useStockSearch,
+  useStockSummary,
+  type StockHit,
+  type SymbolDataset,
+} from "@/api/stocks";
+import { formatCount } from "@/lib/format";
 
-// 数据工作台：按数据集查（有列模型）→ 裸 SQL 查（有结构侧栏）→ RPC 直调（验证行情方法）。
-// 三个 Tab 对应三种粒度，后端各自独立，互不包装。
+/** 数据集 key → 导出端点里的名字（只有 reports 不同）。 */
+const EXPORT_NAME: Record<string, string> = { reports: "financial-reports" };
 
-const PLACEHOLDERS: Record<string, string> = {
-  code: "sz000001",
-  period: "day",
-  trade_date: "2026-11-28",
-  report_date: "2026-09-30",
-  entry: "公司概况",
-  section: "main",
-  dataset: "klines",
+/** 「导出全部」一次性打包所有与个股有关的数据集。 */
+const ALL_EXPORT = "klines,quotes,minutes,ticks,f10,financials,financial-reports";
+
+/** 数据集 key → 采集任务 dataset 前缀；补齐就是立刻跑这个任务。 */
+const TASK_PREFIX: Record<string, string> = {
+  klines: "kline",
+  quotes: "quote",
+  minutes: "minute",
+  ticks: "tick",
+  f10: "f10",
+  financials: "financ",
+  reports: "financ",
 };
 
-const PARAM_LABELS: Record<string, string> = {
-  code: "代码",
-  period: "周期",
-  trade_date: "交易日",
-  report_date: "报告期",
-  entry: "条目",
-  section: "小节",
-  dataset: "数据集",
-};
+function dayOf(value: string | null): string | null {
+  return value ? value.slice(0, 10) : null;
+}
 
-type Tab = "dataset" | "sql" | "rpc";
+function staleDays(to: string | null): number | null {
+  const day = dayOf(to);
+  if (!day) return null;
+  const then = new Date(`${day}T00:00:00`).getTime();
+  if (Number.isNaN(then)) return null;
+  return Math.floor((Date.now() - then) / 86_400_000);
+}
+
+function statusOf(dataset: SymbolDataset): { label: string; tone: "default" | "ok" | "warn" } {
+  if (dataset.rows === 0) return { label: "未采集", tone: "default" };
+  const days = staleDays(dataset.to);
+  if (days !== null && days > 7) return { label: "较旧", tone: "warn" };
+  return { label: "正常", tone: "ok" };
+}
 
 export function DataView() {
-  const [tab, setTab] = useState<Tab>("dataset");
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState<StockHit | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  const search = useStockSearch(query);
+  const summary = useStockSummary(selected?.code ?? null);
+  const coverage = useMarketCoverage();
+  const tasks = useTasks(true);
+  const actions = useTaskActions();
+
+  const hits = useMemo(() => {
+    if (!open || query.trim().length < 2) return [];
+    return search.data?.items ?? [];
+  }, [open, query, search.data]);
+
+  const pick = (hit: StockHit) => {
+    setSelected(hit);
+    setQuery(hit.name ?? hit.code);
+    setOpen(false);
+  };
+
+  const datasets = summary.data?.datasets ?? [];
+  const have = datasets.filter((dataset) => dataset.rows > 0).length;
+  const latest = datasets
+    .map((dataset) => dayOf(dataset.to))
+    .filter((day): day is string => Boolean(day))
+    .sort()
+    .at(-1);
+
+  const refill = (dataset: SymbolDataset) => {
+    if (!selected) return;
+    const prefix = TASK_PREFIX[dataset.key];
+    const task = tasks.data?.find((item) => item.dataset.startsWith(prefix));
+    if (!task) {
+      notify(`还没有「${dataset.label}」的采集任务，去「采集」打开对应套餐`, "err");
+      return;
+    }
+    if (!task.enabled) {
+      notify(`任务「${task.name}」已停用，去「采集」恢复后再补齐`, "err");
+      return;
+    }
+    setBusyKey(dataset.key);
+    actions.runNow.mutate(task.id, {
+      onSuccess: (result) => notify(`已触发「${task.name}」补齐（运行 #${result.run_id}）`, "ok"),
+      onError: (error) => notify(String(error), "err"),
+      onSettled: () => setBusyKey(null),
+    });
+  };
+
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="03 / 数据"
-        title="数据工作台"
-        note="按数据集取、按 SQL 取、按行情方法直调——三条路径都能导出或复制结果。"
-        actions={
-          <div className="flex items-center gap-1 rounded-[3px] border border-line-soft p-0.5">
-            {(
-              [
-                ["dataset", "数据集"],
-                ["sql", "SQL"],
-                ["rpc", "RPC"],
-              ] as [Tab, string][]
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                onClick={() => setTab(key)}
-                className={
-                  tab === key
-                    ? "rounded-[2px] bg-primary/15 px-2.5 py-1 text-[12px] text-primary"
-                    : "px-2.5 py-1 text-[12px] text-muted hover:text-fg"
-                }
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        }
+        eyebrow="04 / 我的数据"
+        title="我的数据"
+        note="搜一只票，看它有哪些数据、缺什么；能补的直接补，能导的直接导。"
       />
-      {tab === "dataset" && <DatasetTab />}
-      {tab === "sql" && <SqlConsole />}
-      {tab === "rpc" && <RpcConsole />}
-    </div>
-  );
-}
-
-function DatasetTab() {
-  const [dataset, setDataset] = useState<DatasetDef>(DATASETS[0]);
-  const [draft, setDraft] = useState<Record<string, string>>({});
-  const [applied, setApplied] = useState<DatasetQuery>({ limit: DATASETS[0].defaultLimit, offset: 0 });
-  const client = useQueryClient();
-  const [payloadId, setPayloadId] = useState<number | null>(null);
-
-  const page = useDatasetPage(dataset, applied, true);
-  const rows = (page.data?.items ?? []) as Record<string, unknown>[];
-  const limit = page.data?.limit ?? applied.limit ?? dataset.defaultLimit;
-  const offset = page.data?.offset ?? 0;
-
-  const pickDataset = (next: DatasetDef) => {
-    setDataset(next);
-    setDraft({});
-    setApplied({ limit: next.defaultLimit, offset: 0 });
-  };
-
-  const run = (nextOffset = 0) => {
-    const query: DatasetQuery = { limit: applied.limit ?? dataset.defaultLimit, offset: nextOffset };
-    for (const name of dataset.params) {
-      const value = draft[name]?.trim();
-      if (value) query[name] = value;
-    }
-    setApplied(query);
-    void client.invalidateQueries({ queryKey: ["dataset", dataset.kind] });
-  };
-
-  const exportHref = useMemo(() => csvUrl(dataset, applied), [dataset, applied]);
-
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap gap-1.5">
-        {DATASETS.map((item) => (
-          <button
-            key={item.kind}
-            onClick={() => pickDataset(item)}
-            className={
-              item.kind === dataset.kind
-                ? "rounded-[3px] border border-primary/60 bg-primary/10 px-2.5 py-1 text-[12px] text-primary"
-                : "rounded-[3px] border border-line-soft px-2.5 py-1 text-[12px] text-muted hover:border-line hover:text-fg"
-            }
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
 
       <Panel bodyClassName="p-3">
-        <div className="flex flex-wrap items-end gap-2.5">
-          {dataset.params.map((name) => (
-            <div key={name} className="w-40">
-              <Label>{PARAM_LABELS[name] ?? name}</Label>
-              <Input
-                value={draft[name] ?? ""}
-                placeholder={PLACEHOLDERS[name] ?? name}
-                onChange={(event) => setDraft((prev) => ({ ...prev, [name]: event.target.value }))}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") run(0);
+        <div className="relative">
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              value={query}
+              placeholder="输入代码或名称，例如 sh600519、600519、贵州茅台"
+              className="max-w-md flex-1"
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setOpen(true);
+              }}
+              onFocus={() => setOpen(true)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && hits.length > 0) pick(hits[0]);
+                if (event.key === "Escape") setOpen(false);
+              }}
+            />
+            <Button size="sm" disabled={query.trim().length < 2} onClick={() => setOpen(true)}>
+              搜索
+            </Button>
+            {selected && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setSelected(null);
+                  setQuery("");
+                  setOpen(false);
                 }}
-              />
-            </div>
-          ))}
-          <div className="w-24">
-            <Label>条数</Label>
-            <Select
-              value={String(applied.limit ?? dataset.defaultLimit)}
-              onChange={(event) => setApplied((prev) => ({ ...prev, limit: Number(event.target.value), offset: 0 }))}
-              className="w-full"
-            >
-              {[100, 200, 500, 1000, 2000].map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
+              >
+                换一只
+              </Button>
+            )}
+          </div>
+
+          {hits.length > 0 && (
+            <div className="absolute z-20 mt-1 max-h-72 w-full max-w-md overflow-auto rounded-[3px] border border-line bg-panel shadow-lg">
+              {hits.map((hit) => (
+                <button
+                  key={hit.code}
+                  type="button"
+                  onClick={() => pick(hit)}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12.5px] hover:bg-raised"
+                >
+                  <span className="font-mono text-[11.5px] text-muted">{hit.code}</span>
+                  <span className="min-w-0 flex-1 truncate text-fg">{hit.name ?? "（名称未知）"}</span>
+                </button>
               ))}
-            </Select>
-          </div>
-          <Button size="sm" onClick={() => run(0)} disabled={page.isFetching}>
-            查询
-          </Button>
-          <a href={exportHref} download={dataset.csvName}>
-            <Button variant="outline" size="sm">
-              导出 CSV
-            </Button>
-          </a>
-          <span className="ml-auto font-mono text-[11px] text-faint">
-            {dataset.endpoint}
-          </span>
+            </div>
+          )}
         </div>
-        {dataset.params.length === 0 && (
-          <p className="mt-2 text-[11.5px] text-faint">该数据集不支持筛选参数，直接按时间倒序取最近记录。</p>
-        )}
+        <p className="mt-2 text-[11.5px] text-faint">
+          {search.data?.source === "code_only"
+            ? "名称索引还在建立（首次启动要等一会儿），现在可以直接输入 6 位代码查询。"
+            : "支持 sh600519、600519 和中文名称；名称索引每 10 分钟刷新一次。"}
+        </p>
       </Panel>
 
-      <ErrorLine error={page.isError ? page.error : null} />
+      <ErrorLine error={search.isError ? search.error : null} />
 
-      <Panel
-        title={`${dataset.label} 结果`}
-        hint={
-          page.data
-            ? `${page.data.items.length} 行 · offset ${offset}${offset > 0 || rows.length === limit ? "（可能还有更多）" : ""}`
-            : undefined
-        }
-        bodyClassName="p-0"
-        actions={
-          <div className="flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={offset === 0 || page.isFetching}
-              onClick={() => run(Math.max(0, offset - limit))}
-            >
-              上一页
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={rows.length < limit || page.isFetching}
-              onClick={() => run(offset + limit)}
-            >
-              下一页
-            </Button>
-          </div>
-        }
-      >
-        <DataTable
-          columns={dataset.columns}
-          rows={rows}
-          loading={page.isLoading}
-          rowKey={(row, index) => String(row.id ?? `${offset}-${index}`)}
-          onRowClick={dataset.kind === "payloads" ? (row) => setPayloadId(Number(row.id)) : undefined}
-          emptyTitle="没有匹配的数据"
-          emptyHint="换一组筛选条件，或去「采集」确认这个数据集已经抓过。"
-        />
-      </Panel>
-
-      {payloadId !== null && <PayloadSheet id={payloadId} onClose={() => setPayloadId(null)} />}
-    </div>
-  );
-}
-
-function PayloadSheet({ id, onClose }: { id: number; onClose: () => void }) {
-  const detail = useQuery({
-    queryKey: ["payload", id],
-    queryFn: () => get<{ id: number; payload: string }>(`/api/data/payloads/${id}`),
-  });
-
-  let pretty = detail.data?.payload ?? "";
-  try {
-    pretty = JSON.stringify(JSON.parse(pretty), null, 2);
-  } catch {
-    // 原始载荷不是 JSON 时按原文展示。
-  }
-
-  return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-black/50" onClick={onClose}>
-      <div
-        className="flex h-full w-[560px] max-w-[92vw] flex-col border-l border-line bg-panel"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <header className="flex items-center gap-2 border-b border-line-soft px-4 py-2.5">
-          <h2 className="text-[13px] font-semibold">原始载荷 #{id}</h2>
-          <span className="font-mono text-[11px] text-faint">{pretty.length} 字符</span>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="ml-auto"
-            onClick={() => {
-              void navigator.clipboard.writeText(pretty);
-              notify("已复制载荷", "ok");
-            }}
+      {!selected && (
+        <>
+          <Panel
+            title="全市场完整度"
+            hint="每张表有多少只票有数据；分母是已入库的 K 线标的"
           >
-            复制
-          </Button>
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            关闭
-          </Button>
-        </header>
-        <div className="min-h-0 flex-1 overflow-auto p-3">
-          <ErrorLine error={detail.isError ? detail.error : null} />
-          <pre className="font-mono text-[11.5px] leading-relaxed break-all whitespace-pre-wrap text-fg">
-            {detail.isLoading ? "读取中…" : pretty}
-          </pre>
-        </div>
-      </div>
+            <ErrorLine error={coverage.isError ? coverage.error : null} />
+            <div className="space-y-2.5">
+              {(coverage.data ?? []).map((bar) => {
+                const percent = bar.total > 0 ? Math.round((bar.present / bar.total) * 100) : 0;
+                return (
+                  <div key={bar.key}>
+                    <div className="flex items-baseline gap-2 text-[12px]">
+                      <span className="w-20 shrink-0 text-fg">{bar.label}</span>
+                      <span className="font-mono text-[11.5px] text-muted">
+                        {formatCount(bar.present)} / {formatCount(bar.total)}
+                      </span>
+                      <span
+                        className={
+                          "ml-auto font-mono text-[11.5px] " +
+                          (percent < 90 ? "text-up" : "text-muted")
+                        }
+                      >
+                        {percent}%
+                      </span>
+                    </div>
+                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-raised">
+                      <div
+                        className={"h-full rounded-full " + (percent < 90 ? "bg-up" : "bg-down")}
+                        style={{ width: `${Math.min(100, percent)}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+              {coverage.isLoading && <p className="text-[12px] text-muted">正在统计…</p>}
+              {!coverage.isLoading && (coverage.data ?? []).length === 0 && (
+                <p className="text-[12.5px] text-muted">
+                  还没有任何 K 线数据。去「采集」打开行情套餐，跑完一次后再回来。
+                </p>
+              )}
+            </div>
+          </Panel>
+          <p className="text-[11.5px] text-faint">
+            需要按数据集浏览、跑 SQL 或直调行情方法？在「高级」分组里。
+          </p>
+        </>
+      )}
+
+      {selected && (
+        <>
+          <Panel bodyClassName="p-4">
+            <div className="flex flex-wrap items-start gap-4">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-[17px] font-semibold text-fg">
+                    {selected.name ?? summary.data?.name ?? "名称未知"}
+                  </h2>
+                  <span className="font-mono text-[12px] text-muted">{selected.code}</span>
+                </div>
+                <p className="mt-1 text-[12px] text-muted">
+                  {summary.data
+                    ? `${have}/${datasets.length} 类数据有记录 · 最近更新 ${latest ?? "—"}`
+                    : "正在读取这只票的数据…"}
+                </p>
+              </div>
+              <a href={`/api/export/${ALL_EXPORT}?code=${selected.code}&format=zip`} download>
+                <Button size="sm" variant="outline">
+                  导出全部
+                </Button>
+              </a>
+            </div>
+          </Panel>
+
+          <ErrorLine error={summary.isError ? summary.error : null} />
+
+          <Panel title="数据明细" hint="缺什么、旧不旧，一眼能看到" bodyClassName="p-0">
+            <div className="divide-y divide-line-soft/60">
+              {datasets.map((dataset) => {
+                const status = statusOf(dataset);
+                const fixable = dataset.rows === 0 || status.tone === "warn";
+                return (
+                  <div
+                    key={dataset.key}
+                    className="flex flex-wrap items-center gap-2 px-3.5 py-2.5 text-[12.5px]"
+                  >
+                    <span className="w-24 shrink-0 text-fg">{dataset.label}</span>
+                    <span className="w-24 shrink-0 font-mono text-[11.5px] text-muted">
+                      {dataset.rows > 0 ? `${formatCount(dataset.rows)} 行` : "—"}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-faint">
+                      {dataset.from && dataset.to
+                        ? `${dayOf(dataset.from)} ~ ${dayOf(dataset.to)}`
+                        : dataset.to
+                          ? `到 ${dayOf(dataset.to)}`
+                          : "—"}
+                    </span>
+                    <Badge tone={status.tone}>{status.label}</Badge>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <a
+                        href={`/api/export/${EXPORT_NAME[dataset.key] ?? dataset.key}?code=${selected.code}`}
+                        download
+                      >
+                        <Button size="sm" variant="ghost" disabled={dataset.rows === 0}>
+                          导出
+                        </Button>
+                      </a>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={!fixable || busyKey === dataset.key}
+                        onClick={() => refill(dataset)}
+                      >
+                        {busyKey === dataset.key ? "已触发" : "补齐"}
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+              {summary.isLoading && (
+                <p className="px-3.5 py-6 text-center text-[12.5px] text-muted">读取中…</p>
+              )}
+            </div>
+          </Panel>
+
+          <p className="text-[11.5px] text-faint">
+            「补齐」会立即运行包含这只票的采集任务；任务缺失或被停用时，先去「采集」打开对应套餐。
+          </p>
+        </>
+      )}
     </div>
   );
 }

@@ -14,12 +14,13 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::clock::{format_iso_utc, now_epoch, shanghai_day_start};
 use crate::server::{audit, require_actor, ApiError, ConsoleState};
 
 pub fn routes() -> Router<Arc<ConsoleState>> {
     Router::new()
         .route("/api/presets", get(list))
-        .route("/api/presets/{id}", put(toggle))
+        .route("/api/presets/{id}", put(update))
 }
 
 /// Which family a dataset belongs to. Unknown datasets are not part of any
@@ -121,6 +122,42 @@ const FACETS: &[Facet] = &[
     },
 ];
 
+/// Throughput profiles. The numbers are the whole contract, so they live in
+/// one table instead of being sprinkled through the UI:
+///
+/// - 50 symbols take about 2.9 s on one connection, 100 about 5.9 s, against
+///   the gateway's 8 s request deadline. `fast` therefore stops at 100 and
+///   spends parallelism instead of a longer shard.
+/// - The default pool is 8 connections, two of them reserved for live quotes,
+///   so four concurrent shards still leave room for collection retries.
+struct SpeedProfile {
+    id: &'static str,
+    shard_size: i64,
+    concurrency: i64,
+}
+
+const SPEEDS: &[SpeedProfile] = &[
+    SpeedProfile {
+        id: "steady",
+        shard_size: 50,
+        concurrency: 1,
+    },
+    SpeedProfile {
+        id: "fast",
+        shard_size: 100,
+        concurrency: 4,
+    },
+    SpeedProfile {
+        id: "safe",
+        shard_size: 20,
+        concurrency: 1,
+    },
+];
+
+fn speed_profile(id: &str) -> Option<&'static SpeedProfile> {
+    SPEEDS.iter().find(|profile| profile.id == id)
+}
+
 /// Finer bucket than [`preset_of`]; `None` means the dataset is only reachable
 /// through the advanced editor.
 pub(crate) fn facet_of(dataset: &str) -> Option<&'static str> {
@@ -173,15 +210,59 @@ fn scope_matches(scope: &str, dataset: &str) -> bool {
 
 async fn list(State(state): State<Arc<ConsoleState>>) -> Response {
     let store = state.store_handle();
-    let loaded = tokio::task::spawn_blocking(move || store.list_tasks()).await;
-    let tasks = match loaded {
-        Ok(Ok(tasks)) => tasks,
-        Ok(Err(error)) => return ApiError::internal(error.to_string()).into_response(),
-        Err(error) => return ApiError::internal(error.to_string()).into_response(),
-    };
+    let now = now_epoch();
+    let loaded = tokio::task::spawn_blocking(move || {
+        let tasks = store.list_tasks()?;
+        let states = store.list_dataset_states()?;
+        let expectations = store.list_dataset_expectations()?;
+        // 覆盖率只用绝对标的总数：控制台没有"全市场标的全集"表，编一个分母
+        // 只会让百分比看起来精确、实际无法解释。
+        let market_symbols = store.count_distinct_kline_codes()?;
+        let financial_symbols = store.count_distinct_financial_codes()?;
+        let day_start = format_iso_utc(shanghai_day_start(now));
+        let rows_today = |family: &str| -> Result<i64, eltdx_store::StoreError> {
+            let ids: Vec<i64> = tasks
+                .iter()
+                .filter(|task| preset_of(&task.dataset) == Some(family))
+                .map(|task| task.id)
+                .collect();
+            store.rows_written_since(&ids, &day_start)
+        };
+        let rows = (
+            rows_today("market")?,
+            rows_today("financial")?,
+            rows_today("news")?,
+        );
+        let speeds = ["market", "financial", "news"]
+            .iter()
+            .map(|family| {
+                store
+                    .get_setting(&format!("preset.{family}.speed"))
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| "steady".to_owned())
+            })
+            .collect::<Vec<_>>();
+        Ok::<_, eltdx_store::StoreError>((
+            tasks,
+            states,
+            expectations,
+            market_symbols,
+            financial_symbols,
+            rows,
+            speeds,
+        ))
+    })
+    .await;
+    let (tasks, states, expectations, market_symbols, financial_symbols, rows, speeds) =
+        match loaded {
+            Ok(Ok(values)) => values,
+            Ok(Err(error)) => return ApiError::internal(error.to_string()).into_response(),
+            Err(error) => return ApiError::internal(error.to_string()).into_response(),
+        };
 
     let mut presets = Vec::new();
-    for id in ["market", "financial", "news"] {
+    for (index, id) in ["market", "financial", "news"].into_iter().enumerate() {
         let members: Vec<_> = tasks
             .iter()
             .filter(|task| preset_of(&task.dataset) == Some(id))
@@ -205,6 +286,44 @@ async fn list(State(state): State<Arc<ConsoleState>>) -> Response {
                 })
             })
             .collect();
+
+        // 复用监控页的健康判定，首页"新鲜"与采集页"新鲜"不会各算一套。
+        let (mut fresh, mut stale, mut dead, mut unknown) = (0_u64, 0_u64, 0_u64, 0_u64);
+        let mut freshness_at: Option<String> = None;
+        let mut dataset_total = 0_u64;
+        for dataset_state in states
+            .iter()
+            .filter(|dataset_state| preset_of(&dataset_state.dataset) == Some(id))
+        {
+            dataset_total += 1;
+            let expectation =
+                crate::api_monitor::expectation_for(&expectations, &dataset_state.dataset);
+            let payload = crate::api_monitor::dataset_payload(dataset_state, expectation, now);
+            match payload["health"].as_str() {
+                Some("fresh") => fresh += 1,
+                Some("stale") => stale += 1,
+                Some("dead") => dead += 1,
+                _ => unknown += 1,
+            }
+            if let Some(at) = dataset_state
+                .last_full_at
+                .clone()
+                .or_else(|| dataset_state.last_incremental_at.clone())
+            {
+                freshness_at = Some(freshness_at.map_or(at.clone(), |current| current.max(at)));
+            }
+        }
+
+        let symbols = match id {
+            "market" => Some(market_symbols),
+            "financial" => Some(financial_symbols),
+            _ => None,
+        };
+        let rows_today = match id {
+            "market" => rows.0,
+            "financial" => rows.1,
+            _ => rows.2,
+        };
         presets.push(json!({
             "id": id,
             "name": preset_name(id).unwrap_or(id),
@@ -213,27 +332,114 @@ async fn list(State(state): State<Arc<ConsoleState>>) -> Response {
             "enabled": !members.is_empty() && enabled == members.len(),
             "task_ids": members.iter().map(|task| task.id).collect::<Vec<_>>(),
             "facets": facets,
+            "speed": speeds[index],
+            "coverage": {
+                "symbols": symbols,
+                // 没有标的全集，不编百分比。
+                "percent": Value::Null,
+                "freshness_at": freshness_at,
+                "rows_today": rows_today,
+                "datasets": {
+                    "total": dataset_total,
+                    "fresh": fresh,
+                    "stale": stale,
+                    "dead": dead,
+                    "unknown": unknown,
+                },
+            },
         }));
     }
     Json(json!({ "presets": presets })).into_response()
 }
 
 #[derive(Deserialize)]
-struct ToggleRequest {
-    enabled: bool,
+struct PresetRequest {
+    /// Family or facet switch. Optional when only `speed` changes.
+    enabled: Option<bool>,
+    /// Family-level throughput profile.
+    speed: Option<String>,
 }
 
-async fn toggle(
+async fn update(
     State(state): State<Arc<ConsoleState>>,
     Path(id): Path<String>,
-    Json(body): Json<ToggleRequest>,
+    Json(body): Json<PresetRequest>,
 ) -> Response {
+    if let Some(speed) = body.speed {
+        return set_speed(state, id, speed).await;
+    }
+    let Some(enabled) = body.enabled else {
+        return ApiError::bad_request("enabled 或 speed 至少要给一个").into_response();
+    };
+    toggle(state, id, enabled).await
+}
+
+/// Applies one throughput profile to every task under a family.
+///
+/// Only `shard_size` and `concurrency` move: params, schedule and retention are
+/// how the operator described *what* to collect, and a speed click must never
+/// resend them. Facets share the family profile, so a facet id is rejected
+/// instead of silently doing nothing.
+async fn set_speed(state: Arc<ConsoleState>, id: String, speed: String) -> Response {
+    if preset_name(&id).is_none() {
+        return ApiError::bad_request("速度档只能设在套餐一级").into_response();
+    }
+    let Some(profile) = speed_profile(&speed) else {
+        return ApiError::bad_request(format!("未知的速度档 {speed}")).into_response();
+    };
+    let store = state.store_handle();
+    let scope = id.clone();
+    let value = speed.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> Result<usize, eltdx_store::StoreError> {
+        let tasks = store.list_tasks()?;
+        let mut changed = 0;
+        for task in tasks {
+            if preset_of(&task.dataset) != Some(scope.as_str()) {
+                continue;
+            }
+            store.set_task_speed(task.id, profile.shard_size, profile.concurrency)?;
+            changed += 1;
+        }
+        store.set_setting(&format!("preset.{scope}.speed"), &value)?;
+        Ok(changed)
+    })
+    .await;
+
+    match outcome {
+        Ok(Ok(changed)) => {
+            audit(
+                &state,
+                &require_actor(),
+                "preset.speed",
+                format!("preset/{id}").as_str(),
+                json!({
+                    "speed": speed,
+                    "shard_size": profile.shard_size,
+                    "concurrency": profile.concurrency,
+                    "changed": changed,
+                }),
+                None,
+            );
+            Json(json!({
+                "id": id,
+                "speed": speed,
+                "shard_size": profile.shard_size,
+                "concurrency": profile.concurrency,
+                "changed": changed,
+            }))
+            .into_response()
+        }
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn toggle(state: Arc<ConsoleState>, id: String, enabled: bool) -> Response {
     let Some(name) = scope_name(&id) else {
         return ApiError::bad_request(format!("未知的采集套餐或细化项 {id}")).into_response();
     };
     let store = state.store_handle();
     let target_id = id.clone();
-    let enabled = body.enabled;
     let outcome = tokio::task::spawn_blocking(move || -> Result<usize, eltdx_store::StoreError> {
         let tasks = store.list_tasks()?;
         let mut changed = 0;
@@ -304,5 +510,16 @@ mod tests {
         assert!(scope_matches("market", "kline.daily"));
         assert!(scope_matches("market.kline", "kline.daily"));
         assert!(!scope_matches("market.quote", "kline.daily"));
+    }
+
+    #[test]
+    fn speed_profiles_match_the_documented_throughput() {
+        let values = |id: &str| speed_profile(id).map(|p| (p.shard_size, p.concurrency));
+        assert_eq!(values("steady"), Some((50, 1)));
+        assert_eq!(values("fast"), Some((100, 4)));
+        assert_eq!(values("safe"), Some((20, 1)));
+        assert!(values("turbo").is_none());
+        // 100 只约 5.9 s，已贴近网关 8 s 截止时间；再大就会开始超时。
+        assert!(SPEEDS.iter().all(|profile| profile.shard_size <= 100));
     }
 }

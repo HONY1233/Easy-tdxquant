@@ -1,190 +1,297 @@
-import { useQueryClient } from "@tanstack/react-query";
+// 首页：只回答"我现在好不好"。
+//
+// 先给一句状态，再给四个数字，最后是"接出是否通畅"和"最近采集了什么"。
+// 明细（存储构成、审计、失败堆栈）都在高级页，首页不堆信息。
+import { useState } from "react";
 import { PageHeader, Panel, ErrorLine } from "@/components/panel";
 import { StatusDot, type PipelinePhase } from "@/components/status";
-import { Num } from "@/components/num";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useOverview } from "@/api/collect";
-import { statusLabel } from "@/api/collect";
-import { formatClock, formatDuration } from "@/lib/format";
-import type { RunStatus } from "@/lib/types";
+import { notify } from "@/components/toast";
+import { useHealth } from "@/api/session";
+import { statusLabel, useOverview, useTasks } from "@/api/collect";
+import { useEgress } from "@/api/egress";
+import { usePresets, usePresetToggle } from "@/api/presets";
+import { settingValue, useSettings } from "@/api/settings";
+import { useCreateBackup } from "@/api/maintenance";
+import { formatBytes, formatCount } from "@/lib/format";
 
-// 驾驶舱：先回答"底座里有什么、管线还转不转"，再给明细。
-// 数字墙只让"运行中"用强调色，其余退到线与灰阶后面。
+type Tone = "loading" | "idle" | "ok" | "warn" | "err";
 
-const GROUPS: { label: string; items: { key: string; label: string; unit: string }[] }[] = [
-  {
-    label: "行情",
-    items: [
-      { key: "storage.klines", label: "K 线", unit: "行" },
-      { key: "storage.quotes", label: "快照", unit: "行" },
-      { key: "storage.minutes", label: "分时", unit: "行" },
-      { key: "storage.ticks", label: "逐笔", unit: "行" },
-    ],
-  },
-  {
-    label: "基本面",
-    items: [
-      { key: "storage.f10", label: "F10", unit: "份" },
-      { key: "storage.financials", label: "财务快照", unit: "行" },
-      { key: "storage.capital_changes", label: "股本变迁", unit: "行" },
-      { key: "storage.financial_reports", label: "专业财报", unit: "行" },
-    ],
-  },
-  {
-    label: "内容与原始",
-    items: [
-      { key: "news.articles", label: "新闻", unit: "条" },
-      { key: "news.bodies", label: "新闻正文", unit: "篇" },
-      { key: "news.channels", label: "新闻渠道", unit: "个" },
-      { key: "storage.payloads", label: "原始载荷", unit: "条" },
-    ],
-  },
-];
+const TONE: Record<Tone, { label: string; phase: PipelinePhase; badge: "default" | "ok" | "warn" | "err" | "run" }> = {
+  loading: { label: "检查中", phase: "idle", badge: "default" },
+  idle: { label: "未开始", phase: "idle", badge: "default" },
+  ok: { label: "正常", phase: "ok", badge: "ok" },
+  warn: { label: "部分暂停", phase: "persisting", badge: "warn" },
+  err: { label: "需要处理", phase: "failed", badge: "err" },
+};
 
-function read(source: Record<string, unknown>, path: string): number {
-  return path.split(".").reduce<unknown>((value, key) => {
-    if (value && typeof value === "object") return (value as Record<string, unknown>)[key];
-    return undefined;
-  }, source) as number;
+const EGRESS_ROWS = [
+  { key: "csv", name: "Excel / WPS 表格" },
+  { key: "rest", name: "Python / 自己的程序" },
+  { key: "mcp", name: "AI 助手" },
+  { key: "quotes", name: "实时行情大屏" },
+] as const;
+
+/** 相对时间只用于"最近发生"，超过一天直接给天数。 */
+function relativeTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  const diff = Date.now() - new Date(value).getTime();
+  if (Number.isNaN(diff)) return value;
+  const minutes = Math.floor(diff / 60_000);
+  if (minutes < 1) return "刚刚";
+  if (minutes < 60) return `${minutes} 分钟前`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  return `${Math.floor(hours / 24)} 天前`;
 }
 
-function runPhase(status: RunStatus): PipelinePhase {
-  if (status === "running") return "persisting";
-  if (status === "success") return "ok";
-  if (status === "failed") return "failed";
-  return "cancelled";
+function go(path: string) {
+  window.location.hash = path;
+}
+
+function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <div className="px-4 py-3.5">
+      <p className="text-[11.5px] text-muted">{label}</p>
+      <p className="mt-1 text-[21px] leading-tight text-fg">{value}</p>
+      {hint && <p className="mt-0.5 text-[11px] text-faint">{hint}</p>}
+    </div>
+  );
 }
 
 export function OverviewView() {
+  const health = useHealth();
   const overview = useOverview();
-  const client = useQueryClient();
-  const data = overview.data;
+  const tasks = useTasks(true);
+  const presets = usePresets();
+  const egress = useEgress();
+  const settings = useSettings();
+  const toggle = usePresetToggle();
+  const backup = useCreateBackup();
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  const presetList = presets.data ?? [];
+  const totalTasks = presetList.reduce((sum, preset) => sum + preset.task_count, 0);
+  const paused = presetList.filter((preset) => preset.task_count > 0 && !preset.enabled);
+  const anyEnabled = presetList.some((preset) => preset.enabled_count > 0);
+  const failures = (overview.data?.runs ?? []).filter((run) => run.status === "failed");
+  const dbBroken = health.data?.db?.writable === false;
+
+  const loading = !presets.data || !health.data;
+  const tone: Tone = loading
+    ? "loading"
+    : dbBroken || failures.length > 0
+      ? "err"
+      : totalTasks === 0
+        ? "idle"
+        : paused.length > 0
+          ? "warn"
+          : "ok";
+
+  const market = presetList.find((preset) => preset.id === "market");
+  const todayRows = presetList.reduce(
+    (sum, preset) => sum + (preset.coverage?.rows_today ?? 0),
+    0,
+  );
+  const issues = failures.length + (dbBroken ? 1 : 0);
+  const latestAt = market?.coverage?.freshness_at ?? null;
+  const symbols = market?.coverage?.symbols;
+
+  const title =
+    tone === "loading"
+      ? "正在读取状态…"
+      : tone === "idle"
+        ? "还没有开始采集"
+        : tone === "ok"
+          ? "数据一切正常"
+          : tone === "warn"
+            ? `有 ${paused.length} 项采集停着`
+            : `有 ${issues} 件事需要你处理`;
+  const detail =
+    tone === "loading"
+      ? "正在检查采集任务、数据库和接出通道。"
+      : tone === "idle"
+        ? "去「采集」打开一个套餐，几分钟后这里就会显示覆盖情况。"
+        : tone === "ok"
+          ? `最新行情 ${relativeTime(latestAt)}入库，今天已新增 ${formatCount(todayRows)} 行。`
+          : tone === "warn"
+            ? "暂停期间不补历史，恢复后按水位自动补齐缺口。"
+            : dbBroken
+              ? "数据库当前不可写，新采集会全部失败；先检查磁盘空间和文件权限。"
+              : "最近有采集失败，去「运维与日志」查看原因和下一步。";
+
+  const primary =
+    tone === "err"
+      ? { label: "去处理", path: "/ops" }
+      : tone === "idle"
+        ? { label: "去采集", path: "/collect" }
+        : { label: "把数据接到我的工具", path: "/egress" };
+
+  const setAll = async (enabled: boolean) => {
+    const targets = presetList.filter((preset) => preset.task_count > 0);
+    setBulkBusy(true);
+    try {
+      for (const preset of targets) {
+        await toggle.mutateAsync({ id: preset.id, enabled });
+      }
+      notify(enabled ? "已恢复全部采集" : "已暂停全部采集", "ok");
+    } catch (error) {
+      notify(String(error), "err");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const busy = toggle.isPending || bulkBusy;
+  const backupOff = settingValue(settings.data, "backup.enabled") !== true;
+  const nameOf = (taskId: number) =>
+    tasks.data?.find((task) => task.id === taskId)?.name ?? `任务 #${taskId}`;
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        eyebrow="01 / 驾驶舱"
-        title="底座状态"
-        note="计数每 30 秒统计一次，面板标注了实际测量时间；运行记录 10 秒刷新，有运行中任务时收紧。"
-        actions={
-          <Button variant="ghost" size="sm" onClick={() => void client.invalidateQueries({ queryKey: ["overview"] })}>
-            刷新
-          </Button>
+      <PageHeader eyebrow="01 / 首页" title="今天的数据底座" note="先看状态，再决定要不要动手。" />
+
+      <ErrorLine
+        error={
+          presets.isError
+            ? presets.error
+            : egress.isError
+              ? egress.error
+              : overview.isError
+                ? overview.error
+                : null
         }
       />
 
-      <ErrorLine error={overview.isError ? overview.error : null} />
-
-      <Panel
-        title="数据水位"
-        hint={
-          data
-            ? `计数于 ${formatClock(data.counted_at)}（30 秒缓存）· 变更序列 ${data.changes.latest_seq}`
-            : undefined
-        }
-        bodyClassName="p-0"
-      >
-        <div className="grid grid-cols-3 divide-x divide-line-soft max-xl:grid-cols-1 max-xl:divide-x-0 max-xl:divide-y">
-          {GROUPS.map((group) => (
-            <div key={group.label} className="p-3.5">
-              <p className="mb-2 font-mono text-[11px] tracking-[0.14em] text-faint uppercase">{group.label}</p>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-2.5">
-                {group.items.map((item) => (
-                  <div key={item.key}>
-                    <p className="text-[11.5px] text-muted">{item.label}</p>
-                    <p className="flex items-baseline gap-1">
-                      <Num
-                        value={data ? read(data as unknown as Record<string, unknown>, item.key) : undefined}
-                        className="text-[19px] leading-tight text-fg"
-                      />
-                      <span className="text-[11px] text-faint">{item.unit}</span>
-                    </p>
-                  </div>
-                ))}
-              </div>
+      <Panel bodyClassName="p-4">
+        <div className="flex flex-wrap items-start gap-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <StatusDot phase={TONE[tone].phase} />
+              <Badge tone={TONE[tone].badge}>{TONE[tone].label}</Badge>
             </div>
-          ))}
+            <h2 className="mt-2 text-[20px] font-semibold leading-snug text-fg">{title}</h2>
+            <p className="mt-1 text-[12.5px] text-muted">{detail}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => go(primary.path)}>
+              {primary.label}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy || totalTasks === 0}
+              onClick={() => void setAll(!anyEnabled)}
+            >
+              {busy ? "处理中…" : anyEnabled ? "暂停全部采集" : "恢复全部采集"}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={backup.isPending}
+              onClick={() => backup.mutate("")}
+            >
+              {backup.isPending ? "备份中…" : "立即备份"}
+            </Button>
+          </div>
         </div>
       </Panel>
 
-      <div className="grid grid-cols-[1.35fr_1fr] gap-4 max-xl:grid-cols-1">
-        <Panel title="最近运行" hint="10 秒刷新；有运行中任务时收紧到 2 秒" bodyClassName="p-0">
+      <Panel bodyClassName="p-0">
+        <div className="grid grid-cols-4 divide-x divide-line-soft max-xl:grid-cols-2 max-xl:divide-y max-xl:divide-x-0">
+          <Stat
+            label="覆盖股票"
+            value={typeof symbols === "number" ? formatCount(symbols) : "—"}
+            hint="以已入库的 K 线为准"
+          />
+          <Stat
+            label="K 线更新到"
+            value={latestAt ? latestAt.slice(0, 10) : "—"}
+            hint={latestAt ? relativeTime(latestAt) : "还没有成功采集"}
+          />
+          <Stat label="今日新增" value={formatCount(todayRows)} hint="所有套餐运行写入的行" />
+          <Stat
+            label="占用空间"
+            value={
+              health.data?.disk
+                ? formatBytes(health.data.disk.total_bytes - health.data.disk.free_bytes)
+                : "—"
+            }
+            hint={health.data?.disk ? `剩余 ${formatBytes(health.data.disk.free_bytes)}` : "当前平台不读取"}
+          />
+        </div>
+      </Panel>
+
+      <div className="grid grid-cols-2 gap-4 max-xl:grid-cols-1">
+        <Panel
+          title="接出状态"
+          hint="接出永远是只读的"
+          actions={
+            <Button size="sm" variant="ghost" onClick={() => go("/egress")}>
+              去接出
+            </Button>
+          }
+          bodyClassName="p-0"
+        >
           <div className="divide-y divide-line-soft/60">
-            {(data?.runs ?? []).map((run) => (
-              <div key={run.id} className="flex items-center gap-3 px-3.5 py-2 text-[12.5px]">
-                <StatusDot phase={runPhase(run.status)} />
-                <span className="font-mono text-faint">#{run.id}</span>
-                <span className="text-muted">任务 {run.task_id}</span>
+            {EGRESS_ROWS.map((row) => {
+              const channel = egress.data?.[row.key];
+              const enabled = channel?.enabled ?? false;
+              return (
+                <div key={row.key} className="flex items-center gap-2.5 px-3.5 py-2.5 text-[12.5px]">
+                  <span className="min-w-0 flex-1 truncate text-fg">{row.name}</span>
+                  {typeof channel?.calls_7d === "number" && (
+                    <span className="text-[11px] text-faint">近 7 天 {channel.calls_7d} 次</span>
+                  )}
+                  <Badge tone={enabled ? "ok" : "default"}>{enabled ? "已开启" : "已关闭"}</Badge>
+                </div>
+              );
+            })}
+          </div>
+        </Panel>
+
+        <Panel
+          title="最近采集"
+          hint="最近 3 次运行"
+          actions={
+            <Button size="sm" variant="ghost" onClick={() => go("/ops")}>
+              看历史
+            </Button>
+          }
+          bodyClassName="p-0"
+        >
+          <div className="divide-y divide-line-soft/60">
+            {(overview.data?.runs ?? []).slice(0, 3).map((run) => (
+              <div key={run.id} className="flex items-center gap-2.5 px-3.5 py-2.5 text-[12.5px]">
+                <StatusDot phase={run.status === "failed" ? "failed" : run.status === "running" ? "persisting" : "ok"} />
+                <span className="min-w-0 flex-1 truncate text-fg">{nameOf(run.task_id)}</span>
                 <Badge tone={run.status === "failed" ? "err" : run.status === "running" ? "run" : "default"}>
                   {statusLabel(run.status)}
                 </Badge>
-                <span className="ml-auto font-mono tabular-nums text-fg">{run.rows.toLocaleString()}</span>
-                <span className="w-16 text-right font-mono text-[11.5px] text-muted">
-                  {formatDuration(run.duration_ms)}
-                </span>
-                <span className="w-16 text-right font-mono text-[11.5px] text-faint">
-                  {formatClock(run.started_at)}
+                <span className="shrink-0 font-mono text-[11.5px] text-muted">{formatCount(run.rows)} 行</span>
+                <span className="w-16 shrink-0 text-right text-[11px] text-faint">
+                  {relativeTime(run.started_at)}
                 </span>
               </div>
             ))}
-            {data && data.runs.length === 0 && (
+            {overview.data && overview.data.runs.length === 0 && (
               <p className="px-3.5 py-6 text-center text-[12.5px] text-muted">
-                还没有运行记录。去「采集」建一个任务并点「立即运行」。
+                还没有采集记录。去「采集」打开一个套餐。
               </p>
             )}
           </div>
         </Panel>
-
-        <div className="space-y-4">
-          <Panel title="任务与调度" bodyClassName="p-3.5">
-            <div className="flex items-baseline gap-2">
-              <Num value={data?.tasks.enabled} className="text-[22px] text-primary" />
-              <span className="text-[12px] text-muted">/ {data?.tasks.total ?? "—"} 个任务启用</span>
-            </div>
-            <p className="mt-1 text-[11.5px] text-faint">停用的任务不参与调度，仍可手动运行。</p>
-          </Panel>
-
-          <Panel title="失败待处理" hint="近期运行中" bodyClassName="p-0">
-            {(() => {
-              const failed = (data?.runs ?? []).filter((run) => run.status === "failed");
-              if (!failed.length) {
-                return <p className="px-3.5 py-5 text-[12.5px] text-muted">近期没有失败运行。</p>;
-              }
-              return (
-                <div className="divide-y divide-line-soft/60">
-                  {failed.map((run) => (
-                    <div key={run.id} className="px-3.5 py-2">
-                      <p className="flex items-center gap-2 text-[12px]">
-                        <StatusDot phase="failed" />
-                        任务 {run.task_id} · 运行 #{run.id}
-                        <span className="ml-auto font-mono text-[11px] text-faint">{formatClock(run.started_at)}</span>
-                      </p>
-                      <p className="mt-0.5 line-clamp-2 font-mono text-[11px] text-up">{run.error ?? "无错误信息"}</p>
-                    </div>
-                  ))}
-                </div>
-              );
-            })()}
-          </Panel>
-        </div>
       </div>
 
-      <Panel title="审计摘要" hint="最近 10 条" bodyClassName="p-0">
-        <div className="divide-y divide-line-soft/60">
-          {(data?.audit ?? []).map((entry) => (
-            <div key={entry.id} className="flex items-center gap-3 px-3.5 py-1.5 text-[12px]">
-              <span className="w-16 shrink-0 font-mono text-[11px] text-faint">{formatClock(entry.ts)}</span>
-              <span className="font-mono text-primary">{entry.action}</span>
-              <span className="truncate text-muted">{entry.target}</span>
-              <span className="ml-auto shrink-0 text-[11px] text-faint">{entry.actor}</span>
-            </div>
-          ))}
-          {data && data.audit.length === 0 && (
-            <p className="px-3.5 py-5 text-center text-[12.5px] text-muted">还没有审计记录。</p>
-          )}
+      {backupOff && totalTasks > 0 && (
+        <div className="flex flex-wrap items-center gap-2 border border-primary/30 bg-primary/5 px-3.5 py-2 text-[12px] text-muted">
+          <span>自动备份还没开。数据库损坏时，只能从头再采一遍。</span>
+          <button type="button" className="ml-auto text-primary hover:underline" onClick={() => go("/settings")}>
+            去打开
+          </button>
         </div>
-      </Panel>
+      )}
     </div>
   );
 }

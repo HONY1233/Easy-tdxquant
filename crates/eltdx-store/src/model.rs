@@ -178,6 +178,28 @@ pub struct CollectionTask {
     pub updated_at: String,
 }
 
+/// One dataset's stored rows for a single security.
+///
+/// Powers the "我的数据" page: what exists, how much, and how far it spans.
+/// `to` is the newest date/timestamp the dataset has for this code.
+#[derive(Debug, Clone, Serialize)]
+pub struct SymbolDataset {
+    pub key: String,
+    pub label: String,
+    pub rows: i64,
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+/// One bar of market-wide completeness: how many symbols this table covers.
+#[derive(Debug, Clone, Serialize)]
+pub struct CoverageBar {
+    pub key: String,
+    pub label: String,
+    pub present: i64,
+    pub total: i64,
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct DatasetState {
     pub dataset: String,

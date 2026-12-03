@@ -114,7 +114,7 @@ export function QuotesView() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="06 / 行情"
+        eyebrow="06 / 行情大屏"
         title="自选池"
         note={`实时推送。每 ${MAX_CODES_PER_SUBSCRIBE} 只占用一条预留连接，同一份连接预算由所有标签页共用。`}
         actions={
@@ -182,7 +182,7 @@ export function QuotesView() {
             <Input
               value={draftNote}
               onChange={(event) => setDraftNote(event.target.value)}
-              placeholder="备注（可选）"
+              placeholder="备注（可选，如：底仓）"
               className="h-7 text-[12px]"
               aria-label="备注"
             />

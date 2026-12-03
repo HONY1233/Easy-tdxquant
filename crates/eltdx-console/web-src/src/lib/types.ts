@@ -14,6 +14,12 @@ export interface Health {
     /** 由 ELTDX_DATA_DIR 启动的便携模式。 */
     portable: boolean;
   };
+  /** 仅 unix 返回；没有 statvfs 的平台为 null。 */
+  disk?: {
+    free_bytes: number;
+    total_bytes: number;
+    free_ratio: number;
+  } | null;
 }
 
 export interface Overview {

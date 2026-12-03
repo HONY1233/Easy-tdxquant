@@ -13,6 +13,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use eltdx_console::server::Served;
 use eltdx_console::{auth, run as run_console, ConsoleConfig, DEFAULT_POOL_SIZE};
 
 const DEFAULT_PORT: u16 = 8787;
@@ -56,76 +57,108 @@ pub fn run(args: &[OsString]) -> io::Result<()> {
     }
 
     let db = data_dir().join("console.db");
-    let (remote, stored_hash) = stored_security(&db);
-    let bind = if remote {
-        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
-    } else {
-        IpAddr::V4(Ipv4Addr::LOCALHOST)
-    };
-    let preferred = requested_port.unwrap_or_else(|| stored_port(&db));
-    let port = match choose_port(bind, preferred, &db) {
-        Startup::Start(port) => port,
-        Startup::Reuse(port) => {
-            println!("已有控制台在使用这个数据库: http://127.0.0.1:{port}/");
-            println!("请用该实例启动时显示的令牌打开，或先关闭它再运行本命令。");
-            return Ok(());
-        }
-    };
-
-    // Loopback browser mode mints a throwaway token and can auto-open. LAN
-    // mode can only use the persisted hash: the plaintext was shown once when
-    // it was created and is deliberately not recoverable.
-    let (token, launch_token) = if remote {
-        match stored_hash.filter(|hash| !hash.trim().is_empty()) {
-            Some(hash) => (auth::Token::hashed(hash), None),
-            None => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "已开启局域网访问但没有访问令牌：先关闭局域网，或重新生成令牌",
-                ));
-            }
-        }
-    } else {
-        let plain = auth::random_token();
-        (auth::Token::plain(plain.clone()), Some(plain))
-    };
-
-    if let Some(plain) = &launch_token {
-        let url = format!("http://127.0.0.1:{port}/?token={plain}");
-        println!("eltdx console: {url}");
-        println!("访问令牌: {plain}（只在本进程有效）");
-        if open_browser {
-            let target = url.clone();
-            std::thread::spawn(move || {
-                if wait_for_health(port) {
-                    open_in_browser(&target);
-                }
-            });
-        }
-    } else {
-        let host = local_ip().map_or_else(|| "<本机局域网 IP>".to_owned(), |ip| ip.to_string());
-        println!("局域网模式已开启: http://{host}:{port}/");
-        println!("首次访问请带上已保存的令牌: http://{host}:{port}/?token=<令牌>");
-        println!("令牌只在创建或重置时显示一次，本程序不再保存明文。");
-    }
-
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|error| io::Error::other(error.to_string()))?;
-    let config = ConsoleConfig {
-        bind,
-        port,
-        db_path: db,
-        pool_size: DEFAULT_POOL_SIZE,
-        // Same reservation as the desktop window: the quotes panel ships in
-        // the same UI, and an unmounted stream would leave it dead.
-        stream_conns: 2,
-        token: Some(token),
-    };
-    let served = runtime.block_on(run_console(config));
+
+    // `--port` only seeds the first launch. After a restart the settings page
+    // is authoritative, otherwise a changed port would never take effect.
+    let mut first_pass = true;
+    // The loopback token survives restarts: cookies are host-scoped, not
+    // port-scoped, so keeping it lets the open tab follow a new port without
+    // asking the user to re-paste a token from the terminal.
+    let mut session_plain: Option<String> = None;
+    loop {
+        // Re-read on every pass: a restart is how a port or LAN change from
+        // the settings page takes effect.
+        let (remote, stored_hash) = stored_security(&db);
+        let bind = if remote {
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+        } else {
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        };
+        let preferred = if first_pass {
+            requested_port.unwrap_or_else(|| stored_port(&db))
+        } else {
+            stored_port(&db)
+        };
+        first_pass = false;
+        let port = match choose_port(bind, preferred, &db) {
+            Startup::Start(port) => port,
+            Startup::Reuse(port) => {
+                println!("已有控制台在使用这个数据库: http://127.0.0.1:{port}/");
+                println!("请用该实例启动时显示的令牌打开，或先关闭它再运行本命令。");
+                break;
+            }
+        };
+
+        // Loopback browser mode mints a throwaway token and can auto-open. LAN
+        // mode can only use the persisted hash: the plaintext was shown once
+        // when it was created and is deliberately not recoverable.
+        let (token, launch_token, fresh_token) = if remote {
+            match stored_hash.filter(|hash| !hash.trim().is_empty()) {
+                Some(hash) => (auth::Token::hashed(hash), None, false),
+                None => {
+                    runtime.shutdown_timeout(Duration::from_secs(5));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "已开启局域网访问但没有访问令牌：先关闭局域网，或重新生成令牌",
+                    ));
+                }
+            }
+        } else {
+            let fresh = session_plain.is_none();
+            let plain = session_plain.get_or_insert_with(auth::random_token).clone();
+            (auth::Token::plain(plain.clone()), Some(plain), fresh)
+        };
+
+        if let Some(plain) = &launch_token {
+            let url = format!("http://127.0.0.1:{port}/?token={plain}");
+            println!("eltdx console: {url}");
+            if fresh_token {
+                println!("访问令牌: {plain}（只在本进程有效）");
+                if open_browser {
+                    let target = url.clone();
+                    std::thread::spawn(move || {
+                        if wait_for_health(port) {
+                            open_in_browser(&target);
+                        }
+                    });
+                }
+            }
+        } else {
+            let host = local_ip().map_or_else(|| "<本机局域网 IP>".to_owned(), |ip| ip.to_string());
+            println!("局域网模式已开启: http://{host}:{port}/");
+            println!("首次访问请带上已保存的令牌: http://{host}:{port}/?token=<令牌>");
+            println!("令牌只在创建或重置时显示一次，本程序不再保存明文。");
+        }
+
+        let config = ConsoleConfig {
+            bind,
+            port,
+            db_path: db.clone(),
+            pool_size: DEFAULT_POOL_SIZE,
+            // Same reservation as the desktop window: the quotes panel ships in
+            // the same UI, and an unmounted stream would leave it dead.
+            stream_conns: 2,
+            token: Some(token),
+            restartable: true,
+        };
+        match runtime.block_on(run_console(config)) {
+            Ok(Served::Restarted) => {
+                println!("设置已保存，正在按新端口重启控制台…");
+            }
+            Ok(Served::Stopped) => break,
+            Err(error) => {
+                runtime.shutdown_timeout(Duration::from_secs(5));
+                return Err(io::Error::other(error.to_string()));
+            }
+        }
+    }
+
     runtime.shutdown_timeout(Duration::from_secs(5));
-    served.map_err(|error| io::Error::other(error.to_string()))
+    Ok(())
 }
 
 fn parse_port(value: Option<&OsString>) -> io::Result<u16> {

@@ -164,12 +164,9 @@ pub(super) fn parse(
                     finish_section(section, &mut concepts, &mut total)?;
                 }
                 let fields = line.split(',').take(4).collect::<Vec<_>>();
-                if fields.len() < 3 || !six_digits(fields[2].trim()) {
-                    return Err(malformed(
-                        "infoharbor header must contain a six-digit code and member count",
-                    ));
-                }
                 let raw_name = fields[0].strip_prefix('#').unwrap_or("").trim();
+                // 真实文件里混着 FG_ / ZS_ 等没有代码或没有成分的头部（融资融券、
+                // 指数……）。它们不是可订阅板块，跳过即可；整份文件不能因此解码失败。
                 let (name, category, raw) = if let Some(name) = raw_name.strip_prefix("GN_") {
                     (name, BoardCategory::Concept, 4)
                 } else if let Some(name) = raw_name.strip_prefix("FG_") {
@@ -177,14 +174,21 @@ pub(super) fn parse(
                 } else {
                     continue;
                 };
-                let count = fields[1]
-                    .trim()
+                let number = fields.get(2).map(|value| value.trim()).unwrap_or("");
+                if !six_digits(number) {
+                    continue;
+                }
+                let Ok(count) = fields
+                    .get(1)
+                    .map(|value| value.trim())
+                    .unwrap_or("")
                     .parse::<usize>()
-                    .map_err(|_| malformed("infoharbor member count is invalid"))?;
+                else {
+                    continue;
+                };
                 if count > MAX_MEMBERS {
                     return Err(limit("infoharbor member count exceeds its bound"));
                 }
-                let number = fields[2].trim();
                 let (market, _) = board_market(number, "1");
                 insert_definition(
                     &mut definitions,

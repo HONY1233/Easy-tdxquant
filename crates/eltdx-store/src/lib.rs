@@ -20,10 +20,11 @@ pub use error::StoreError;
 pub use maintenance::{CompressProgress, PageStats, PayloadStats, TableFootprint};
 pub use model::{
     AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, Classification, ClassifyRule,
-    ClassifyTarget, CollectionMode, CollectionTask, DatasetExpectation, DatasetState, F10Row,
-    FinancialArchiveRow, FinancialReportRow, FinancialSnapshotRow, KlineRow, KlineVersion,
+    ClassifyTarget, CollectionMode, CollectionTask, CoverageBar, DatasetExpectation, DatasetState,
+    F10Row, FinancialArchiveRow, FinancialReportRow, FinancialSnapshotRow, KlineRow, KlineVersion,
     McpCallRow, McpToolState, MinuteRow, NewTask, NewsArticle, NewsArticleInput, NewsBody,
-    NewsChannel, PayloadRow, QuoteSnapshotRow, RunStart, RunStatus, RunSummary, TickRow,
+    NewsChannel, PayloadRow, QuoteSnapshotRow, RunStart, RunStatus, RunSummary, SymbolDataset,
+    TickRow,
 };
 pub use store::{Result, Store};
 

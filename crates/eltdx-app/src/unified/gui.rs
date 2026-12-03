@@ -189,6 +189,7 @@ fn start_console(port: u16) {
             // 2 of the 8 gateway connections leaves 6 for collection.
             stream_conns: 2,
             token: None,
+            restartable: false,
         };
         let _ = runtime.block_on(run_console(config));
     });

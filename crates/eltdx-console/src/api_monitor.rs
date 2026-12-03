@@ -91,7 +91,7 @@ async fn list_datasets(State(state): State<Arc<ConsoleState>>) -> Response {
 ///
 /// The expectations table only ever holds a handful of rows, so a linear scan
 /// sorted by prefix length is cheaper than any lookup structure.
-fn expectation_for<'a>(
+pub(crate) fn expectation_for<'a>(
     expectations: &'a [DatasetExpectation],
     dataset: &str,
 ) -> Option<&'a DatasetExpectation> {
@@ -104,7 +104,7 @@ fn expectation_for<'a>(
         .or_else(|| expectations.last())
 }
 
-fn dataset_payload(
+pub(crate) fn dataset_payload(
     state: &DatasetState,
     expectation: Option<&DatasetExpectation>,
     now: i64,

@@ -60,7 +60,7 @@ export function CatalogView() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="07 / 端口目录"
+        eyebrow="10 / 接口目录"
         title="能力清单与缺口"
         note="计数由注册表生成：网关方法、MCP 工具、控制台 REST/WS 与计划项；未实现项不会被标成可用。"
       />
