@@ -103,48 +103,68 @@ jobs:
           $portable = Join-Path $env:RUNNER_TEMP 'eltdx-portable'
           New-Item -ItemType Directory -Path $portable -Force | Out-Null
           $env:ELTDX_DATA_DIR = $portable
+          $log = Join-Path $env:RUNNER_TEMP 'portable-console.log'
+          $err = Join-Path $env:RUNNER_TEMP 'portable-console.err.log'
+          Remove-Item $log, $err -ErrorAction SilentlyContinue
           # Console mode instead of the desktop window: the hosted runner has no
           # interactive desktop, and the endpoints under test live in the same
           # packaged binary. GUI + WebView2 is already covered by the smoke step.
-          $console = Start-Process -FilePath $exe -ArgumentList @('console','--no-open','--port','8897') -PassThru -WindowStyle Hidden
+          # Browser mode mints a per-process token and prints the launch URL, so
+          # the script parses both from stdout and sends the token as a Bearer.
+          $console = Start-Process -FilePath $exe -ArgumentList @('console','--no-open','--port','8897') -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError $err
           try {
             $base = $null
+            $token = $null
             for ($i = 0; $i -lt 60; $i++) {
-              foreach ($port in 8897..8904) {
+              if (Test-Path $log) {
                 try {
-                  $health = Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/health" -TimeoutSec 1
-                  if ($health.ok -eq $true -and $health.db.path.StartsWith($portable, [StringComparison]::OrdinalIgnoreCase)) {
-                    $base = "http://127.0.0.1:$port"
-                    break
-                  }
-                } catch {}
+                  $launch = [regex]::Match((Get-Content -Raw $log), 'http://127\.0\.0\.1:(\d+)/\?token=([0-9a-f]+)')
+                } catch {
+                  $launch = [regex]::Match('', 'x')
+                }
+                if ($launch.Success) {
+                  $base = "http://127.0.0.1:$($launch.Groups[1].Value)"
+                  $token = $launch.Groups[2].Value
+                  break
+                }
               }
-              if ($base) { break }
               Start-Sleep -Milliseconds 500
             }
             if (-not $base) { throw "portable console did not start under $portable" }
-            if (-not $health.db.portable) { throw "portable flag missing from health: $health" }
-            $created = Invoke-RestMethod -Method Post -Uri "$base/api/backup" -ContentType 'application/json' -Body '{"name":"ci"}'
+            $headers = @{ Authorization = "Bearer $token" }
+            $health = $null
+            for ($i = 0; $i -lt 40; $i++) {
+              try {
+                $health = Invoke-RestMethod -Uri "$base/api/health" -TimeoutSec 2
+                if ($health.ok -eq $true) { break }
+              } catch {}
+              Start-Sleep -Milliseconds 500
+            }
+            if (-not $health) { throw "portable console health never became ready" }
+            if (-not $health.db.portable -or -not $health.db.path.StartsWith($portable, [StringComparison]::OrdinalIgnoreCase)) {
+              throw "portable flag/path mismatch: $health"
+            }
+            $created = Invoke-RestMethod -Method Post -Uri "$base/api/backup" -Headers $headers -ContentType 'application/json' -Body '{"name":"ci"}'
             if ($created.name -ne 'ci.db') { throw "backup name mismatch: $created" }
-            $list = Invoke-RestMethod -Uri "$base/api/backups"
+            $list = Invoke-RestMethod -Uri "$base/api/backups" -Headers $headers
             if (-not ($list.backups | Where-Object { $_.name -eq 'ci.db' })) { throw "backup not listed: $list" }
-            $restored = Invoke-RestMethod -Method Post -Uri "$base/api/restore" -ContentType 'application/json' -Body '{"file":"ci.db"}'
+            $restored = Invoke-RestMethod -Method Post -Uri "$base/api/restore" -Headers $headers -ContentType 'application/json' -Body '{"file":"ci.db"}'
             if ($restored.restored -ne 'ci.db' -or -not $restored.restart_recommended) { throw "restore mismatch: $restored" }
             # Console v2 surfaces: self-check, settings, and the egress gate must
             # all work inside the packaged EXE, not just in unit tests.
-            $self = Invoke-RestMethod -Uri "$base/api/selfcheck"
+            $self = Invoke-RestMethod -Uri "$base/api/selfcheck" -Headers $headers
             if ($self.items.Count -ne 3) { throw "selfcheck did not return 3 items: $self" }
-            $settings = Invoke-RestMethod -Uri "$base/api/settings"
+            $settings = Invoke-RestMethod -Uri "$base/api/settings" -Headers $headers
             if (-not $settings.items) { throw "settings snapshot is empty: $settings" }
-            Invoke-RestMethod -Method Put -Uri "$base/api/egress/rest" -ContentType 'application/json' -Body '{"enabled":false}' | Out-Null
+            Invoke-RestMethod -Method Put -Uri "$base/api/egress/rest" -Headers $headers -ContentType 'application/json' -Body '{"enabled":false}' | Out-Null
             $gate = 0
             try {
-              Invoke-WebRequest -Uri "$base/api/data/klines?code=sh600519" -UseBasicParsing -ErrorAction Stop | Out-Null
+              Invoke-WebRequest -Uri "$base/api/data/klines?code=sh600519" -Headers $headers -UseBasicParsing -ErrorAction Stop | Out-Null
             } catch {
               $gate = [int]$_.Exception.Response.StatusCode
             }
             if ($gate -ne 404) { throw "REST egress was not gated after disabling it (status $gate)" }
-            Invoke-RestMethod -Method Put -Uri "$base/api/egress/rest" -ContentType 'application/json' -Body '{"enabled":true}' | Out-Null
+            Invoke-RestMethod -Method Put -Uri "$base/api/egress/rest" -Headers $headers -ContentType 'application/json' -Body '{"enabled":true}' | Out-Null
             "Portable mode, backup/restore, selfcheck and egress gate: $base"
           } finally {
             if (-not $console.HasExited) { Stop-Process -Id $console.Id -Force }
