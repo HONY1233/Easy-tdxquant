@@ -1,6 +1,6 @@
 // 数据集查询、SQL 探索台、MCP、审计、维护、新闻渠道域。
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { del, get, post } from "@/lib/api-client";
+import { del, get, post, put } from "@/lib/api-client";
 import { buildQuery, type DatasetDef, type DatasetQuery } from "@/lib/datasets";
 import type {
   AuditEntry,
@@ -138,5 +138,15 @@ export function usePrune() {
   return useMutation({
     mutationFn: () => post("/api/maintenance/prune", {}),
     onSuccess: () => void client.invalidateQueries({ queryKey: ["overview"] }),
+  });
+}
+
+/// Partial retention update: only the supplied windows are written.
+export function useUpdateRetention() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (update: Partial<RetentionPolicy>) =>
+      put<{ policy: RetentionPolicy }>("/api/maintenance/policy", update),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ["retention"] }),
   });
 }

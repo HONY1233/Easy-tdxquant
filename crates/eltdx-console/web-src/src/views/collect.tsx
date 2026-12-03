@@ -18,6 +18,7 @@ import {
 } from "@/api/platform";
 import { notify } from "@/components/toast";
 import { formatClock, formatDuration, formatBytes } from "@/lib/format";
+import { cn } from "@/components/ui/utils";
 import type { RunStatus, RunSummary, Task } from "@/lib/types";
 
 // 采集：任务 → 运行 → 渠道 → 保留，一条纵向的管线管理线。
@@ -293,6 +294,46 @@ function PresetPanel() {
                 ? "还没有这类任务，去下方高级列表新建"
                 : `${preset.enabled_count}/${preset.task_count} 个任务已启用`}
             </p>
+            {preset.facets.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1">
+                {preset.facets.map((facet) => (
+                  <button
+                    key={facet.id}
+                    type="button"
+                    disabled={facet.task_count === 0 || toggle.isPending}
+                    onClick={() =>
+                      toggle.mutate(
+                        { id: facet.id, enabled: !facet.enabled },
+                        {
+                          onSuccess: (result) =>
+                            notify(
+                              `${facet.enabled ? "已暂停" : "已开启"}${facet.name}（${result.changed} 个任务）`,
+                              "ok",
+                            ),
+                          onError: (error) => notify(String(error), "err"),
+                        },
+                      )
+                    }
+                    className={cn(
+                      "rounded-full border px-2 py-0.5 text-[10.5px] transition-colors",
+                      facet.task_count === 0
+                        ? "border-line-soft text-faint opacity-60"
+                        : facet.enabled
+                          ? "border-down/40 bg-down/5 text-down"
+                          : "border-line text-muted hover:text-fg",
+                    )}
+                    title={
+                      facet.task_count === 0
+                        ? `${facet.name}：还没有任务`
+                        : `${facet.name}：${facet.enabled_count}/${facet.task_count} 启用，点击切换`
+                    }
+                  >
+                    {facet.name}
+                    {facet.task_count > 0 && ` ${facet.enabled_count}/${facet.task_count}`}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         ))}
         {presets.isLoading && <p className="text-[12px] text-muted">读取中…</p>}

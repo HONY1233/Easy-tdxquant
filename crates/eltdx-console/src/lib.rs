@@ -14,6 +14,7 @@ pub mod api_ops;
 pub mod api_presets;
 pub mod api_settings;
 pub mod api_watchlist;
+pub mod auth;
 pub mod classify;
 pub mod clock;
 pub mod collect;

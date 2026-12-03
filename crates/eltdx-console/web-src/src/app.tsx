@@ -14,6 +14,7 @@ import { AuditView } from "@/views/audit";
 import { QuotesView } from "@/views/quotes";
 import { CatalogView } from "@/views/catalog";
 import { OpsView } from "@/views/ops";
+import { SettingsView } from "@/views/settings";
 
 const NAV = [
   { path: "/overview", label: "驾驶舱", code: "01" },
@@ -25,6 +26,7 @@ const NAV = [
   { path: "/quotes", label: "行情", code: "07" },
   { path: "/catalog", label: "目录", code: "08" },
   { path: "/ops", label: "运维", code: "09" },
+  { path: "/settings", label: "设置", code: "10" },
 ];
 
 // 控制台只监听本机回环，无登录体系；打开即用。
@@ -69,6 +71,7 @@ export function App() {
             <Route path="/quotes" element={<QuotesView />} />
             <Route path="/catalog" element={<CatalogView />} />
             <Route path="/ops" element={<OpsView />} />
+            <Route path="/settings" element={<SettingsView />} />
             <Route path="*" element={<Navigate to="/overview" replace />} />
           </Routes>
         </main>

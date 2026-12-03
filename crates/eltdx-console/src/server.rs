@@ -74,6 +74,10 @@ pub struct ConsoleConfig {
     /// limited to `pool_size - stream_conns` requests in flight, which is what
     /// `ThrottledRpc` is told to allow.
     pub stream_conns: usize,
+    /// When set, `/api/*` requires this token and mutating calls must be
+    /// same-origin. Browser mode sets one per launch; the desktop window
+    /// leaves it unset because only this process can reach the loopback port.
+    pub token: Option<String>,
 }
 
 /// Default gateway pool. Matches the per-task concurrency ceiling, so a task
@@ -156,6 +160,9 @@ pub struct ConsoleState {
     /// Port this process actually bound, so the settings API can tell a saved
     /// port apart from the one still in effect.
     port: u16,
+    /// Access token for browser mode; `None` keeps the historical loopback
+    /// behaviour where the port is the only boundary.
+    token: Option<String>,
 }
 
 /// Table counters are full scans; the console polls the overview every 15 s.
@@ -207,6 +214,7 @@ impl ConsoleState {
         stream_conns: usize,
         egress: Egress,
         port: u16,
+        token: Option<String>,
     ) -> Self {
         // A subscription pins its sockets for its whole lifetime and never
         // passes through the gate, so the budget collection is allowed to use
@@ -231,12 +239,18 @@ impl ConsoleState {
             pool_size,
             egress,
             port,
+            token,
         }
     }
 
     /// Port this process actually bound.
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// Access token, when this instance requires one.
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
     }
 
     /// Data-out switches, read on every request by the router gates.
@@ -394,11 +408,23 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
             }
         }))
     });
-    let app = app.with_state(state);
-    match quotes {
+    let app = app.with_state(state.clone());
+    let app = match quotes {
         Some(stream) => app.merge(stream),
         None => app,
-    }
+    };
+    // Outermost: token and same-origin enforcement cover every route,
+    // including the live-quote WebSocket handshake.
+    let auth_state = Arc::clone(&state);
+    app.layer(middleware::from_fn(move |request: Request, next: Next| {
+        let state = Arc::clone(&auth_state);
+        async move {
+            if let Some(response) = crate::auth::check(&state, &request) {
+                return response;
+            }
+            next.run(request).await
+        }
+    }))
 }
 
 /// Data-out gate: 404 rather than 403, so a disabled surface does not tell a
@@ -535,6 +561,7 @@ pub async fn run(config: ConsoleConfig) -> Result<(), ConsoleError> {
         config.stream_conns,
         egress,
         config.port,
+        config.token.clone(),
     ));
     let app = router(Arc::clone(&state));
     // Before serving: a request that arrives first would otherwise pay the

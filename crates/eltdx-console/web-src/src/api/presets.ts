@@ -2,6 +2,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, put } from "@/lib/api-client";
 
+export interface PresetFacet {
+  id: string;
+  name: string;
+  task_count: number;
+  enabled_count: number;
+  enabled: boolean;
+}
+
 export interface Preset {
   id: string;
   name: string;
@@ -9,6 +17,7 @@ export interface Preset {
   enabled_count: number;
   enabled: boolean;
   task_ids: number[];
+  facets: PresetFacet[];
 }
 
 export function usePresets() {

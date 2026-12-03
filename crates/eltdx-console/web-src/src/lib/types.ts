@@ -124,7 +124,15 @@ export interface AuditEntry {
 }
 
 export interface RetentionPolicy {
-  [key: string]: unknown;
+  raw_days: number;
+  snapshot_days: number;
+  news_days: number;
+  audit_days: number;
+  change_keep: number;
+  ticks_days: number;
+  ticks_days_watch: number;
+  minutes_days: number;
+  klines_days: number;
 }
 
 // —— SQL 探索台 ——
