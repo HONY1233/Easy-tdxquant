@@ -75,9 +75,9 @@ pub struct ConsoleConfig {
     /// `ThrottledRpc` is told to allow.
     pub stream_conns: usize,
     /// When set, `/api/*` requires this token and mutating calls must be
-    /// same-origin. Browser mode sets one per launch; the desktop window
-    /// leaves it unset because only this process can reach the loopback port.
-    pub token: Option<String>,
+    /// same-origin. Browser mode sets a per-process plaintext token; LAN mode
+    /// sets a hash read from settings.
+    pub token: Option<crate::auth::Token>,
 }
 
 /// Default gateway pool. Matches the per-task concurrency ceiling, so a task
@@ -143,6 +143,16 @@ impl Egress {
     }
 }
 
+/// Runtime facts the state has to report and enforce, kept separate from the
+/// data plane so the constructor does not grow one parameter per feature.
+pub struct RuntimeInfo {
+    pub pool_size: usize,
+    pub stream_conns: usize,
+    pub port: u16,
+    pub remote_bind: bool,
+    pub token: Option<crate::auth::Token>,
+}
+
 pub struct ConsoleState {
     store: Arc<Store>,
     gateway: GatewayHandle,
@@ -160,9 +170,12 @@ pub struct ConsoleState {
     /// Port this process actually bound, so the settings API can tell a saved
     /// port apart from the one still in effect.
     port: u16,
-    /// Access token for browser mode; `None` keeps the historical loopback
+    /// True when the listener is bound beyond loopback. Read by the security
+    /// snapshot so a saved setting and the live posture can be told apart.
+    remote_bind: bool,
+    /// Access token for browser/LAN mode; `None` keeps the historical loopback
     /// behaviour where the port is the only boundary.
-    token: Option<String>,
+    token: Option<crate::auth::Token>,
 }
 
 /// Table counters are full scans; the console polls the overview every 15 s.
@@ -210,11 +223,8 @@ impl ConsoleState {
     pub fn new(
         store: Arc<Store>,
         gateway: GatewayHandle,
-        pool_size: usize,
-        stream_conns: usize,
         egress: Egress,
-        port: u16,
-        token: Option<String>,
+        info: RuntimeInfo,
     ) -> Self {
         // A subscription pins its sockets for its whole lifetime and never
         // passes through the gate, so the budget collection is allowed to use
@@ -223,9 +233,9 @@ impl ConsoleState {
         // existed. When live quotes are switched off those sockets are free and
         // collection gets the whole pool back.
         let collect_conns = if egress.quotes() {
-            pool_size.saturating_sub(stream_conns)
+            info.pool_size.saturating_sub(info.stream_conns)
         } else {
-            pool_size
+            info.pool_size
         };
         let rpc = ThrottledRpc::new(gateway.clone(), collect_conns);
         Self {
@@ -235,11 +245,12 @@ impl ConsoleState {
             runs: RunRegistry::default(),
             started: Instant::now(),
             counts: Mutex::new(CountCache::default()),
-            stream_conns,
-            pool_size,
+            stream_conns: info.stream_conns,
+            pool_size: info.pool_size,
             egress,
-            port,
-            token,
+            port: info.port,
+            remote_bind: info.remote_bind,
+            token: info.token,
         }
     }
 
@@ -248,9 +259,14 @@ impl ConsoleState {
         self.port
     }
 
+    /// Whether the listener is reachable from other hosts.
+    pub fn remote_bind(&self) -> bool {
+        self.remote_bind
+    }
+
     /// Access token, when this instance requires one.
-    pub fn token(&self) -> Option<&str> {
-        self.token.as_deref()
+    pub fn token(&self) -> Option<&crate::auth::Token> {
+        self.token.as_ref()
     }
 
     /// Data-out switches, read on every request by the router gates.
@@ -391,6 +407,7 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
         .merge(crate::api_ops::routes())
         .merge(crate::api_egress::routes())
         .merge(crate::api_presets::routes())
+        .merge(crate::api_security::routes())
         .merge(crate::api_settings::routes())
         .merge(crate::api_watchlist::routes());
     // The live-quote router is built by the gateway and has no state type, so
@@ -557,11 +574,14 @@ pub async fn run(config: ConsoleConfig) -> Result<(), ConsoleError> {
         // aside and starve collection, which is exactly the failure the gate
         // exists to prevent.
         GatewayHandle::new(client).with_subscription_groups(config.stream_conns),
-        config.pool_size,
-        config.stream_conns,
         egress,
-        config.port,
-        config.token.clone(),
+        RuntimeInfo {
+            pool_size: config.pool_size,
+            stream_conns: config.stream_conns,
+            port: config.port,
+            remote_bind: !config.bind.is_loopback(),
+            token: config.token.clone(),
+        },
     ));
     let app = router(Arc::clone(&state));
     // Before serving: a request that arrives first would otherwise pay the

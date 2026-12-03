@@ -1,5 +1,6 @@
 // 设置：只放真正会生效的项。每个控件都对应一个已实现的端点，
 // 不展示"看起来能改、其实没接上"的开关。
+import { useState } from "react";
 import { PageHeader, Panel, ErrorLine } from "@/components/panel";
 import { Badge, Skeleton } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,6 +11,18 @@ import { useHealth } from "@/api/session";
 import { useBackups } from "@/api/maintenance";
 import { settingValue, useSettings, useUpdateSettings } from "@/api/settings";
 import { useRetention, useUpdateRetention } from "@/api/platform";
+import { useRotateToken, useSecurity, useSetRemote } from "@/api/security";
+
+function copyText(text: string) {
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard
+      .writeText(text)
+      .then(() => notify("已复制", "ok"))
+      .catch(() => notify("复制失败，请手动选择", "err"));
+    return;
+  }
+  notify("当前环境不支持一键复制，请手动选择", "err");
+}
 
 function Stepper({
   value,
@@ -100,6 +113,10 @@ export function SettingsView() {
   const update = useUpdateSettings();
   const retention = useRetention();
   const updateRetention = useUpdateRetention();
+  const security = useSecurity();
+  const setRemote = useSetRemote();
+  const rotate = useRotateToken();
+  const [revealed, setRevealed] = useState<string | null>(null);
 
   const snapshot = settings.data;
   const backupEnabled = Boolean(settingValue(snapshot, "backup.enabled"));
@@ -143,6 +160,7 @@ export function SettingsView() {
       <ErrorLine error={retention.isError ? retention.error : null} />
       <ErrorLine error={update.isError ? update.error : null} />
       <ErrorLine error={updateRetention.isError ? updateRetention.error : null} />
+      <ErrorLine error={security.isError ? security.error : null} />
 
       <div className="grid grid-cols-2 gap-4 max-xl:grid-cols-1">
         <Panel title="数据位置">
@@ -262,18 +280,84 @@ export function SettingsView() {
           )}
         </Panel>
 
-        <Panel title="访问">
-          <div className="space-y-2 text-[12.5px]">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-down" />
-              <span className="text-fg">仅本机</span>
-              <code className="font-mono text-[11.5px] text-muted">{window.location.origin}</code>
+        <Panel title="访问" hint="默认只允许本机">
+          {!security.data ? (
+            <Skeleton className="h-24 w-full" />
+          ) : (
+            <div className="space-y-3">
+              <div className="flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[12.5px] text-fg">允许局域网访问</p>
+                  <p className="text-[11px] text-faint">
+                    打开后，同一网络的设备可以用浏览器访问；必须先有访问令牌。
+                  </p>
+                </div>
+                <StatusSwitch
+                  checked={security.data.remote}
+                  disabled={setRemote.isPending}
+                  aria-label="允许局域网访问"
+                  onCheckedChange={(remote) =>
+                    setRemote.mutate(remote, {
+                      onSuccess: (result) => {
+                        if (result.token) setRevealed(result.token);
+                        notify(remote ? "已保存，重启后生效" : "已关闭局域网，重启后生效", "ok");
+                      },
+                      onError: (error) => notify(String(error), "err"),
+                    })
+                  }
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+                <Badge tone={security.data.active_remote ? "run" : "default"}>
+                  {security.data.active_remote ? "当前已对局域网开放" : "当前仅本机"}
+                </Badge>
+                {security.data.requires_restart && <Badge tone="warn">重启后生效</Badge>}
+                <span className="text-faint">端口 {security.data.port}</span>
+                <span className="text-faint">{security.data.token_set ? "令牌已设置" : "还没有令牌"}</span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={rotate.isPending}
+                  onClick={() =>
+                    rotate.mutate(undefined, {
+                      onSuccess: (result) => {
+                        setRevealed(result.token);
+                        notify("已生成新令牌，旧令牌立即失效", "ok");
+                      },
+                      onError: (error) => notify(String(error), "err"),
+                    })
+                  }
+                >
+                  重新生成令牌
+                </Button>
+              </div>
+
+              {revealed && (
+                <div className="rounded-[3px] border border-primary/40 bg-primary/5 p-2">
+                  <p className="text-[11px] text-primary">令牌只显示一次，请立即保存：</p>
+                  <div className="mt-1 flex items-center gap-2">
+                    <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-fg">
+                      {revealed}
+                    </code>
+                    <Button size="sm" variant="ghost" onClick={() => copyText(revealed)}>
+                      复制
+                    </Button>
+                  </div>
+                  <p className="mt-1 text-[10.5px] break-all text-faint">
+                    首次访问：http://本机局域网IP:{security.data.port}/?token={revealed}
+                  </p>
+                </div>
+              )}
+
+              <p className="text-[11px] text-faint">
+                局域网模式通过 eltdx console 启动生效；桌面窗口仍只监听本机。
+              </p>
             </div>
-            <p className="text-[11.5px] text-muted">
-              浏览器模式每次启动都会生成临时令牌，登录后通过 HttpOnly Cookie 记住；桌面窗口不需要令牌。
-            </p>
-            <p className="text-[11.5px] text-faint">局域网访问与持久令牌尚未开放。</p>
-          </div>
+          )}
         </Panel>
       </div>
     </div>

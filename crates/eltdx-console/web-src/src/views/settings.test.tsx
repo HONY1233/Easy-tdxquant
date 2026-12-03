@@ -83,6 +83,18 @@ describe("SettingsView", () => {
         if (url.endsWith("/api/maintenance/policy") && method === "PUT") {
           return jsonResponse({ policy });
         }
+        if (url.endsWith("/api/security") && method === "GET") {
+          return jsonResponse({
+            remote: false,
+            active_remote: false,
+            token_set: false,
+            port: 8787,
+            requires_restart: false,
+          });
+        }
+        if (url.endsWith("/api/security/remote") && method === "PUT") {
+          return jsonResponse({ remote: true, token: "abc123", requires_restart: true });
+        }
         return jsonResponse({});
       }),
     );
@@ -105,5 +117,15 @@ describe("SettingsView", () => {
       );
       expect(put?.body).toEqual({ raw_days: -1 });
     });
+
+    fireEvent.click(await screen.findByLabelText("允许局域网访问"));
+
+    await waitFor(() => {
+      const put = calls.find(
+        (call) => call.method === "PUT" && call.url.endsWith("/api/security/remote"),
+      );
+      expect(put?.body).toEqual({ remote: true });
+    });
+    expect(await screen.findByText("令牌只显示一次，请立即保存：")).toBeTruthy();
   });
 });

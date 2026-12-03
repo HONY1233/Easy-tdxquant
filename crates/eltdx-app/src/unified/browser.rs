@@ -56,8 +56,14 @@ pub fn run(args: &[OsString]) -> io::Result<()> {
     }
 
     let db = data_dir().join("console.db");
+    let (remote, stored_hash) = stored_security(&db);
+    let bind = if remote {
+        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+    } else {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    };
     let preferred = requested_port.unwrap_or_else(|| stored_port(&db));
-    let port = match choose_port(preferred, &db) {
+    let port = match choose_port(bind, preferred, &db) {
         Startup::Start(port) => port,
         Startup::Reuse(port) => {
             println!("已有控制台在使用这个数据库: http://127.0.0.1:{port}/");
@@ -66,17 +72,41 @@ pub fn run(args: &[OsString]) -> io::Result<()> {
         }
     };
 
-    let token = auth::random_token();
-    let url = format!("http://127.0.0.1:{port}/?token={token}");
-    println!("eltdx console: {url}");
-    println!("访问令牌: {token}（只在本进程有效）");
-    if open_browser {
-        let target = url.clone();
-        std::thread::spawn(move || {
-            if wait_for_health(port) {
-                open_in_browser(&target);
+    // Loopback browser mode mints a throwaway token and can auto-open. LAN
+    // mode can only use the persisted hash: the plaintext was shown once when
+    // it was created and is deliberately not recoverable.
+    let (token, launch_token) = if remote {
+        match stored_hash.filter(|hash| !hash.trim().is_empty()) {
+            Some(hash) => (auth::Token::hashed(hash), None),
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "已开启局域网访问但没有访问令牌：先关闭局域网，或重新生成令牌",
+                ));
             }
-        });
+        }
+    } else {
+        let plain = auth::random_token();
+        (auth::Token::plain(plain.clone()), Some(plain))
+    };
+
+    if let Some(plain) = &launch_token {
+        let url = format!("http://127.0.0.1:{port}/?token={plain}");
+        println!("eltdx console: {url}");
+        println!("访问令牌: {plain}（只在本进程有效）");
+        if open_browser {
+            let target = url.clone();
+            std::thread::spawn(move || {
+                if wait_for_health(port) {
+                    open_in_browser(&target);
+                }
+            });
+        }
+    } else {
+        let host = local_ip().map_or_else(|| "<本机局域网 IP>".to_owned(), |ip| ip.to_string());
+        println!("局域网模式已开启: http://{host}:{port}/");
+        println!("首次访问请带上已保存的令牌: http://{host}:{port}/?token=<令牌>");
+        println!("令牌只在创建或重置时显示一次，本程序不再保存明文。");
     }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -84,7 +114,7 @@ pub fn run(args: &[OsString]) -> io::Result<()> {
         .build()
         .map_err(|error| io::Error::other(error.to_string()))?;
     let config = ConsoleConfig {
-        bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        bind,
         port,
         db_path: db,
         pool_size: DEFAULT_POOL_SIZE,
@@ -124,6 +154,28 @@ fn stored_port(db: &Path) -> u16 {
         .unwrap_or(DEFAULT_PORT)
 }
 
+fn stored_security(db: &Path) -> (bool, Option<String>) {
+    let Ok(store) = eltdx_store::Store::open_readonly(db) else {
+        return (false, None);
+    };
+    let remote = store
+        .get_setting("security.remote_bind")
+        .ok()
+        .flatten()
+        .is_some_and(|value| value == "true");
+    let hash = store.get_setting("security.token_hash").ok().flatten();
+    (remote, hash)
+}
+
+fn local_ip() -> Option<IpAddr> {
+    // A UDP connect performs no traffic; it only asks the routing table which
+    // local address would be used, which is exactly the LAN address a phone
+    // or another computer needs.
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    Some(socket.local_addr().ok()?.ip())
+}
+
 enum Startup {
     Start(u16),
     Reuse(u16),
@@ -131,17 +183,17 @@ enum Startup {
 
 /// Picks a free port near the preference, but never starts a second collector
 /// against the same database — that would double-fetch every task.
-fn choose_port(preferred: u16, db: &Path) -> Startup {
+fn choose_port(bind: IpAddr, preferred: u16, db: &Path) -> Startup {
     for offset in 0..PORT_SCAN_LIMIT {
         let port = preferred.saturating_add(offset);
-        if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() {
+        if TcpListener::bind(SocketAddr::new(bind, port)).is_ok() {
             return Startup::Start(port);
         }
         if serves_database(port, db) {
             return Startup::Reuse(port);
         }
     }
-    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+    TcpListener::bind(SocketAddr::new(bind, 0))
         .ok()
         .and_then(|listener| listener.local_addr().ok())
         .map_or(Startup::Start(DEFAULT_PORT), |address| {

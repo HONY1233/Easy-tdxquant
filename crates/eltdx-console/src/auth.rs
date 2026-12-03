@@ -36,6 +36,56 @@ pub fn random_token() -> String {
     token
 }
 
+/// How the expected credential is held.
+///
+/// Browser mode keeps the plaintext for the life of the process (it has to put
+/// it in the launch URL). LAN mode only ever stores a SHA-256 hash, so a leaked
+/// database does not hand out the token.
+#[derive(Clone, Debug)]
+pub enum Token {
+    Plain(String),
+    Hashed(String),
+}
+
+impl Token {
+    pub fn plain(value: String) -> Self {
+        Self::Plain(value)
+    }
+
+    pub fn hashed(value: String) -> Self {
+        Self::Hashed(value.trim().to_ascii_lowercase())
+    }
+
+    pub fn matches(&self, provided: &str) -> bool {
+        match self {
+            Self::Plain(expected) => {
+                constant_time_eq(&digest(expected.as_bytes()), &digest(provided.as_bytes()))
+            }
+            Self::Hashed(expected) => constant_time_eq(
+                expected.as_bytes(),
+                hex_encode(&digest(provided.as_bytes())).as_bytes(),
+            ),
+        }
+    }
+}
+
+/// SHA-256 of a token, lowercase hex. Used when persisting a LAN token.
+pub fn hash_token(token: &str) -> String {
+    hex_encode(&digest(token.as_bytes()))
+}
+
+fn digest(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        text.push_str(&format!("{byte:02x}"));
+    }
+    text
+}
+
 /// Returns a response when the request must be short-circuited.
 ///
 /// `None` means "continue to the route". When no token is configured the
@@ -53,11 +103,11 @@ pub fn check(state: &ConsoleState, request: &Request) -> Option<Response> {
     // pass `?token=` directly and keep going without a redirect.
     if *request.method() == Method::GET {
         if let Some(provided) = query_token(request.uri().query()) {
-            if !token_matches(token, &provided) {
+            if !token.matches(&provided) {
                 return Some(unauthorized());
             }
             if !path.starts_with("/api/") {
-                return Some(redirect_with_cookie(request.uri(), token));
+                return Some(redirect_with_cookie(request.uri(), &provided));
             }
             return None;
         }
@@ -68,7 +118,7 @@ pub fn check(state: &ConsoleState, request: &Request) -> Option<Response> {
     }
 
     if let Some(provided) = bearer(request.headers()).or_else(|| cookie(request.headers())) {
-        return (!token_matches(token, &provided)).then(unauthorized);
+        return (!token.matches(&provided)).then(unauthorized);
     }
 
     Some(unauthorized())
@@ -133,15 +183,16 @@ fn query_token(query: Option<&str>) -> Option<String> {
     })
 }
 
-/// Hashes both sides before comparing so the comparison does not leak the
-/// token length, and returns a single branch regardless of where they differ.
-fn token_matches(expected: &str, provided: &str) -> bool {
-    let left = Sha256::digest(expected.as_bytes());
-    let right = Sha256::digest(provided.as_bytes());
-    left.iter()
-        .zip(right.iter())
-        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-        == 0
+/// Compares two byte strings without early-exit, so a mismatch position is not
+/// observable through timing. Lengths are compared directly; for hashes these
+/// are constants (32 or 64 bytes).
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right.iter())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
 }
 
 fn path_without_token(uri: &Uri) -> String {
@@ -208,11 +259,20 @@ mod tests {
     }
 
     #[test]
-    fn tokens_compare_by_value_not_prefix() {
-        assert!(token_matches("abcd", "abcd"));
-        assert!(!token_matches("abcd", "abce"));
-        assert!(!token_matches("abcd", "abc"));
-        assert!(!token_matches("abcd", ""));
+    fn plain_tokens_compare_by_value_not_prefix() {
+        let token = Token::plain("abcd".to_owned());
+        assert!(token.matches("abcd"));
+        assert!(!token.matches("abce"));
+        assert!(!token.matches("abc"));
+        assert!(!token.matches(""));
+    }
+
+    #[test]
+    fn hashed_tokens_match_only_the_preimage() {
+        let token = Token::hashed(hash_token("deadbeef"));
+        assert!(token.matches("deadbeef"));
+        assert!(!token.matches("deadbeee"));
+        assert!(!token.matches(""));
     }
 
     #[test]

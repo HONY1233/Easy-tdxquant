@@ -12,6 +12,7 @@ pub mod api_events;
 pub mod api_monitor;
 pub mod api_ops;
 pub mod api_presets;
+pub mod api_security;
 pub mod api_settings;
 pub mod api_watchlist;
 pub mod auth;

@@ -51,6 +51,12 @@ const SPECS: &[Spec] = &[
         restart_required: true,
     },
     Spec {
+        key: "security.remote_bind",
+        kind: Kind::Bool,
+        default: "false",
+        restart_required: true,
+    },
+    Spec {
         key: "egress.rest.enabled",
         kind: Kind::Bool,
         default: "true",
@@ -270,6 +276,29 @@ async fn update(
         return invalid_items(errors);
     }
     accepted.sort_by(|left, right| left.0.cmp(&right.0));
+
+    // A remote bind without a token would start a server that cannot be
+    // logged into; refuse the write instead of leaving a config that bricks
+    // the next launch.
+    let enabling_remote = accepted
+        .iter()
+        .any(|(key, value, _)| key.as_str() == "security.remote_bind" && value.as_str() == "true");
+    if enabling_remote {
+        let store = state.store_handle();
+        let existing =
+            tokio::task::spawn_blocking(move || store.get_setting("security.token_hash")).await;
+        match existing {
+            Ok(Ok(Some(hash))) if !hash.trim().is_empty() => {}
+            Ok(Ok(_)) => {
+                return invalid_items(vec![(
+                    "security.remote_bind".to_owned(),
+                    "先设置访问令牌，再开启局域网".to_owned(),
+                )]);
+            }
+            Ok(Err(error)) => return ApiError::internal(error.to_string()).into_response(),
+            Err(error) => return ApiError::internal(error.to_string()).into_response(),
+        }
+    }
 
     let store = state.store_handle();
     let writes = accepted.clone();
