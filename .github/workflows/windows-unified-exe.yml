@@ -103,11 +103,14 @@ jobs:
           $portable = Join-Path $env:RUNNER_TEMP 'eltdx-portable'
           New-Item -ItemType Directory -Path $portable -Force | Out-Null
           $env:ELTDX_DATA_DIR = $portable
-          $gui = Start-Process -FilePath $exe -PassThru
+          # Console mode instead of the desktop window: the hosted runner has no
+          # interactive desktop, and the endpoints under test live in the same
+          # packaged binary. GUI + WebView2 is already covered by the smoke step.
+          $console = Start-Process -FilePath $exe -ArgumentList @('console','--no-open','--port','8897') -PassThru -WindowStyle Hidden
           try {
             $base = $null
             for ($i = 0; $i -lt 60; $i++) {
-              foreach ($port in 8787..8794) {
+              foreach ($port in 8897..8904) {
                 try {
                   $health = Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/health" -TimeoutSec 1
                   if ($health.ok -eq $true -and $health.db.path.StartsWith($portable, [StringComparison]::OrdinalIgnoreCase)) {
@@ -144,8 +147,8 @@ jobs:
             Invoke-RestMethod -Method Put -Uri "$base/api/egress/rest" -ContentType 'application/json' -Body '{"enabled":true}' | Out-Null
             "Portable mode, backup/restore, selfcheck and egress gate: $base"
           } finally {
-            if (-not $gui.HasExited) { Stop-Process -Id $gui.Id -Force }
-            $gui.WaitForExit()
+            if (-not $console.HasExited) { Stop-Process -Id $console.Id -Force }
+            $console.WaitForExit()
             Remove-Item Env:\ELTDX_DATA_DIR
           }
 
