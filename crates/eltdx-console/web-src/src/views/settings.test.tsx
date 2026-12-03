@@ -95,6 +95,9 @@ describe("SettingsView", () => {
         if (url.endsWith("/api/security/remote") && method === "PUT") {
           return jsonResponse({ remote: true, token: "abc123", requires_restart: true });
         }
+        if (url.endsWith("/api/selfcheck")) {
+          return jsonResponse({ ok: true, checked_at: "2026-12-03T00:00:00Z", items: [] });
+        }
         return jsonResponse({});
       }),
     );
@@ -127,5 +130,75 @@ describe("SettingsView", () => {
       expect(put?.body).toEqual({ remote: true });
     });
     expect(await screen.findByText("令牌只显示一次，请立即保存：")).toBeTruthy();
+  });
+
+  it("creates a backup and restores only after the inline confirmation", async () => {
+    const calls: { url: string; method: string; body?: unknown }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ url, method, body });
+        if (url.endsWith("/api/health")) {
+          return jsonResponse({
+            service: "eltdx-console",
+            version: "3.6.0",
+            schema_version: 13,
+            db: { writable: true, auto_vacuum: 2, path: "/data/console.db", portable: false },
+          });
+        }
+        if (url.endsWith("/api/backups")) {
+          return jsonResponse({
+            directory: "/data/backups",
+            backups: [{ name: "auto-2026-01-01.db", bytes: 2048, modified: 1_700_000_000 }],
+          });
+        }
+        if (url.endsWith("/api/settings")) return jsonResponse(settingsSnapshot);
+        if (url.endsWith("/api/maintenance/policy")) return jsonResponse({ policy });
+        if (url.endsWith("/api/security")) {
+          return jsonResponse({
+            remote: false,
+            active_remote: false,
+            token_set: false,
+            port: 8787,
+            requires_restart: false,
+          });
+        }
+        if (url.endsWith("/api/backup")) {
+          return jsonResponse({ name: "manual-2026-01-02.db", path: "/data/backups/manual-2026-01-02.db", bytes: 1024 });
+        }
+        if (url.endsWith("/api/restore")) {
+          return jsonResponse({
+            restored: "auto-2026-01-01.db",
+            safety: "manual-2026-01-02.db",
+            restart_recommended: true,
+          });
+        }
+        if (url.endsWith("/api/selfcheck")) {
+          return jsonResponse({ ok: true, checked_at: "2026-12-03T00:00:00Z", items: [] });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    renderSettings();
+
+    fireEvent.click(await screen.findByRole("button", { name: "立即备份" }));
+    await waitFor(() => {
+      expect(calls.some((call) => call.method === "POST" && call.url.endsWith("/api/backup"))).toBe(true);
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "恢复" }));
+    expect(await screen.findByRole("button", { name: "确认恢复" })).toBeTruthy();
+    expect(calls.some((call) => call.url.endsWith("/api/restore"))).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "确认恢复" }));
+    await waitFor(() => {
+      const restore = calls.find((call) => call.url.endsWith("/api/restore"));
+      expect(restore?.method).toBe("POST");
+      expect(restore?.body).toEqual({ file: "auto-2026-01-01.db" });
+    });
   });
 });

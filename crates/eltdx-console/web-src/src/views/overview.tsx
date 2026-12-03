@@ -194,6 +194,9 @@ export function OverviewView() {
             >
               {backup.isPending ? "备份中…" : "立即备份"}
             </Button>
+            <Button size="sm" variant="ghost" onClick={() => go("/settings")}>
+              自检修复
+            </Button>
           </div>
         </div>
       </Panel>

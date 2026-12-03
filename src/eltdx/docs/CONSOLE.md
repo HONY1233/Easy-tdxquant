@@ -71,7 +71,7 @@ npm run build          # 产出 dist/index.html（单文件，约 430 KB）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/` | 控制台页面（驾驶舱/采集/数据/MCP/审计/行情/目录/运维） |
+| `GET` | `/` | 控制台页面（常用：首页/采集/接出/我的数据/设置；高级：行情大屏/MCP/运维与日志/操作审计/接口目录/RPC 控制台/SQL 查询） |
 | `GET` | `/api/health` | 版本、schema 版本、数据库路径/可写性/便携标记 |
 | `GET` | `/api/methods` | 网关方法名列表 |
 | `GET` | `/api/overview` | 计数、最近运行、审计摘要 |
@@ -126,6 +126,25 @@ npm run build          # 产出 dist/index.html（单文件，约 430 KB）
 | `POST` | `/api/backup` | 备份数据库到同级 `backups/`；`{"name":"..."}` 可空，默认按时间命名 |
 | `GET` | `/api/backups` | 列出备份文件（名称、字节数、修改时间） |
 | `POST` | `/api/restore` | `{"file":"..."}` 用指定备份覆盖当前库；恢复前强制快照，采集运行中返回 409 |
+| `GET` `PUT` | `/api/settings` | 白名单设置读写（端口、备份、保留等）；未知键/类型/范围 400 |
+| `POST` | `/api/console/restart` | 浏览器模式下重启控制台，202 返回目标端口；桌面窗口返回 409 |
+| `GET` | `/api/security` | 访问范围、令牌是否已设置、端口、是否待重启 |
+| `PUT` `/api/security/remote` | 开启/关闭局域网访问（重启生效）；无令牌时先自动生成 |
+| `POST` | `/api/security/token` | 轮换访问令牌；旧令牌立即失效 |
+| `GET` | `/api/egress` | 五通道开关、地址、容量、近 7 天调用数、限流值 |
+| `PUT` | `/api/egress/{channel}` | `rest`/`csv`/`stream`/`quotes`/`mcp` 单通道开关；关闭后对应路由返回 404 |
+| `GET` | `/api/presets` | 三套餐任务数、启用数、速度档与覆盖率 |
+| `PUT` | `/api/presets/{id}` | 批量启停套餐；`speed` 只改分片与并发 |
+| `GET` | `/api/boards` | 真实板块（`category=概念/风格/全部`，`q` 搜索）；数据来自 `infoharbor_block.dat`，缓存 10 分钟 |
+| `GET` | `/api/boards/{code}/members` | 板块成分股（`sh600519` 形式），供实时推送挑选 |
+| `GET` | `/api/selfcheck` | 自检：数据库可写、数据源连通、备份新鲜度 |
+| `POST` | `/api/selfcheck/fix` | 一键修复 `{"action":"gateway"\|"clear_cache"\|"backup"}`，写入审计 |
+| `GET` | `/api/stocks/search` | 代码/中文名称搜索（名称索引启动预热，缓存 10 分钟） |
+| `GET` | `/api/stocks/{code}` | 个股摘要与 7 类明细 |
+| `GET` | `/api/export/{dataset}` | 统一导出 CSV；多数据集或 `format=zip` 打包，带 RFC 5987 中文文件名 |
+
+错误响应统一为 `{"error":{"code","message","hint"}}`；`hint` 是给普通用户的下一步建议，
+前端只展示 `message` 与 `hint`，不解析错误码。
 
 CSV 导出带 UTF-8 BOM，字段按 RFC 4180 转义，便于 Excel 直接打开。
 

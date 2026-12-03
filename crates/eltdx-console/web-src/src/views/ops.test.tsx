@@ -55,6 +55,8 @@ describe("OpsView", () => {
           backups = [{ name: "manual.db", bytes: 1024, modified: 1_800_000_000 }];
           return jsonResponse({ name: "manual.db", path: "/data/backups/manual.db", bytes: 1024 });
         }
+        if (url.endsWith("/api/news/channels")) return jsonResponse({ items: [] });
+        if (url.includes("/api/runs")) return jsonResponse({ runs: [] });
         throw new Error(`unexpected ${url}`);
       }),
     );
@@ -105,6 +107,8 @@ describe("OpsView", () => {
             restart_recommended: true,
           });
         }
+        if (url.endsWith("/api/news/channels")) return jsonResponse({ items: [] });
+        if (url.includes("/api/runs")) return jsonResponse({ runs: [] });
         throw new Error(`unexpected ${url}`);
       }),
     );
@@ -120,6 +124,51 @@ describe("OpsView", () => {
       const post = calls.find((call) => call.url.endsWith("/api/restore"));
       expect(post?.body).toEqual({ file: "nightly.db" });
     });
+  });
+
+  it("translates a failed run into plain language", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/health")) {
+          return jsonResponse({
+            service: "eltdx-console",
+            version: "3.6.0",
+            schema_version: 13,
+            db: { writable: true, auto_vacuum: 2, path: "/data/console.db", portable: false },
+          });
+        }
+        if (url.endsWith("/api/backups")) {
+          return jsonResponse({ directory: "/data/backups", backups: [] });
+        }
+        if (url.endsWith("/api/news/channels")) return jsonResponse({ items: [] });
+        if (url.includes("/api/runs")) {
+          return jsonResponse({
+            runs: [
+              {
+                id: 7,
+                task_id: 1,
+                trigger: "manual",
+                mode: "full",
+                status: "failed",
+                rows: 0,
+                bytes: 0,
+                pages: 0,
+                started_at: "2026-12-03T08:00:00Z",
+                finished_at: "2026-12-03T08:00:10Z",
+                duration_ms: 10_000,
+                error: "connection refused",
+              },
+            ],
+          });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    renderOps();
+    expect(await screen.findByText(/连不上数据源/)).toBeTruthy();
   });
 
   it("does not restore when the confirmation is dismissed", async () => {
@@ -143,6 +192,8 @@ describe("OpsView", () => {
             backups: [{ name: "nightly.db", bytes: 2048, modified: 1_800_000_000 }],
           });
         }
+        if (url.endsWith("/api/news/channels")) return jsonResponse({ items: [] });
+        if (url.includes("/api/runs")) return jsonResponse({ runs: [] });
         throw new Error(`unexpected ${url}`);
       }),
     );

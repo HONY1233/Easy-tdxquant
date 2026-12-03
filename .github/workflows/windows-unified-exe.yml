@@ -127,7 +127,22 @@ jobs:
             if (-not ($list.backups | Where-Object { $_.name -eq 'ci.db' })) { throw "backup not listed: $list" }
             $restored = Invoke-RestMethod -Method Post -Uri "$base/api/restore" -ContentType 'application/json' -Body '{"file":"ci.db"}'
             if ($restored.restored -ne 'ci.db' -or -not $restored.restart_recommended) { throw "restore mismatch: $restored" }
-            "Portable mode and backup/restore: $base"
+            # Console v2 surfaces: self-check, settings, and the egress gate must
+            # all work inside the packaged EXE, not just in unit tests.
+            $self = Invoke-RestMethod -Uri "$base/api/selfcheck"
+            if ($self.items.Count -ne 3) { throw "selfcheck did not return 3 items: $self" }
+            $settings = Invoke-RestMethod -Uri "$base/api/settings"
+            if (-not $settings.items) { throw "settings snapshot is empty: $settings" }
+            Invoke-RestMethod -Method Put -Uri "$base/api/egress/rest" -ContentType 'application/json' -Body '{"enabled":false}' | Out-Null
+            $gate = 0
+            try {
+              Invoke-WebRequest -Uri "$base/api/data/klines?code=sh600519" -UseBasicParsing -ErrorAction Stop | Out-Null
+            } catch {
+              $gate = [int]$_.Exception.Response.StatusCode
+            }
+            if ($gate -ne 404) { throw "REST egress was not gated after disabling it (status $gate)" }
+            Invoke-RestMethod -Method Put -Uri "$base/api/egress/rest" -ContentType 'application/json' -Body '{"enabled":true}' | Out-Null
+            "Portable mode, backup/restore, selfcheck and egress gate: $base"
           } finally {
             if (-not $gui.HasExited) { Stop-Process -Id $gui.Id -Force }
             $gui.WaitForExit()

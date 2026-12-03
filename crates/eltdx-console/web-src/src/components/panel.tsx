@@ -1,4 +1,5 @@
 import { cn } from "@/components/ui/utils";
+import { ApiError } from "@/lib/api-client";
 
 // 版式的两个原语：页头（定位 + 当前操作）与面板（1px 线分隔，不用阴影大圆角）。
 // 布局本身传达层级：页头只说这是什么，面板只装一类信息。
@@ -68,8 +69,11 @@ export function EmptyState({ title, hint }: { title: string; hint?: string }) {
 export function ErrorLine({ error }: { error: unknown }) {
   if (!error) return null;
   return (
-    <p className="rounded-[3px] border border-up/40 bg-up/5 px-2.5 py-1.5 text-[12px] text-up">
-      {error instanceof Error ? error.message : String(error)}
-    </p>
+    <div className="rounded-[3px] border border-up/40 bg-up/5 px-2.5 py-1.5 text-[12px] text-up">
+      <p>{error instanceof Error ? error.message : String(error)}</p>
+      {error instanceof ApiError && error.hint && (
+        <p className="mt-0.5 text-[11px] text-muted">{error.hint}</p>
+      )}
+    </div>
   );
 }

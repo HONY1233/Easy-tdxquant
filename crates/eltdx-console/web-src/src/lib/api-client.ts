@@ -5,6 +5,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly hint?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -28,19 +29,33 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const text = await response.text();
   const body: unknown = text ? JSON.parse(text) : null;
   if (!response.ok) {
-    throw new ApiError(extractErrorMessage(body) || response.statusText, response.status);
+    throw new ApiError(
+      extractErrorMessage(body) || response.statusText,
+      response.status,
+      extractHint(body),
+    );
   }
   return body as T;
 }
 
-function extractErrorMessage(body: unknown): string {
+function errorField(body: unknown, field: string): string {
   if (body === null || typeof body !== "object" || !("error" in body)) return "";
   const error = (body as { error: unknown }).error;
-  if (typeof error === "string") return error;
-  if (error && typeof error === "object" && "message" in error) {
-    return String((error as { message: unknown }).message);
+  if (typeof error === "string") return field === "message" ? error : "";
+  if (error && typeof error === "object" && field in error) {
+    return String((error as Record<string, unknown>)[field] ?? "");
   }
   return "";
+}
+
+function extractErrorMessage(body: unknown): string {
+  return errorField(body, "message");
+}
+
+/** 后端给的下一步建议；没有就算了，前端不猜。 */
+function extractHint(body: unknown): string | undefined {
+  const hint = errorField(body, "hint");
+  return hint || undefined;
 }
 
 export function get<T>(path: string): Promise<T> {

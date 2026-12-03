@@ -121,6 +121,7 @@ async fn list(State(state): State<Arc<ConsoleState>>, Query(query): Query<ListQu
             }
             Err(message) => {
                 return ApiError::new(StatusCode::BAD_GATEWAY, "boards_unavailable", message)
+                    .with_hint("板块资料需要从数据源下载，请确认网络可用后重试")
                     .into_response()
             }
         },
@@ -202,9 +203,9 @@ async fn members(State(state): State<Arc<ConsoleState>>, Path(code): Path<String
                 state.boards().store_members(&code, items.clone());
                 Json(json!({ "code": code, "name": name, "items": items })).into_response()
             }
-            Err(message) => {
-                ApiError::new(StatusCode::BAD_GATEWAY, "board_unavailable", message).into_response()
-            }
+            Err(message) => ApiError::new(StatusCode::BAD_GATEWAY, "board_unavailable", message)
+                .with_hint("成分股来自数据源，请稍后重试或换一个板块")
+                .into_response(),
         },
     }
 }

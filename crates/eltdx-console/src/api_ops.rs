@@ -508,6 +508,7 @@ async fn run_sql(
             "sql_timeout",
             "查询超过 5 秒已中断",
         )
+        .with_hint("缩小时间范围或加 LIMIT 后重试")
         .into_response(),
         Ok(Err(SqlError::Rejected(message))) => ApiError::bad_request(message).into_response(),
         Ok(Err(SqlError::Sqlite(message))) => ApiError::bad_request(message).into_response(),
@@ -838,6 +839,7 @@ async fn restore_backup(
             "collection_active",
             format!("仍有 {active} 个采集任务在运行，请停止后再恢复"),
         )
+        .with_hint("到「采集」页暂停套餐，或等当前运行结束后再恢复")
         .into_response();
     }
     let name = match backup_file_name(&request.file) {

@@ -15,6 +15,7 @@ pub mod api_monitor;
 pub mod api_ops;
 pub mod api_presets;
 pub mod api_security;
+pub mod api_selfcheck;
 pub mod api_settings;
 pub mod api_stocks;
 pub mod api_watchlist;

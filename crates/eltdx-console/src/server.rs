@@ -538,6 +538,7 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
         .merge(crate::api_settings::routes())
         .merge(crate::api_stocks::routes())
         .merge(crate::api_boards::routes())
+        .merge(crate::api_selfcheck::routes())
         .merge(crate::api_watchlist::routes());
     // The live-quote router is built by the gateway and has no state type, so
     // it gets a closure gate instead of `from_fn_with_state`.
@@ -1947,6 +1948,7 @@ pub struct ApiError {
     status: StatusCode,
     code: &'static str,
     message: String,
+    hint: Option<String>,
 }
 
 impl ApiError {
@@ -1955,7 +1957,14 @@ impl ApiError {
             status,
             code,
             message: message.into(),
+            hint: None,
         }
+    }
+
+    /// 面向普通用户的下一步建议；前端只展示 message + hint，不解析错误码。
+    pub(crate) fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
     }
 
     pub(crate) fn bad_request(message: impl Into<String>) -> Self {
@@ -1979,11 +1988,11 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (
-            self.status,
-            Json(json!({ "error": { "code": self.code, "message": self.message } })),
-        )
-            .into_response()
+        let mut error = json!({ "code": self.code, "message": self.message });
+        if let (Some(hint), Some(map)) = (self.hint, error.as_object_mut()) {
+            map.insert("hint".to_owned(), Value::String(hint));
+        }
+        (self.status, Json(json!({ "error": error }))).into_response()
     }
 }
 

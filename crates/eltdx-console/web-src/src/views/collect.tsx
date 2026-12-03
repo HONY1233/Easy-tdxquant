@@ -7,15 +7,9 @@ import { Badge } from "@/components/ui/badge";
 import { PipelineRail } from "@/components/pipeline-rail";
 import { TaskDrawer } from "@/components/task-drawer";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { useRuns, useTaskActions, useTasks, statusLabel } from "@/api/collect";
 import { usePresetSpeed, usePresets, usePresetToggle, type PresetSpeed } from "@/api/presets";
-import {
-  useNewsChannelActions,
-  useNewsChannels,
-  usePrune,
-  useRetention,
-} from "@/api/platform";
+import { usePrune, useRetention } from "@/api/platform";
 import { notify } from "@/components/toast";
 import { formatClock, formatCount, formatDateTime, formatDuration, formatBytes } from "@/lib/format";
 import { cn } from "@/components/ui/utils";
@@ -247,10 +241,7 @@ export function CollectView() {
         }
       />
 
-      <div className="grid grid-cols-2 gap-4 max-xl:grid-cols-1">
-        <ChannelsPanel />
-        <RetentionPanel />
-      </div>
+      <RetentionPanel />
     </div>
   );
 }
@@ -413,19 +404,16 @@ function DeleteTaskPanel({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const [typed, setTyped] = useState("");
-  const match = typed.trim() === task.name;
   return (
     <Panel title={`删除任务 #${task.id}`} className="border-up/40">
       <p className="text-[12.5px] text-fg">
         删除后运行历史会一并清除，且不可恢复。若只是想停掉调度，把任务停用即可。
       </p>
       <p className="mt-1 text-[11.5px] text-muted">
-        输入任务名 <span className="font-mono text-fg">{task.name}</span> 确认：
+        任务：<span className="font-mono text-fg">{task.name}</span>
       </p>
       <div className="mt-2 flex items-center gap-2">
-        <Input value={typed} onChange={(event) => setTyped(event.target.value)} placeholder={task.name} />
-        <Button variant="danger" size="sm" disabled={!match || pending} onClick={onConfirm}>
+        <Button variant="danger" size="sm" disabled={pending} onClick={onConfirm}>
           确认删除
         </Button>
         <Button variant="ghost" size="sm" onClick={onCancel}>
@@ -500,110 +488,8 @@ function RunsPanel({
   );
 }
 
-function ChannelsPanel() {
-  const channels = useNewsChannels(true);
-  const actions = useNewsChannelActions();
-  const [source, setSource] = useState("xueqiu");
-  const [channelId, setChannelId] = useState("");
-  const [channelName, setChannelName] = useState("");
-  const [group, setGroup] = useState("");
 
-  return (
-    <Panel
-      title="新闻渠道"
-      hint={channels.data ? `${channels.data.filter((item) => item.enabled).length}/${channels.data.length} 启用` : undefined}
-      bodyClassName="p-0"
-    >
-      <div className="divide-y divide-line-soft/60">
-        {(channels.data ?? []).map((channel) => (
-          <div key={channel.key} className="flex items-center gap-2.5 px-3.5 py-1.5 text-[12px]">
-            <StatusSwitch
-              checked={channel.enabled}
-              aria-label={`启用 ${channel.name}`}
-              onCheckedChange={(enabled) =>
-                actions.toggle.mutate(
-                  { source: channel.source, channel_id: channel.channel_id, enabled },
-                  { onSuccess: () => notify(enabled ? "已启用渠道" : "已停用渠道", "ok") },
-                )
-              }
-            />
-            <span className="font-mono text-[11px] text-faint">{channel.source}</span>
-            <span className="text-fg">{channel.name}</span>
-            <span className="font-mono text-[11px] text-faint">#{channel.channel_id}</span>
-            {channel.group_name && <span className="text-[11px] text-muted">{channel.group_name}</span>}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="ml-auto text-up"
-              onClick={() =>
-                actions.remove.mutate({ source: channel.source, channel_id: channel.channel_id }, {
-                  onSuccess: () => notify("已删除渠道", "ok"),
-                  onError: (error) => notify(String(error), "err"),
-                })
-              }
-            >
-              删除
-            </Button>
-          </div>
-        ))}
-        {channels.data?.length === 0 && (
-          <p className="px-3.5 py-4 text-[12.5px] text-muted">还没有渠道。添加后采集调度会按 enabled 过滤。</p>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center gap-2 border-t border-line-soft px-3.5 py-2">
-        <Input
-          value={source}
-          onChange={(event) => setSource(event.target.value)}
-          placeholder="来源"
-          className="w-28"
-        />
-        <Input
-          value={channelId}
-          onChange={(event) => setChannelId(event.target.value)}
-          placeholder="ID"
-          className="w-20"
-        />
-        <Input
-          value={channelName}
-          onChange={(event) => setChannelName(event.target.value)}
-          placeholder="名称"
-          className="w-32 flex-1"
-        />
-        <Input
-          value={group}
-          onChange={(event) => setGroup(event.target.value)}
-          placeholder="分组"
-          className="w-24"
-        />
-        <Button
-          size="sm"
-          disabled={!channelId || !channelName.trim() || actions.upsert.isPending}
-          onClick={() =>
-            actions.upsert.mutate(
-              {
-                source: source.trim(),
-                channel_id: Number(channelId),
-                name: channelName.trim(),
-                group_name: group.trim() || null,
-                enabled: true,
-              },
-              {
-                onSuccess: () => {
-                  notify("已保存渠道", "ok");
-                  setChannelId("");
-                  setChannelName("");
-                },
-                onError: (error) => notify(String(error), "err"),
-              },
-            )
-          }
-        >
-          添加
-        </Button>
-      </div>
-    </Panel>
-  );
-}
+
 
 function RetentionPanel() {
   const retention = useRetention();

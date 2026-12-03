@@ -8,10 +8,12 @@ import { Select } from "@/components/ui/input";
 import { StatusSwitch } from "@/components/status";
 import { notify } from "@/components/toast";
 import { useHealth } from "@/api/session";
-import { useBackups } from "@/api/maintenance";
+import { useBackups, useCreateBackup, useRestoreBackup } from "@/api/maintenance";
 import { settingValue, useRestartConsole, useSettings, useUpdateSettings } from "@/api/settings";
 import { useRetention, useUpdateRetention } from "@/api/platform";
 import { useRotateToken, useSecurity, useSetRemote } from "@/api/security";
+import { useSelfCheck, useSelfCheckFix } from "@/api/selfcheck";
+import { formatBytes, formatDateTime } from "@/lib/format";
 
 function consoleBase(port: number) {
   return `${window.location.protocol}//${window.location.hostname}:${port}`;
@@ -138,6 +140,12 @@ export function SettingsView() {
   const restart = useRestartConsole();
   const [revealed, setRevealed] = useState<string | null>(null);
   const [restarting, setRestarting] = useState(false);
+  /** 待恢复的备份文件；非空时展示二次确认，不直接覆盖数据库。 */
+  const [restoreTarget, setRestoreTarget] = useState<string | null>(null);
+  const createBackup = useCreateBackup();
+  const restoreBackup = useRestoreBackup();
+  const selfcheck = useSelfCheck();
+  const selfcheckFix = useSelfCheckFix();
 
   const snapshot = settings.data;
   const backupEnabled = Boolean(settingValue(snapshot, "backup.enabled"));
@@ -279,7 +287,7 @@ export function SettingsView() {
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => notify("自动备份按计划执行；需要立刻备份请到「运维」页", "ok")}
+                  onClick={() => notify("自动备份按计划执行；需要立刻备份请用下方「备份与恢复」", "ok")}
                 >
                   说明
                 </Button>
@@ -414,6 +422,145 @@ export function SettingsView() {
           )}
         </Panel>
       </div>
+
+      <Panel
+        title="备份与恢复"
+        hint={backups.data ? `${backups.data.backups.length} 份` : "恢复会用备份覆盖当前数据库"}
+        actions={
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={createBackup.isPending}
+            onClick={() => createBackup.mutate("")}
+          >
+            {createBackup.isPending ? "备份中…" : "立即备份"}
+          </Button>
+        }
+        bodyClassName="p-0"
+      >
+        <ErrorLine
+          error={createBackup.isError ? createBackup.error : backups.isError ? backups.error : null}
+        />
+
+        {restoreTarget && (
+          <div className="border-b border-up/30 bg-up/5 px-3.5 py-2">
+            <p className="text-[11.5px] text-fg">
+              将用 <span className="font-mono">{restoreTarget}</span> 覆盖当前数据库；恢复前会自动再备份一份，但之后写入的数据会丢失。
+            </p>
+            <div className="mt-1.5 flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={restoreBackup.isPending}
+                onClick={() =>
+                  restoreBackup.mutate(restoreTarget, {
+                    onSuccess: () => setRestoreTarget(null),
+                  })
+                }
+              >
+                {restoreBackup.isPending ? "恢复中…" : "确认恢复"}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setRestoreTarget(null)}>
+                取消
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {backups.isLoading && <Skeleton className="mx-3.5 my-3 h-5" />}
+        {backups.data?.backups.length === 0 && (
+          <p className="px-3.5 py-4 text-[12px] text-muted">
+            还没有备份。点右上角「立即备份」先存一份。
+          </p>
+        )}
+        {backups.data && backups.data.backups.length > 0 && (
+          <>
+            <div className="divide-y divide-line-soft/60">
+              {backups.data.backups.slice(0, 6).map((file) => (
+                <div key={file.name} className="flex items-center gap-3 px-3.5 py-1.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-mono text-[12px] text-fg">{file.name}</p>
+                    <p className="font-mono text-[10.5px] text-faint">
+                      {formatBytes(file.bytes)} ·{" "}
+                      {formatDateTime(new Date(file.modified * 1000).toISOString())}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={restoreBackup.isPending}
+                    onClick={() => setRestoreTarget(file.name)}
+                  >
+                    恢复
+                  </Button>
+                </div>
+              ))}
+            </div>
+            {backups.data.backups.length > 6 && (
+              <p className="px-3.5 py-2 text-[11px] text-faint">
+                只显示最近 6 份，完整列表在「运维与日志」页。
+              </p>
+            )}
+          </>
+        )}
+
+        <ErrorLine error={restoreBackup.isError ? restoreBackup.error : null} />
+      </Panel>
+
+      <Panel
+        title="运行自检"
+        hint={
+          selfcheck.data
+            ? selfcheck.data.ok
+              ? "全部正常"
+              : "有问题可以一键修复"
+            : "检查数据库、数据源与备份"
+        }
+        actions={
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={selfcheck.isFetching}
+            onClick={() => selfcheck.refetch()}
+          >
+            {selfcheck.isFetching ? "检查中…" : "重新检查"}
+          </Button>
+        }
+        bodyClassName="p-0"
+      >
+        <ErrorLine error={selfcheck.isError ? selfcheck.error : null} />
+        {selfcheck.isLoading && <Skeleton className="mx-3.5 my-3 h-5" />}
+        {selfcheck.data?.items.map((item) => (
+          <div
+            key={item.id}
+            className="flex flex-wrap items-center gap-2 border-b border-line-soft/60 px-3.5 py-2 text-[12px] last:border-b-0"
+          >
+            <Badge tone={item.status === "ok" ? "ok" : item.status === "warn" ? "warn" : "err"}>
+              {item.status === "ok" ? "正常" : item.status === "warn" ? "提醒" : "异常"}
+            </Badge>
+            <span className="text-fg">{item.label}</span>
+            <span className="text-muted">{item.detail}</span>
+            {item.hint && <span className="text-[11px] text-faint">{item.hint}</span>}
+            {item.fix && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="ml-auto"
+                disabled={selfcheckFix.isPending}
+                onClick={() =>
+                  selfcheckFix.mutate(item.fix!, {
+                    onSuccess: (result) => notify(result.message, "ok"),
+                    onError: (error) => notify(String(error), "err"),
+                  })
+                }
+              >
+                修复
+              </Button>
+            )}
+          </div>
+        ))}
+        <ErrorLine error={selfcheckFix.isError ? selfcheckFix.error : null} />
+      </Panel>
     </div>
   );
 }
