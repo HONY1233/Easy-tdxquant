@@ -20,29 +20,29 @@ pub fn usage() -> String {
     format!(
         "eltdx {version} 单文件版\n\
          \n\
-         直接双击运行：自动打开控制台窗口，不需要账号、密码或令牌。\n\
+         直接运行：自动打开控制台窗口，不需要账号、密码或令牌。\n\
          窗口只在本机 127.0.0.1 上监听，关掉窗口即退出。\n\
-         想自己用浏览器看时，运行 eltdx.exe console；它每次启动生成\n\
+         想自己用浏览器看时，运行 console 子命令；它每次启动生成\n\
          一次性访问令牌，只对本次进程有效。\n\
          数据库保存在 %APPDATA%\\eltdx\\console.db，删除该文件即重置。\n\
          \n\
          命令行：\n\
-         \x20 eltdx.exe console [--port 8787] [--no-open]  仅启动控制台，用浏览器访问\n\
-         \x20 eltdx.exe cli quote sz000001      查询行情\n\
-         \x20 eltdx.exe cli kline sz000001      查询 K 线\n\
-         \x20 eltdx.exe http --port 8000        启动 HTTP/WebSocket 网关\n\
-         \x20 eltdx.exe mcp                    启动 MCP stdio 服务\n\
-         \x20 eltdx.exe doctor                 检查运行环境\n\
-         \x20 eltdx.exe upgrade                查看或安装本地升级包\n\
-         \x20 eltdx.exe usage                  显示本说明\n\
-         \x20 eltdx.exe license                显示许可全文\n\
-         \x20 eltdx.exe about                  显示版本与构建信息\n\
+         \x20 eltdx console [--port 8787] [--no-open]  仅启动控制台，用浏览器访问\n\
+         \x20 eltdx cli quote sz000001      查询行情\n\
+         \x20 eltdx cli kline sz000001      查询 K 线\n\
+         \x20 eltdx http --port 8000        启动 HTTP/WebSocket 网关\n\
+         \x20 eltdx mcp                    启动 MCP stdio 服务\n\
+         \x20 eltdx doctor                 检查运行环境\n\
+         \x20 eltdx upgrade                查看或安装本地升级包\n\
+         \x20 eltdx usage                  显示本说明\n\
+         \x20 eltdx license                显示许可全文\n\
+         \x20 eltdx about                  显示版本与构建信息\n\
          \n\
          本程序自带 WebView2 运行时，首次启动会解压到\n\
          %LOCALAPPDATA%\\eltdx\\webview2，之后启动不再重复。\n\
          目标机器不需要预装 WebView2 或其他运行库。\n\
          \n\
-         仅限个人非商业学习与数据研究，完整条款见 eltdx.exe license。\n"
+         仅限个人非商业学习与数据研究，完整条款运行 eltdx license 查看。\n"
     )
 }
 
