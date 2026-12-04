@@ -20,11 +20,14 @@ pub fn usage() -> String {
     format!(
         "eltdx {version} 单文件版\n\
          \n\
-         直接双击运行：进程内启动本机控制台，并用内嵌 WebView2 打开界面。\n\
-         首次打开需要创建管理员账号，密码至少 12 个字符。\n\
+         直接双击运行：自动打开控制台窗口，不需要账号、密码或令牌。\n\
+         窗口只在本机 127.0.0.1 上监听，关掉窗口即退出。\n\
+         想自己用浏览器看时，运行 eltdx.exe console；它每次启动生成\n\
+         一次性访问令牌，只对本次进程有效。\n\
          数据库保存在 %APPDATA%\\eltdx\\console.db，删除该文件即重置。\n\
          \n\
          命令行：\n\
+         \x20 eltdx.exe console [--port 8787] [--no-open]  仅启动控制台，用浏览器访问\n\
          \x20 eltdx.exe cli quote sz000001      查询行情\n\
          \x20 eltdx.exe cli kline sz000001      查询 K 线\n\
          \x20 eltdx.exe http --port 8000        启动 HTTP/WebSocket 网关\n\
