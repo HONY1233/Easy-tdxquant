@@ -1014,6 +1014,34 @@ mod tests {
     }
 
     #[test]
+    fn news_range_uses_first_seen_day_for_partial_publication_dates() -> Result<()> {
+        let store = store();
+        let mut article = NewsArticleInput::new(
+            "news.company",
+            "tdx",
+            "company",
+            "news:company:000001:digest",
+            "digest",
+            "rec-partial-date",
+            "article-partial-date",
+            "只有月日的公司新闻",
+        );
+        // 部分摘要源只给 MM-DD，无法可靠归入某个年份；区间导出应按首次
+        // 发现日期兜底，而不是让这条新闻从所有年度筛选中消失。
+        article.published_at = Some("12-01".to_owned());
+        store.upsert_news_article(&article)?;
+        let loaded = store
+            .get_news_article_by_key("tdx", "news:company:000001:digest", "article-partial-date")?
+            .ok_or_else(|| StoreError::Invalid("stored article is missing".to_owned()))?;
+        let day = &loaded.first_seen_at[..10];
+
+        let rows = store.list_news_page_range(None, None, Some(day), Some(day), 10, 0)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title, "只有月日的公司新闻");
+        Ok(())
+    }
+
+    #[test]
     fn change_log_supports_cursor_replay_and_retention() -> Result<()> {
         let store = store();
         let first =

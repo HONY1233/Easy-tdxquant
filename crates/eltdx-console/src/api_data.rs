@@ -109,6 +109,8 @@ pub(crate) struct PageQuery {
     pub(crate) limit: Option<i64>,
     pub(crate) offset: Option<i64>,
     pub(crate) format: Option<String>,
+    #[serde(skip)]
+    pub(crate) range: DateRange,
 }
 
 #[derive(Debug, Deserialize)]
@@ -118,6 +120,15 @@ pub(crate) struct PayloadQuery {
     pub(crate) limit: Option<i64>,
     pub(crate) offset: Option<i64>,
     pub(crate) format: Option<String>,
+    #[serde(skip)]
+    pub(crate) range: DateRange,
+}
+
+/// 仅统一导出内部使用的日期范围；普通数据端点不接受这组参数。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DateRange {
+    pub(crate) from: Option<String>,
+    pub(crate) to: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -127,6 +138,8 @@ pub(crate) struct RangeQuery {
     pub(crate) limit: Option<i64>,
     pub(crate) offset: Option<i64>,
     pub(crate) format: Option<String>,
+    #[serde(skip)]
+    pub(crate) range: DateRange,
 }
 
 #[derive(Debug, Deserialize)]
@@ -140,6 +153,8 @@ pub(crate) struct TypedQuery {
     pub(crate) limit: Option<i64>,
     pub(crate) offset: Option<i64>,
     pub(crate) format: Option<String>,
+    #[serde(skip)]
+    pub(crate) range: DateRange,
 }
 
 fn limit_of(value: Option<i64>, default: i64, max: i64) -> i64 {
@@ -201,9 +216,18 @@ pub(crate) async fn payloads(
     let offset = query.offset.unwrap_or(0).max(0);
     let dataset = query.dataset.clone();
     let code = query.code.clone();
+    let from = query.range.from.clone();
+    let to = query.range.to.clone();
     let store = state.store_handle();
     let rows = tokio::task::spawn_blocking(move || {
-        store.list_payloads(dataset.as_deref(), code.as_deref(), limit, offset)
+        store.list_payloads_range(
+            dataset.as_deref(),
+            code.as_deref(),
+            from.as_deref(),
+            to.as_deref(),
+            limit,
+            offset,
+        )
     })
     .await;
     match rows {
@@ -276,9 +300,18 @@ pub(crate) async fn klines(
     let offset = query.offset.unwrap_or(0).max(0);
     let code = query.code.clone();
     let period = query.period.clone();
+    let from = query.range.from.clone();
+    let to = query.range.to.clone();
     let store = state.store_handle();
     let rows = tokio::task::spawn_blocking(move || {
-        store.list_klines(code.as_deref(), period.as_deref(), limit, offset)
+        store.list_klines_range(
+            code.as_deref(),
+            period.as_deref(),
+            from.as_deref(),
+            to.as_deref(),
+            limit,
+            offset,
+        )
     })
     .await;
     match rows {
@@ -334,9 +367,17 @@ pub(crate) async fn quotes(
     let limit = limit_of(query.limit, 200, 5000);
     let offset = query.offset.unwrap_or(0).max(0);
     let code = query.code.clone();
+    let from = query.range.from.clone();
+    let to = query.range.to.clone();
     let store = state.store_handle();
     let rows = tokio::task::spawn_blocking(move || {
-        store.list_quote_snapshots(code.as_deref(), limit, offset)
+        store.list_quote_snapshots_range(
+            code.as_deref(),
+            from.as_deref(),
+            to.as_deref(),
+            limit,
+            offset,
+        )
     })
     .await;
     match rows {
@@ -389,9 +430,18 @@ pub(crate) async fn minutes(
     let offset = query.offset.unwrap_or(0).max(0);
     let code = query.code.clone();
     let trade_date = query.trade_date.clone();
+    let from = query.range.from.clone();
+    let to = query.range.to.clone();
     let store = state.store_handle();
     let rows = tokio::task::spawn_blocking(move || {
-        store.list_minutes(code.as_deref(), trade_date.as_deref(), limit, offset)
+        store.list_minutes_range(
+            code.as_deref(),
+            trade_date.as_deref(),
+            from.as_deref(),
+            to.as_deref(),
+            limit,
+            offset,
+        )
     })
     .await;
     match rows {
@@ -440,9 +490,18 @@ pub(crate) async fn ticks(
     let offset = query.offset.unwrap_or(0).max(0);
     let code = query.code.clone();
     let trade_date = query.trade_date.clone();
+    let from = query.range.from.clone();
+    let to = query.range.to.clone();
     let store = state.store_handle();
     let rows = tokio::task::spawn_blocking(move || {
-        store.list_ticks(code.as_deref(), trade_date.as_deref(), limit, offset)
+        store.list_ticks_range(
+            code.as_deref(),
+            trade_date.as_deref(),
+            from.as_deref(),
+            to.as_deref(),
+            limit,
+            offset,
+        )
     })
     .await;
     match rows {
@@ -491,9 +550,18 @@ pub(crate) async fn f10_list(
     let offset = query.offset.unwrap_or(0).max(0);
     let code = query.code.clone();
     let entry = query.entry.clone();
+    let from = query.range.from.clone();
+    let to = query.range.to.clone();
     let store = state.store_handle();
     let rows = tokio::task::spawn_blocking(move || {
-        store.list_f10(code.as_deref(), entry.as_deref(), limit, offset)
+        store.list_f10_range(
+            code.as_deref(),
+            entry.as_deref(),
+            from.as_deref(),
+            to.as_deref(),
+            limit,
+            offset,
+        )
     })
     .await;
     match rows {
@@ -568,9 +636,17 @@ pub(crate) async fn financials(
     let limit = limit_of(query.limit, 100, 2000);
     let offset = query.offset.unwrap_or(0).max(0);
     let code = query.code.clone();
+    let from = query.range.from.clone();
+    let to = query.range.to.clone();
     let store = state.store_handle();
     let rows = tokio::task::spawn_blocking(move || {
-        store.list_financial_snapshots(code.as_deref(), limit, offset)
+        store.list_financial_snapshots_range(
+            code.as_deref(),
+            from.as_deref(),
+            to.as_deref(),
+            limit,
+            offset,
+        )
     })
     .await;
     match rows {
@@ -634,9 +710,17 @@ pub(crate) async fn capital_changes(
     let limit = limit_of(query.limit, 200, 5000);
     let offset = query.offset.unwrap_or(0).max(0);
     let code = query.code.clone();
+    let from = query.range.from.clone();
+    let to = query.range.to.clone();
     let store = state.store_handle();
     let rows = tokio::task::spawn_blocking(move || {
-        store.list_capital_changes(code.as_deref(), limit, offset)
+        store.list_capital_changes_range(
+            code.as_deref(),
+            from.as_deref(),
+            to.as_deref(),
+            limit,
+            offset,
+        )
     })
     .await;
     match rows {
@@ -690,9 +774,18 @@ pub(crate) async fn financial_reports(
         .report_date
         .clone()
         .or_else(|| query.trade_date.clone());
+    let from = query.range.from.clone();
+    let to = query.range.to.clone();
     let store = state.store_handle();
     let rows = tokio::task::spawn_blocking(move || {
-        store.list_financial_reports(code.as_deref(), report_date.as_deref(), limit, offset)
+        store.list_financial_reports_range(
+            code.as_deref(),
+            report_date.as_deref(),
+            from.as_deref(),
+            to.as_deref(),
+            limit,
+            offset,
+        )
     })
     .await;
     match rows {
@@ -861,9 +954,13 @@ pub(crate) async fn news(
 ) -> Response {
     let limit = limit_of(query.limit, 50, 1000);
     let offset = query.offset.unwrap_or(0).max(0);
+    let from = query.range.from.clone();
+    let to = query.range.to.clone();
     let store = state.store_handle();
-    let rows =
-        tokio::task::spawn_blocking(move || store.list_news_page(None, None, limit, offset)).await;
+    let rows = tokio::task::spawn_blocking(move || {
+        store.list_news_page_range(None, None, from.as_deref(), to.as_deref(), limit, offset)
+    })
+    .await;
     match rows {
         Ok(Ok(rows)) => {
             if wants_csv(&query.format) {

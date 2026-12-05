@@ -59,6 +59,8 @@ export function DataView() {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<StockHit | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [exportFrom, setExportFrom] = useState("");
+  const [exportTo, setExportTo] = useState("");
 
   const search = useStockSearch(query);
   const summary = useStockSummary(selected?.code ?? null);
@@ -78,6 +80,14 @@ export function DataView() {
   };
 
   const datasets = summary.data?.datasets ?? [];
+  const exportQuery = (extra?: Record<string, string>) => {
+    const params = new URLSearchParams({ code: selected?.code ?? "" });
+    if (exportFrom) params.set("from", exportFrom);
+    if (exportTo) params.set("to", exportTo);
+    for (const [key, value] of Object.entries(extra ?? {})) params.set(key, value);
+    return params.toString();
+  };
+  const reversed = Boolean(exportFrom && exportTo && exportFrom > exportTo);
   const have = datasets.filter((dataset) => dataset.rows > 0).length;
   const latest = datasets
     .map((dataset) => dayOf(dataset.to))
@@ -239,12 +249,50 @@ export function DataView() {
                     : "正在读取这只票的数据…"}
                 </p>
               </div>
-              <a href={`/api/export/${ALL_EXPORT}?code=${selected.code}&format=zip`} download>
-                <Button size="sm" variant="outline">
-                  导出全部
-                </Button>
-              </a>
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="text-[11.5px] text-muted">
+                  导出开始日期
+                  <Input
+                    type="date"
+                    aria-label="导出开始日期"
+                    className="mt-1 h-7 w-36 text-[12px]"
+                    value={exportFrom}
+                    max={exportTo || undefined}
+                    onChange={(event) => setExportFrom(event.target.value)}
+                  />
+                </label>
+                <label className="text-[11.5px] text-muted">
+                  导出结束日期
+                  <Input
+                    type="date"
+                    aria-label="导出结束日期"
+                    className="mt-1 h-7 w-36 text-[12px]"
+                    value={exportTo}
+                    min={exportFrom || undefined}
+                    onChange={(event) => setExportTo(event.target.value)}
+                  />
+                </label>
+                <a
+                  href={
+                    reversed
+                      ? undefined
+                      : `/api/export/${ALL_EXPORT}?${exportQuery({ format: "zip" })}`
+                  }
+                  download
+                  aria-disabled={reversed}
+                  className={reversed ? "pointer-events-none opacity-50" : undefined}
+                >
+                  <Button size="sm" variant="outline" disabled={reversed}>
+                    导出全部
+                  </Button>
+                </a>
+              </div>
             </div>
+            <p className="mt-2 text-[11.5px] text-faint">
+              日期留空则不按日期筛选；只填一端则从该日期起或到该日期止，起止日期均包含当天。
+              导出仍沿用原有的 limit/offset 行数限制。F10 按抓取日期、行情快照按时间筛选；新闻优先用完整发布日期，缺日期或只有月日时按首次发现日期。
+            </p>
+            {reversed && <p className="mt-1 text-[11.5px] text-down">开始日期不能晚于结束日期。</p>}
           </Panel>
 
           <ErrorLine error={summary.isError ? summary.error : null} />
@@ -273,10 +321,24 @@ export function DataView() {
                     <Badge tone={status.tone}>{status.label}</Badge>
                     <div className="flex shrink-0 items-center gap-1">
                       <a
-                        href={`/api/export/${EXPORT_NAME[dataset.key] ?? dataset.key}?code=${selected.code}`}
+                        href={
+                          reversed || dataset.rows === 0
+                            ? undefined
+                            : `/api/export/${EXPORT_NAME[dataset.key] ?? dataset.key}?${exportQuery()}`
+                        }
                         download
+                        aria-disabled={reversed || dataset.rows === 0}
+                        className={
+                          reversed || dataset.rows === 0
+                            ? "pointer-events-none opacity-50"
+                            : undefined
+                        }
                       >
-                        <Button size="sm" variant="ghost" disabled={dataset.rows === 0}>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={dataset.rows === 0 || reversed}
+                        >
                           导出
                         </Button>
                       </a>

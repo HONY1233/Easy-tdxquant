@@ -2003,7 +2003,331 @@ const INDEX_HTML: &str = include_str!("web/index.html");
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use axum::body::Body;
+    use tower::ServiceExt;
+
     use super::*;
+
+    fn export_state() -> Arc<ConsoleState> {
+        let store = Store::open_in_memory().expect("in-memory store");
+        let client = TdxClient::builder()
+            .pool_size(1)
+            .build()
+            .expect("tdx client");
+        let egress = Egress::from_store(&store);
+        Arc::new(ConsoleState::new(
+            Arc::new(store),
+            GatewayHandle::new(client),
+            egress,
+            RuntimeInfo {
+                pool_size: 1,
+                stream_conns: 0,
+                port: 8787,
+                remote_bind: false,
+                token: None,
+                restart: None,
+            },
+        ))
+    }
+
+    const RANGE_DATES: [&str; 4] = ["2000-11-30", "2000-12-01", "2000-12-02", "2000-12-03"];
+
+    /// 每个数据集都写入区间前后各一条、区间端点各一条。不同日期使用不同
+    /// 唯一键，避免 F10/新闻这类 upsert 把前一天的行覆盖掉。
+    fn seed_dated_export_rows(state: &ConsoleState) {
+        use eltdx_store::{
+            CapitalChangeRow, FinancialSnapshotRow, NewsArticleInput, QuoteSnapshotRow,
+        };
+
+        let store = state.store();
+        for (index, date) in RANGE_DATES.into_iter().enumerate() {
+            let code = "sh600519";
+            let fetched_at = format!("{date}T12:00:00Z");
+            store
+                .upsert_payload(&eltdx_store::NewPayload {
+                    run_id: None,
+                    port: 7709,
+                    dataset: "range-test",
+                    code,
+                    trade_date: date,
+                    params_hash: "range-test",
+                    payload: &json!({ "date": date }),
+                })
+                .expect("payload");
+            store
+                .upsert_quote_snapshot(
+                    &QuoteSnapshotRow {
+                        code: code.to_owned(),
+                        ts: fetched_at.clone(),
+                        price: Some(10.0),
+                        pre_close: None,
+                        open: None,
+                        high: None,
+                        low: None,
+                        volume: None,
+                        amount: None,
+                    },
+                    None,
+                    None,
+                )
+                .expect("quote");
+            store
+                .upsert_minute(
+                    code,
+                    date,
+                    "0930",
+                    Some(10.0),
+                    Some(100.0),
+                    None,
+                    None,
+                    None,
+                )
+                .expect("minute");
+            store
+                .upsert_tick(
+                    code,
+                    date,
+                    1,
+                    Some("09:30:00"),
+                    Some(10.0),
+                    Some(100.0),
+                    Some("B"),
+                    None,
+                )
+                .expect("tick");
+            store
+                .upsert_f10_document(
+                    code,
+                    &format!("entry-{index}"),
+                    "default",
+                    &json!({ "date": date }),
+                    &fetched_at,
+                    None,
+                )
+                .expect("f10");
+            store
+                .upsert_financial_snapshot(
+                    &FinancialSnapshotRow {
+                        code: code.to_owned(),
+                        updated_date: date.to_owned(),
+                        ipo_date: None,
+                        eps: None,
+                        bvps: None,
+                        total_assets: None,
+                        net_assets: None,
+                        revenue: None,
+                        net_profit: None,
+                        operating_profit: None,
+                        total_shares: None,
+                        float_shares: None,
+                        shareholders: None,
+                        province_code: None,
+                        industry_code: None,
+                    },
+                    None,
+                )
+                .expect("financial snapshot");
+            store
+                .upsert_capital_change(
+                    &CapitalChangeRow {
+                        code: code.to_owned(),
+                        change_date: date.to_owned(),
+                        category: 1,
+                        category_name: None,
+                        c1: None,
+                        c2: None,
+                        c3: None,
+                        c4: None,
+                    },
+                    None,
+                )
+                .expect("capital change");
+            store
+                .upsert_financial_report(
+                    code,
+                    0,
+                    date,
+                    0,
+                    &[],
+                    &format!("report-{date}.dat"),
+                    &fetched_at,
+                    None,
+                )
+                .expect("financial report");
+            let mut article = NewsArticleInput::new(
+                "news.market",
+                "range-test",
+                "channel",
+                "range-test",
+                "news",
+                format!("rec-{date}"),
+                format!("key-{date}"),
+                format!("标题 {date}"),
+            );
+            article.published_at = Some(format!("{date} 09:00:00"));
+            store.upsert_news_article(&article).expect("news");
+        }
+    }
+
+    async fn get_for_test(state: &Arc<ConsoleState>, uri: &str) -> (StatusCode, String) {
+        let response = router(Arc::clone(state))
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("router response");
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .expect("response body");
+        (
+            status,
+            String::from_utf8(bytes.to_vec()).expect("utf8 response"),
+        )
+    }
+
+    async fn get_bytes_for_test(state: &Arc<ConsoleState>, uri: &str) -> (StatusCode, Vec<u8>) {
+        let response = router(Arc::clone(state))
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("router response");
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 16 * 1024 * 1024)
+            .await
+            .expect("response body");
+        (status, bytes.to_vec())
+    }
+
+    #[tokio::test]
+    async fn export_rejects_invalid_or_reversed_date_ranges() {
+        let state = export_state();
+        for uri in [
+            "/api/export/klines?from=2026-02-30",
+            "/api/export/klines?to=2026-13-01",
+            "/api/export/klines?from=2000-12-02&to=2000-12-01",
+        ] {
+            let (status, body) = get_for_test(&state, uri).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {body}");
+            let error: Value = serde_json::from_str(&body).expect("error json");
+            assert_eq!(error["error"]["code"], "invalid_request", "{uri}");
+            assert!(
+                error["error"]["hint"].as_str().is_some(),
+                "{uri} should include a plain-language hint: {body}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn export_filters_klines_by_inclusive_date_range() {
+        let state = export_state();
+        for date in ["2000-11-30", "2000-12-01", "2000-12-02", "2000-12-03"] {
+            state
+                .store()
+                .upsert_kline(
+                    "sh600519",
+                    "tdx",
+                    "day",
+                    "qfq",
+                    date,
+                    Some(10.0),
+                    Some(11.0),
+                    Some(9.0),
+                    Some(10.5),
+                    Some(1000.0),
+                    Some(10_500.0),
+                    None,
+                )
+                .expect("insert kline");
+        }
+
+        let (status, csv) = get_for_test(
+            &state,
+            "/api/export/klines?code=sh600519&from=2000-12-01&to=2000-12-02&limit=2",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{csv}");
+        assert!(csv.contains("2000-12-01"), "lower bound must be included");
+        assert!(csv.contains("2000-12-02"), "upper bound must be included");
+        assert!(!csv.contains("2000-11-30"), "row before `from` leaked");
+        assert!(!csv.contains("2000-12-03"), "row after `to` leaked");
+    }
+
+    #[tokio::test]
+    async fn every_date_based_export_filters_before_csv_pagination() {
+        let state = export_state();
+        seed_dated_export_rows(&state);
+        let datasets = [
+            "payloads",
+            "quotes",
+            "minutes",
+            "ticks",
+            "f10",
+            "financials",
+            "capital-changes",
+            "financial-reports",
+            "news",
+        ];
+        for dataset in datasets {
+            let (status, csv) = get_for_test(
+                &state,
+                &format!("/api/export/{dataset}?from=2000-12-01&to=2000-12-02&limit=100"),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{dataset}: {csv}");
+            let data_rows = csv.lines().skip(1).filter(|line| !line.is_empty()).count();
+            assert_eq!(data_rows, 2, "{dataset}: expected exactly two rows\n{csv}");
+            assert!(csv.contains("2000-12-01"), "{dataset}: lower bound missing");
+            assert!(csv.contains("2000-12-02"), "{dataset}: upper bound missing");
+            assert!(!csv.contains("2000-11-30"), "{dataset}: row before `from`");
+            assert!(!csv.contains("2000-12-03"), "{dataset}: row after `to`");
+        }
+    }
+
+    #[tokio::test]
+    async fn export_supports_one_sided_ranges_and_filtered_zip_bundles() {
+        let state = export_state();
+        seed_dated_export_rows(&state);
+
+        let (status, csv) =
+            get_for_test(&state, "/api/export/minutes?from=2000-12-02&limit=100").await;
+        assert_eq!(status, StatusCode::OK, "{csv}");
+        assert_eq!(
+            csv.lines().skip(1).filter(|line| !line.is_empty()).count(),
+            2
+        );
+        assert!(!csv.contains("2000-12-01"));
+        assert!(csv.contains("2000-12-03"));
+
+        let (status, bytes) = get_bytes_for_test(
+            &state,
+            "/api/export/minutes,ticks?to=2000-12-01&format=zip&limit=100",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("open zip");
+        assert_eq!(archive.len(), 2);
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).expect("zip entry");
+            let mut csv = String::new();
+            std::io::Read::read_to_string(&mut entry, &mut csv).expect("read csv");
+            let rows = csv.lines().skip(1).filter(|line| !line.is_empty()).count();
+            assert_eq!(rows, 2, "{}: {csv}", entry.name());
+            assert!(csv.contains("2000-11-30"), "{}", entry.name());
+            assert!(csv.contains("2000-12-01"), "{}", entry.name());
+            assert!(!csv.contains("2000-12-02"), "{}", entry.name());
+            assert!(!csv.contains("2000-12-03"), "{}", entry.name());
+        }
+    }
 
     #[test]
     fn csv_suffix_is_detected_only_as_a_format_value() {

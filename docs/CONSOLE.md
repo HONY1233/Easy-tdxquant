@@ -148,7 +148,7 @@ npm run build          # 产出 dist/index.html（单文件，约 430 KB）
 | `POST` | `/api/selfcheck/fix` | 一键修复 `{"action":"gateway"\|"clear_cache"\|"backup"}`，写入审计 |
 | `GET` | `/api/stocks/search` | 代码/中文名称搜索（名称索引启动预热，缓存 10 分钟） |
 | `GET` | `/api/stocks/{code}` | 个股摘要与 7 类明细 |
-| `GET` | `/api/export/{dataset}` | 统一导出 CSV；多数据集或 `format=zip` 打包，带 RFC 5987 中文文件名 |
+| `GET` | `/api/export/{dataset}` | 统一导出 CSV；可选 `from`/`to`（`YYYY-MM-DD`，含端点，可只传一端）按各数据集业务日期过滤；新闻优先用完整发布日期，缺失或不完整时按首次发现日期；非法或倒置区间返回 400；多数据集或 `format=zip` 打包，带 RFC 5987 中文文件名；原有 `limit`/`offset` 仍有效 |
 
 错误响应统一为 `{"error":{"code","message","hint"}}`；`hint` 是给普通用户的下一步建议，
 前端只展示 `message` 与 `hint`，不解析错误码。
