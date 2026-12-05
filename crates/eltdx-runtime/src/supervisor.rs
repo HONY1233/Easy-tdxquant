@@ -839,11 +839,10 @@ impl Supervisor {
     }
 
     pub fn mark_business_bytes_sent(&mut self, identity: RequestWireIdentity) -> bool {
-        if self.state != EngineState::Running
-            || self
-                .lifecycle_retirements
-                .contains_key(&identity.request_id)
-        {
+        let lifecycle_retiring = self
+            .lifecycle_retirements
+            .contains_key(&identity.request_id);
+        if self.state != EngineState::Running && !lifecycle_retiring {
             self.record_stale();
             return false;
         }
@@ -2585,6 +2584,54 @@ mod tests {
         let retry = close_owner(&mut supervisor)?;
         assert!(supervisor.finish_close(retry, Ok(())));
         assert_eq!(supervisor.state(), EngineState::FailedClosed);
+        Ok(())
+    }
+
+    #[test]
+    fn close_accepts_late_boundary_for_the_exact_retiring_wire() -> Result<(), RuntimeError> {
+        let now = Instant::now();
+        let deadline = Deadline::at(now + Duration::from_secs(3));
+        let mut supervisor = Supervisor::with_admission(1, 1)?;
+        let epoch = start(&mut supervisor)?;
+        let lease = active_lease(supervisor.submit(RequestId::new(31)?, deadline, now)?)?;
+        supervisor.begin_request_attempt(lease.request_id, now)?;
+        let wire = RequestWireIdentity {
+            engine_epoch: epoch,
+            request_id: lease.request_id,
+            lease_id: lease.lease_id,
+            slot_id: lease.slot_id,
+            generation: Some(GenerationId::new(1)?),
+            message: Some(MessageIdentity::new(1, 0x044e)?),
+        };
+        supervisor.transition_request(lease.request_id, RequestState::Sending, Some(wire))?;
+
+        let close = close_owner(&mut supervisor)?;
+        assert_eq!(supervisor.lifecycle_retirements().len(), 1);
+        // 取消/关闭线性化之后，发送任务仍可能报告同一 wire 的字节已经写出。
+        // 这是事实记录，不是旧连接事件；拒绝它会把正常取消升级成 fatal。
+        assert!(supervisor.mark_business_bytes_sent(wire));
+        assert!(!supervisor.mark_business_bytes_sent(RequestWireIdentity {
+            message: Some(MessageIdentity::new(2, 0x044e)?),
+            ..wire
+        }));
+        assert!(!supervisor.mark_business_bytes_sent(RequestWireIdentity {
+            generation: Some(GenerationId::new(9)?),
+            ..wire
+        }));
+
+        assert!(supervisor.finish_lifecycle_retirement(
+            GenerationIdentity {
+                engine_epoch: epoch,
+                slot_id: lease.slot_id,
+                generation: GenerationId::new(1)?,
+            },
+            RetiredGeneration {
+                request_id: Some(lease.request_id),
+                next_generation: GenerationId::new(2)?,
+            },
+            now,
+        )?);
+        assert!(supervisor.finish_close(close, Ok(())));
         Ok(())
     }
 

@@ -1047,7 +1047,10 @@ impl RequestTracker {
             return false;
         };
         if record.wire != Some(identity)
-            || record.attempt.retirement_intent.is_some()
+            || matches!(
+                record.attempt.retirement_intent,
+                Some(RetirementIntent::Retry)
+            )
             || identity.message.is_none()
             || !matches!(
                 record.state,
