@@ -769,6 +769,7 @@ dependencies = [
  "sha2",
  "thiserror 2.0.20",
  "tokio",
+ "tower",
  "zip 0.6.6",
 ]
 

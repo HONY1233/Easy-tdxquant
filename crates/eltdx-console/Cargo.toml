@@ -40,6 +40,7 @@ zip.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
+tower = { version = "0.5.3", features = ["util"] }
 
 [lints]
 workspace = true

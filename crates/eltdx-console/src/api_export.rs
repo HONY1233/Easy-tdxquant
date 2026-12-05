@@ -16,8 +16,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
-use crate::api_data::{self, PageQuery, PayloadQuery, RangeQuery, TypedQuery};
-use crate::clock::{now_epoch, shanghai_date};
+use crate::api_data::{self, DateRange, PageQuery, PayloadQuery, RangeQuery, TypedQuery};
+use crate::clock::{civil_from_days, days_from_civil, now_epoch, shanghai_date};
 use crate::server::{ApiError, ConsoleState};
 
 /// Above this the export is refused rather than buffered in memory.
@@ -30,9 +30,65 @@ pub(crate) struct ExportQuery {
     trade_date: Option<String>,
     report_date: Option<String>,
     entry: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
     limit: Option<i64>,
     offset: Option<i64>,
     format: Option<String>,
+}
+
+/// 导出日期统一按 `YYYY-MM-DD` 比较；SQLite 里的业务日期也采用这一格式。
+/// 空字符串等同于未传，方便页面始终拼接 `from=&to=`。
+pub(crate) fn date_range(from: Option<&str>, to: Option<&str>) -> Result<DateRange, ApiError> {
+    let normalize = |value: Option<&str>, name: &str| -> Result<Option<String>, ApiError> {
+        let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+            return Ok(None);
+        };
+        if !valid_date(value) {
+            return Err(
+                ApiError::bad_request(format!("{name} 必须是有效的 YYYY-MM-DD 日期"))
+                    .with_hint("请选择日期，例如 2026-12-01；也可以留空表示不限制。"),
+            );
+        }
+        Ok(Some(value.to_owned()))
+    };
+    let from = normalize(from, "from")?;
+    let to = normalize(to, "to")?;
+    if let (Some(from), Some(to)) = (&from, &to) {
+        if from > to {
+            return Err(ApiError::bad_request("开始日期不能晚于结束日期")
+                .with_hint("请把开始日期调到结束日期之前，或清空其中一个日期。"));
+        }
+    }
+    Ok(DateRange { from, to })
+}
+
+fn valid_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    if bytes
+        .iter()
+        .enumerate()
+        .any(|(index, byte)| index != 4 && index != 7 && !byte.is_ascii_digit())
+    {
+        return false;
+    }
+    let Ok(year) = value[0..4].parse::<i64>() else {
+        return false;
+    };
+    let Ok(month) = value[5..7].parse::<u32>() else {
+        return false;
+    };
+    let Ok(day) = value[8..10].parse::<u32>() else {
+        return false;
+    };
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return false;
+    }
+    let days = days_from_civil(year, month, day);
+    civil_from_days(days) == (year, month, day)
 }
 
 /// `(中文名, ASCII 名)` for the filename. Names follow the console's page
@@ -63,6 +119,10 @@ pub(crate) async fn export(
     if !state.egress().csv() {
         return StatusCode::NOT_FOUND.into_response();
     }
+    let range = match date_range(query.from.as_deref(), query.to.as_deref()) {
+        Ok(range) => range,
+        Err(error) => return error.into_response(),
+    };
     let names: Vec<String> = dataset
         .split(',')
         .map(str::trim)
@@ -78,7 +138,7 @@ pub(crate) async fn export(
         let Some((chinese, _ascii)) = label(name) else {
             return ApiError::bad_request(format!("未知的数据集 {name}")).into_response();
         };
-        match render(&state, name, &query).await {
+        match render(&state, name, &query, &range).await {
             Ok(csv) => rendered.push((chinese, csv)),
             Err(response) => return response,
         }
@@ -114,6 +174,7 @@ async fn render(
     state: &Arc<ConsoleState>,
     name: &str,
     query: &ExportQuery,
+    range: &DateRange,
 ) -> Result<String, Response> {
     let csv = Some("csv".to_owned());
     let code = query.code.clone();
@@ -130,6 +191,7 @@ async fn render(
                     limit,
                     offset,
                     format: csv,
+                    range: range.clone(),
                 }),
             )
             .await
@@ -144,6 +206,7 @@ async fn render(
                     limit,
                     offset,
                     format: csv,
+                    range: range.clone(),
                 }),
             )
             .await
@@ -158,6 +221,7 @@ async fn render(
                     limit,
                     offset,
                     format: csv,
+                    range: range.clone(),
                 }),
             )
             .await
@@ -166,7 +230,7 @@ async fn render(
             api_data::minutes(
                 State(Arc::clone(state)),
                 HeaderMap::new(),
-                Query(typed(query, code, limit, offset, csv)),
+                Query(typed(query, code, limit, offset, csv, range)),
             )
             .await
         }
@@ -174,7 +238,7 @@ async fn render(
             api_data::ticks(
                 State(Arc::clone(state)),
                 HeaderMap::new(),
-                Query(typed(query, code, limit, offset, csv)),
+                Query(typed(query, code, limit, offset, csv, range)),
             )
             .await
         }
@@ -182,7 +246,7 @@ async fn render(
             api_data::f10_list(
                 State(Arc::clone(state)),
                 HeaderMap::new(),
-                Query(typed(query, code, limit, offset, csv)),
+                Query(typed(query, code, limit, offset, csv, range)),
             )
             .await
         }
@@ -190,7 +254,7 @@ async fn render(
             api_data::financials(
                 State(Arc::clone(state)),
                 HeaderMap::new(),
-                Query(typed(query, code, limit, offset, csv)),
+                Query(typed(query, code, limit, offset, csv, range)),
             )
             .await
         }
@@ -198,7 +262,7 @@ async fn render(
             api_data::capital_changes(
                 State(Arc::clone(state)),
                 HeaderMap::new(),
-                Query(typed(query, code, limit, offset, csv)),
+                Query(typed(query, code, limit, offset, csv, range)),
             )
             .await
         }
@@ -206,7 +270,7 @@ async fn render(
             api_data::financial_reports(
                 State(Arc::clone(state)),
                 HeaderMap::new(),
-                Query(typed(query, code, limit, offset, csv)),
+                Query(typed(query, code, limit, offset, csv, range)),
             )
             .await
         }
@@ -218,6 +282,7 @@ async fn render(
                     limit,
                     offset,
                     format: csv,
+                    range: range.clone(),
                 }),
             )
             .await
@@ -240,6 +305,7 @@ fn typed(
     limit: Option<i64>,
     offset: Option<i64>,
     format: Option<String>,
+    range: &DateRange,
 ) -> TypedQuery {
     TypedQuery {
         code,
@@ -250,6 +316,7 @@ fn typed(
         limit,
         offset,
         format,
+        range: range.clone(),
     }
 }
 

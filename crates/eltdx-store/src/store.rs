@@ -773,16 +773,32 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<MinuteRow>> {
+        self.list_minutes_range(code, trade_date, None, None, limit, offset)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_minutes_range(
+        &self,
+        code: Option<&str>,
+        trade_date: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<MinuteRow>> {
         let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT code, trade_date, minute, price, volume, amount, avg_price \
              FROM minute_bars WHERE (?1 IS NULL OR code = ?1) \
              AND (?2 IS NULL OR trade_date = ?2) \
-             ORDER BY trade_date DESC, minute ASC LIMIT ?3 OFFSET ?4",
+             AND (?3 IS NULL OR trade_date >= ?3) AND (?4 IS NULL OR trade_date <= ?4) \
+             ORDER BY trade_date DESC, minute ASC LIMIT ?5 OFFSET ?6",
         )?;
         let mut rows = statement.query(params![
             code,
             trade_date,
+            from,
+            to,
             limit.clamp(1, 5000),
             offset.max(0)
         ])?;
@@ -808,15 +824,31 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<TickRow>> {
+        self.list_ticks_range(code, trade_date, None, None, limit, offset)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_ticks_range(
+        &self,
+        code: Option<&str>,
+        trade_date: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<TickRow>> {
         let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT code, trade_date, seq, time, price, volume, side FROM trade_ticks \
              WHERE (?1 IS NULL OR code = ?1) AND (?2 IS NULL OR trade_date = ?2) \
-             ORDER BY trade_date DESC, seq ASC LIMIT ?3 OFFSET ?4",
+             AND (?3 IS NULL OR trade_date >= ?3) AND (?4 IS NULL OR trade_date <= ?4) \
+             ORDER BY trade_date DESC, seq ASC LIMIT ?5 OFFSET ?6",
         )?;
         let mut rows = statement.query(params![
             code,
             trade_date,
+            from,
+            to,
             limit.clamp(1, 5000),
             offset.max(0)
         ])?;
@@ -842,14 +874,35 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<F10Row>> {
+        self.list_f10_range(code, entry, None, None, limit, offset)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_f10_range(
+        &self,
+        code: Option<&str>,
+        entry: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<F10Row>> {
         let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT code, entry, section, fetched_at FROM f10_documents \
              WHERE (?1 IS NULL OR code = ?1) AND (?2 IS NULL OR entry = ?2) \
-             ORDER BY fetched_at DESC, code LIMIT ?3 OFFSET ?4",
+             AND (?3 IS NULL OR substr(fetched_at, 1, 10) >= ?3) \
+             AND (?4 IS NULL OR substr(fetched_at, 1, 10) <= ?4) \
+             ORDER BY fetched_at DESC, code LIMIT ?5 OFFSET ?6",
         )?;
-        let mut rows =
-            statement.query(params![code, entry, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut rows = statement.query(params![
+            code,
+            entry,
+            from,
+            to,
+            limit.clamp(1, 2000),
+            offset.max(0)
+        ])?;
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {
             out.push(F10Row {
@@ -898,15 +951,28 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<FinancialSnapshotRow>> {
+        self.list_financial_snapshots_range(code, None, None, limit, offset)
+    }
+
+    pub fn list_financial_snapshots_range(
+        &self,
+        code: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<FinancialSnapshotRow>> {
         let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT code, updated_date, ipo_date, eps, bvps, total_assets, net_assets, revenue, \
              net_profit, operating_profit, total_shares, float_shares, shareholders, \
              province_code, industry_code FROM financial_snapshots \
              WHERE (?1 IS NULL OR code = ?1) \
-             ORDER BY updated_date DESC, code LIMIT ?2 OFFSET ?3",
+             AND (?2 IS NULL OR updated_date >= ?2) AND (?3 IS NULL OR updated_date <= ?3) \
+             ORDER BY updated_date DESC, code LIMIT ?4 OFFSET ?5",
         )?;
-        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut rows =
+            statement.query(params![code, from, to, limit.clamp(1, 2000), offset.max(0)])?;
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {
             out.push(FinancialSnapshotRow {
@@ -950,13 +1016,26 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<CapitalChangeRow>> {
+        self.list_capital_changes_range(code, None, None, limit, offset)
+    }
+
+    pub fn list_capital_changes_range(
+        &self,
+        code: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<CapitalChangeRow>> {
         let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT code, change_date, category, category_name, c1, c2, c3, c4 FROM capital_changes \
              WHERE (?1 IS NULL OR code = ?1) \
-             ORDER BY change_date DESC, code LIMIT ?2 OFFSET ?3",
+             AND (?2 IS NULL OR change_date >= ?2) AND (?3 IS NULL OR change_date <= ?3) \
+             ORDER BY change_date DESC, code LIMIT ?4 OFFSET ?5",
         )?;
-        let mut rows = statement.query(params![code, limit.clamp(1, 5000), offset.max(0)])?;
+        let mut rows =
+            statement.query(params![code, from, to, limit.clamp(1, 5000), offset.max(0)])?;
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {
             out.push(CapitalChangeRow {
@@ -1034,16 +1113,32 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<FinancialReportRow>> {
+        self.list_financial_reports_range(code, report_date, None, None, limit, offset)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_financial_reports_range(
+        &self,
+        code: Option<&str>,
+        report_date: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<FinancialReportRow>> {
         let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT code, market_id, report_date, field_count, source_file, fetched_at \
              FROM financial_reports WHERE (?1 IS NULL OR code = ?1) \
              AND (?2 IS NULL OR report_date = ?2) \
-             ORDER BY report_date DESC, code LIMIT ?3 OFFSET ?4",
+             AND (?3 IS NULL OR report_date >= ?3) AND (?4 IS NULL OR report_date <= ?4) \
+             ORDER BY report_date DESC, code LIMIT ?5 OFFSET ?6",
         )?;
         let mut rows = statement.query(params![
             code,
             report_date,
+            from,
+            to,
             limit.clamp(1, 2000),
             offset.max(0)
         ])?;
@@ -2134,15 +2229,37 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<NewsArticle>> {
+        self.list_news_page_range(dataset, scope_key, None, None, limit, offset)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_news_page_range(
+        &self,
+        dataset: Option<&str>,
+        scope_key: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<NewsArticle>> {
         let conn = self.read()?;
-        let mut statement = conn.prepare(&format!(
+        // 没有发布时间、或只有 `MM-DD` 等不完整日期的文章，按首次发现日
+        // 归档，避免年度区间导出静默丢新闻。只取日期前 10 位，不做 UTC
+        // 时区换算；`date(...)` 在这里只负责识别可解析的完整日期。
+        let day = "CASE WHEN date(substr(published_at, 1, 10)) IS NOT NULL \
+                   THEN substr(published_at, 1, 10) ELSE substr(first_seen_at, 1, 10) END";
+        let sql = format!(
             "SELECT {NEWS_COLUMNS} FROM news_articles \
              WHERE (?1 IS NULL OR dataset = ?1) AND (?2 IS NULL OR scope_key = ?2) \
-             ORDER BY COALESCE(published_at, first_seen_at) DESC, id DESC LIMIT ?3 OFFSET ?4"
-        ))?;
+             AND (?3 IS NULL OR {day} >= ?3) AND (?4 IS NULL OR {day} <= ?4) \
+             ORDER BY COALESCE(published_at, first_seen_at) DESC, id DESC LIMIT ?5 OFFSET ?6"
+        );
+        let mut statement = conn.prepare(&sql)?;
         let mut rows = statement.query(params![
             dataset,
             scope_key,
+            from,
+            to,
             limit.clamp(1, 1_000),
             offset.max(0)
         ])?;
@@ -2432,6 +2549,19 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<PayloadRow>> {
+        self.list_payloads_range(dataset, code, None, None, limit, offset)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_payloads_range(
+        &self,
+        dataset: Option<&str>,
+        code: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<PayloadRow>> {
         let conn = self.read()?;
         let mut statement = conn.prepare(
             // `bytes` is the *logical* size. `length()` alone would report the
@@ -2442,10 +2572,17 @@ impl Store {
              COALESCE(payload_raw_bytes, length(CAST(payload_json AS BLOB))), run_id \
              FROM collected_payloads \
              WHERE (?1 IS NULL OR dataset = ?1) AND (?2 IS NULL OR code = ?2) \
-             ORDER BY id DESC LIMIT ?3 OFFSET ?4",
+             AND (?3 IS NULL OR trade_date >= ?3) AND (?4 IS NULL OR trade_date <= ?4) \
+             ORDER BY id DESC LIMIT ?5 OFFSET ?6",
         )?;
-        let mut rows =
-            statement.query(params![dataset, code, limit.clamp(1, 1000), offset.max(0)])?;
+        let mut rows = statement.query(params![
+            dataset,
+            code,
+            from,
+            to,
+            limit.clamp(1, 1000),
+            offset.max(0)
+        ])?;
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {
             out.push(PayloadRow {
@@ -2580,15 +2717,36 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<KlineRow>> {
+        self.list_klines_range(code, period, None, None, limit, offset)
+    }
+
+    /// 导出用的交易日区间，`from`/`to` 均含端点，在排序分页前过滤。
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_klines_range(
+        &self,
+        code: Option<&str>,
+        period: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<KlineRow>> {
         let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT code, source, period, adjust, trade_date, open, high, low, close, volume, amount \
              FROM kline_bars \
              WHERE (?1 IS NULL OR code = ?1) AND (?2 IS NULL OR period = ?2) \
-             ORDER BY trade_date DESC, code LIMIT ?3 OFFSET ?4",
+             AND (?3 IS NULL OR trade_date >= ?3) AND (?4 IS NULL OR trade_date <= ?4) \
+             ORDER BY trade_date DESC, code LIMIT ?5 OFFSET ?6",
         )?;
-        let mut rows =
-            statement.query(params![code, period, limit.clamp(1, 5000), offset.max(0)])?;
+        let mut rows = statement.query(params![
+            code,
+            period,
+            from,
+            to,
+            limit.clamp(1, 5000),
+            offset.max(0)
+        ])?;
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {
             out.push(KlineRow {
@@ -2646,13 +2804,27 @@ impl Store {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<QuoteSnapshotRow>> {
+        self.list_quote_snapshots_range(code, None, None, limit, offset)
+    }
+
+    pub fn list_quote_snapshots_range(
+        &self,
+        code: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<QuoteSnapshotRow>> {
         let conn = self.read()?;
         let mut statement = conn.prepare(
             "SELECT code, ts, price, pre_close, open, high, low, volume, amount \
              FROM quote_snapshots WHERE (?1 IS NULL OR code = ?1) \
-             ORDER BY ts DESC, code LIMIT ?2 OFFSET ?3",
+             AND (?2 IS NULL OR substr(ts, 1, 10) >= ?2) \
+             AND (?3 IS NULL OR substr(ts, 1, 10) <= ?3) \
+             ORDER BY ts DESC, code LIMIT ?4 OFFSET ?5",
         )?;
-        let mut rows = statement.query(params![code, limit.clamp(1, 5000), offset.max(0)])?;
+        let mut rows =
+            statement.query(params![code, from, to, limit.clamp(1, 5000), offset.max(0)])?;
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {
             out.push(QuoteSnapshotRow {
