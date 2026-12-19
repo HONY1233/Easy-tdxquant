@@ -6,7 +6,7 @@ T18 source gate was committed as `515a13c`. T19 is now in progress. All test,
 build, check, network, dependency resolution and execution validation remain
 forbidden until T01–T30 implementation is complete. No such execution ran.
 
-Authored `crates/eltdx/src/f10/{mod,config,json,request,response}.rs`, feature
+Authored `crates/etdx/src/f10/{mod,config,json,request,response}.rs`, feature
 registration, optional serde_json/url declarations and `tests/f10_values.rs`.
 
 - Ordered duplicate raw JSON keys, exact numeric lexemes with checked scalar

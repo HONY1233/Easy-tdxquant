@@ -4,12 +4,12 @@
 所有命令执行仍等 T01–T30 实现完成。`hq-api-spec.md` 定义 M01–M100；
 下表将每个编号落到当前实现、Python 桥和已编写用例。编号范围不代表同等工作量。
 
-路径以仓库根为基准。Rust 实现根为 `crates/eltdx/src/`；桥根为
-`crates/eltdx-python/src/`；所有公开服务经 `eltdx` 根的 client/service 导出。
+路径以仓库根为基准。Rust 实现根为 `crates/etdx/src/`；桥根为
+`crates/etdx-python/src/`；所有公开服务经 `etdx` 根的 client/service 导出。
 
 | 规格编号 | Rust 实现 | Python 路径和桥 | 未执行的主要用例文件 |
 | --- | --- | --- | --- |
-| M01–M17 | `services/codes.rs`, `services/code_selection.rs` | `api/codes.py`, `service.rs`, `transport.rs` | `crates/eltdx/tests/codes.rs`, `test_sdk_code_bridge.py`, `test_native_code_bridge.py` |
+| M01–M17 | `services/codes.rs`, `services/code_selection.rs` | `api/codes.py`, `service.rs`, `transport.rs` | `crates/etdx/tests/codes.rs`, `test_sdk_code_bridge.py`, `test_native_code_bridge.py` |
 | M18–M22 | `services/quotes.rs`, `services/recovery.rs` | `api/quotes.py`, `service.rs`, `transport.rs` | `quotes_batch.rs`, `test_sdk_quote_bridge.py`, `test_sdk_quote_domain_bridge.py`, `test_native_quote_domain_bridge.py` |
 | M23–M24 | `subscription/`, `services/quotes.rs`, `session.rs` | `api/subscription.py`, `subscription.rs`, controlled raw reader in `transport.rs` | `subscription.rs`, `legacy_push.rs`, `test_sdk_subscription_orchestration.py` |
 | M25–M30, M98–M99 | `services/klines.rs`, `services/bar_collection.rs` | `api/bars.py`, `api/delisted_bars.py`, `service.rs`, `batch.rs` | `klines.rs`, `test_sdk_bar_bridge.py`, `test_sdk_batch_bridge.py` |
@@ -35,7 +35,7 @@
 | M93–M95 | `helpers/market_service.rs`, `helpers/market.rs` | `helpers/market.py`, `helper_market.rs`, `helpers.rs` | `hq_helpers.rs`, `test_sdk_market_composition_bridge.py`, `test_sdk_helpers_bridge.py` |
 | M96–M97 | `helpers/boards.rs`, `helpers/board_decode.rs` | `helpers/boards.py`, `helper_boards.rs` | `hq_helpers.rs`, `support/board_cases.rs`, Python board bridge sources |
 
-Rust 用例文件位于 `crates/eltdx/tests/`；`test_sdk_*` 位于
+Rust 用例文件位于 `crates/etdx/tests/`；`test_sdk_*` 位于
 `tests/contracts/`，`test_native_*` 位于 `tests/integration/`。精确函数节点与
 源路径以 `tests/contracts/manifests/rust_sdk_migration.json` 的
 `authored_evidence` 为准，均标 `source_only_unverified`。M93–M95 等没有独立
@@ -43,7 +43,7 @@ catalog 行的能力放在 supplemental evidence，不能增加原权威清单�
 
 ## 消费方式
 
-`crates/eltdx/examples/hq_query.rs` 为普通 Rust 例子；
+`crates/etdx/examples/hq_query.rs` 为普通 Rust 例子；
 `tests/consumers/rust-sdk/` 使用独立 Cargo workspace、公开 SDK 和 std 本机服务器；
 `tests/consumers/python-wheel/consumer.py` 使用标准库与安装后的 Python 公开 API。
 两个 consumer 都已写源码，尚未复制到外部、构建、安装或运行。T28/T29 仍须完成

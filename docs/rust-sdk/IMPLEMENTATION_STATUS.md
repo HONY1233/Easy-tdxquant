@@ -19,7 +19,7 @@ Stage140恢复点：T01–T30实现源码范围完成；stage136以来没有运�
 
 2026年11月17日stage126恢复点：db82b29的Linux/full、Windows32feature+default/full、release wheel、完整Python3046/276/103、隔离wheel consumer与文档三门禁通过。Windows full唯一失败为误用缓存租约快照，改为实时后续请求/pin/close检查后deadline5项与runtime严格Clippy通过；首次错误的关闭后broker断言失败也保留。归档验证实测workspace patch不足，目录源探针成功，正式脚本已修正待干净候选重跑。旧基线独立release构建成功；sdist构建/inspect通过，重建仍在session64112运行。详见统一验证stage126。继续交付矩阵、实际压力/性能与新候选证据；目标active无限额。
 
-2026年11月17日stage125严格lint恢复点：基础0b4bd48，纯格式化独立提交c62716e。三个纯Rust库eltdx/eltdx-runtime/eltdx-protocol的Rust1.89/full/all-targets严格Clippy（-D warnings）attempt11实际exit0；先前失败均保留。清理未使用的私有代码，测试专用项限定cfg(test)，动态不变量panic改typed Internal，固定表/常量的例外仅局部说明；生产lint政策不放宽。RawResultSender私有send返回是否送达，原调用者不消费失败payload。最后一个测试辅助函数使用PinReservationRuntime类型别名，format apply02及独立fmt check01均exit0。当前Python源码合同603通过，但使用先前候选native，不代表本轮新wheel已验收。证据artifacts/unified/stage125-lints；详细范围见统一验证记录。接续先在保存候选重跑Rust正确性/doctest/feature/Loom/Linux，重建绑定和wheel并重新跑Python，再独立消费者/归档包/文档与实际压力性能。旧阶段通过不能补最新候选空缺；goal active，无额度限制。
+2026年11月17日stage125严格lint恢复点：基础0b4bd48，纯格式化独立提交c62716e。三个纯Rust库etdx/etdx-runtime/etdx-protocol的Rust1.89/full/all-targets严格Clippy（-D warnings）attempt11实际exit0；先前失败均保留。清理未使用的私有代码，测试专用项限定cfg(test)，动态不变量panic改typed Internal，固定表/常量的例外仅局部说明；生产lint政策不放宽。RawResultSender私有send返回是否送达，原调用者不消费失败payload。最后一个测试辅助函数使用PinReservationRuntime类型别名，format apply02及独立fmt check01均exit0。当前Python源码合同603通过，但使用先前候选native，不代表本轮新wheel已验收。证据artifacts/unified/stage125-lints；详细范围见统一验证记录。接续先在保存候选重跑Rust正确性/doctest/feature/Loom/Linux，重建绑定和wheel并重新跑Python，再独立消费者/归档包/文档与实际压力性能。旧阶段通过不能补最新候选空缺；goal active，无额度限制。
 
 2026年11月17日stage124退役仲裁修复：基础b4ffd32。确定性late cancellation回归在生产修复前实际失败started cancellation was stale（red-attempt02；attempt01因遗漏完整模块名而0项，不能算red）。Supervisor只允许精确wire转terminal意图；Runtime取消加入已有清理，先发生的失败终态保留原原因，待retry/endpoint清理则转取消并禁止新attempt，确认仍等待真正ReconnectAck，owner lifecycle清理保留原归属。新用例覆盖普通/pinned、terminal/retry/endpoint六种顺序及外来generation拒绝，green通过。带最终测试增量的Windows Rust1.89合并all-targets实际exit0：SDK lib232/1 ignored、protocol98、runtime130、deadline5、pin1及全部普通integration/examples成功；不包含doctest/ignored压力。证据artifacts/unified/stage124-retirement。Clippy/fmt、Linux/绑定/Python重新构建、完整交付及压力性能仍待。目标active无限额。
 
@@ -157,7 +157,7 @@ stage122完整集合复验补充：任务专用venv装入本轮3.3.5 wheel后，
 
 2026-11-17第四十九段恢复点：T22源码/consumer检查点`df29d6b`。开始T23，Python binding启用offline feature；财报文件列表标准bytes入口复用Rust共有行拆分，PyO3调用传入Python int保留Unicode/任意精度/负值及ValueError跳过，定制decode对象留原adapter。新增四组未执行兼容用例。T23仍有DAT/ZIP/其余offline、157F10、跨来源helpers及manifest大量实现待做；当前21源码完整/4部分（T19/T23/T24/T25）/5未开始。继续T23完整迁移，所有执行验证延期，目标active无额度上限。
 
-2026-11-17第四十八段恢复点：T22首批集成已提交`6885e00`；本段补财报两个Rust示例、只依赖eltdx的std手写ZIP/DAT消费者、可取消UTF-8替换解码和实现/验收索引。T22约定的Rust源码范围完成；Python旧ZIP策略适配明确属于T23，依赖/编译/运行及独立包消费者实际执行仍全延期。现为21源码完整/3部分（T19/T24/T25）/6未开始；下一步T23全量F10/offline/financial/helper桥接，再T24–T30及最终统一验证。目标active无额度上限，没有运行任何测试/构建/依赖解析/网络/AST/格式/diff检查，无代理或发布。
+2026-11-17第四十八段恢复点：T22首批集成已提交`6885e00`；本段补财报两个Rust示例、只依赖etdx的std手写ZIP/DAT消费者、可取消UTF-8替换解码和实现/验收索引。T22约定的Rust源码范围完成；Python旧ZIP策略适配明确属于T23，依赖/编译/运行及独立包消费者实际执行仍全延期。现为21源码完整/3部分（T19/T24/T25）/6未开始；下一步T23全量F10/offline/financial/helper桥接，再T24–T30及最终统一验证。目标active无额度上限，没有运行任何测试/构建/依赖解析/网络/AST/格式/diff检查，无代理或发布。
 
 2026-11-17第四十七段恢复点：T20源码完成检查点`1722815`。T22 Stage B首段接入共享ZIP元数据选择/索引身份/选中DAT独立上限，注册offline财报模块与本地ZIP/DAT dispatcher；新增FinancialService/list/download/records及惰性CalcClientConfig/open_calc_client。HQ下载循环复用原pin/预算/清理，并支持共享DownloadOptions分块数/offset/expected_size提示；期望大小不证明EOF，截断下载和不完整DAT不进入成功记录结果。新增本地ZIP和HQ组合用例源码，全部未执行。T22仍部分，需最终源码复核、额外畸形/预算/选择用例与完整文档/consumer；T23保留Python旧ZIP/日期/无直接DAT总量限制等兼容。20源码完整/4部分/6未开始；目标active无额度上限，无执行验证/代理/发布。
 
@@ -239,7 +239,7 @@ stage122完整集合复验补充：任务专用venv装入本轮3.3.5 wheel后，
 
 2026-11-17 第九段源码恢复点：Rust例子/consumer已提交`39c8e3e`。普通/退市K线首批Python/native回迁源码已写：共享分页与排序循环、legacy单请求预算、不pin整段历史、首响应metadata/raw/异常/当天回绕、批量归一并发和custom对象adapter；新增合同/本机差分用例源码并在manifest保留source-only证据。尚未编译/collection/执行，不能认定迁移通过；T18仍部分，下一域分钟线及其余HQ业务/manifest总核对/installed-wheel consumer。任务总数仍18源码完成/4部分/8未开始，目标active且无额度限制。
 
-2026-11-17 最新恢复点：M90/M91已提交f6a99a8；M96/M97板块及默认HQ内部文本/DBF解析、显式来源/固定HQ下载、owner缓存和8组公开用例源码已提交1bb3c1a。M79–M97共19/19 helper方法均已有首批源码。随后新增hq_query例子和tests/consumers/rust-sdk独立manifest、仅std/eltdx的非空回环/分页/关闭consumer源码。T18仍部分，全部HQ Python/native回迁、真实manifest迁移证据及安装wheel consumer仍待完成；外部复制/依赖图/编译运行证据也尚无。当前18项源码完整、4项部分、8项未开始；没有运行任何测试、构建或执行检查。
+2026-11-17 最新恢复点：M90/M91已提交f6a99a8；M96/M97板块及默认HQ内部文本/DBF解析、显式来源/固定HQ下载、owner缓存和8组公开用例源码已提交1bb3c1a。M79–M97共19/19 helper方法均已有首批源码。随后新增hq_query例子和tests/consumers/rust-sdk独立manifest、仅std/etdx的非空回环/分页/关闭consumer源码。T18仍部分，全部HQ Python/native回迁、真实manifest迁移证据及安装wheel consumer仍待完成；外部复制/依赖图/编译运行证据也尚无。当前18项源码完整、4项部分、8项未开始；没有运行任何测试、构建或执行检查。
 
 当前实际进度：T01–T17及T21实现源码已写完；T18/T22/T24/T25为部分实现（18完整源码/4部分/8未开始）。恢复先读task-18-report第七/八段和brief，继续HQ Python/native逐域回迁、真实manifest证据和installed-wheel consumer。M79–M97及Rust首批例子/consumer源码已写，不重复实现；其源码完整度不代表T18完成或已通过编译/测试。目标保持active且不设置额度限制；全部执行验证延期。
 
@@ -276,7 +276,7 @@ stage122完整集合复验补充：任务专用venv装入本轮3.3.5 wheel后，
 | T01 ↔ T02 | 迁移manifest、fixture目录、registry覆盖 | T01先冻结ID/schema及源映射；T02只使用该manifest，不重复定义registry来源。 |
 | T04 ↔ T07 ↔ T08 | `TdxClient`、ClientConfig、SessionOwner、Error、OperationOptions | 高耦合；公共类型和生命周期由同一主线先实现，业务域不可自造平行类型。 |
 | T05 ↔ T06 | runtime engine/request/deadline、pending/pin交接 | 高耦合；pin终态/所有权优先，后新增deadline raw-reply路径；共享代码不得复制Engine执行循环。 |
-| T09 ↔ T10 | protocol parser上下文、metadata snapshot、数值投影 | protocol层只定义语言中立解析trait/value；SDK metadata owner与缓存保持在eltdx。 |
+| T09 ↔ T10 | protocol parser上下文、metadata snapshot、数值投影 | protocol层只定义语言中立解析trait/value；SDK metadata owner与缓存保持在etdx。 |
 | T11 ↔ T18 | batch/query/service、Python HQ facade | T11先定批量和缺失契约；T18按域替换facade，不提前删除未迁移实现。 |
 | T12 ↔ T18 ↔ T23 ↔ T27 | native service bridge、Python公开入口 | 每阶段只迁移有Rust域实现及兼容范围的入口；保留既有外观，custom transport单独适配。 |
 | T13 ↔ T14 ↔ T15 | 时间、owner、metadata、quote pin与push | 共享类型先冻结；订阅独立dispatcher唯一消费push，不能与旧poll路径双读。 |
@@ -331,7 +331,7 @@ T21 第一轮静态审阅指出 `read_custom` 将空 leaf 当作可跳过数据�
 | `7026d5d` | T01 进度 round 5 | 记录三项复审发现的静态闭合判断、验证延期及进入 T02 的恢复点 |
 | `ea4721c` | T02 样本与证据库存 | 逐例记录 37 个既有 7709 样本来源/哈希、7 个补充案例、期望值证据等级和真实抓包缺口；最终验证延期 |
 | `8d11baa` | T03 策略契约 | 冻结涨跌停冲突、身份/精度预取、字段级单位和日期；添加跨域兼容边界样本与契约测试源码；未运行测试、构建、check或diff whitespace检查 |
-| `1777e4f` | T04 crate foundation | 新建纯Rust `eltdx` facade、配置/错误/基础类型与惰性 builder；只添加测试源码 |
+| `1777e4f` | T04 crate foundation | 新建纯Rust `etdx` facade、配置/错误/基础类型与惰性 builder；只添加测试源码 |
 | `4cb8511` | T04 review fix 1 | 移除受校验类型的直接反序列化、增加时间/价格 getter 与 loopback side-effect 源测试 |
 | `eb0935f` | T04 review checkpoint | 记录裸 `127` 歧义裁定、复审 finding 与 no-startup 证据裁定 |
 | `4b6a524` | T04 review fix 2 | 修正大整数价格舍入经 `f64` 精度丢失，添加大值/边界/极端 scale 源测试 |
@@ -361,8 +361,8 @@ T21 第一轮静态审阅指出 `read_custom` 将空 leaf 当作可跳过数据�
 - 涨跌停权威规则、EX/MAC部分协议字段和真实服务器样本仍按设计文档中的证据缺口处理；未知值不能伪造成正确结果。
 - 计划的 Python 业务迁移必须保留当前公开API并按域切换。尚未有native adapter入口前，不先移除Python实现。
 - 全流程测试延期意味着各提交在最终测试前均未声明可编译或可运行；代码静态编辑不能作为通过证据。
-- 第三轮复审未通过：迁移证据未解析到 crates/eltdx 公共实现，兼容证据未证明可由 pytest 精确收集，模块覆盖来源未建立逐类关联。第四轮只处理这些 T01 契约缺口和状态文档；没有运行任何测试/collection、Rust 验证、网络验证、AST 编译脚本或 diff whitespace 检查。
-- 第四轮限定复审未通过（3项 Important）：Rust 符号搜索未排除私有父模块/注释字符串且解析路径未约束在 crate 源目录；pytest 文件规则漏 `.py` 后缀且漏 `__new__`；Python 导入遍历整文件，模块 coverage 未要求有效迁移状态。第5轮针对这些缺口补充静态契约；当前没有 crates/eltdx 实体或 migrated 记录，修复只定义未来证据格式，不提升任何迁移状态。
+- 第三轮复审未通过：迁移证据未解析到 crates/etdx 公共实现，兼容证据未证明可由 pytest 精确收集，模块覆盖来源未建立逐类关联。第四轮只处理这些 T01 契约缺口和状态文档；没有运行任何测试/collection、Rust 验证、网络验证、AST 编译脚本或 diff whitespace 检查。
+- 第四轮限定复审未通过（3项 Important）：Rust 符号搜索未排除私有父模块/注释字符串且解析路径未约束在 crate 源目录；pytest 文件规则漏 `.py` 后缀且漏 `__new__`；Python 导入遍历整文件，模块 coverage 未要求有效迁移状态。第5轮针对这些缺口补充静态契约；当前没有 crates/etdx 实体或 migrated 记录，修复只定义未来证据格式，不提升任何迁移状态。
 - 第五轮静态复核：三项发现已在契约实现中覆盖，T01 实现状态关闭；全部测试和构建仍待 T01–T30 实现代码完成后统一执行。没有 Rust SDK crate 或 migrated 记录，尚不宣称 SDK 能力已经实现。
 - T02 库存确认既有 7709 样本中 36 个来自合成输入，`delisted_bars/normal` 引用了仓库中缺失的 UI 样例记录；37 个 `expected.json` 均为 Python 回归基线，不是独立 oracle。新增 7 个案例均为合成输入；完整 `0x0FFC` 抓包、非空 category22 和 EX/MAC/F10 实测响应仍是明确缺口。
 - T03 未取得有日期的权威涨跌停规则来源，因此六个 Rust 涨跌停案例均保持 `UnknownRule`，而 Python 的 daily/shortline/MAC 三套投影分别保留。T03 policy fixture 是代码审阅/兼容及算术契约，不是监管规则、线上抓包或独立业务事实的证明；全部契约测试源码待 T01–T30 实现完成后统一执行。

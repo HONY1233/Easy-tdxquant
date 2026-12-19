@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from eltdx.hosts import DEFAULT_QUOTE_PORT, normalize_host, unique_hosts
+from etdx.hosts import DEFAULT_QUOTE_PORT, normalize_host, unique_hosts
 
 
 def test_default_quote_port_is_7709() -> None:

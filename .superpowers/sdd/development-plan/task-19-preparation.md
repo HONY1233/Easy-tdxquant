@@ -82,7 +82,7 @@ Feasible paths for controller to assess are: explicit/preloaded numeric nameserv
 
 ## Narrow shared interfaces needed when implementation receives GO
 
-Current source references: `crates/eltdx/src/operation.rs`, `policy/retries.rs`, `session.rs`; `crates/eltdx-runtime/src/execution.rs`.
+Current source references: `crates/etdx/src/operation.rs`, `policy/retries.rs`, `session.rs`; `crates/etdx-runtime/src/execution.rs`.
 
 **Context construction.** `OperationContext::rust_public` currently takes HQ `ClientConfig`, although it reads only request timeout, wire attempt limit, extra budget, cleanup timeout. Factor a crate-private immutable `OperationDefaults` carrying those four values and let the existing HQ constructor delegate. F10 supplies its checked timeout and a one-application-send policy; T24 can reuse the same construction seam. Do not synthesize HQ endpoints/configuration or expose a second public OperationOptions.
 

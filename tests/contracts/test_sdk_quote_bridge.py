@@ -4,12 +4,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.api.codes import CodeApi
-from eltdx.api.quotes import QuoteApi
-from eltdx.client import TdxClient
-from eltdx.exceptions import MissingCodesError, MissingCodesWarning
-from eltdx.models.quote import QuoteSnapshot
-from eltdx.transport.socket import SocketTransport
+from etdx.api.codes import CodeApi
+from etdx.api.quotes import QuoteApi
+from etdx.client import TdxClient
+from etdx.exceptions import MissingCodesError, MissingCodesWarning
+from etdx.models.quote import QuoteSnapshot
+from etdx.transport.socket import SocketTransport
 
 
 def _snapshot(code: str = "600000") -> QuoteSnapshot:

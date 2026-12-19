@@ -5,10 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.api.money_flow import MoneyFlowApi, _EmptyFailover
-from eltdx.exceptions import TransportError
-from eltdx.models import MoneyFlowBatch, MoneyFlowBlock
-from eltdx.transport import PooledSocketTransport, SocketTransport
+from etdx.api.money_flow import MoneyFlowApi, _EmptyFailover
+from etdx.exceptions import TransportError
+from etdx.models import MoneyFlowBatch, MoneyFlowBlock
+from etdx.transport import PooledSocketTransport, SocketTransport
 
 
 CODE = "sh" + str(600_001)

@@ -36,7 +36,7 @@ MacClient.get_stock_quotes_list(category: Category, start: int=0, count: int=80,
 示例代码用于展示调用方式。
 
 ```python
-from eltdx.mac import MacClient, Category, SortType
+from etdx.mac import MacClient, Category, SortType
 
 with MacClient() as client:
     result = client.get_stock_quotes_list(Category.A, count=100, sort_type=SortType.CHANGE_PCT)
@@ -61,7 +61,7 @@ with MacClient() as client:
 
 ## 来源与相关文档
 
-签名与行为依据当前仓库 `src/eltdx/mac/client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
+签名与行为依据当前仓库 `src/etdx/mac/client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
 
 - [完整接口索引](README.md)
 - [枚举与字段位图](枚举与字段位图.md)

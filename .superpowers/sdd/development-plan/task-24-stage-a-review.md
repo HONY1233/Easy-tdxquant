@@ -6,12 +6,12 @@ Spec compliance: **Issues found**. Code quality: **Needs fixes**.
 
 ## Important
 
-- `crates/eltdx/src/ex/commands.rs:82–88,109–111`: `counted()` accepts any bytes beyond declared rows and `finish()` only emits a trailer diagnostic. A bars payload with one declared row and 33 bytes after its 20-byte header succeeds despite the extra partial row. Markets, instruments, quote-list, minutes and transactions share this behavior. Extension specification §1.1 requires partial-record payloads to fail with Protocol. Enforce the complete command layout, permitting only independently supported trailers, and author partial-tail cases.
+- `crates/etdx/src/ex/commands.rs:82–88,109–111`: `counted()` accepts any bytes beyond declared rows and `finish()` only emits a trailer diagnostic. A bars payload with one declared row and 33 bytes after its 20-byte header succeeds despite the extra partial row. Markets, instruments, quote-list, minutes and transactions share this behavior. Extension specification §1.1 requires partial-record payloads to fail with Protocol. Enforce the complete command layout, permitting only independently supported trailers, and author partial-tail cases.
 
 ## Minor
 
-- `crates/eltdx/src/ex/time.rs:5–8`, `commands.rs:240–242`: malformed minute/second errors omit original values. Carry raw minutes/seconds and transaction direction in error context per §3.3.
-- `crates/eltdx/src/ex/models.rs:64–70`: InstrumentInfo exposes market/code only through id(), while §1.1 requires same-name readonly getters. Add forwarding market()/code().
+- `crates/etdx/src/ex/time.rs:5–8`, `commands.rs:240–242`: malformed minute/second errors omit original values. Carry raw minutes/seconds and transaction direction in error context per §3.3.
+- `crates/etdx/src/ex/models.rs:64–70`: InstrumentInfo exposes market/code only through id(), while §1.1 requires same-name readonly getters. Add forwarding market()/code().
 
 ## Cross-task handoff
 

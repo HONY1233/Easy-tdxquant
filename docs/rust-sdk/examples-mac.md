@@ -7,8 +7,8 @@
 使用受校验的 MAC 身份，默认字段集合由 query 明确携带；返回的未知 slot、原始整数/f32 位和来源不能被一个统一 f64 表格吞掉。调用者配置独立端点和所需 setup policy，并在函数成功或失败后显式 close。
 
 ```no_run
-use eltdx::{OperationOptions, Result};
-use eltdx::mac::{MacClient, MacInstrumentId, QuotesQuery};
+use etdx::{OperationOptions, Result};
+use etdx::mac::{MacClient, MacInstrumentId, QuotesQuery};
 fn quotes(client: &MacClient, id: MacInstrumentId, options: &OperationOptions) -> Result<()> {
     let query = QuotesQuery::new(vec![id])?;
     let result = client.quotes(&query, options)?;
@@ -22,10 +22,10 @@ fn quotes(client: &MacClient, id: MacInstrumentId, options: &OperationOptions) -
 MAC-EX query 接受 canonical EX 身份，内部共享 MAC 传输和响应实现，但不能直接把普通 MAC query 传给它。生产使用前，调用者必须提供经独立服务证据确认的 LoginReplyRules；此例借用已经按该条件配置的 client，不提供伪造的生产默认或合成 ACK。
 
 ```no_run
-use eltdx::{OperationOptions, Result};
-use eltdx::ex::ExInstrumentId;
-use eltdx::mac::MacExClient;
-use eltdx::mac::ex_query::QuotesQuery;
+use etdx::{OperationOptions, Result};
+use etdx::ex::ExInstrumentId;
+use etdx::mac::MacExClient;
+use etdx::mac::ex_query::QuotesQuery;
 fn quotes(client: &MacExClient, id: ExInstrumentId, options: &OperationOptions) -> Result<()> {
     let query = QuotesQuery::new(vec![id])?;
     let result = client.quotes(&query, options)?;

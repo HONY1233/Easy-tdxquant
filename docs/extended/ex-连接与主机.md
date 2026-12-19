@@ -92,12 +92,12 @@ ExTdxClient.refresh_hosts(*, timeout: float | None=None, max_workers: int | None
 
 ## 主机、重试与属性
 
-候选来自显式 hosts、ELTDX_EX_HOSTS、用户 ex_servers.json 或内置池，host 放在首位；环境变量及配置规则见通道概览。业务探活默认 0x23F5，单候选不额外探活。auto_failover 开启时，TransportError 触发健康标记与候选切换。host 是当前/待用主机，healthy_hosts 为可用列表副本，unhealthy_hosts 为主机到失败原因字典；空健康列表可能表示尚未探测。
+候选来自显式 hosts、ETDX_EX_HOSTS、用户 ex_servers.json 或内置池，host 放在首位；环境变量及配置规则见通道概览。业务探活默认 0x23F5，单候选不额外探活。auto_failover 开启时，TransportError 触发健康标记与候选切换。host 是当前/待用主机，healthy_hosts 为可用列表副本，unhealthy_hosts 为主机到失败原因字典；空健康列表可能表示尚未探测。
 
 ## 使用示例
 
 ```python
-from eltdx.ex import ExTdxClient
+from etdx.ex import ExTdxClient
 
 with ExTdxClient() as client:
     result = client.get_instrument_count()

@@ -4,8 +4,8 @@ This is an isolated preparatory checkpoint for T25, not the full T25 authorizati
 
 ## Owned Stage A paths only
 
-- New files under `crates/eltdx/src/mac/` for checked MAC-native IDs, bitmap definitions/selection/encoding/decoding, source-value/slot models, and pure MAC/MAC-EX command payload codecs.
-- New `crates/eltdx/tests/mac_wire.rs` with literal source cases.
+- New files under `crates/etdx/src/mac/` for checked MAC-native IDs, bitmap definitions/selection/encoding/decoding, source-value/slot models, and pure MAC/MAC-EX command payload codecs.
+- New `crates/etdx/tests/mac_wire.rs` with literal source cases.
 - `.superpowers/sdd/development-plan/task-25-report.md`.
 
 Do not edit root/Cargo/features, `ex/`, protocol/runtime/shared types, owner/operation/session, Python, T10/T11 or other agents' paths. Do not add network client stubs. Any public surface remains unregistered until Stage B GO.

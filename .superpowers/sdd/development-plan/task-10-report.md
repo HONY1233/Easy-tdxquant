@@ -72,11 +72,11 @@ Stage B adds actual loopback-loader source covering two nonempty short pages fol
 
 ## Owned files
 
-- `crates/eltdx/src/metadata/{mod,loader,precision,snapshot,store}.rs`
-- `crates/eltdx/src/types/{mod,numeric,provenance,time}.rs`
-- `crates/eltdx/src/{lib,client,config,session,operation,__python_compat}.rs` (the compatibility shim change only preserves lazy owner registration)
-- `crates/eltdx/src/hq/executor.rs`
-- `crates/eltdx/tests/{metadata,units}.rs`
+- `crates/etdx/src/metadata/{mod,loader,precision,snapshot,store}.rs`
+- `crates/etdx/src/types/{mod,numeric,provenance,time}.rs`
+- `crates/etdx/src/{lib,client,config,session,operation,__python_compat}.rs` (the compatibility shim change only preserves lazy owner registration)
+- `crates/etdx/src/hq/executor.rs`
+- `crates/etdx/tests/{metadata,units}.rs`
 - this report
 
 No edits to protocol/runtime, binding-layer Python source, future HQ services, EX/offline domain source, or controller progress/ledger.
@@ -87,4 +87,4 @@ Source review checked lifecycle ownership, lock order, deadline propagation, ato
 
 ## No-execution statement
 
-No tests, test collection, build, check, clippy, doctest, network probe, compilation, AST validation, formatting or diff checks were run. Work used source/specification reads, source authoring and permitted Git status/log/staging/commit operations with hooks disabled. Deferred acceptance command is `cargo test -p eltdx --test metadata --test units --locked`, alongside controller-selected unit/lifecycle/feature coverage, only after all T01–T30 implementation code is complete and validation is explicitly opened.
+No tests, test collection, build, check, clippy, doctest, network probe, compilation, AST validation, formatting or diff checks were run. Work used source/specification reads, source authoring and permitted Git status/log/staging/commit operations with hooks disabled. Deferred acceptance command is `cargo test -p etdx --test metadata --test units --locked`, alongside controller-selected unit/lifecycle/feature coverage, only after all T01–T30 implementation code is complete and validation is explicitly opened.

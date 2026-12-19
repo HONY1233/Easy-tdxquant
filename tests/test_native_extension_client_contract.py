@@ -6,10 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.mac import client as mac
-from eltdx.mac.adjust import XdxrEvent
-from eltdx.mac.bitmap import PresetField
-from eltdx.mac.models import MacBar
+from etdx.mac import client as mac
+from etdx.mac.adjust import XdxrEvent
+from etdx.mac.bitmap import PresetField
+from etdx.mac.models import MacBar
 
 
 def client_with(execute):

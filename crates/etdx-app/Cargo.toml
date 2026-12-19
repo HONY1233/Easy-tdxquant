@@ -1,0 +1,44 @@
+[package]
+name = "etdx-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+description = "Unified etdx desktop and command-line entry"
+publish = false
+default-run = "etdx"
+build = "build.rs"
+
+[[bin]]
+name = "etdx"
+path = "src/main.rs"
+
+[[bin]]
+name = "etdx-http"
+path = "src/etdx-http.rs"
+
+[[bin]]
+name = "etdx-mcp"
+path = "src/etdx-mcp.rs"
+
+[target.'cfg(windows)'.dependencies]
+consolex = { version = "=0.1.0", default-features = false }
+tao = "=0.37.3"
+wry = "=0.57.4"
+
+[dependencies]
+axum = { version = "=0.8.9", features = ["ws"] }
+clap = { version = "=4.5.50", features = ["derive"] }
+etdx = { path = "../etdx", features = ["full"] }
+etdx-console = { path = "../etdx-console" }
+etdx-store = { path = "../etdx-store" }
+etdx-tools = { path = "../etdx-tools" }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "=0.10.9"
+tokio = { workspace = true, features = ["signal"] }
+zip = { version = "=2.4.2", default-features = false, features = ["deflate", "time"] }
+
+[lints]
+workspace = true

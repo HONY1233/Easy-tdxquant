@@ -11,7 +11,7 @@
   "push_host": null,
   "expected_exception": {
     "phase": "parse",
-    "type": "eltdx.exceptions:ProtocolError",
+    "type": "etdx.exceptions:ProtocolError",
     "message": "compressed response ended before zlib stream EOF",
     "context": {
       "$type": "missing"

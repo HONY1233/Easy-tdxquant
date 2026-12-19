@@ -1,4 +1,4 @@
-"""Verify and inventory the exact eltdx 5-wheel plus 1-sdist set."""
+"""Verify and inventory the exact easy-tdxquant 5-wheel plus 1-sdist set."""
 
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ from typing import Any
 
 
 WHEEL_PATTERN = re.compile(
-    r"^eltdx-(?P<version>[^-]+)-cp310-abi3-(?P<platform>[^-]+)\.whl$"
+    r"^easy_tdxquant-(?P<version>[^-]+)-cp310-abi3-(?P<platform>[^-]+)\.whl$"
 )
-SDIST_PATTERN = re.compile(r"^eltdx-(?P<version>[^-]+)\.tar\.gz$")
+SDIST_PATTERN = re.compile(r"^easy_tdxquant-(?P<version>[^-]+)\.tar\.gz$")
 EXPECTED_PLATFORMS = frozenset(
     {
         "windows-x86_64",
@@ -61,7 +61,7 @@ def classify_platform(tag: str) -> str:
 def inspect_release_wheel(wheel: Path) -> dict[str, str]:
     match = WHEEL_PATTERN.fullmatch(wheel.name)
     if match is None:
-        raise ValueError(f"wheel is not eltdx cp310-abi3: {wheel.name}")
+        raise ValueError(f"wheel is not easy-tdxquant cp310-abi3: {wheel.name}")
     _verify_wheel_archive(wheel)
     return {
         "name": wheel.name,
@@ -102,7 +102,7 @@ def verify_artifacts(artifact_dir: Path, *, candidate: str | None) -> dict[str, 
 
     sdist_match = SDIST_PATTERN.fullmatch(sdists[0].name)
     if sdist_match is None:
-        raise ValueError(f"invalid eltdx sdist filename: {sdists[0].name}")
+        raise ValueError(f"invalid easy-tdxquant sdist filename: {sdists[0].name}")
     versions.add(sdist_match.group("version"))
     records.append(_record(sdists[0], kind="sdist", platform=None))
     if len(versions) != 1:
@@ -165,7 +165,7 @@ def _write_json(path: Path, value: Any) -> None:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Verify exact eltdx native release artifacts")
+    parser = argparse.ArgumentParser(description="Verify exact easy-tdxquant native release artifacts")
     parser.add_argument("--artifact-dir", type=Path, required=True)
     parser.add_argument("--candidate")
     parser.add_argument("--output", type=Path, required=True)

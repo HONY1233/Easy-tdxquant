@@ -15,7 +15,7 @@ import time
 
 
 def main() -> None:
-    if os.environ.get("ELTDX_IMPLEMENTATION_COMPLETE") != "yes":
+    if os.environ.get("ETDX_IMPLEMENTATION_COMPLETE") != "yes":
         raise RuntimeError("Complete implementation before measurement")
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=("parse", "projection", "loopback", "close", "external"))
@@ -25,14 +25,14 @@ def main() -> None:
     args = parser.parse_args()
     if not 1 <= args.samples <= 100_000 or not 1 <= args.warmup <= 100_000:
         raise ValueError("Finite samples and warmup required")
-    import eltdx
-    from eltdx.offline.history_financial import parse_financial_dat
-    from eltdx.offline.models import FinancialRecord
-    from eltdx import TdxClient
-    from eltdx.transport import SocketTransport
-    native = Path(__import__("eltdx._native", fromlist=["__file__"]).__file__).resolve()
-    print(json.dumps(dict(kind="environment", python=sys.version, version=importlib.metadata.version("eltdx"),
-                          import_path=eltdx.__file__, native_sha256=hashlib.sha256(native.read_bytes()).hexdigest())))
+    import etdx
+    from etdx.offline.history_financial import parse_financial_dat
+    from etdx.offline.models import FinancialRecord
+    from etdx import TdxClient
+    from etdx.transport import SocketTransport
+    native = Path(__import__("etdx._native", fromlist=["__file__"]).__file__).resolve()
+    print(json.dumps(dict(kind="environment", python=sys.version, version=importlib.metadata.version("easy-tdxquant"),
+                          import_path=etdx.__file__, native_sha256=hashlib.sha256(native.read_bytes()).hexdigest())))
 
     def make():
         return TdxClient(transport=SocketTransport([args.source], timeout=5, heartbeat_interval=None), probe_hosts=False)

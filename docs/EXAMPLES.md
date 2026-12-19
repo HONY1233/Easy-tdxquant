@@ -5,7 +5,7 @@
 ## 快照
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3) as client:
     quotes = client.helpers.full_quotes(["sz000001", "sh600000"])
@@ -17,7 +17,7 @@ for item in quotes:
 ## 代码表
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3) as client:
     print(client.codes.count("sz"))
@@ -28,7 +28,7 @@ with TdxClient(timeout=3) as client:
 ## K 线和复权 K 线
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3) as client:
     day = client.bars.get("sz000001", period="day", count=5)
@@ -44,7 +44,7 @@ print(hfq.adjust_mode, hfq.bars[-1].close)
 ## 退市 K 线（日线、不复权）
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3, pool_size=2) as client:
     page = client.delisted_bars.get("T000038", count=20)
@@ -64,7 +64,7 @@ for bar in page.bars:
 ## 分时
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3) as client:
     today = client.minutes.today("sz000001")
@@ -77,7 +77,7 @@ print(history.trading_date, history.points[-1].price)
 ## 成交明细和 09:25 竞价
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3) as client:
     ticks = client.trades.today("sz000001", count=20)
@@ -90,7 +90,7 @@ print(auction is not None, auction.price if auction else None, auction.volume if
 ## 股本变迁和本地复权系数
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3) as client:
     gbbq = client.corporate.capital_changes("sz000001")
@@ -111,7 +111,7 @@ print(factors.count, factors.items[0].qfq_scale, factors.items[0].qfq_offset)
 ## 资金流向
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=5) as client:
     flow = client.money_flow.daily("sz000063")
@@ -124,7 +124,7 @@ with TdxClient(timeout=5) as client:
 ## 主站测速和连接池
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient.from_hosts(pool_size=2, probe_hosts=True, timeout=3) as client:
     print(client.transport.hosts[:3])
@@ -134,7 +134,7 @@ with TdxClient.from_hosts(pool_size=2, probe_hosts=True, timeout=3) as client:
 ## JSON 输出
 
 ```python
-from eltdx import TdxClient, to_json
+from etdx import TdxClient, to_json
 
 with TdxClient(timeout=3) as client:
     quotes = client.helpers.full_quotes(["sz000001", "sh600000"])
@@ -145,7 +145,7 @@ print(to_json(quotes, indent=2))
 ## 常用问题
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3) as client:
     profiles = client.helpers.stock_profile_table(["sz000001", "sh600000"])
@@ -162,7 +162,7 @@ print(auction.open_price, auction.open_change_pct, auction.open_amount)
 ## 协议排查
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3) as client:
     minute = client.minutes.today("sz000001", include_raw=True)

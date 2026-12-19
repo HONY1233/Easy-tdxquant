@@ -3,32 +3,32 @@ Task 21 review package; base 230e566; head 9734db3; owned offline implementation
 9734db3 feat(offline): complete isolated local SDK and source cases
 f921d81 feat(offline): author isolated local formats and source algorithms
 --- Stat ---
- crates/eltdx/src/offline/alignment.rs          |   23 +
- crates/eltdx/src/offline/bars.rs               |  302 +++
- crates/eltdx/src/offline/block.rs              |  152 ++
- crates/eltdx/src/offline/daily.rs              |   92 +
- crates/eltdx/src/offline/ex_daily.rs           |   34 +
- crates/eltdx/src/offline/gbbq.rs               |   91 +
- crates/eltdx/src/offline/gbbq_keys.rs          |  264 +++
- crates/eltdx/src/offline/gbk_pairs.rs          | 2529 ++++++++++++++++++++++++
- crates/eltdx/src/offline/generate_gbk_pairs.py |   43 +
- crates/eltdx/src/offline/industry.rs           |   33 +
- crates/eltdx/src/offline/minute.rs             |   87 +
- crates/eltdx/src/offline/mod.rs                |  103 +
- crates/eltdx/src/offline/models.rs             |  229 +++
- crates/eltdx/src/offline/options.rs            |  104 +
- crates/eltdx/src/offline/paths.rs              |   62 +
- crates/eltdx/tests/gbbq.rs                     |  120 ++
- crates/eltdx/tests/offline_bars.rs             |  257 +++
- crates/eltdx/tests/offline_blocks.rs           |  134 ++
- crates/eltdx/tests/offline_industry.rs         |   63 +
+ crates/etdx/src/offline/alignment.rs          |   23 +
+ crates/etdx/src/offline/bars.rs               |  302 +++
+ crates/etdx/src/offline/block.rs              |  152 ++
+ crates/etdx/src/offline/daily.rs              |   92 +
+ crates/etdx/src/offline/ex_daily.rs           |   34 +
+ crates/etdx/src/offline/gbbq.rs               |   91 +
+ crates/etdx/src/offline/gbbq_keys.rs          |  264 +++
+ crates/etdx/src/offline/gbk_pairs.rs          | 2529 ++++++++++++++++++++++++
+ crates/etdx/src/offline/generate_gbk_pairs.py |   43 +
+ crates/etdx/src/offline/industry.rs           |   33 +
+ crates/etdx/src/offline/minute.rs             |   87 +
+ crates/etdx/src/offline/mod.rs                |  103 +
+ crates/etdx/src/offline/models.rs             |  229 +++
+ crates/etdx/src/offline/options.rs            |  104 +
+ crates/etdx/src/offline/paths.rs              |   62 +
+ crates/etdx/tests/gbbq.rs                     |  120 ++
+ crates/etdx/tests/offline_bars.rs             |  257 +++
+ crates/etdx/tests/offline_blocks.rs           |  134 ++
+ crates/etdx/tests/offline_industry.rs         |   63 +
  19 files changed, 4722 insertions(+)
 --- Diff ---
-diff --git a/crates/eltdx/src/offline/alignment.rs b/crates/eltdx/src/offline/alignment.rs
+diff --git a/crates/etdx/src/offline/alignment.rs b/crates/etdx/src/offline/alignment.rs
 new file mode 100644
 index 0000000..4601d2d
 --- /dev/null
-+++ b/crates/eltdx/src/offline/alignment.rs
++++ b/crates/etdx/src/offline/alignment.rs
 @@ -0,0 +1,23 @@
 +use std::num::NonZeroUsize;
 +use std::path::Path;
@@ -53,11 +53,11 @@ index 0000000..4601d2d
 +    }
 +    Ok(())
 +}
-diff --git a/crates/eltdx/src/offline/bars.rs b/crates/eltdx/src/offline/bars.rs
+diff --git a/crates/etdx/src/offline/bars.rs b/crates/etdx/src/offline/bars.rs
 new file mode 100644
 index 0000000..0edddec
 --- /dev/null
-+++ b/crates/eltdx/src/offline/bars.rs
++++ b/crates/etdx/src/offline/bars.rs
 @@ -0,0 +1,302 @@
 +//! Common bounded local I/O and the single append/filter/durability algorithm.
 +use std::fs::{File, OpenOptions};
@@ -361,11 +361,11 @@ index 0000000..0edddec
 +        Ok(())
 +    }
 +}
-diff --git a/crates/eltdx/src/offline/block.rs b/crates/eltdx/src/offline/block.rs
+diff --git a/crates/etdx/src/offline/block.rs b/crates/etdx/src/offline/block.rs
 new file mode 100644
 index 0000000..ab2aeb7
 --- /dev/null
-+++ b/crates/eltdx/src/offline/block.rs
++++ b/crates/etdx/src/offline/block.rs
 @@ -0,0 +1,152 @@
 +use std::collections::VecDeque;
 +use std::ffi::OsString;
@@ -519,11 +519,11 @@ index 0000000..ab2aeb7
 +    if tail != 0 { diagnostics.push(diagnostic("customer_block", format!("ignored {tail} trailing cfg bytes"))); }
 +    Ok(ReadResult::new(rows, tail, diagnostics))
 +}
-diff --git a/crates/eltdx/src/offline/daily.rs b/crates/eltdx/src/offline/daily.rs
+diff --git a/crates/etdx/src/offline/daily.rs b/crates/etdx/src/offline/daily.rs
 new file mode 100644
 index 0000000..5361783
 --- /dev/null
-+++ b/crates/eltdx/src/offline/daily.rs
++++ b/crates/etdx/src/offline/daily.rs
 @@ -0,0 +1,92 @@
 +//! `.day` layout `<IIIIIfII>`, retaining integer source slots independently of raw policy.
 +use std::ffi::OsStr;
@@ -617,11 +617,11 @@ index 0000000..5361783
 +pub fn write(path: &Path, rows: &[DailyBar], coefficients: Coefficients, options: &AppendOptions) -> Result<WriteReport> {
 +    append(path, rows, coefficients, options)
 +}
-diff --git a/crates/eltdx/src/offline/ex_daily.rs b/crates/eltdx/src/offline/ex_daily.rs
+diff --git a/crates/etdx/src/offline/ex_daily.rs b/crates/etdx/src/offline/ex_daily.rs
 new file mode 100644
 index 0000000..4ea74a1
 --- /dev/null
-+++ b/crates/eltdx/src/offline/ex_daily.rs
++++ b/crates/etdx/src/offline/ex_daily.rs
 @@ -0,0 +1,34 @@
 +//! Local EX `<IffffIIf>` records; independent of the network `ex` feature.
 +use std::path::Path;
@@ -657,11 +657,11 @@ index 0000000..4ea74a1
 +        |path| Ok(last_date(path)?.map(RecordKey::Date)))
 +}
 +pub fn write(path: &Path, rows: &[ExDailyBar], options: &AppendOptions) -> Result<WriteReport> { append(path, rows, options) }
-diff --git a/crates/eltdx/src/offline/gbbq.rs b/crates/eltdx/src/offline/gbbq.rs
+diff --git a/crates/etdx/src/offline/gbbq.rs b/crates/etdx/src/offline/gbbq.rs
 new file mode 100644
 index 0000000..35936a4
 --- /dev/null
-+++ b/crates/eltdx/src/offline/gbbq.rs
++++ b/crates/etdx/src/offline/gbbq.rs
 @@ -0,0 +1,91 @@
 +//! Source GBBQ decryption: three independent eight-byte blocks and five clear bytes.
 +use std::path::Path;
@@ -754,13 +754,13 @@ index 0000000..35936a4
 +    cancelled(options.cancel())?;
 +    Ok(ReadResult::new(rows, 0, Vec::new()))
 +}
-diff --git a/crates/eltdx/src/offline/gbbq_keys.rs b/crates/eltdx/src/offline/gbbq_keys.rs
+diff --git a/crates/etdx/src/offline/gbbq_keys.rs b/crates/etdx/src/offline/gbbq_keys.rs
 new file mode 100644
 index 0000000..20b1377
 --- /dev/null
-+++ b/crates/eltdx/src/offline/gbbq_keys.rs
++++ b/crates/etdx/src/offline/gbbq_keys.rs
 @@ -0,0 +1,264 @@
-+// Exact source key bytes from src/eltdx/offline/gbbq.py; no runtime key derivation.
++// Exact source key bytes from src/etdx/offline/gbbq.py; no runtime key derivation.
 +pub(super) const KEYS: &[u8] = &[
 +    0x38, 0xa7, 0xc2, 0x1d, 0xe0, 0x6a, 0x17, 0xe2, 0xd1, 0x39, 0xa2, 0x40, 0x9c, 0xba, 0x46, 0xaf,
 +    0x42, 0xc6, 0xff, 0x05, 0x74, 0xea, 0xda, 0xbb, 0x89, 0xb4, 0xf8, 0x44, 0xac, 0x89, 0xd7, 0xf2,
@@ -1024,15 +1024,15 @@ index 0000000..20b1377
 +    0x9a, 0xc6, 0x61, 0xb0, 0x9e, 0xdb, 0x81, 0xdc, 0xd3, 0xf9, 0x47, 0x34, 0x84, 0x00, 0xca, 0x87,
 +    0xbe, 0x5d, 0x6d, 0x56, 0xf3, 0x01, 0x02, 0x3b, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
 +];
-diff --git a/crates/eltdx/src/offline/gbk_pairs.rs b/crates/eltdx/src/offline/gbk_pairs.rs
+diff --git a/crates/etdx/src/offline/gbk_pairs.rs b/crates/etdx/src/offline/gbk_pairs.rs
 new file mode 100644
 index 0000000..3330283
 --- /dev/null
-+++ b/crates/eltdx/src/offline/gbk_pairs.rs
++++ b/crates/etdx/src/offline/gbk_pairs.rs
 @@ -0,0 +1,2529 @@
 +// Generated source DATA from the Python standard-library gbk codec.
-+// Generator: crates/eltdx/src/offline/generate_gbk_pairs.py
-+// Recipe: python -I -S crates/eltdx/src/offline/generate_gbk_pairs.py
++// Generator: crates/etdx/src/offline/generate_gbk_pairs.py
++// Recipe: python -I -S crates/etdx/src/offline/generate_gbk_pairs.py
 +// Executable: C:\Program Files\WindowsApps\OpenAI.CodexPrimaryRuntime.v26-1112-737-0_26.1112.737.0_x64__3k8sg7r9htsxt\dependencies\python\python.exe
 +// Python: 3.12.14 (main, Aug 25 2026, 14:01:42) [MSC v.1944 64 bit (AMD64)]
 +// Codec: gbk; strict two-byte decoding. Undefined entries are zero.
@@ -3559,11 +3559,11 @@ index 0000000..3330283
 +    0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
 +    0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
 +];
-diff --git a/crates/eltdx/src/offline/generate_gbk_pairs.py b/crates/eltdx/src/offline/generate_gbk_pairs.py
+diff --git a/crates/etdx/src/offline/generate_gbk_pairs.py b/crates/etdx/src/offline/generate_gbk_pairs.py
 new file mode 100644
 index 0000000..bcd1895
 --- /dev/null
-+++ b/crates/eltdx/src/offline/generate_gbk_pairs.py
++++ b/crates/etdx/src/offline/generate_gbk_pairs.py
 @@ -0,0 +1,43 @@
 +"""Author Rust source data from the standard-library Python gbk codec only.
 +
@@ -3580,8 +3580,8 @@ index 0000000..bcd1895
 +    output = Path(__file__).with_name("gbk_pairs.rs")
 +    lines = [
 +        "// Generated source DATA from the Python standard-library gbk codec.",
-+        "// Generator: crates/eltdx/src/offline/generate_gbk_pairs.py",
-+        "// Recipe: python -I -S crates/eltdx/src/offline/generate_gbk_pairs.py",
++        "// Generator: crates/etdx/src/offline/generate_gbk_pairs.py",
++        "// Recipe: python -I -S crates/etdx/src/offline/generate_gbk_pairs.py",
 +        "// Executable: " + sys.executable,
 +        "// Python: " + sys.version.replace("\n", " "),
 +        "// Codec: gbk; strict two-byte decoding. Undefined entries are zero.",
@@ -3608,11 +3608,11 @@ index 0000000..bcd1895
 +
 +if __name__ == "__main__":
 +    main()
-diff --git a/crates/eltdx/src/offline/industry.rs b/crates/eltdx/src/offline/industry.rs
+diff --git a/crates/etdx/src/offline/industry.rs b/crates/etdx/src/offline/industry.rs
 new file mode 100644
 index 0000000..8c39c70
 --- /dev/null
-+++ b/crates/eltdx/src/offline/industry.rs
++++ b/crates/etdx/src/offline/industry.rs
 @@ -0,0 +1,33 @@
 +use std::collections::HashMap;
 +use std::path::Path;
@@ -3647,11 +3647,11 @@ index 0000000..8c39c70
 +pub fn read(path: &Path, options: &ReadOptions) -> Result<IndustryMap> {
 +    parse_with_options(&bars::load(path, options)?, Some(options))
 +}
-diff --git a/crates/eltdx/src/offline/minute.rs b/crates/eltdx/src/offline/minute.rs
+diff --git a/crates/etdx/src/offline/minute.rs b/crates/etdx/src/offline/minute.rs
 new file mode 100644
 index 0000000..e830ad4
 --- /dev/null
-+++ b/crates/eltdx/src/offline/minute.rs
++++ b/crates/etdx/src/offline/minute.rs
 @@ -0,0 +1,87 @@
 +//! `.lc1/.lc5` float32 and `.5` integer-price records are distinct formats.
 +use std::path::Path;
@@ -3740,11 +3740,11 @@ index 0000000..e830ad4
 +/// Legacy name: append with the ordinary minute close policy.
 +pub fn write_lc(path: &Path, rows: &[MinBar], options: &AppendOptions) -> Result<WriteReport> { append_lc(path, rows, options) }
 +pub fn write_5(path: &Path, rows: &[MinBar], options: &AppendOptions) -> Result<WriteReport> { append_5(path, rows, options) }
-diff --git a/crates/eltdx/src/offline/mod.rs b/crates/eltdx/src/offline/mod.rs
+diff --git a/crates/etdx/src/offline/mod.rs b/crates/etdx/src/offline/mod.rs
 new file mode 100644
 index 0000000..cbf0caa
 --- /dev/null
-+++ b/crates/eltdx/src/offline/mod.rs
++++ b/crates/etdx/src/offline/mod.rs
 @@ -0,0 +1,103 @@
 +//! Explicit, synchronous local-file access. No client, network executor, or background work.
 +//!
@@ -3849,11 +3849,11 @@ index 0000000..cbf0caa
 +pub(crate) fn source_trim(text: &str) -> &str {
 +    text.trim_matches(|value: char| value.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&value))
 +}
-diff --git a/crates/eltdx/src/offline/models.rs b/crates/eltdx/src/offline/models.rs
+diff --git a/crates/etdx/src/offline/models.rs b/crates/etdx/src/offline/models.rs
 new file mode 100644
 index 0000000..e35988f
 --- /dev/null
-+++ b/crates/eltdx/src/offline/models.rs
++++ b/crates/etdx/src/offline/models.rs
 @@ -0,0 +1,229 @@
 +use crate::error::Result;
 +use crate::TradingDate;
@@ -4084,11 +4084,11 @@ index 0000000..e35988f
 +    pub fn len(&self) -> usize { self.entries.len() }
 +    pub fn is_empty(&self) -> bool { self.entries.is_empty() }
 +}
-diff --git a/crates/eltdx/src/offline/options.rs b/crates/eltdx/src/offline/options.rs
+diff --git a/crates/etdx/src/offline/options.rs b/crates/etdx/src/offline/options.rs
 new file mode 100644
 index 0000000..7da43b7
 --- /dev/null
-+++ b/crates/eltdx/src/offline/options.rs
++++ b/crates/etdx/src/offline/options.rs
 @@ -0,0 +1,104 @@
 +use crate::{CancellationToken, RawPolicy};
 +use crate::error::Result;
@@ -4194,11 +4194,11 @@ index 0000000..7da43b7
 +    /// Actual completed policy. An empty append returns FormatDefault (no sync occurred).
 +    pub const fn durability(&self) -> Durability { self.durability }
 +}
-diff --git a/crates/eltdx/src/offline/paths.rs b/crates/eltdx/src/offline/paths.rs
+diff --git a/crates/etdx/src/offline/paths.rs b/crates/etdx/src/offline/paths.rs
 new file mode 100644
 index 0000000..56d0cc9
 --- /dev/null
-+++ b/crates/eltdx/src/offline/paths.rs
++++ b/crates/etdx/src/offline/paths.rs
 @@ -0,0 +1,62 @@
 +use std::path::{Path, PathBuf};
 +use crate::error::Result;
@@ -4262,17 +4262,17 @@ index 0000000..56d0cc9
 +pub fn find_5(market: u8, code: &LocalCode, vipdoc: Option<&Path>) -> Result<PathBuf> {
 +    find(market, code, vipdoc, "fzline", "5")
 +}
-diff --git a/crates/eltdx/tests/gbbq.rs b/crates/eltdx/tests/gbbq.rs
+diff --git a/crates/etdx/tests/gbbq.rs b/crates/etdx/tests/gbbq.rs
 new file mode 100644
 index 0000000..79c20b5
 --- /dev/null
-+++ b/crates/eltdx/tests/gbbq.rs
++++ b/crates/etdx/tests/gbbq.rs
 @@ -0,0 +1,120 @@
 +#![cfg(feature = "offline")]
 +use std::path::PathBuf;
 +use std::sync::atomic::{AtomicU64, Ordering};
-+use eltdx::{CancellationToken, ErrorKind, RawPolicy};
-+use eltdx::offline::{gbbq, ReadOptions};
++use etdx::{CancellationToken, ErrorKind, RawPolicy};
++use etdx::offline::{gbbq, ReadOptions};
 +
 +// Source constants are data; this independently authored inverse uses u64 modulo
 +// arithmetic and ascending subkeys, unlike the production descending decryptor.
@@ -4283,7 +4283,7 @@ index 0000000..79c20b5
 +struct Scratch(PathBuf);
 +impl Scratch {
 +    fn new() -> std::io::Result<Self> {
-+        let path = std::env::temp_dir().join(format!("eltdx-offline-gbbq-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
++        let path = std::env::temp_dir().join(format!("etdx-offline-gbbq-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
 +        std::fs::create_dir(&path)?;
 +        Ok(Self(path))
 +    }
@@ -4388,18 +4388,18 @@ index 0000000..79c20b5
 +    assert_eq!(gbbq::read(&path, &ReadOptions::default().with_cancel(Some(token))).err().map(|e| e.kind()), Some(ErrorKind::Cancelled));
 +    Ok(())
 +}
-diff --git a/crates/eltdx/tests/offline_bars.rs b/crates/eltdx/tests/offline_bars.rs
+diff --git a/crates/etdx/tests/offline_bars.rs b/crates/etdx/tests/offline_bars.rs
 new file mode 100644
 index 0000000..5c89578
 --- /dev/null
-+++ b/crates/eltdx/tests/offline_bars.rs
++++ b/crates/etdx/tests/offline_bars.rs
 @@ -0,0 +1,257 @@
 +#![cfg(feature = "offline")]
 +use std::ffi::OsStr;
 +use std::path::PathBuf;
 +use std::sync::atomic::{AtomicU64, Ordering};
-+use eltdx::{CancellationToken, ErrorKind, RawPolicy, TradingDate};
-+use eltdx::offline::{daily, ex_daily, minute, paths, AppendOptions, Coefficients,
++use etdx::{CancellationToken, ErrorKind, RawPolicy, TradingDate};
++use etdx::offline::{daily, ex_daily, minute, paths, AppendOptions, Coefficients,
 +    DailyBar, Durability, ExDailyBar, LocalCode, MinBar, MinuteKey, ReadOptions,
 +    RecordKey, SecurityType, TailPolicy, TimeOfDay, WireFloat};
 +
@@ -4408,7 +4408,7 @@ index 0000000..5c89578
 +struct Scratch(PathBuf);
 +impl Scratch {
 +    fn new() -> std::io::Result<Self> {
-+        let path = std::env::temp_dir().join(format!("eltdx-offline-bars-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
++        let path = std::env::temp_dir().join(format!("etdx-offline-bars-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
 +        std::fs::create_dir(&path)?;
 +        Ok(Self(path))
 +    }
@@ -4416,9 +4416,9 @@ index 0000000..5c89578
 +}
 +impl Drop for Scratch { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
 +
-+fn date(day: u8) -> eltdx::Result<TradingDate> { TradingDate::new(2026, 11, day) }
-+fn key(day: u8) -> eltdx::Result<MinuteKey> { MinuteKey::new(date(day)?, TimeOfDay::new(9, 31, 0)?) }
-+fn bar(day: u8, price: f64) -> eltdx::Result<DailyBar> {
++fn date(day: u8) -> etdx::Result<TradingDate> { TradingDate::new(2026, 11, day) }
++fn key(day: u8) -> etdx::Result<MinuteKey> { MinuteKey::new(date(day)?, TimeOfDay::new(9, 31, 0)?) }
++fn bar(day: u8, price: f64) -> etdx::Result<DailyBar> {
 +    DailyBar::new(date(day)?, [price; 4], 2.0, WireFloat::from_bits(0x80000000), 0xfeedface)
 +}
 +fn daily_bytes(day: u8) -> [u8; 32] {
@@ -4599,7 +4599,7 @@ index 0000000..5c89578
 +        assert_eq!(report.durability(), Durability::FormatDefault);
 +    }
 +    let path = scratch.file("ex.day");
-+    let make = |day| -> eltdx::Result<ExDailyBar> { Ok(ExDailyBar::new(date(day)?, [WireFloat::from_bits(0); 4], 0x4996b43c, 7, WireFloat::from_bits(0))) };
++    let make = |day| -> etdx::Result<ExDailyBar> { Ok(ExDailyBar::new(date(day)?, [WireFloat::from_bits(0); 4], 0x4996b43c, 7, WireFloat::from_bits(0))) };
 +    ex_daily::write(&path, &[make(10)?], &options)?;
 +    let report = ex_daily::write(&path, &[make(12)?, make(11)?, make(12)?, make(10)?, make(11)?], &options)?;
 +    assert_eq!((report.accepted(), report.skipped()), (4, 1));
@@ -4651,23 +4651,23 @@ index 0000000..5c89578
 +    assert!(minute::encode_5(&invalid_year).is_err());
 +    Ok(())
 +}
-diff --git a/crates/eltdx/tests/offline_blocks.rs b/crates/eltdx/tests/offline_blocks.rs
+diff --git a/crates/etdx/tests/offline_blocks.rs b/crates/etdx/tests/offline_blocks.rs
 new file mode 100644
 index 0000000..cbd3b18
 --- /dev/null
-+++ b/crates/eltdx/tests/offline_blocks.rs
++++ b/crates/etdx/tests/offline_blocks.rs
 @@ -0,0 +1,134 @@
 +#![cfg(feature = "offline")]
 +use std::path::{Path, PathBuf};
 +use std::sync::atomic::{AtomicU64, Ordering};
-+use eltdx::{CancellationToken, ErrorKind};
-+use eltdx::offline::{block, ReadOptions};
++use etdx::{CancellationToken, ErrorKind};
++use etdx::offline::{block, ReadOptions};
 +type TestResult = Result<(), Box<dyn std::error::Error>>;
 +static NEXT: AtomicU64 = AtomicU64::new(1);
 +struct Scratch(PathBuf);
 +impl Scratch {
 +    fn new() -> std::io::Result<Self> {
-+        let path = std::env::temp_dir().join(format!("eltdx-offline-block-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
++        let path = std::env::temp_dir().join(format!("etdx-offline-block-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
 +        std::fs::create_dir(&path)?;
 +        Ok(Self(path))
 +    }
@@ -4791,23 +4791,23 @@ index 0000000..cbd3b18
 +    assert_eq!(block::read_custom(&scratch.0, &ReadOptions::default()).err().map(|e| e.kind()), Some(ErrorKind::ResourceFormat));
 +    Ok(())
 +}
-diff --git a/crates/eltdx/tests/offline_industry.rs b/crates/eltdx/tests/offline_industry.rs
+diff --git a/crates/etdx/tests/offline_industry.rs b/crates/etdx/tests/offline_industry.rs
 new file mode 100644
 index 0000000..c63cb51
 --- /dev/null
-+++ b/crates/eltdx/tests/offline_industry.rs
++++ b/crates/etdx/tests/offline_industry.rs
 @@ -0,0 +1,63 @@
 +#![cfg(feature = "offline")]
 +use std::path::PathBuf;
 +use std::sync::atomic::{AtomicU64, Ordering};
-+use eltdx::{CancellationToken, ErrorKind};
-+use eltdx::offline::{industry, ReadOptions};
++use etdx::{CancellationToken, ErrorKind};
++use etdx::offline::{industry, ReadOptions};
 +type TestResult = Result<(), Box<dyn std::error::Error>>;
 +static NEXT: AtomicU64 = AtomicU64::new(1);
 +struct Scratch(PathBuf);
 +impl Scratch {
 +    fn new() -> std::io::Result<Self> {
-+        let path = std::env::temp_dir().join(format!("eltdx-offline-industry-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
++        let path = std::env::temp_dir().join(format!("etdx-offline-industry-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
 +        std::fs::create_dir(&path)?;
 +        Ok(Self(path))
 +    }

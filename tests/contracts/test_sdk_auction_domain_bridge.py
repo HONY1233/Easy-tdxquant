@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.api.auctions import AuctionApi
-from eltdx.client import TdxClient
-from eltdx.transport import PooledSocketTransport, SocketTransport
+from etdx.api.auctions import AuctionApi
+from etdx.client import TdxClient
+from etdx.transport import PooledSocketTransport, SocketTransport
 
 
 @pytest.mark.parametrize("transport_type", [SocketTransport, PooledSocketTransport])
@@ -93,7 +93,7 @@ def test_auction_client_transport_subclasses_keep_custom_results(transport_type)
         return dedicated
 
     if transport_type is PooledSocketTransport:
-        from eltdx.api.base import _weak_callback
+        from etdx.api.base import _weak_callback
         client.auctions._transport_factory = _weak_callback(factory)
     assert client.auctions.series("sh600001", "2026-09-11") == (
         0x056A, dict(code="sh600001", trading_date="2026-09-11", include_raw=False))

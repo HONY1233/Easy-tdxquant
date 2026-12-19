@@ -70,12 +70,12 @@ network/AST/format/diff-check, agents or publication.
 
 Status: Stage A source implementation complete; public registration, shared ZIP integration and all network composition remain Stage B. No compilation or executable verification has occurred. No whole-T22 completion claim is made.
 
-Authority: `task-22-brief.md` staged authorization; development-plan T22; extension-api-spec sections 6–7; public-api raw/resource/error contracts; current T21 offline implementation; Python `src/eltdx/offline/history_financial.py` and `src/eltdx/financial.py`. The controller supplied review base `7a85f5c` for T10 context, not ownership of T10 edits. T17 `cd6735b` has a scoped static Stage A approval, not dependency/build/runtime validation. The later controller ruling in decision-register fixes new Rust financial ZIP total expanded bytes at 256 MiB across all members, separate from the selected-DAT cap.
+Authority: `task-22-brief.md` staged authorization; development-plan T22; extension-api-spec sections 6–7; public-api raw/resource/error contracts; current T21 offline implementation; Python `src/etdx/offline/history_financial.py` and `src/etdx/financial.py`. The controller supplied review base `7a85f5c` for T10 context, not ownership of T10 edits. T17 `cd6735b` has a scoped static Stage A approval, not dependency/build/runtime validation. The later controller ruling in decision-register fixes new Rust financial ZIP total expanded bytes at 256 MiB across all members, separate from the selected-DAT cap.
 
 Owned paths only:
 
-- `crates/eltdx/src/offline/financial.rs`
-- `crates/eltdx/tests/financial.rs`
+- `crates/etdx/src/offline/financial.rs`
+- `crates/etdx/tests/financial.rs`
 - `.superpowers/sdd/development-plan/task-22-report.md`
 
 Source checkpoint: `d6de324` (`feat(financial): author isolated DAT and list parsing stage A`) contains the initial parser/models/options/tests. The final owned-path checkpoint containing this report and follow-up source review changes is returned to the controller with its exact SHA. Hooks are disabled for both checkpoints. No shared root/offline registration, archive.rs, Cargo, encoding, T10 files, ledger or controller status files were edited.
@@ -153,4 +153,4 @@ Self-review read source against contracts and fixed: an initially invalid index-
 
 Scoped Stage A review identified an incomplete Unicode compatibility edge: the documented legacy filename-date helper recognized only the original hand-maintained subset of Python's Unicode-aware `\d{8}`. Python 3.12.6 in this environment reports Unicode 15.0.0; its standard-library `unicodedata` supplied the complete set of 68 Nd zero code points, including Kawi (`U+11F50`) and Nag Mundari (`U+1E4F0`). The Rust filename scanner is now explicitly frozen to Unicode 15.0.0, and source cases cover full-width, Arabic-Indic, Kawi and Nag Mundari digits. Since this package supports Python 3.10–3.14, the Python adapter must retain runtime `re` matching for exact legacy behavior and pass the resulting integer into Rust. The local standard-library query generated source data only; no project test, build, compilation, formatting or runtime behavior was exercised.
 
-Explicitly not run: tests or test collection, build/check/clippy/doctest, cargo metadata/resolution, dependency download, network, compile/AST/format/diff checks or equivalent validation. No claim about compilation, dependency API/MSRV/license, runtime behavior, passing cases or performance. Deferred command after all T01–T30 implementation and Stage B completion: `cargo test -p eltdx --features offline --test financial --locked`.
+Explicitly not run: tests or test collection, build/check/clippy/doctest, cargo metadata/resolution, dependency download, network, compile/AST/format/diff checks or equivalent validation. No claim about compilation, dependency API/MSRV/license, runtime behavior, passing cases or performance. Deferred command after all T01–T30 implementation and Stage B completion: `cargo test -p etdx --features offline --test financial --locked`.

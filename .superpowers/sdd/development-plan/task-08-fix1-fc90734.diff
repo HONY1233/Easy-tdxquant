@@ -2,18 +2,18 @@ T08 fix round 1; base b3371c0; head fc90734; owned paths only.
 --- Commits ---
 fc90734 fix(sdk): address T08 operation review findings
 --- Stat ---
- crates/eltdx-runtime/src/engine.rs    | 171 +++++++++++++++++++++++++++++-----
- crates/eltdx-runtime/src/execution.rs |  14 +++
- crates/eltdx/src/hq/executor.rs       |  43 ++++++++-
- crates/eltdx/src/operation.rs         |   5 +-
- crates/eltdx/src/operation_tests.rs   |  42 +++++++++
- crates/eltdx/src/policy/retries.rs    |  57 ++++++++++--
+ crates/etdx-runtime/src/engine.rs    | 171 +++++++++++++++++++++++++++++-----
+ crates/etdx-runtime/src/execution.rs |  14 +++
+ crates/etdx/src/hq/executor.rs       |  43 ++++++++-
+ crates/etdx/src/operation.rs         |   5 +-
+ crates/etdx/src/operation_tests.rs   |  42 +++++++++
+ crates/etdx/src/policy/retries.rs    |  57 ++++++++++--
  6 files changed, 299 insertions(+), 33 deletions(-)
 --- Diff ---
-diff --git a/crates/eltdx-runtime/src/engine.rs b/crates/eltdx-runtime/src/engine.rs
+diff --git a/crates/etdx-runtime/src/engine.rs b/crates/etdx-runtime/src/engine.rs
 index 34d4387..ce1fde0 100644
---- a/crates/eltdx-runtime/src/engine.rs
-+++ b/crates/eltdx-runtime/src/engine.rs
+--- a/crates/etdx-runtime/src/engine.rs
++++ b/crates/etdx-runtime/src/engine.rs
 @@ -590,31 +590,37 @@ impl<T: Clone> Completion<T> {
              .wait_timeout(current, timeout)
              .map_err(|_| RuntimeError::internal("completion condition is poisoned"))?;
@@ -550,9 +550,9 @@ index 34d4387..ce1fde0 100644
          };
          let (result, receiver) = std_mpsc::sync_channel(1);
          core.pending.insert(request_id, super::PendingRequest {
-             request: eltdx_protocol::CommandRequest::SecurityCount(
-                 eltdx_protocol::commands::security::SecurityCountRequest {
-                     market: eltdx_protocol::unit::Market::Shanghai, client_date: 0,
+             request: etdx_protocol::CommandRequest::SecurityCount(
+                 etdx_protocol::commands::security::SecurityCountRequest {
+                     market: etdx_protocol::unit::Market::Shanghai, client_date: 0,
                  },
              ),
 -            authorization: None, result,
@@ -637,10 +637,10 @@ index 34d4387..ce1fde0 100644
          let pending = super::PendingPin {
              created_pid: std::process::id(),
              engine,
-diff --git a/crates/eltdx-runtime/src/execution.rs b/crates/eltdx-runtime/src/execution.rs
+diff --git a/crates/etdx-runtime/src/execution.rs b/crates/etdx-runtime/src/execution.rs
 index ae823d6..e809261 100644
---- a/crates/eltdx-runtime/src/execution.rs
-+++ b/crates/eltdx-runtime/src/execution.rs
+--- a/crates/etdx-runtime/src/execution.rs
++++ b/crates/etdx-runtime/src/execution.rs
 @@ -63,28 +63,42 @@ impl SubmissionOptions {
  #[doc(hidden)]
  pub trait AttemptAuthorization: std::fmt::Debug + Send + Sync {
@@ -684,10 +684,10 @@ index ae823d6..e809261 100644
      /// The decoded response frame, including both payload and original wire bytes.
      pub response: ResponseFrame,
      /// Runtime request identity.
-diff --git a/crates/eltdx/src/hq/executor.rs b/crates/eltdx/src/hq/executor.rs
+diff --git a/crates/etdx/src/hq/executor.rs b/crates/etdx/src/hq/executor.rs
 index 6f7ff2a..fe1b413 100644
---- a/crates/eltdx/src/hq/executor.rs
-+++ b/crates/eltdx/src/hq/executor.rs
+--- a/crates/etdx/src/hq/executor.rs
++++ b/crates/etdx/src/hq/executor.rs
 @@ -116,21 +116,21 @@ impl HqExecutor {
                      return Err(runtime_error);
                  }
@@ -760,14 +760,14 @@ index 6f7ff2a..fe1b413 100644
 +        let context = HqExecutor::new(Arc::clone(&owner))
 +            .begin_context("cancelled_lookup", &config, &OperationOptions::default())
 +            .expect("operation");
-+        let runtime = eltdx_runtime::RuntimeError::timeout(eltdx_runtime::error::TimeoutPhase::Response)
++        let runtime = etdx_runtime::RuntimeError::timeout(etdx_runtime::error::TimeoutPhase::Response)
 +            .with_context("attempt", "2").with_context("host", "fixture:7709");
 +        let cause = context.annotate(Error::from_runtime(runtime.clone()), TimeoutPhase::Response,
 +            Some(0x044e));
 +        let cause = context.stop(cause);
 +        let returned = HqExecutor::complete_retirement(&context, cause, 0x044e, Ok(()));
 +        assert_eq!(returned.kind(), ErrorKind::Timeout);
-+        assert_eq!(returned.source().and_then(|source| source.downcast_ref::<eltdx_runtime::RuntimeError>()), Some(&runtime));
++        assert_eq!(returned.source().and_then(|source| source.downcast_ref::<etdx_runtime::RuntimeError>()), Some(&runtime));
 +        for key in ["operation", "operation_id", "session_id", "phase", "command", "attempt", "host"] {
 +            assert!(returned.context().iter().any(|(actual, _)| actual == key), "missing {key}");
 +        }
@@ -775,10 +775,10 @@ index 6f7ff2a..fe1b413 100644
 +        owner.close().expect("no runtime started");
 +    }
 +}
-diff --git a/crates/eltdx/src/operation.rs b/crates/eltdx/src/operation.rs
+diff --git a/crates/etdx/src/operation.rs b/crates/etdx/src/operation.rs
 index 2735d6c..a8f718b 100644
---- a/crates/eltdx/src/operation.rs
-+++ b/crates/eltdx/src/operation.rs
+--- a/crates/etdx/src/operation.rs
++++ b/crates/etdx/src/operation.rs
 @@ -221,21 +221,22 @@ impl OperationContext {
  
      pub(crate) fn set_work_limits(&mut self, limits: WorkLimits) -> Result<()> {
@@ -826,10 +826,10 @@ index 2735d6c..a8f718b 100644
      }
  
      /// Claim retirement once for this operation; token cancellation does not gate cleanup.
-diff --git a/crates/eltdx/src/operation_tests.rs b/crates/eltdx/src/operation_tests.rs
+diff --git a/crates/etdx/src/operation_tests.rs b/crates/etdx/src/operation_tests.rs
 index d8a6bbf..40fee9c 100644
---- a/crates/eltdx/src/operation_tests.rs
-+++ b/crates/eltdx/src/operation_tests.rs
+--- a/crates/etdx/src/operation_tests.rs
++++ b/crates/etdx/src/operation_tests.rs
 @@ -196,20 +196,62 @@ fn owner_close_rechecks_at_start_and_refunds_reserved_attempt() {
      let reservation = operation.budget.reserve(true, None, None).expect("reserved while open");
      let closer = { let owner = Arc::clone(&owner); thread::spawn(move || owner.close()) };
@@ -893,10 +893,10 @@ index d8a6bbf..40fee9c 100644
              thread::spawn(move || { barrier.wait(); owner.close() }) };
          barrier.wait();
          let started = Box::new(reservation).start(Instant::now()).is_ok();
-diff --git a/crates/eltdx/src/policy/retries.rs b/crates/eltdx/src/policy/retries.rs
+diff --git a/crates/etdx/src/policy/retries.rs b/crates/etdx/src/policy/retries.rs
 index 0e1d8a1..ba9a869 100644
---- a/crates/eltdx/src/policy/retries.rs
-+++ b/crates/eltdx/src/policy/retries.rs
+--- a/crates/etdx/src/policy/retries.rs
++++ b/crates/etdx/src/policy/retries.rs
 @@ -54,42 +54,68 @@ impl OperationBudget {
      pub(crate) fn new(
          owner: Weak<SessionOwner>, token: CancellationToken,

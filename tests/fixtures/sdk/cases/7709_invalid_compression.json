@@ -16,7 +16,7 @@
   },
   "expected": {
     "python_compat": {
-      "error_type": "eltdx.exceptions:ProtocolError",
+      "error_type": "etdx.exceptions:ProtocolError",
       "message": "compressed response ended before zlib stream EOF"
     },
     "rust": {

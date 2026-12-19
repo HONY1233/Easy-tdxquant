@@ -31,7 +31,7 @@ ExTdxClient.get_instrument_info(start: int, count: int=100) -> list[ExInstrument
 示例代码用于展示调用方式。
 
 ```python
-from eltdx.ex import ExTdxClient
+from etdx.ex import ExTdxClient
 
 with ExTdxClient() as client:
     result = client.get_instrument_info(start=0, count=100)
@@ -58,7 +58,7 @@ start 是全市场偏移，不是某市场内偏移；高层单页返回。循�
 
 ## 来源与相关文档
 
-签名与行为依据当前仓库 `src/eltdx/ex/client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
+签名与行为依据当前仓库 `src/etdx/ex/client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
 
 - [完整接口索引](README.md)
 - [枚举与字段位图](枚举与字段位图.md)

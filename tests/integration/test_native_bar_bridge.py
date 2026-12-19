@@ -5,14 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from eltdx.api.bars import BarApi
-from eltdx.api.delisted_bars import DelistedBarApi
-from eltdx.client import TdxClient
-from eltdx.exceptions import ProtocolError
-from eltdx.protocol import decode_response
-from eltdx.protocol.commands import parse_command_response
-from eltdx.protocol.frame import ResponseFrame
-from eltdx.transport import PooledSocketTransport, SocketTransport
+from etdx.api.bars import BarApi
+from etdx.api.delisted_bars import DelistedBarApi
+from etdx.client import TdxClient
+from etdx.exceptions import ProtocolError
+from etdx.protocol import decode_response
+from etdx.protocol.commands import parse_command_response
+from etdx.protocol.frame import ResponseFrame
+from etdx.transport import PooledSocketTransport, SocketTransport
 
 from loopback_support import ScriptedServer, answer_handshake, read_request, response_bytes, wait_for_peer_close
 

@@ -1,4 +1,4 @@
-//! Standalone synthetic EX/MAC/MAC-EX consumers. Only std and public eltdx
+//! Standalone synthetic EX/MAC/MAC-EX consumers. Only std and public etdx
 //! APIs are used. Synthetic login rules are never production ACK evidence.
 use std::error::Error;
 use std::io::{self, Read, Write};
@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use eltdx::{ErrorKind, OperationOptions, RawPolicy};
+use etdx::{ErrorKind, OperationOptions, RawPolicy};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -83,7 +83,7 @@ fn reply(stream: &mut TcpStream, command: u16, body: &[u8]) -> io::Result<()> {
     for fragment in frame.chunks(3) { stream.write_all(fragment)?; }
     Ok(())
 }
-fn settled(operation: Outcome, close: eltdx::Result<()>, peer: Peer) -> Outcome {
+fn settled(operation: Outcome, close: etdx::Result<()>, peer: Peer) -> Outcome {
     let observed = peer.finish();
     if let Err(primary) = operation {
         if let Err(error) = close { eprintln!("extension close also failed: {error}"); }
@@ -96,7 +96,7 @@ fn settled(operation: Outcome, close: eltdx::Result<()>, peer: Peer) -> Outcome 
 }
 
 pub fn ex() -> Outcome {
-    use eltdx::ex::{ExClient, ExCode, ExInstrumentId, ExMarketId, InstrumentsQuery, QuoteQuery};
+    use etdx::ex::{ExClient, ExCode, ExInstrumentId, ExMarketId, InstrumentsQuery, QuoteQuery};
     let peer = Peer::start(|mut stream| {
         let setup = format!("010148650001520052005424{}cce16dffd5ba3fb8cbc57a054f7748ea", "1f32c6e5d53dfb41".repeat(8));
         exact(&mut stream, &literal(&setup)?)?;
@@ -180,8 +180,8 @@ fn quote_body(bitmap: [u8; 20], market: u16, code: &[u8], slots: &[u8]) -> Vec<u
 
 #[cfg(any(feature = "sdk-mac", feature = "sdk-full"))]
 pub fn mac() -> Outcome {
-    use eltdx::mac::{FieldId, FieldSelection, MacClient, MacCode, MacInstrumentId, MacMarketId, QuotesQuery};
-    use eltdx::mac::models::SlotValue;
+    use etdx::mac::{FieldId, FieldSelection, MacClient, MacCode, MacInstrumentId, MacMarketId, QuotesQuery};
+    use etdx::mac::models::SlotValue;
     let peer = Peer::start(|mut stream| {
         mac_setup(&mut stream)?;
         let mut bitmap = [0; 20]; bitmap[0] = 1; bitmap[5] = 0x80;
@@ -214,9 +214,9 @@ pub fn mac() -> Outcome {
 
 #[cfg(any(feature = "sdk-mac", feature = "sdk-full"))]
 pub fn mac_ex() -> Outcome {
-    use eltdx::ex::{ExCode, ExInstrumentId, ExMarketId};
-    use eltdx::mac::{ex_query, MacExClient};
-    use eltdx::mac::handshake::LoginReplyRules;
+    use etdx::ex::{ExCode, ExInstrumentId, ExMarketId};
+    use etdx::mac::{ex_query, MacExClient};
+    use etdx::mac::handshake::LoginReplyRules;
     let peer = Peer::start(|mut stream| {
         let mut login = literal("010000000001520052005424")?;
         login.extend_from_slice(&literal(concat!(

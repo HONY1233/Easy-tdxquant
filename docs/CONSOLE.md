@@ -1,6 +1,6 @@
 # 本地控制台
 
-`eltdx-console` 是 Easy-tdxquant 自带的本机管理控制台：单进程 axum 服务，内嵌数据面，
+`etdx-console` 是 Easy-tdxquant 自带的本机管理控制台：单进程 axum 服务，内嵌数据面，
 用一个 SQLite 文件保存采集任务、运行记录、原始载荷、新闻、MCP 工具状态与审计日志。
 
 默认只监听 `127.0.0.1:8787`，供本机浏览器使用；它不是面向公网的多租户后台。
@@ -12,7 +12,7 @@
 - **运行治理**：调度、取消、保留清理、审计。
 - **数据面代理**：可直接调用与 HTTP 网关相同的 272 个方法。
 
-协议细节仍由 `eltdx` / `eltdx-runtime` 负责，控制台不重复实现 7709 与 7615。
+协议细节仍由 `etdx` / `etdx-runtime` 负责，控制台不重复实现 7709 与 7615。
 
 ## 启动
 
@@ -21,8 +21,8 @@
 开发时直接跑控制台 crate：
 
 ```bash
-cargo build -p eltdx-console --release
-./target/release/eltdx-console --port 8787 --db data/console.db
+cargo build -p etdx-console --release
+./target/release/etdx-console --port 8787 --db data/console.db
 ```
 
 | 参数 | 默认 | 说明 |
@@ -31,19 +31,19 @@ cargo build -p eltdx-console --release
 | `--port` | `8787` | 监听端口，同时写回 `settings.console.port` |
 | `--db` | `data/console.db` | SQLite 文件，首次启动自动建表 |
 
-环境变量 `ELTDX_CONSOLE_TICK_SECONDS` 覆盖调度器心跳（默认 30 秒，夹取 1–3600），
+环境变量 `ETDX_CONSOLE_TICK_SECONDS` 覆盖调度器心跳（默认 30 秒，夹取 1–3600），
 便于本地调试与测试。
 
 ## 前端
 
-界面在 `crates/eltdx-console/web-src/`，Vite + React + Tailwind；`npm run build` 由
+界面在 `crates/etdx-console/web-src/`，Vite + React + Tailwind；`npm run build` 由
 `vite-plugin-singlefile` 把所有 JS/CSS 内联成一个 `dist/index.html`。`build.rs` 检测到该文件
 就把内嵌进二进制的页面换成它，没有则回退到 `web/index.html` 旧页面——因此**没有 Node 也能
 `cargo build`**，只是界面停在旧版。发布流水线一定会先跑 `npm ci && npm run build` 再编译
 EXE，缺少产物时该步骤直接失败。
 
 ```bash
-cd crates/eltdx-console/web-src
+cd crates/etdx-console/web-src
 npm ci
 npm run build          # 产出 dist/index.html（单文件，约 430 KB）
 ```
@@ -53,24 +53,25 @@ npm run build          # 产出 dist/index.html（单文件，约 430 KB）
 
 ## Windows 单文件版
 
-`eltdx.exe` 是单文件程序。无参数启动时，它在本进程内用后台运行时启动控制台服务（监听 `127.0.0.1`，端口从 8787 起取第一个空闲值，数据库落在 `%APPDATA%\eltdx\console.db`），前台线程用内嵌 WebView2 打开该页面。窗口里是 5 个常用视图（首页、采集、接出、我的数据、设置）加 7 个高级视图（行情大屏、MCP、运维与日志、操作审计、接口目录、RPC 控制台、SQL 查询），没有额外的原生工具栏。
+`etdx.exe` 是单文件程序。无参数启动时，它在本进程内用后台运行时启动控制台服务（监听 `127.0.0.1`，端口从 8787 起取第一个空闲值，数据库落在 `%APPDATA%\etdx\console.db`），前台线程用内嵌 WebView2 打开该页面。窗口里是 5 个常用视图（首页、采集、接出、我的数据、设置）加 7 个高级视图（行情大屏、MCP、运维与日志、操作审计、接口目录、RPC 控制台、SQL 查询），没有额外的原生工具栏。
 
-不想开窗口时用 `eltdx.exe console --no-open --port 8787`：只起服务并打印带令牌的访问地址，自己用浏览器打开；每次启动的令牌只对本次进程有效。
+不想开窗口时用 `etdx.exe console --no-open --port 8787`：只起服务并打印带令牌的访问地址，自己用浏览器打开；每次启动的令牌只对本次进程有效。
 
-- 便携模式：设置 `ELTDX_DATA_DIR=<目录>` 后，数据库、备份与 MCP 数据工具都用该目录下的 `console.db`，整目录拷到另一台机器即可继续使用；未设置时回落到 `%APPDATA%\eltdx`，目录不可写时健康检查会报告 `db.writable=false`。
+- 便携模式：设置 `ETDX_DATA_DIR=<目录>` 后，数据库、备份与 MCP 数据工具都用该目录下的 `console.db`，整目录拷到另一台机器即可继续使用；未设置时回落到 `%APPDATA%\etdx`，目录不可写时健康检查会报告 `db.writable=false`。
 - 单实例：启动时若 8787 起第一个响应 `/api/health` 且 `db.path` 与本进程相同的控制台已在运行，新窗口只连接到该实例，不再启动第二套采集；端口被其他软件占用则顺延到下一个。
 
 
-- 不需要额外文件或目录结构；`eltdx cli`、HTTP 网关与 MCP stdio 都在同一个可执行文件内。
-- 发布页直接提供裸 `eltdx.exe`，不解压、不附带说明文件：运行说明、许可全文与构建信息都编译在二进制内，用 `eltdx usage`、`eltdx license`、`eltdx about` 查看。
-- WebView2 固定版本运行时也编在 exe 内，首次启动解压到 `%LOCALAPPDATA%\eltdx\webview2\<版本>-full` 后使用，目标机器不需要预装 WebView2 或任何 VC 运行库。
+- 不需要额外文件或目录结构；`etdx cli`、HTTP 网关与 MCP stdio 都在同一个可执行文件内。
+- 发布页直接提供裸 `etdx.exe`，不解压、不附带说明文件：运行说明、许可全文与构建信息都编译在二进制内，用 `etdx usage`、`etdx license`、`etdx about` 查看。
+- WebView2 固定版本运行时也编在 exe 内，首次启动解压到 `%LOCALAPPDATA%\etdx\webview2\<版本>-full` 后使用，目标机器不需要预装 WebView2 或任何 VC 运行库。
 - 内嵌运行时保留 PDF 渲染引擎（`mspdf.dll`、`PdfPreview\`）与 Widevine CDM，研报 PDF 可直接在窗口里打开，受 Widevine 保护的内容也能播放；不依赖系统里安装的 WebView2。
 - 关闭窗口即结束进程，端口随之释放，数据库文件保留。
-- 环境变量 `ELTDX_GUI_SMOKE=1` 只用于构建流水线的无头冒烟：它在真实页面里探测 `navigator.pdfViewerEnabled` 与 Widevine 密钥系统，打印 `WEBVIEW2_COMPONENTS pdf=ok widevine=ok`、`WEBVIEW2_CAPS pdf=1 widevine=1` 与 `GUI_SMOKE_OK target=...` 后退出。
+- 环境变量 `ETDX_GUI_SMOKE=1` 只用于构建流水线的无头冒烟：它在真实页面里探测 `navigator.pdfViewerEnabled` 与 Widevine 密钥系统，打印 `WEBVIEW2_COMPONENTS pdf=ok widevine=ok`、`WEBVIEW2_CAPS pdf=1 widevine=1` 与 `GUI_SMOKE_OK target=...` 后退出。
 
 ## 安全模型
 
 - 无账号：只监听回环地址，不接受非回环绑定；浏览器模式用一次性令牌换 Cookie，令牌随进程结束失效。开启局域网访问时必须在设置页显式打开并持有令牌，仍不要通过反向代理暴露到公网。
+- 来源校验与令牌无关：跨站的状态变更请求（`POST`/`PUT`/`DELETE`）和跨站 WebSocket 握手一律 403；无令牌时还要求 `Host` 是回环地址，用于拦截 DNS rebinding。
 - 写接口只接受 `application/json`；关键动作写入 `audit_log`，行为者固定为 `local`。
 - 关键动作审计：任务创建/编辑/删除/启停/运行、取消、保留清理、财报同步、MCP 启停、SQL 查询（仅语句摘要）。
 
@@ -162,7 +163,7 @@ CSV 导出带 UTF-8 BOM，字段按 RFC 4180 转义，便于 Excel 直接打开�
 `next_seq`），客户端应从该游标继续。
 `poll_ms` 取 `250..60000`，默认为 1000。实时行情推送仍是独立的 `/api/stream`（需要预留连接）。
 
-`/api/catalog` 由 `eltdx_tools::catalog` 从注册表生成：RPC 方法按 `f10.*` 归到 7615，其余归到
+`/api/catalog` 由 `etdx_tools::catalog` 从注册表生成：RPC 方法按 `f10.*` 归到 7615，其余归到
 7709；MCP 的 `data_*` 归到 local。`missing` 条目只列计划项，不计入可用计数；当前全部条目为 `available`（322 条），`index_close` 改走 7709 指数日线后不再是 `partial`。`catalog::validate()` 在测试中强制“每个注册方法/工具恰好一条目录项”，新增方法
 而未登记会直接失败。
 
@@ -331,10 +332,10 @@ v13 允许 `dataset_state.status='paused'`，使暂停不再被记为失败。
   标签，硬造列等于编造语义。控制台把整份 `ResultSets` 存进 `f10_documents`，主键用 `hy`
   （如 `881319`）；需要结构化列时先确认列序含义再加适配器。
 - **财务是截面不是报表**：`corporate.finance_batch` 的每条记录是「财务数据更新日」的当期快照，
-  没有报告期字段；需要分报告期报表请走 `eltdx.financial` 的 gpcw 文件，控制台暂不接入。
+  没有报告期字段；需要分报告期报表请走 `etdx.financial` 的 gpcw 文件，控制台暂不接入。
 - **取消与暂停是合作式的**：都在批次之间生效，在途请求会跑完并保留已取数据；取消记为 `cancelled`，
   暂停记为 `paused` 且不推进水位，可从暂停点续跑。
-- **MCP 调用日志**：Rust 版 `eltdx-mcp` 每次 `tools/call` 都写 `mcp_call_log`（工具名、参数摘要、
+- **MCP 调用日志**：Rust 版 `etdx-mcp` 每次 `tools/call` 都写 `mcp_call_log`（工具名、参数摘要、
   耗时、成功与否、错误码），并在调用前读取 `mcp_tools` 的启停状态，被停用的工具直接返回
   `-32602`。控制台只代理网关 RPC，不会自动产生工具调用记录。
 - **无账号体系**：没有用户、角色、会话与登录接口；面向本机单人使用，所有变更在 `audit_log`

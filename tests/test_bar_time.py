@@ -10,7 +10,7 @@ from datetime import datetime
 
 import pytest
 
-from eltdx._bar_time import (
+from etdx._bar_time import (
     BAR_TIME_END,
     BAR_TIME_START,
     VALID_BAR_TIMES,
@@ -22,13 +22,13 @@ from eltdx._bar_time import (
     kline_period_minutes,
     period_to_minutes,
 )
-from eltdx.api.bars import BarApi
-from eltdx.ex.client import ExTdxClient
-from eltdx.ex.models import ExInstrumentBar
-from eltdx.mac.client import MacClient
-from eltdx.mac.enums import Period
-from eltdx.mac.models import MacBar
-from eltdx.models.kline import KlineBar, KlineSeries
+from etdx.api.bars import BarApi
+from etdx.ex.client import ExTdxClient
+from etdx.ex.models import ExInstrumentBar
+from etdx.mac.client import MacClient
+from etdx.mac.enums import Period
+from etdx.mac.models import MacBar
+from etdx.models.kline import KlineBar, KlineSeries
 
 
 def _ex_bar(hour: int, minute: int) -> ExInstrumentBar:

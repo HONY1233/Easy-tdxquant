@@ -29,7 +29,7 @@ def test_unpublished_crates_leave_failure_evidence(tmp_path, monkeypatch) -> Non
 
     monkeypatch.setattr(rust_sdk_packages.subprocess, "run", run)
     monkeypatch.setattr(rust_sdk_packages.urllib.request, "urlopen", not_published)
-    with pytest.raises(RuntimeError, match="not a unique unyanked registry version: eltdx-protocol"):
+    with pytest.raises(RuntimeError, match="not a unique unyanked registry version: etdx-protocol"):
         rust_sdk_packages.main()
     report = json.loads((result / "packages.json").read_text(encoding="utf-8"))
     assert report["status"] == "failed"
@@ -40,19 +40,19 @@ def test_unpublished_crates_leave_failure_evidence(tmp_path, monkeypatch) -> Non
 @pytest.mark.parametrize(
     ("modified_crate", "field", "actual", "error"),
     [
-        ("eltdx", "source", None, "origin"),
-        ("eltdx-runtime", "source", "registry+https://mirror.test/index", "origin"),
-        ("eltdx-protocol", "checksum", "0" * 64, "checksum"),
-        ("eltdx-protocol", "version", "9.9.9", "version"),
+        ("etdx", "source", None, "origin"),
+        ("etdx-runtime", "source", "registry+https://mirror.test/index", "origin"),
+        ("etdx-protocol", "checksum", "0" * 64, "checksum"),
+        ("etdx-protocol", "version", "9.9.9", "version"),
     ],
 )
 def test_registry_lock_rejects_a_different_resolved_package(
     tmp_path: Path, modified_crate: str, field: str, actual: str | None, error: str
 ) -> None:
-    versions = {"eltdx": "0.1.0", "eltdx-runtime": "3.3.5", "eltdx-protocol": "3.3.5"}
+    versions = {"etdx": "0.1.0", "etdx-runtime": "3.3.5", "etdx-protocol": "3.3.5"}
     checksums = dict(zip(versions, ("1" * 64, "2" * 64, "3" * 64), strict=True))
     lock = tmp_path / "Cargo.lock"
-    contents = ['[[package]]\nname = "eltdx-independent-consumer"\nversion = "0.0.0"']
+    contents = ['[[package]]\nname = "etdx-independent-consumer"\nversion = "0.0.0"']
     for name, version in versions.items():
         record = {
             "name": name, "version": version, "checksum": checksums[name],
@@ -73,20 +73,20 @@ def test_registry_lock_accepts_verified_versions_and_checksums(tmp_path: Path) -
     checksum = "a" * 64
     lock = tmp_path / "Cargo.lock"
     lock.write_text(
-        '[[package]]\nname = "eltdx-independent-consumer"\nversion = "0.0.0"\n'
-        '[[package]]\nname = "eltdx"\nversion = "0.1.0"\n'
+        '[[package]]\nname = "etdx-independent-consumer"\nversion = "0.0.0"\n'
+        '[[package]]\nname = "etdx"\nversion = "0.1.0"\n'
         'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
         f'checksum = "{checksum}"\n',
         encoding="utf-8",
     )
-    resolved = rust_sdk_packages.verify_registry_lock(lock, {"eltdx": "0.1.0"}, {"eltdx": checksum})
-    assert resolved["eltdx"]["checksum"] == checksum
+    resolved = rust_sdk_packages.verify_registry_lock(lock, {"etdx": "0.1.0"}, {"etdx": checksum})
+    assert resolved["etdx"]["checksum"] == checksum
 
 
 def test_published_consumer_uses_only_verified_registry_packages(tmp_path, monkeypatch) -> None:
     from hashlib import sha256
 
-    versions = {"eltdx-protocol": "3.3.5", "eltdx-runtime": "3.3.5", "eltdx": "0.1.0"}
+    versions = {"etdx-protocol": "3.3.5", "etdx-runtime": "3.3.5", "etdx": "0.1.0"}
     root = tmp_path / "checkout"
     root.mkdir()
     (root / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
@@ -131,12 +131,12 @@ def test_published_consumer_uses_only_verified_registry_packages(tmp_path, monke
         if "generate-lockfile" in arguments:
             manifest = tomllib.loads((cwd / "Cargo.toml").read_text(encoding="utf-8"))
             assert not cwd.is_relative_to(root)
-            assert manifest["dependencies"] == {"eltdx": {"version": "=0.1.0", "default-features": False}}
+            assert manifest["dependencies"] == {"etdx": {"version": "=0.1.0", "default-features": False}}
             assert "patch" not in manifest and not (cwd / ".cargo").exists()
             assert Path(env["CARGO_HOME"]).parent == cwd.parent
             assert not Path(env["CARGO_HOME"]).exists()
             assert "CARGO_NET_OFFLINE" not in env
-            records = ['[[package]]\nname = "eltdx-independent-consumer"\nversion = "0.0.0"']
+            records = ['[[package]]\nname = "etdx-independent-consumer"\nversion = "0.0.0"']
             for name, version in versions.items():
                 records.append(
                     f'[[package]]\nname = "{name}"\nversion = "{version}"\n'

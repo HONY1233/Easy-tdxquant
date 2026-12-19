@@ -9,19 +9,19 @@ from pathlib import Path
 
 import pytest
 
-from eltdx.protocol import COMMANDS
+from etdx.protocol import COMMANDS
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PATH = REPO_ROOT / "docs" / "assets" / "interface-catalog-data.js"
-README_BANNER_RELATIVE = ".github/assets/eltdx-readme-banner-v3.6.0.png"
+README_BANNER_RELATIVE = ".github/assets/etdx-readme-banner-v3.3.8.png"
 README_BANNER_PATH = REPO_ROOT / README_BANNER_RELATIVE
 SPONSOR_BANNER_PATH = REPO_ROOT / "docs" / "assets" / "astlane-sponsor.svg"
 
 
 def _catalog() -> dict:
     text = CATALOG_PATH.read_text(encoding="utf-8")
-    prefix = "window.ELTDX_CATALOG = "
+    prefix = "window.ETDX_CATALOG = "
     assert text.startswith(prefix)
     payload = text[len(prefix) :].strip()
     assert payload.endswith(";")
@@ -396,7 +396,7 @@ def test_quote_catalog_keeps_each_public_entry_in_one_primary_doc() -> None:
     assert "../helpers/完整行情.md" in snapshot_doc
     assert "7709-增量刷新推送队列.md" in snapshot_doc
     assert "主要调用 | `client.quotes.get_snapshots(codes)`" in snapshot_doc
-    assert "from eltdx import TdxClient" in snapshot_doc
+    assert "from etdx import TdxClient" in snapshot_doc
     assert "quotes = client.quotes.get_snapshots(" in snapshot_doc
     assert "client.helpers.full_quotes(codes)" in complete_doc
 
@@ -536,7 +536,7 @@ def test_readme_promotes_the_static_pages_catalog() -> None:
     banner = README_BANNER_PATH.read_bytes()
 
     assert (
-        '<a href="https://electkismet.github.io/eltdx/"><strong>接口一览</strong></a>'
+        '<a href="https://hony1233.github.io/Easy-tdxquant/"><strong>接口一览</strong></a>'
         in readme
     )
     assert "<strong>在线文档</strong>" not in readme
@@ -558,7 +558,7 @@ def test_readme_shows_the_astlane_sponsor_banner() -> None:
     sponsor_position = readme.index('src="docs/assets/astlane-sponsor.svg"')
     assert catalog_position < sponsor_position < license_position
     assert 'href="https://api.astlane.com/"' in readme
-    assert '<title id="title">Astlane 赞助 eltdx token</title>' in sponsor
+    assert '<title id="title">Astlane 赞助 etdx token</title>' in sponsor
 
 
 def test_current_docs_match_v2_pagination_and_parameter_contracts() -> None:
@@ -694,7 +694,7 @@ def test_extended_catalog_covers_every_public_method(
     source: str, class_name: str, module_path: str, prefix: str
 ) -> None:
     tree = ast.parse(
-        (REPO_ROOT / "src" / "eltdx" / module_path).read_text(encoding="utf-8")
+        (REPO_ROOT / "src" / "etdx" / module_path).read_text(encoding="utf-8")
     )
     client = next(
         node
@@ -762,8 +762,8 @@ def test_extended_catalog_covers_every_public_method(
 
 
 def test_extended_python_examples_compile_and_bind_without_network() -> None:
-    from eltdx.ex import ExTdxClient, MacExClient
-    from eltdx.mac import MacClient
+    from etdx.ex import ExTdxClient, MacExClient
+    from etdx.mac import MacClient
 
     clients = {cls.__name__: cls for cls in (MacClient, ExTdxClient, MacExClient)}
     for path in (REPO_ROOT / "docs" / "extended").glob("*.md"):
@@ -813,15 +813,15 @@ def test_extended_python_examples_compile_and_bind_without_network() -> None:
 
 
 def test_extended_reference_lists_all_model_fields_and_enum_members() -> None:
-    from eltdx.mac import FieldBit, PresetField
-    from eltdx.mac import enums
+    from etdx.mac import FieldBit, PresetField
+    from etdx.mac import enums
 
     model_doc = (REPO_ROOT / "docs" / "extended" / "返回模型.md").read_text(
         encoding="utf-8"
     )
     for relative in ("mac/models.py", "ex/models.py"):
         tree = ast.parse(
-            (REPO_ROOT / "src" / "eltdx" / relative).read_text(encoding="utf-8")
+            (REPO_ROOT / "src" / "etdx" / relative).read_text(encoding="utf-8")
         )
         for model in (node for node in tree.body if isinstance(node, ast.ClassDef)):
             section = model_doc.split(f"## {model.name}\n", 1)[1].split("\n## ", 1)[0]

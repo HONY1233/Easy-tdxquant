@@ -1,13 +1,13 @@
 # API 参考
 
-本文档描述 `eltdx 1.0` 的对外调用方式。按方法查看参数和解析字段时，优先看 [METHOD_REFERENCE.md](METHOD_REFERENCE.md)。底层命令号、请求 payload 和响应字段以 `docs/COMMANDS_7709.md` 及协议相关文档为准。
+本文档描述 `etdx 1.0` 的对外调用方式。按方法查看参数和解析字段时，优先看 [METHOD_REFERENCE.md](METHOD_REFERENCE.md)。底层命令号、请求 payload 和响应字段以 `docs/COMMANDS_7709.md` 及协议相关文档为准。
 
 ## 总入口
 
 真实连接 7709 主站：
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3) as client:
     count = client.codes.count("sz")
@@ -41,7 +41,7 @@ with TdxClient.from_hosts(
 
 `probe_hosts=True` 会在构造 `TdxClient` 时测量候选主站的 TCP connect 延迟，把可用节点排在前面并缓存到当前客户端。默认关闭测速；测速只使用临时探测连接，不创建业务 Engine，也不进行协议握手。
 
-不传 `host` / `hosts` 时，客户端会读取包内的默认主站配置；如果配置文件缺失，会退回代码内置列表。测速结果会原子写入当前用户数据目录的 `tdx_server_ranking.json`，下次启动可复用已保存的排名；软件升级不会覆盖这张本地排名表。可调用 `eltdx.hosts.refresh_server_ranking()` 手动重新测速并保存。
+不传 `host` / `hosts` 时，客户端会读取包内的默认主站配置；如果配置文件缺失，会退回代码内置列表。测速结果会原子写入当前用户数据目录的 `tdx_server_ranking.json`，下次启动可复用已保存的排名；软件升级不会覆盖这张本地排名表。可调用 `etdx.hosts.refresh_server_ranking()` 手动重新测速并保存。
 
 真实 socket 默认每 30 秒发一次 `0x0004` 心跳，用来维持长时间空闲连接。短脚本不用管；需要改间隔或关闭时：
 
@@ -218,7 +218,7 @@ client.trades.history("sz000001", "2026-05-20", include_raw=True)
 ### JSON 输出
 
 ```python
-from eltdx import to_json, to_jsonable
+from etdx import to_json, to_jsonable
 
 data = to_jsonable(client.helpers.full_quotes("sz000001"))
 text = to_json(data, indent=2)
@@ -512,7 +512,7 @@ print(flow.records[0].date, flow.records[0].main_net)
 
 ### `history(code, *, days=60, start=0, count=None, include_raw=False, batch_size=75)`
 
-历史日资金流向，走 7615 TQLEX 的 `CWServ.tdxf10_gg_sj` 区间通道（`{"Params": ["zjlx_sj", code, str(days), code]}`）。`days` 只接受 `3` / `5` / `10` / `20` / `60`，其它值抛 `ValueError`；`start` / `count` 是拿到响应后的客户端切片，`count` 上限 800。传单个代码返回 `FundFlowRangeSeries`（定义在 `eltdx.models.money_flow`，已由 `eltdx.models` 导出），传代码列表返回 `dict[str, FundFlowRangeSeries]`（键为规范化后的完整代码）。
+历史日资金流向，走 7615 TQLEX 的 `CWServ.tdxf10_gg_sj` 区间通道（`{"Params": ["zjlx_sj", code, str(days), code]}`）。`days` 只接受 `3` / `5` / `10` / `20` / `60`，其它值抛 `ValueError`；`start` / `count` 是拿到响应后的客户端切片，`count` 上限 800。传单个代码返回 `FundFlowRangeSeries`（定义在 `etdx.models.money_flow`，已由 `etdx.models` 导出），传代码列表返回 `dict[str, FundFlowRangeSeries]`（键为规范化后的完整代码）。
 
 返回值原样保留服务端 `N00x` 列，不做语义臆测：`N001` 日期、`N002` 代码、`N003` 名称、`N004` 主力净额、`N005` 超大单净买入、`N006` 大单净买入、`N007` 主买净额、`N009` 上市日期。行序即服务端顺序。
 
@@ -606,7 +606,7 @@ print(response.rows[:3])
 
 ### 分区驱动方法
 
-以下 9 个方法把整页的多个分区合并成一个入口，用 `section` 选择分区（合法取值见 [F10_7615.md](F10_7615.md) 与 `eltdx f10 sections`）：
+以下 9 个方法把整页的多个分区合并成一个入口，用 `section` 选择分区（合法取值见 [F10_7615.md](F10_7615.md) 与 `etdx f10 sections`）：
 
 | 调用方法 | 分区数 | 底层 Entry |
 | --- | --- | --- |
@@ -727,12 +727,12 @@ F10 公司信息的 **7709 协议通道**（与 HTTP 的 `client.f10` 并列）�
 
 查询板块文件在服务器上的字节大小与 MD5，返回 `BlockMeta`（`size` / `md5`）。详见 [methods/0x02c5-板块文件元数据接口.md](methods/0x02c5-板块文件元数据接口.md)。
 
-## 扩展行情 `eltdx.ex`（端口 7727）
+## 扩展行情 `etdx.ex`（端口 7727）
 
 期货、期权、港股、外盘、外汇等非 A 股市场走独立的扩展行情协议（7727）。它是独立子包，自带连接与帧编解码，不经过 7709 引擎。
 
 ```python
-from eltdx.ex import ExTdxClient
+from etdx.ex import ExTdxClient
 
 with ExTdxClient.from_best_host() as client:
     print(client.get_instrument_count())
@@ -752,14 +752,14 @@ with ExTdxClient.from_best_host() as client:
 
 `ExTdxClient` 提供 `get_markets` / `get_instrument_count` / `get_instrument_info` / `get_instrument_quote` / `get_instrument_quote_list` / `get_instrument_bars` / `get_history_instrument_bars_range` / `get_minute_time_data` / `get_history_minute_time_data` / `get_transaction_data` / `get_history_transaction_data`；均为单次请求，不自动翻页。港股分页封装在 `MacExClient.goods_transaction` / `goods_transaction_all`。`ExMarket` 枚举描述支持的扩展市场。完整参数、返回字段及分页规则见 [EX / MAC / MAC-EX 单页索引](extended/README.md)，通道概览见 [EXTENDED_MARKET.md](EXTENDED_MARKET.md)。
 
-## MAC 协议 `eltdx.mac` 与 MAC-EX `eltdx.ex.MacExClient`
+## MAC 协议 `etdx.mac` 与 MAC-EX `etdx.ex.MacExClient`
 
 `MacClient.get_transactions`（`0x122F`）已有真实秒字段，支持当日和历史日期，但可聚合多笔；标准 `0x0FC5 / 0x0FC6` 的分钟字段不代表整个库只有分钟。详见 [MAC 成交明细](extended/mac-get_transactions.md)。
 
 MAC 协议（0x1c 帧）覆盖批量报价、分类排行、复权 K 线、多日分时、逐笔、板块、集合竞价、异动等。
 
 ```python
-from eltdx.mac import MacClient, Period, Adjust
+from etdx.mac import MacClient, Period, Adjust
 
 with MacClient() as client:
     quotes = client.get_stock_quotes([(0, "000001"), (1, "600000")])   # [(market, code), ...]
@@ -771,14 +771,14 @@ with MacClient() as client:
 > `get_stock_kline` 的前两个位置参数是 `market, code`，且周期枚举叫 `Period.DAILY`
 > （没有 `Period.DAY`）。
 
-MAC-EX（`from eltdx.ex import MacExClient`）在扩展行情连接上使用 MAC 风格命令（登录 `0x2454` + goods 系列）。完整参数、返回字段及分页规则见 [EX / MAC / MAC-EX 单页索引](extended/README.md)，通道概览见 [EXTENDED_MARKET.md](EXTENDED_MARKET.md)。
+MAC-EX（`from etdx.ex import MacExClient`）在扩展行情连接上使用 MAC 风格命令（登录 `0x2454` + goods 系列）。完整参数、返回字段及分页规则见 [EX / MAC / MAC-EX 单页索引](extended/README.md)，通道概览见 [EXTENDED_MARKET.md](EXTENDED_MARKET.md)。
 
-## 本地行情文件 `eltdx.offline`
+## 本地行情文件 `etdx.offline`
 
 读写通达信本地行情文件，纯标准库实现，不联网。
 
 ```python
-from eltdx import offline
+from etdx import offline
 
 bars = offline.read_daily_bar("sz000001")          # vipdoc 下的 .day
 offline.write_daily_bar("sz000001", bars)          # 写回 / 追加
@@ -789,13 +789,13 @@ blocks = offline.read_gbbq(...)                     # 股本变迁
 
 入口：`read_daily_bar` / `write_daily_bar` / `read_min_bar` / `write_min_bar` / `read_ex_daily_bar` / `write_ex_daily_bar` / `read_block` / `read_gbbq` / `read_history_financial`。详见 [OFFLINE.md](OFFLINE.md)。
 
-## 专业财报 `eltdx.financial`
+## 专业财报 `etdx.financial`
 
 从计算服务器下载并解析专业财报文件（`tdxfin/gpcw.txt` 与 `gpcwYYYYMMDD.zip`）。底层复用 `0x06b9` 文件下载能力（`ResourceApi.download_file`），不做重复实现。
 
 ```python
-from eltdx import TdxClient
-from eltdx.financial import list_archive_files, download_records, open_calc_client
+from etdx import TdxClient
+from etdx.financial import list_archive_files, download_records, open_calc_client
 
 with open_calc_client() as client:                 # 指向计算服务器
     files = list_archive_files(client)

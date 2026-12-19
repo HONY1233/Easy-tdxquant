@@ -1,6 +1,6 @@
 {
   "$type": "dataclass",
-  "module": "eltdx.models.minute",
+  "module": "etdx.models.minute",
   "qualname": "MinuteSeries",
   "fields": [
     [
@@ -38,7 +38,7 @@
         "items": [
           {
             "$type": "dataclass",
-            "module": "eltdx.models.minute",
+            "module": "etdx.models.minute",
             "qualname": "MinutePoint",
             "fields": [
               [

@@ -6,10 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.ex import _hk_transaction as hk
-from eltdx.ex import client as ex
-from eltdx.ex import mac_client as mx
-from eltdx.mac import client as mac
+from etdx.ex import _hk_transaction as hk
+from etdx.ex import client as ex
+from etdx.ex import mac_client as mx
+from etdx.mac import client as mac
 
 
 def make_client(module, execute):

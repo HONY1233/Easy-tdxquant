@@ -1,4 +1,4 @@
-"""MAC 协议栈（eltdx.mac）单元测试。
+"""MAC 协议栈（etdx.mac）单元测试。
 
 覆盖：帧编解码往返与异常、FieldBit 位图合成字节、各命令 build/parse、
 本地 QFQ 负价兜底重算、以及 fake socket 传输层（setup/收发/超时）。
@@ -16,19 +16,19 @@ from datetime import date, datetime, timedelta, time
 
 import pytest
 
-from eltdx.exceptions import (
+from etdx.exceptions import (
     ConnectionClosedError,
     ProtocolError,
     ResponseTimeoutError,
     TransportError,
 )
-from eltdx.mac.adjust import (
+from etdx.mac.adjust import (
     XdxrEvent,
     apply_forward_adjust,
     compute_forward_factor,
     has_bad_prices,
 )
-from eltdx.mac.bitmap import (
+from etdx.mac.bitmap import (
     BITMAP_SIZE,
     FIELD_BIT_LIMIT,
     FieldBit,
@@ -38,9 +38,9 @@ from eltdx.mac.bitmap import (
     get_active_fields,
     iter_set_bits,
 )
-from eltdx.mac.client import MacClient, convert_board_code
-from eltdx.mac.codec import build_mac_request, decompress_mac_body, parse_mac_header
-from eltdx.mac.commands import (
+from etdx.mac.client import MacClient, convert_board_code
+from etdx.mac.codec import build_mac_request, decompress_mac_body, parse_mac_header
+from etdx.mac.commands import (
     BoardListCmd,
     BoardMembersQuotesCmd,
     ChartSamplingCmd,
@@ -60,16 +60,16 @@ from eltdx.mac.commands import (
     TickChartsCmd,
     UnusualCmd,
 )
-from eltdx.mac.enums import Adjust, BoardType, Category, Period
-from eltdx.mac.hosts import MAC_HOSTS, MAC_PORT, MAC_TIMEOUT
-from eltdx.mac.models import BoardInfo, MacQuoteField
-from eltdx.protocol.decompress import (
+from etdx.mac.enums import Adjust, BoardType, Category, Period
+from etdx.mac.hosts import MAC_HOSTS, MAC_PORT, MAC_TIMEOUT
+from etdx.mac.models import BoardInfo, MacQuoteField
+from etdx.protocol.decompress import (
     MAX_FRAME_UNZIPPED_BYTES,
     DecompressLimitError,
     decompress_limited,
 )
-from eltdx.mac.models import MacBar
-from eltdx.mac.transport import SETUP_COMMANDS, MacConnection, ping_mac_all, ping_mac_host
+from etdx.mac.models import MacBar
+from etdx.mac.transport import SETUP_COMMANDS, MacConnection, ping_mac_all, ping_mac_host
 
 # --------------------------------------------------------------------------- #
 # 辅助
@@ -1164,7 +1164,7 @@ def test_ping_mac_all_filters_failures_and_sorts(monkeypatch: pytest.MonkeyPatch
     def fake_ping(host, port=7709, timeout=5.0, *, socket_factory=None):
         return latencies[host]
 
-    monkeypatch.setattr("eltdx.mac.transport.ping_mac_host", fake_ping)
+    monkeypatch.setattr("etdx.mac.transport.ping_mac_host", fake_ping)
     assert ping_mac_all(["a", "b", "c"]) == [("c", 0.01), ("a", 0.5)]
 
 
@@ -1175,7 +1175,7 @@ def test_mac_client_from_best_host_picks_best_and_keeps_candidates(
 
     candidates = ["10.0.0.1", "10.0.0.2", "10.0.0.3"]
     monkeypatch.setattr(
-        "eltdx.mac.client.ping_mac_all",
+        "etdx.mac.client.ping_mac_all",
         lambda *a, **k: [("10.0.0.3", 0.01), ("10.0.0.1", 0.5)],
     )
 
@@ -1188,7 +1188,7 @@ def test_mac_client_from_best_host_picks_best_and_keeps_candidates(
 def test_mac_client_from_best_host_falls_back_to_first_candidate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("eltdx.mac.client.ping_mac_all", lambda *a, **k: [])
+    monkeypatch.setattr("etdx.mac.client.ping_mac_all", lambda *a, **k: [])
     client = MacClient.from_best_host(hosts=["10.0.0.1", "10.0.0.2"])
     assert client.host == "10.0.0.1"
     assert client.hosts == ["10.0.0.1", "10.0.0.2"]
@@ -1197,8 +1197,8 @@ def test_mac_client_from_best_host_falls_back_to_first_candidate(
 def test_mac_client_from_best_host_empty_hosts_raises(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("eltdx.mac.client.ping_mac_all", lambda *a, **k: [])
-    monkeypatch.setattr("eltdx.mac.client.MAC_HOSTS", ())
+    monkeypatch.setattr("etdx.mac.client.ping_mac_all", lambda *a, **k: [])
+    monkeypatch.setattr("etdx.mac.client.MAC_HOSTS", ())
     with pytest.raises(ValueError):
         MacClient.from_best_host(hosts=[])
 
@@ -1212,7 +1212,7 @@ def test_mac_client_ping_all_passes_port_and_timeout(
         seen.append((list(hosts) if hosts else None, port, timeout))
         return [("10.0.0.1", 0.1)]
 
-    monkeypatch.setattr("eltdx.mac.client.ping_mac_all", fake_ping)
+    monkeypatch.setattr("etdx.mac.client.ping_mac_all", fake_ping)
 
     assert MacClient.ping_all(hosts=["10.0.0.1"], port=8888, timeout=1.5) == [
         ("10.0.0.1", 0.1)

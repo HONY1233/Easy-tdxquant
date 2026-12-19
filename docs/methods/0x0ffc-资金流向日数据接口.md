@@ -23,7 +23,7 @@ hide:
 ## 示例
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=5) as client:
     flow = client.money_flow.daily("sz000063")
@@ -216,7 +216,7 @@ main_small_net = (bucket[12] - bucket[13]) / 50000 * total_amount
 
 ### 与 MAC `0x1218 Stock_ZJLX` 的关系
 
-MAC 协议（`eltdx.mac.MacClient.get_capital_flow`）的 `0x1218` 也返回当日主力净额：同一时刻实测 `sh600900` 为 `-149,341,504`，与本接口的 `-149,341,409` 同为 **-1.49亿**（差异来自两条通道各自的服务端算法，不是解析问题）。所以当日数可以互为旁证，但**16 个分档值与比例只有 `0x0ffc` 有**。
+MAC 协议（`etdx.mac.MacClient.get_capital_flow`）的 `0x1218` 也返回当日主力净额：同一时刻实测 `sh600900` 为 `-149,341,504`，与本接口的 `-149,341,409` 同为 **-1.49亿**（差异来自两条通道各自的服务端算法，不是解析问题）。所以当日数可以互为旁证，但**16 个分档值与比例只有 `0x0ffc` 有**。
 
 ## 历史资金流向（`client.money_flow.history`，7615 TQLEX）
 
@@ -261,7 +261,7 @@ MAC 协议（`eltdx.mac.MacClient.get_capital_flow`）的 `0x1218` 也返回当�
 | `N009` | 上市日期 |
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=5) as client:
     series = client.money_flow.history("sz000001", days=60)

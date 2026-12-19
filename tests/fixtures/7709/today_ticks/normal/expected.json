@@ -1,6 +1,6 @@
 {
   "$type": "dataclass",
-  "module": "eltdx.models.trade",
+  "module": "etdx.models.trade",
   "qualname": "TradePage",
   "fields": [
     [
@@ -45,7 +45,7 @@
         "items": [
           {
             "$type": "dataclass",
-            "module": "eltdx.models.trade",
+            "module": "etdx.models.trade",
             "qualname": "TradeTick",
             "fields": [
               [

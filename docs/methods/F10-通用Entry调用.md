@@ -21,7 +21,7 @@ hide:
 ## 示例
 
 ```python
-from eltdx import F10Client
+from etdx import F10Client
 
 f10 = F10Client(timeout=3)
 
@@ -79,7 +79,7 @@ f10.call("CWServ.tdxf10_gg_gsgk", params=["8", "000034", ""])
 7615 除 `CWServ.tdxf10_gg_*`（个股 F10）外还有另一批页面 Entry，前缀是 `CWServ.skef10_*`：ETF 与场外基金用 `skef10_jj_*`，板块与指数用 `skef10_bk_*` / `skef10_zs_*`，大盘指数用 `skef10_dpzx_*`。它们同样是 `CWServ` 的 `Params` 写法，只是页面主机和路径不同（`page1.tdx.com.cn:7615`）。已封装的入口是 `client.f10.fund_report()` 与 `client.f10.market_report()`；需要手动调用时：
 
 ```python
-from eltdx import F10Client
+from etdx import F10Client
 
 f10 = F10Client(timeout=3)
 

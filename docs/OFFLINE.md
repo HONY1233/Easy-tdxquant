@@ -1,6 +1,6 @@
-# 本地行情文件读写 `eltdx.offline`
+# 本地行情文件读写 `etdx.offline`
 
-`eltdx.offline` 直接读写**通达信客户端安装目录**下的行情文件，纯标准库实现，不访问网络。适合把程序取到的数据落盘成通达信可读的文件，或直接分析本地已有的历史数据。
+`etdx.offline` 直接读写**通达信客户端安装目录**下的行情文件，纯标准库实现，不访问网络。适合把程序取到的数据落盘成通达信可读的文件，或直接分析本地已有的历史数据。
 
 ## 入口
 
@@ -20,7 +20,7 @@
 ## 示例
 
 ```python
-from eltdx import offline
+from etdx import offline
 
 # 读本地日线
 bars = offline.read_daily_bar("sz000001")
@@ -39,7 +39,7 @@ offline.write_ex_daily_bar(..., exbars)
 
 ## 模型
 
-读取结果使用 `eltdx.offline` 下的 dataclass：`DailyBar`、`MinBar`、`ExDailyBar`、`BlockInfo`、`CustomerBlock`、`GbbqRecord`、`FinancialFileInfo`、`FinancialRecord`。
+读取结果使用 `etdx.offline` 下的 dataclass：`DailyBar`、`MinBar`、`ExDailyBar`、`BlockInfo`、`CustomerBlock`、`GbbqRecord`、`FinancialFileInfo`、`FinancialRecord`。
 
 ### 截断文件：能读多少读多少
 
@@ -58,6 +58,6 @@ offline.write_ex_daily_bar(..., exbars)
 
 ## 说明
 
-- 只依赖标准库与 `eltdx.exceptions`，不涉及网络请求。
+- 只依赖标准库与 `etdx.exceptions`，不涉及网络请求。
 - 除权标志、金额、成交量等字段按通达信文件的小端序布局解析。
-- 路径不存在时抛 `FileNotFoundError`；板块文件头 / 记录长度非法、历史财务 zip 无效等**结构性**错误仍抛 `eltdx.exceptions.ResourceFormatError`（行情文件的末尾残尾不属于此类）。
+- 路径不存在时抛 `FileNotFoundError`；板块文件头 / 记录长度非法、历史财务 zip 无效等**结构性**错误仍抛 `etdx.exceptions.ResourceFormatError`（行情文件的末尾残尾不属于此类）。

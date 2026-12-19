@@ -15,12 +15,12 @@ from typing import Any
 import pytest
 import psutil
 
-from eltdx.exceptions import PoolBusyError, PushOverflowError, TransportError
-from eltdx.models import FileContentChunk
-from eltdx.protocol.constants import TYPE_FILE_CONTENT
-from eltdx.transport import PooledSocketTransport, SocketTransport
-from eltdx.transport.actor import RuntimeState
-from eltdx.transport.pool import PoolState
+from etdx.exceptions import PoolBusyError, PushOverflowError, TransportError
+from etdx.models import FileContentChunk
+from etdx.protocol.constants import TYPE_FILE_CONTENT
+from etdx.transport import PooledSocketTransport, SocketTransport
+from etdx.transport.actor import RuntimeState
+from etdx.transport.pool import PoolState
 
 from runtime_support import CONTENT, PATH, NativeStressServer
 
@@ -141,8 +141,8 @@ def _run_process(context: Any, target: Callable[..., None], *args: Any) -> tuple
 
 
 def test_one_hundred_thousand_requests_are_unique_and_resource_bounded() -> None:
-    request_count = _count("ELTDX_STRESS_REQUESTS", 100_000)
-    concurrency = _count("ELTDX_STRESS_THREADS", 100)
+    request_count = _count("ETDX_STRESS_REQUESTS", 100_000)
+    concurrency = _count("ETDX_STRESS_THREADS", 100)
     with NativeStressServer(response_delay=0.0001) as server:
         transport = PooledSocketTransport(
             [server.host],
@@ -183,7 +183,7 @@ def test_one_hundred_thousand_requests_are_unique_and_resource_bounded() -> None
 
 @pytest.mark.parametrize("pool_size", (1, 4, 8))
 def test_pool_sizes_preserve_exact_completion_and_cleanup(pool_size: int) -> None:
-    request_count = _count("ELTDX_STRESS_POOL_REQUESTS", 2_048)
+    request_count = _count("ETDX_STRESS_POOL_REQUESTS", 2_048)
     with NativeStressServer() as server:
         transport = PooledSocketTransport(
             [server.host],
@@ -211,8 +211,8 @@ def test_pool_sizes_preserve_exact_completion_and_cleanup(pool_size: int) -> Non
 
 
 def test_one_engine_handles_160_slots_with_bounded_workers_and_memory() -> None:
-    pool_size = _count("ELTDX_STRESS_LARGE_POOL_SIZE", 160)
-    request_count = _count("ELTDX_STRESS_LARGE_POOL_REQUESTS", pool_size * 4)
+    pool_size = _count("ETDX_STRESS_LARGE_POOL_SIZE", 160)
+    request_count = _count("ETDX_STRESS_LARGE_POOL_REQUESTS", pool_size * 4)
     runtime_workers = min(4, pool_size)
     with NativeStressServer(response_delay=0.0001) as server:
         transport = PooledSocketTransport(
@@ -330,7 +330,7 @@ def test_failed_selected_servers_skip_full_spares_and_keep_host_caps() -> None:
 
 
 def test_ten_thousand_tcp_generations_keep_one_engine_and_no_live_actor() -> None:
-    generation_count = _count("ELTDX_STRESS_GENERATIONS", 10_000)
+    generation_count = _count("ETDX_STRESS_GENERATIONS", 10_000)
     with NativeStressServer(close_after_response=True) as server:
         transport = SocketTransport([server.host], timeout=10, heartbeat_interval=None)
         try:
@@ -355,7 +355,7 @@ def test_ten_thousand_tcp_generations_keep_one_engine_and_no_live_actor() -> Non
 
 
 def test_ten_thousand_normal_close_reopen_cycles_end_stopped() -> None:
-    cycle_count = _count("ELTDX_STRESS_CLOSE_CYCLES", 10_000)
+    cycle_count = _count("ETDX_STRESS_CLOSE_CYCLES", 10_000)
     with NativeStressServer() as server:
         transport = SocketTransport([server.host], timeout=10, heartbeat_interval=None)
         last_epoch = 0
@@ -373,8 +373,8 @@ def test_ten_thousand_normal_close_reopen_cycles_end_stopped() -> None:
 
 
 def test_repeated_engine_lifecycle_keeps_threads_and_rss_bounded() -> None:
-    batch_size = _count("ELTDX_STRESS_LIFECYCLE_ENGINES", 1_000)
-    max_rss_growth = _count("ELTDX_STRESS_RSS_GROWTH_BYTES", 32 * 1024 * 1024)
+    batch_size = _count("ETDX_STRESS_LIFECYCLE_ENGINES", 1_000)
+    max_rss_growth = _count("ETDX_STRESS_RSS_GROWTH_BYTES", 32 * 1024 * 1024)
     process = psutil.Process()
 
     def run_batch(server: NativeStressServer, start: int, count: int) -> None:
@@ -533,7 +533,7 @@ def test_push_capacity_reports_one_gap_and_retains_newest_frames() -> None:
 
 
 def test_low_priority_heartbeat_recovers_after_request_pressure() -> None:
-    request_count = _count("ELTDX_STRESS_HEARTBEAT_REQUESTS", 2_048)
+    request_count = _count("ETDX_STRESS_HEARTBEAT_REQUESTS", 2_048)
     with NativeStressServer(response_delay=0.0001) as server:
         transport = SocketTransport(
             [server.host],
@@ -564,13 +564,13 @@ def test_interpreter_exit_drops_an_unclosed_engine_without_hanging() -> None:
     script = textwrap.dedent(
         """
         import sys
-        from eltdx.protocol.constants import TYPE_FILE_CONTENT
-        from eltdx.transport import SocketTransport
+        from etdx.protocol.constants import TYPE_FILE_CONTENT
+        from etdx.transport import SocketTransport
 
         transport = SocketTransport([sys.argv[1]], timeout=10, heartbeat_interval=None)
         value = transport.execute(
             TYPE_FILE_CONTENT,
-            {"path": "eltdx-native-stress.bin", "offset": 17, "size": 16},
+            {"path": "etdx-native-stress.bin", "offset": 17, "size": 16},
         )
         assert value.offset == 17 and len(value.content) == 16
         print("unclosed-engine-exit-ok")

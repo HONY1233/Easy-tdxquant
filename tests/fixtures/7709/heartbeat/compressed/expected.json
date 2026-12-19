@@ -1,6 +1,6 @@
 {
   "$type": "dataclass",
-  "module": "eltdx.models.session",
+  "module": "etdx.models.session",
   "qualname": "HeartbeatAck",
   "fields": [
     [

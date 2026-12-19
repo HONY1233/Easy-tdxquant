@@ -10,10 +10,10 @@ import zlib
 
 import pytest
 
-from eltdx.exceptions import ProtocolError
-from eltdx.ex import frame as ex
-from eltdx.mac import codec as mac, commands, price_rules as rules
-from eltdx.protocol import decompress as limited
+from etdx.exceptions import ProtocolError
+from etdx.ex import frame as ex
+from etdx.mac import codec as mac, commands, price_rules as rules
+from etdx.protocol import decompress as limited
 
 
 @pytest.mark.parametrize("market,code,name,days,expected", [

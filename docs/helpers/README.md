@@ -31,7 +31,7 @@
 ## 快速示例
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3) as client:
     table = client.helpers.stock_profile_table(["sz000001", "sh600000"])
@@ -52,7 +52,7 @@ print(auction.open_price, auction.open_change_pct, auction.open_amount)
 返回模型是 dataclass，可以直接访问字段，也可以用 `to_jsonable()` / `to_json()` 转成字典或 JSON。
 
 ```python
-from eltdx import to_jsonable
+from etdx import to_jsonable
 
 data = to_jsonable(table)
 ```

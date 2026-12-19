@@ -390,12 +390,12 @@ Seventh source stage committed as **1bb3c1a** (18 files). All execution deferred
 
 ## Eighth source checkpoint — initial pure Rust example and consumer
 
-- Authored crates/eltdx/examples/hq_query.rs. Explicit server/security arguments,
+- Authored crates/etdx/examples/hq_query.rs. Explicit server/security arguments,
   default HQ only, finite whole-operation timeout, full-quote diagnostics/typed
   units and explicit close on success/failure. The primary business error stays
   primary when cleanup also fails. No server is contacted while authoring.
 - Added tests/consumers/rust-sdk with an independent Cargo workspace and one
-  direct dependency, eltdx. A std-only local server authors its own framing and
+  direct dependency, etdx. A std-only local server authors its own framing and
   fixed expected prices without importing protocol/runtime or repository test
   helpers. The consumer covers lazy build/getters/double-close plus actual
   nonempty 0/1/2 directory pages, reversed snapshot rows with repeated input,

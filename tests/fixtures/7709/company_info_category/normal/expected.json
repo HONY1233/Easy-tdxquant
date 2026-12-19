@@ -3,7 +3,7 @@
   "items": [
     {
       "$type": "dataclass",
-      "module": "eltdx.models.corporate",
+      "module": "etdx.models.corporate",
       "qualname": "CompanyInfoCategory",
       "fields": [
         [
@@ -38,7 +38,7 @@
     },
     {
       "$type": "dataclass",
-      "module": "eltdx.models.corporate",
+      "module": "etdx.models.corporate",
       "qualname": "CompanyInfoCategory",
       "fields": [
         [

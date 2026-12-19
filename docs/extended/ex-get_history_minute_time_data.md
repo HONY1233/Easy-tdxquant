@@ -32,7 +32,7 @@ ExTdxClient.get_history_minute_time_data(market: int, code: str, date: int) -> l
 示例代码用于展示调用方式。
 
 ```python
-from eltdx.ex import ExTdxClient
+from etdx.ex import ExTdxClient
 
 with ExTdxClient() as client:
     result = client.get_history_minute_time_data(47, "IFL0", date=20261029)
@@ -62,7 +62,7 @@ date 为 YYYYMMDD 整数；返回字段与当日分时相同，不含日期，�
 
 ## 来源与相关文档
 
-签名与行为依据当前仓库 `src/eltdx/ex/client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
+签名与行为依据当前仓库 `src/etdx/ex/client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
 
 - [完整接口索引](README.md)
 - [枚举与字段位图](枚举与字段位图.md)

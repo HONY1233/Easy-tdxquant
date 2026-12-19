@@ -4,7 +4,7 @@
 
 ## 新增独立 Rust 产品
 
-- 新增公开 `eltdx` Rust crate，复用 protocol/runtime，共同承载业务实现；普通Rust消费不依赖Python、PyO3、maturin或后台Python服务。
+- 新增公开 `etdx` Rust crate，复用 protocol/runtime，共同承载业务实现；普通Rust消费不依赖Python、PyO3、maturin或后台Python服务。
 - 默认提供同步HQ服务和HQ helper；offline、F10、EX、MAC/MAC-EX及serde按feature启用，mac包含ex。没有伪装为异步的async功能。
 - 惰性build、共享owner、显式关闭、可取消操作、整次期限/尝试/页/记录/字节预算、客户端metadata隔离和有来源的raw/单位/日期模型。
 - HQ覆盖目录、报价/深度、K线/分钟/逐笔、竞价/日资金流、资本财务、资源/统计/公司/日历和组合helper；F10具名端点、动态表和历史资金流；扩展报价/位图/目录/板块/复权/下载；本地行情、股本、行业及专业财报DAT/ZIP。

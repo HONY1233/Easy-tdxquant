@@ -34,8 +34,8 @@ MacExClient.macro_kline(code: str, period: Period=Period.MONTHLY, start: int=0, 
 示例代码用于展示调用方式。
 
 ```python
-from eltdx.ex import MacExClient
-from eltdx.mac import Period
+from etdx.ex import MacExClient
+from etdx.mac import Period
 
 with MacExClient() as client:
     result = client.macro_kline("1_GDP", period=Period.YEARLY, count=40)
@@ -64,7 +64,7 @@ with MacExClient() as client:
 
 ## 来源与相关文档
 
-签名与行为依据当前仓库 `src/eltdx/ex/mac_client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
+签名与行为依据当前仓库 `src/etdx/ex/mac_client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
 
 - [完整接口索引](README.md)
 - [枚举与字段位图](枚举与字段位图.md)

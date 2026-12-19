@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from eltdx.protocol.commands import COMMANDS
+from etdx.protocol.commands import COMMANDS
 
 
 ROOT = Path(__file__).parents[2]

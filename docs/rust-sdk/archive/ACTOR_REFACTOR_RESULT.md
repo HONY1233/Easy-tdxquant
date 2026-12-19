@@ -1,6 +1,6 @@
 # Actor Transport Refactor Correction Result
 
-This is the permanent recovery and audit record for the eltdx 7709 Actor
+This is the permanent recovery and audit record for the etdx 7709 Actor
 transport refactor. It explicitly supersedes the invalid COMPLETE claim at
 `994c49b` and all earlier 183-test acceptance evidence. The later `9a60e769`
 completion claim was itself reopened on 2026-07-17 after deterministic tests
@@ -57,7 +57,7 @@ substituted for those gates.
 | Final manifest commit | `SELF`, resolved by the first-parent FINAL trailer below |
 | Final delivery HEAD | `SELF`, the first-parent commit carrying `Fix-Checkpoint: FINAL` |
 | Branch | `actor-transport-refactor` |
-| Draft PR | [#12](https://github.com/electkismet/eltdx/pull/12), OPEN, draft, unmerged |
+| Draft PR | [#12](https://github.com/HONY1233/Easy-tdxquant/pull/12), OPEN, draft, unmerged |
 | Exact-source CI | Resolved after normal push of final `SELF`; exact run URL and conclusion are in the final delivery report |
 | Exact-source Pages | Resolved after normal push of final `SELF`; exact build URL and conclusion are in the final delivery report |
 
@@ -324,7 +324,7 @@ Historical frozen local evidence on clean source `abd58c3` (superseded by the cu
 | `python -m build` plus `twine check` | wheel and sdist PASS |
 | `python -m mkdocs build --strict` | PASS in 2.70s |
 
-The frozen SHA256 values for `src/eltdx/transport/pool.py` and
+The frozen SHA256 values for `src/etdx/transport/pool.py` and
 `tests/test_transport_pool_regressions.py` are respectively
 `4AE60312C9BD979E9D1B4204398BDCDF761E1E1A09D857804061D73A76DD2C96`
 and `A456103653C11A40104559792DA956929A1807A552091A0A860A67B84D776AAD`.
@@ -796,9 +796,9 @@ and unchanged repository producer SHA256
 `b09ab7130752ae0c562b63ba04d2b1bea42f1e168c060f13d6e86e9bba277b84`.
 
 The exact pre-final CI correction for `bc6990a8b0e6f350ef46ac2884930720fdd5a338`
-passed all six required jobs in [CI run 29645035813](https://github.com/electkismet/eltdx/actions/runs/29645035813):
+passed all six required jobs in [CI run 29645035813](https://github.com/HONY1233/Easy-tdxquant/actions/runs/29645035813):
 Ubuntu Python 3.10, 3.11, 3.12 and 3.13, plus Windows Python 3.11 and 3.13.
-The same exact head passed the strict Pages build in [Pages run 29645035809](https://github.com/electkismet/eltdx/actions/runs/29645035809).
+The same exact head passed the strict Pages build in [Pages run 29645035809](https://github.com/HONY1233/Easy-tdxquant/actions/runs/29645035809).
 The preceding CI run `29644585790` failed only Windows Python 3.13 because
 `runtime.stopped` was set before the Actor thread target returned; `bc6990a`
 keeps one absolute 0.2-second budget across the stop Event wait and remaining
@@ -807,7 +807,7 @@ budget `join()`. The gate was not widened and no test was weakened.
 ## Cross-Platform CI and Builds
 
 The preceding external-lock source `abd58c39aef6f905075788d4482eac43e673ba63`
-historically passed [CI run 29577023570](https://github.com/electkismet/eltdx/actions/runs/29577023570):
+historically passed [CI run 29577023570](https://github.com/HONY1233/Easy-tdxquant/actions/runs/29577023570):
 
 | Platform | Python | Result |
 | --- | --- | --- |
@@ -817,24 +817,24 @@ historically passed [CI run 29577023570](https://github.com/electkismet/eltdx/ac
 | Ubuntu | 3.13 | 597 passed, 1 Windows-only skip in 283.02s, wheel/sdist build SUCCESS |
 | Windows | 3.11 | Full suite, 598 passed in 251.36s, SUCCESS |
 | Windows | 3.13 | Full suite, 598 passed in 244.21s, SUCCESS |
-| Pages | [run 29577023585](https://github.com/electkismet/eltdx/actions/runs/29577023585) | strict build and artifact upload SUCCESS |
+| Pages | [run 29577023585](https://github.com/HONY1233/Easy-tdxquant/actions/runs/29577023585) | strict build and artifact upload SUCCESS |
 
 The exact `bc6990a8b0e6f350ef46ac2884930720fdd5a338` correction head also passed
-[CI run 29645035813](https://github.com/electkismet/eltdx/actions/runs/29645035813)
-and [Pages run 29645035809](https://github.com/electkismet/eltdx/actions/runs/29645035809).
+[CI run 29645035813](https://github.com/HONY1233/Easy-tdxquant/actions/runs/29645035813)
+and [Pages run 29645035809](https://github.com/HONY1233/Easy-tdxquant/actions/runs/29645035809).
 This six-job matrix reported the full local source-equivalent suite green; the
 current full local verification after the correction is `638 passed in 255.01s`.
 
 The later FINAL candidate `d38bfc6bd2d30336e2a222b3ee2a6cb2b366edec`
-passed [CI run 29645265072](https://github.com/electkismet/eltdx/actions/runs/29645265072)
-and [Pages run 29645265073](https://github.com/electkismet/eltdx/actions/runs/29645265073),
+passed [CI run 29645265072](https://github.com/HONY1233/Easy-tdxquant/actions/runs/29645265072)
+and [Pages run 29645265073](https://github.com/HONY1233/Easy-tdxquant/actions/runs/29645265073),
 but independent final review then reopened it. Those green runs are historical
 evidence only and are not exact-source proof for production `3589a09` or final
 delivery `SELF`.
 
 The exact preceding FINAL checkpoint `ac942a87cd1f1fd78b5486bc29660361c7af380e`
-passed [CI run 29648788642](https://github.com/electkismet/eltdx/actions/runs/29648788642)
-and [Pages run 29648788648](https://github.com/electkismet/eltdx/actions/runs/29648788648).
+passed [CI run 29648788642](https://github.com/HONY1233/Easy-tdxquant/actions/runs/29648788642)
+and [Pages run 29648788648](https://github.com/HONY1233/Easy-tdxquant/actions/runs/29648788648).
 The final documentation-only manifest that follows it is a new exact HEAD and
 must pass its own CI/Pages runs before delivery is claimed.
 

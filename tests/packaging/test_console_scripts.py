@@ -1,10 +1,10 @@
-"""``[project.scripts]`` 契约：安装后必须能直接用 ``eltdx`` 命令。
+"""``[project.scripts]`` 契约：安装后必须能直接用 ``etdx`` 命令。
 
-文档（docs/CLI.md）明确写了安装后可用 ``eltdx --help`` / ``eltdx version``，
-但 ``[project.scripts]`` 一度没有注册 ``eltdx`` 入口，导致装完只有
-``eltdx-smoke`` 等几个旁路命令，主命令反而要退回 ``python -m eltdx``。
+文档（docs/CLI.md）明确写了安装后可用 ``etdx --help`` / ``etdx version``，
+但 ``[project.scripts]`` 一度没有注册 ``etdx`` 入口，导致装完只有
+``etdx-smoke`` 等几个旁路命令，主命令反而要退回 ``python -m etdx``。
 
-这里同时锁三件事：入口已注册、目标可导入且可调用、与 ``python -m eltdx``
+这里同时锁三件事：入口已注册、目标可导入且可调用、与 ``python -m etdx``
 走的是同一个 ``main``（两种调用方式等价）。
 """
 
@@ -45,14 +45,14 @@ def _project_scripts() -> dict[str, str]:
     return out
 
 
-def test_eltdx_console_script_is_registered() -> None:
+def test_etdx_console_script_is_registered() -> None:
     scripts = _project_scripts()
-    assert "eltdx" in scripts, f"[project.scripts] 未注册 eltdx 入口，现有: {sorted(scripts)}"
-    assert scripts["eltdx"] == "eltdx.cli:main"
+    assert "etdx" in scripts, f"[project.scripts] 未注册 etdx 入口，现有: {sorted(scripts)}"
+    assert scripts["etdx"] == "etdx.cli:main"
 
 
 def test_console_script_target_is_importable_and_callable() -> None:
-    module_name, _, attr = _project_scripts()["eltdx"].partition(":")
+    module_name, _, attr = _project_scripts()["etdx"].partition(":")
     module = importlib.import_module(module_name)
     target = getattr(module, attr)
     assert callable(target), f"{module_name}:{attr} 不可调用"
@@ -61,8 +61,8 @@ def test_console_script_target_is_importable_and_callable() -> None:
 def test_console_script_matches_python_dash_m() -> None:
     """两种调用方式必须等价：入口函数与 ``__main__`` 引用的是同一个对象。"""
 
-    main_module = importlib.import_module("eltdx.__main__")
-    cli = importlib.import_module("eltdx.cli")
+    main_module = importlib.import_module("etdx.__main__")
+    cli = importlib.import_module("etdx.cli")
     assert main_module.main is cli.main
 
 
@@ -72,7 +72,7 @@ def test_console_script_entry_runs() -> None:
     选 ``version`` 是因为它不联网、不依赖本机已安装的扩展模块。
     """
 
-    module_name, _, attr = _project_scripts()["eltdx"].partition(":")
+    module_name, _, attr = _project_scripts()["etdx"].partition(":")
     module = importlib.import_module(module_name)
     assert getattr(module, attr)(["version"]) == 0
 
@@ -81,7 +81,7 @@ def test_console_script_entry_runs() -> None:
 def test_console_script_help_exits_zero(argv: list[str]) -> None:
     """help 由 argparse 直接处理，走 ``SystemExit(0)``。"""
 
-    module_name, _, attr = _project_scripts()["eltdx"].partition(":")
+    module_name, _, attr = _project_scripts()["etdx"].partition(":")
     module = importlib.import_module(module_name)
     with pytest.raises(SystemExit) as excinfo:
         getattr(module, attr)(argv)

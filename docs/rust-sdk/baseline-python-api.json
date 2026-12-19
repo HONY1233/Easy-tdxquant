@@ -10,17 +10,17 @@
     "annotated_class_fields": 1220
   },
   "entry_points": {
-    "eltdx": "eltdx.cli:main",
-    "eltdx-smoke": "eltdx.cli:smoke",
-    "eltdx-f10-smoke": "eltdx.cli:f10_smoke",
-    "eltdx-mcp": "eltdx.mcp:main",
-    "eltdx-http": "eltdx.http_server:main"
+    "etdx": "etdx.cli:main",
+    "etdx-smoke": "etdx.cli:smoke",
+    "etdx-f10-smoke": "etdx.cli:f10_smoke",
+    "etdx-mcp": "etdx.mcp:main",
+    "etdx-http": "etdx.http_server:main"
   },
   "modules": [
     {
-      "path": "src/eltdx/__init__.py",
-      "module": "eltdx",
-      "source_sha256": "5bc37257558904e51cbccc241f0bd0da0529c4ed26321c6124b021772e57819d",
+      "path": "src/etdx/__init__.py",
+      "module": "etdx",
+      "source_sha256": "863f085622dbf4d49f553807b1bfa5410d755f0f641142af2138d5e5ff53bb3b",
       "scope": "public_candidate",
       "all": {
         "expression": "['TradeBatch', 'AuctionData', 'DailyPriceLimit', 'DailyPriceLimitTable', 'DailyShareCapital', 'DailyShareCapitalTable', 'Client', 'F10Client', 'F10Response', 'BoardMember', 'BoardMemberTable', 'F10ResultSet', 'IndexMember', 'IndexMemberTable', 'IndexTrackingProduct', 'IndexTrackingTable', 'IpoCalendar', 'IpoEntry', 'LimitBoardLadder', 'LimitBoardLadderRow', 'HelperApi', 'LimitLadderTable', 'RealtimeRankRow', 'RealtimeRankTable', 'ShortlineIndicator', 'ShortlineIndicatorTable', 'StockProfile', 'StockProfileTable', 'StockTopic', 'StockTopics', 'TdxClient', 'TopicStock', 'TopicStockTable', 'ThemeStrengthRow', 'ThemeStrengthTable', 'BoardQuoteRow', 'BoardQuoteTable', 'BoardMemberQuoteTable', 'BlockMeta', 'CompanyInfoCategory', 'ExMarket', 'ExTdxClient', 'FundFlow', 'MacClient', 'MacExClient', 'Market', 'MarketStat', 'WorkdayService', '__version__', 'to_json', 'to_jsonable']",
@@ -347,9 +347,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/__main__.py",
-      "module": "eltdx.__main__",
-      "source_sha256": "1f49e343c567794c8e8033809e1d834a804c090643cf58fb1b6df5ab1a401bd0",
+      "path": "src/etdx/__main__.py",
+      "module": "etdx.__main__",
+      "source_sha256": "e652037f4ddcb976cc7ff73ebd5eea8c903a41e4f856ad6ea6bc449c9e20a928",
       "scope": "internal_support",
       "all": null,
       "imports": [
@@ -364,7 +364,7 @@
           ]
         },
         {
-          "from": "eltdx.cli",
+          "from": "etdx.cli",
           "level": 0,
           "names": [
             {
@@ -379,9 +379,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/_bar_time.py",
-      "module": "eltdx._bar_time",
-      "source_sha256": "bb9554e5eef23757add6f399c98f670b65924553dab26f9668b0e86157ab1085",
+      "path": "src/etdx/_bar_time.py",
+      "module": "etdx._bar_time",
+      "source_sha256": "ca7be6cf20dc0dd37a11cea3008dd26bb3657a1343e8922c2ce3db0d97649627",
       "scope": "internal_support",
       "all": {
         "expression": "['BAR_TIME_END', 'BAR_TIME_START', 'EX_CATEGORY_MINUTES', 'KLINES_RAW_MINUTES', 'MAC_PERIOD_MINUTES', 'VALID_BAR_TIMES', 'align_datetime_bars', 'align_hour_minute_bars', 'align_time_bars', 'category_to_minutes', 'check_bar_time', 'kline_period_minutes', 'period_to_minutes']",
@@ -649,9 +649,9 @@
       ]
     },
     {
-      "path": "src/eltdx/_command.py",
-      "module": "eltdx._command",
-      "source_sha256": "148f220ecacc12346e41005be7101e9af54f5c18a121afdc6ef79c1f54390d56",
+      "path": "src/etdx/_command.py",
+      "module": "etdx._command",
+      "source_sha256": "0d695e780ba0798094ca9f9dca76b40e154c4732ad05f738d3c02737eb06ce1b",
       "scope": "internal_support",
       "all": {
         "expression": "['BaseCommand']",
@@ -771,9 +771,9 @@
       ]
     },
     {
-      "path": "src/eltdx/_native_abi.py",
-      "module": "eltdx._native_abi",
-      "source_sha256": "19718aa71f508dfbf82ef82c107bc32b880a29a7c41677399694a7a1a5c8cc96",
+      "path": "src/etdx/_native_abi.py",
+      "module": "etdx._native_abi",
+      "source_sha256": "40ca69c0bd686f79e06c9d2edfbfa5853921a16f684db9da363867d8b9c1bd5b",
       "scope": "internal_support",
       "all": {
         "expression": "['EXPECTED_NATIVE_ABI_VERSION', 'load_native', 'require_native_abi']",
@@ -853,9 +853,9 @@
       ]
     },
     {
-      "path": "src/eltdx/_native_models.py",
-      "module": "eltdx._native_models",
-      "source_sha256": "9c4d54962335ec7528bdddc17cf1c3fc5f0796016a14db87bda7560b52dcc546",
+      "path": "src/etdx/_native_models.py",
+      "module": "etdx._native_models",
+      "source_sha256": "5b7b00b6b4d3ac51e95a30aa6a8388a1d332588fb6eed8cdd20c525710df356f",
       "scope": "internal_support",
       "all": {
         "expression": "['push_frame_from_dto', 'response_from_dto']",
@@ -922,7 +922,7 @@
           ]
         },
         {
-          "from": "eltdx.models",
+          "from": "etdx.models",
           "level": 0,
           "names": [
             {
@@ -1129,9 +1129,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/_paths.py",
-      "module": "eltdx._paths",
-      "source_sha256": "dc2180db0d7476acf133123dda01ccafbacee39a9ed6ba9fd78c7b96442e7536",
+      "path": "src/etdx/_paths.py",
+      "module": "etdx._paths",
+      "source_sha256": "47e8cad30ff356fe63373545b21107126af630b41c0dace7325a5595f3b1bd33",
       "scope": "internal_support",
       "all": {
         "expression": "['ENV_DATA_DIR', 'data_dir']",
@@ -1198,14 +1198,14 @@
         {
           "name": "ENV_DATA_DIR",
           "line": 16,
-          "value_expr": "'ELTDX_DATA_DIR'"
+          "value_expr": "'ETDX_DATA_DIR'"
         }
       ]
     },
     {
-      "path": "src/eltdx/api/__init__.py",
-      "module": "eltdx.api",
-      "source_sha256": "5c94c6cbda5322abce593577b8f1befa09beb41fd40d1c615c487e04af2db2a2",
+      "path": "src/etdx/api/__init__.py",
+      "module": "etdx.api",
+      "source_sha256": "afa017b54f383a8705ce69c5a9c94ca30ec1be8747870c18fbcf89e7d7911a17",
       "scope": "public_candidate",
       "all": {
         "expression": "['AuctionApi', 'BarApi', 'DelistedBarApi', 'CodeApi', 'CorporateApi', 'LimitApi', 'MinuteApi', 'MoneyFlowApi', 'QuoteApi', 'QuoteSubscription', 'ResourceApi', 'SessionApi', 'TradeApi', 'ping']",
@@ -1373,9 +1373,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/api/_batch.py",
-      "module": "eltdx.api._batch",
-      "source_sha256": "6f93a2dddfb4416d8248506dd10ba0620c911adf6dfb90ebb2bcf77dbd9a1dfb",
+      "path": "src/etdx/api/_batch.py",
+      "module": "etdx.api._batch",
+      "source_sha256": "fe8b5d8d077fa0e7fe644f4f3b4997786500518bca8651e096894c32f2bdd14b",
       "scope": "internal_support",
       "all": null,
       "imports": [
@@ -1414,7 +1414,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -1432,7 +1432,7 @@
           ]
         },
         {
-          "from": "eltdx.models",
+          "from": "etdx.models",
           "level": 0,
           "names": [
             {
@@ -1442,7 +1442,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.unit",
+          "from": "etdx.protocol.unit",
           "level": 0,
           "names": [
             {
@@ -1496,9 +1496,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/api/auctions.py",
-      "module": "eltdx.api.auctions",
-      "source_sha256": "34b7213b84feb68edffa17aa27b4980ebb7a06c9b73c119dc890b6daf73d04ad",
+      "path": "src/etdx/api/auctions.py",
+      "module": "etdx.api.auctions",
+      "source_sha256": "407176ed8219816ee7795ce7a31b0b146ac6bec9080b41e4d4af635d2b0b3868",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -1533,7 +1533,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.commands",
+          "from": "etdx.protocol.commands",
           "level": 0,
           "names": [
             {
@@ -1543,7 +1543,7 @@
           ]
         },
         {
-          "from": "eltdx.transport",
+          "from": "etdx.transport",
           "level": 0,
           "names": [
             {
@@ -1656,9 +1656,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/api/bars.py",
-      "module": "eltdx.api.bars",
-      "source_sha256": "a4023afc1d372bd945c9e1179254fa24a735e0974416f20230b25b210c0e4c95",
+      "path": "src/etdx/api/bars.py",
+      "module": "etdx.api.bars",
+      "source_sha256": "0363f4aa05c59cc366a8c2ae1f15cf8da2bd16f08fdcb4e59ed37e3de34b44d8",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -1703,7 +1703,7 @@
           ]
         },
         {
-          "from": "eltdx._bar_time",
+          "from": "etdx._bar_time",
           "level": 0,
           "names": [
             {
@@ -1721,7 +1721,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.constants",
+          "from": "etdx.protocol.constants",
           "level": 0,
           "names": [
             {
@@ -1731,7 +1731,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.unit",
+          "from": "etdx.protocol.unit",
           "level": 0,
           "names": [
             {
@@ -1883,9 +1883,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/api/base.py",
-      "module": "eltdx.api.base",
-      "source_sha256": "4eaee73dbb8f3669ba4dc1498bb6670e61f6ea42b172eaf25224ad0b2040a909",
+      "path": "src/etdx/api/base.py",
+      "module": "etdx.api.base",
+      "source_sha256": "9f09954a8fd311f6113785ac5c13f8514b0e22ec425b0c1c7254da87e379d0e8",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -1920,7 +1920,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.commands",
+          "from": "etdx.protocol.commands",
           "level": 0,
           "names": [
             {
@@ -1930,7 +1930,7 @@
           ]
         },
         {
-          "from": "eltdx.transport",
+          "from": "etdx.transport",
           "level": 0,
           "names": [
             {
@@ -1996,9 +1996,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/api/codes.py",
-      "module": "eltdx.api.codes",
-      "source_sha256": "35a6e98f851ea25b981715f843ac5846cb546485974a43f3c03a565bcb0a79c8",
+      "path": "src/etdx/api/codes.py",
+      "module": "etdx.api.codes",
+      "source_sha256": "45997d64eca99555b7ffd2ae639972c8ced4006992aa34bf0dce09bb13a1a13e",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -2023,7 +2023,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.constants",
+          "from": "etdx.protocol.constants",
           "level": 0,
           "names": [
             {
@@ -2533,8 +2533,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/api/company_info.py",
-      "module": "eltdx.api.company_info",
+      "path": "src/etdx/api/company_info.py",
+      "module": "etdx.api.company_info",
       "source_sha256": "7d779ae536d378b8657444343fbc8adf6807e8f917aa766c99d5af6ca5eff0e8",
       "scope": "public_candidate",
       "all": null,
@@ -2663,9 +2663,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/api/corporate.py",
-      "module": "eltdx.api.corporate",
-      "source_sha256": "2719dfd36029ea6b2dbb79a058882afa4a796618aaead23a0dad42b807860c9c",
+      "path": "src/etdx/api/corporate.py",
+      "module": "etdx.api.corporate",
+      "source_sha256": "9b03af607f50b7fabeef6fa9774f1f0696322d4563d6b3619e470230e71a7cff",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -2710,7 +2710,7 @@
           ]
         },
         {
-          "from": "eltdx.equity",
+          "from": "etdx.equity",
           "level": 0,
           "names": [
             {
@@ -2720,7 +2720,7 @@
           ]
         },
         {
-          "from": "eltdx.models",
+          "from": "etdx.models",
           "level": 0,
           "names": [
             {
@@ -2738,7 +2738,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.constants",
+          "from": "etdx.protocol.constants",
           "level": 0,
           "names": [
             {
@@ -2752,7 +2752,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.unit",
+          "from": "etdx.protocol.unit",
           "level": 0,
           "names": [
             {
@@ -2936,9 +2936,9 @@
       ]
     },
     {
-      "path": "src/eltdx/api/delisted_bars.py",
-      "module": "eltdx.api.delisted_bars",
-      "source_sha256": "7c43d2559e881e6f8dfd687451de4d65b41ba10ec5897c9a759feb16b3eb56af",
+      "path": "src/etdx/api/delisted_bars.py",
+      "module": "etdx.api.delisted_bars",
+      "source_sha256": "0897cca8759e83e6d67c0148ba00c9ca925e5363f4e3b4dfe97f71099cbca013",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -2983,7 +2983,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.constants",
+          "from": "etdx.protocol.constants",
           "level": 0,
           "names": [
             {
@@ -2993,7 +2993,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.unit",
+          "from": "etdx.protocol.unit",
           "level": 0,
           "names": [
             {
@@ -3134,9 +3134,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/api/health.py",
-      "module": "eltdx.api.health",
-      "source_sha256": "a561a9a313c8ebeced01e7870c2fb16d1ab5c7bd0cc449aa61ae974937e30dac",
+      "path": "src/etdx/api/health.py",
+      "module": "etdx.api.health",
+      "source_sha256": "bc3f20b7dd6fd1a2ed034751486b5ab5947f8600d2c83ce71c00c0973e5e337a",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -3184,8 +3184,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/api/limits.py",
-      "module": "eltdx.api.limits",
+      "path": "src/etdx/api/limits.py",
+      "module": "etdx.api.limits",
       "source_sha256": "cb858322e0c4ebe21dc2913f9092cbec43fa634d25f8d871785c108f6cd917c8",
       "scope": "public_candidate",
       "all": null,
@@ -3286,9 +3286,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/api/minutes.py",
-      "module": "eltdx.api.minutes",
-      "source_sha256": "58970c668516026b4de78d18381364a0c0ac3057f2fee3c271d71b731c1ed55d",
+      "path": "src/etdx/api/minutes.py",
+      "module": "etdx.api.minutes",
+      "source_sha256": "e34f15e2ee9d59d572bbcdc43ee7d0b906b5b6afdfac7b0f2a4031e533a51494",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -3323,7 +3323,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.unit",
+          "from": "etdx.protocol.unit",
           "level": 0,
           "names": [
             {
@@ -3636,9 +3636,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/api/money_flow.py",
-      "module": "eltdx.api.money_flow",
-      "source_sha256": "33e18a309e2919238a3b1573d983f8b23ab0e9e493f1c1638ef97c1ce70a153e",
+      "path": "src/etdx/api/money_flow.py",
+      "module": "etdx.api.money_flow",
+      "source_sha256": "b6f5c8e34c4d2afc535ef0aa06528c6bb063045935d602916133643166dd0404",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -3693,7 +3693,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -3703,7 +3703,7 @@
           ]
         },
         {
-          "from": "eltdx.models",
+          "from": "etdx.models",
           "level": 0,
           "names": [
             {
@@ -3717,7 +3717,7 @@
           ]
         },
         {
-          "from": "eltdx.models.money_flow",
+          "from": "etdx.models.money_flow",
           "level": 0,
           "names": [
             {
@@ -3727,7 +3727,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.constants",
+          "from": "etdx.protocol.constants",
           "level": 0,
           "names": [
             {
@@ -3741,7 +3741,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.unit",
+          "from": "etdx.protocol.unit",
           "level": 0,
           "names": [
             {
@@ -3964,9 +3964,9 @@
       ]
     },
     {
-      "path": "src/eltdx/api/quotes.py",
-      "module": "eltdx.api.quotes",
-      "source_sha256": "dc866e90ac35b346296779078b8a26e985bf2b009c4291e50997b74b7fd95c6b",
+      "path": "src/etdx/api/quotes.py",
+      "module": "etdx.api.quotes",
+      "source_sha256": "401359ac6aaa8a3fb7ba73522e759afb180b74ab1c10e50c74fbb0f7ba88fcc5",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -4377,9 +4377,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/api/resources.py",
-      "module": "eltdx.api.resources",
-      "source_sha256": "0983bed8fc236b2c0d4f6129df8438cb1c24372dbcfce6dc021d0ba9f2b5bb6d",
+      "path": "src/etdx/api/resources.py",
+      "module": "etdx.api.resources",
+      "source_sha256": "ae952867b75f785b27889f2a21d9890193dbd3aff1978f10e5bdad31ec65d6e2",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -4438,7 +4438,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -4452,7 +4452,7 @@
           ]
         },
         {
-          "from": "eltdx.models",
+          "from": "etdx.models",
           "level": 0,
           "names": [
             {
@@ -4466,7 +4466,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.constants",
+          "from": "etdx.protocol.constants",
           "level": 0,
           "names": [
             {
@@ -4480,7 +4480,7 @@
           ]
         },
         {
-          "from": "eltdx.stats",
+          "from": "etdx.stats",
           "level": 0,
           "names": [
             {
@@ -4494,7 +4494,7 @@
           ]
         },
         {
-          "from": "eltdx.transport",
+          "from": "etdx.transport",
           "level": 0,
           "names": [
             {
@@ -4665,8 +4665,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/api/session.py",
-      "module": "eltdx.api.session",
+      "path": "src/etdx/api/session.py",
+      "module": "etdx.api.session",
       "source_sha256": "e2a662ce166f293058a047c079496fb84f25d6a3c6aecf60692c94329f992bdc",
       "scope": "public_candidate",
       "all": null,
@@ -4763,9 +4763,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/api/subscription.py",
-      "module": "eltdx.api.subscription",
-      "source_sha256": "b5de56c068ca9fb52eedda3ea296bcc28d2b50d683659bf18cdf01d91b9a188b",
+      "path": "src/etdx/api/subscription.py",
+      "module": "etdx.api.subscription",
+      "source_sha256": "874696ac83a6dab7c268a8be570c391621251c52882336a5eeda998f06e216b7",
       "scope": "public_candidate",
       "all": {
         "expression": "['QuoteSubscription']",
@@ -4843,7 +4843,7 @@
           ]
         },
         {
-          "from": "eltdx.models.quote",
+          "from": "etdx.models.quote",
           "level": 0,
           "names": [
             {
@@ -4857,7 +4857,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.unit",
+          "from": "etdx.protocol.unit",
           "level": 0,
           "names": [
             {
@@ -5159,9 +5159,9 @@
       ]
     },
     {
-      "path": "src/eltdx/api/trades.py",
-      "module": "eltdx.api.trades",
-      "source_sha256": "404ed8f6a901b00da32f1441002336b4e14072ee4d919bb7d26d801e6e770d94",
+      "path": "src/etdx/api/trades.py",
+      "module": "etdx.api.trades",
+      "source_sha256": "68acb4969530da6c232b9fc7ae5f528b1af100ba4cce7ad8b6916693091bc2db",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -5220,7 +5220,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.constants",
+          "from": "etdx.protocol.constants",
           "level": 0,
           "names": [
             {
@@ -5230,7 +5230,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.unit",
+          "from": "etdx.protocol.unit",
           "level": 0,
           "names": [
             {
@@ -5240,7 +5240,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.commands",
+          "from": "etdx.protocol.commands",
           "level": 0,
           "names": [
             {
@@ -5250,7 +5250,7 @@
           ]
         },
         {
-          "from": "eltdx.models",
+          "from": "etdx.models",
           "level": 0,
           "names": [
             {
@@ -5849,9 +5849,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/cli.py",
-      "module": "eltdx.cli",
-      "source_sha256": "b9933e9473b3bd0c546b659d95c70f8f5771458c1ce2c1907c155d519a7ad531",
+      "path": "src/etdx/cli.py",
+      "module": "etdx.cli",
+      "source_sha256": "43ef89a5b818cb735dbe3311b0da9d40c6f596b3370475b43a32e94f5864e709",
       "scope": "public_candidate",
       "all": {
         "expression": "['main', 'build_parser', 'smoke', 'f10_smoke']",
@@ -5954,7 +5954,7 @@
           ]
         },
         {
-          "from": "eltdx.f10_smoke",
+          "from": "etdx.f10_smoke",
           "level": 0,
           "names": [
             {
@@ -5964,7 +5964,7 @@
           ]
         },
         {
-          "from": "eltdx.serialization",
+          "from": "etdx.serialization",
           "level": 0,
           "names": [
             {
@@ -5978,7 +5978,7 @@
           ]
         },
         {
-          "from": "eltdx.smoke",
+          "from": "etdx.smoke",
           "level": 0,
           "names": [
             {
@@ -6413,9 +6413,9 @@
       ]
     },
     {
-      "path": "src/eltdx/client.py",
-      "module": "eltdx.client",
-      "source_sha256": "357e19dba0c1e3150ae8449b5a1796ab163e4a7baa93c0296eb9769065ed8047",
+      "path": "src/etdx/client.py",
+      "module": "etdx.client",
+      "source_sha256": "28bf22dc87b96fd5b9a8348c91958f85d39bf4af9dfc125b839e1370f742f0be",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -7290,9 +7290,9 @@
       ]
     },
     {
-      "path": "src/eltdx/equity.py",
-      "module": "eltdx.equity",
-      "source_sha256": "98de5b7ebbd8382de78e58427e4d97f0a4dc79408d68dfb69dcd8f6bf5209fbb",
+      "path": "src/etdx/equity.py",
+      "module": "etdx.equity",
+      "source_sha256": "8938448a2d2d1998e8c416db85aafbed4c4a421997bfa0f5649a0bb337550ce3",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -7317,7 +7317,7 @@
           ]
         },
         {
-          "from": "eltdx.models",
+          "from": "etdx.models",
           "level": 0,
           "names": [
             {
@@ -7339,7 +7339,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.unit",
+          "from": "etdx.protocol.unit",
           "level": 0,
           "names": [
             {
@@ -7390,9 +7390,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/__init__.py",
-      "module": "eltdx.ex",
-      "source_sha256": "35acf2e00ab0188f5a8122b8a5fa9f94aac92cccd4b88eaef4c948b62a37e661",
+      "path": "src/etdx/ex/__init__.py",
+      "module": "etdx.ex",
+      "source_sha256": "2c035b14f1ed8ad112b8b1cffdf42757521d741695e7ffc4cc9191d90c55c053",
       "scope": "public_candidate",
       "all": {
         "expression": "['ExTdxClient', 'MacExClient', 'ExMarket', 'DEFAULT_EX_HOSTS', 'DEFAULT_EX_PORT', 'EX_HOSTS_ENV', 'KNOWN_EX_HOSTS', 'KNOWN_EX_MARKETS', 'MAC_EX_HOSTS', 'PROBE_VERIFIED_EX_HOSTS', 'ex_server_file_path', 'load_ex_hosts', 'save_ex_hosts']",
@@ -7424,7 +7424,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.client",
+          "from": "etdx.ex.client",
           "level": 0,
           "names": [
             {
@@ -7434,7 +7434,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.enums",
+          "from": "etdx.ex.enums",
           "level": 0,
           "names": [
             {
@@ -7444,7 +7444,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.hosts",
+          "from": "etdx.ex.hosts",
           "level": 0,
           "names": [
             {
@@ -7486,7 +7486,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.models",
+          "from": "etdx.ex.models",
           "level": 0,
           "names": [
             {
@@ -7501,9 +7501,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/_binary.py",
-      "module": "eltdx.ex._binary",
-      "source_sha256": "1f2ab5282af8735fc9d4a7a12c45825afff0215c04b6921d60a787e62e85eebf",
+      "path": "src/etdx/ex/_binary.py",
+      "module": "etdx.ex._binary",
+      "source_sha256": "5fc05ecc1cb8f353faed313a4707ab38d8e65419de372fdcaba1ac3945342bb4",
       "scope": "internal_support",
       "all": {
         "expression": "['require_bytes', 'unpack_from', 'slice_bytes']",
@@ -7545,7 +7545,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -7675,9 +7675,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/_hk_transaction.py",
-      "module": "eltdx.ex._hk_transaction",
-      "source_sha256": "8f81b37ac23e567266f57068131cfe946edb38a8a8e6d21e46d7f89d916b0af8",
+      "path": "src/etdx/ex/_hk_transaction.py",
+      "module": "etdx.ex._hk_transaction",
+      "source_sha256": "e0ecda51fc35e50a423fb13b2913a7c0732e385582b7fb1cca3cc1db7042f3b2",
       "scope": "internal_support",
       "all": {
         "expression": "['HK_STOCK_MARKETS', 'SyncExecute', 'is_hk_stock_market', '_fetch_hk_transactions_sync', '_fetch_all_hk_transactions_sync']",
@@ -7735,7 +7735,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.base",
+          "from": "etdx.ex.commands.base",
           "level": 0,
           "names": [
             {
@@ -7745,7 +7745,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.get_transaction",
+          "from": "etdx.ex.commands.get_transaction",
           "level": 0,
           "names": [
             {
@@ -7759,7 +7759,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.mac_models",
+          "from": "etdx.ex.mac_models",
           "level": 0,
           "names": [
             {
@@ -7769,7 +7769,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.models",
+          "from": "etdx.ex.models",
           "level": 0,
           "names": [
             {
@@ -7808,9 +7808,9 @@
       ]
     },
     {
-      "path": "src/eltdx/ex/client.py",
-      "module": "eltdx.ex.client",
-      "source_sha256": "2173413b3ef6f888b4891a801fd32a3d93cac8a99c801c6afd2b5b82cb320782",
+      "path": "src/etdx/ex/client.py",
+      "module": "etdx.ex.client",
+      "source_sha256": "17448a84d4eef6d7a58cad3f99e0fa1a29dfae025492468d9d2e37c210aba605",
       "scope": "public_candidate",
       "all": {
         "expression": "['ExTdxClient']",
@@ -7860,7 +7860,7 @@
           ]
         },
         {
-          "from": "eltdx._bar_time",
+          "from": "etdx._bar_time",
           "level": 0,
           "names": [
             {
@@ -7886,7 +7886,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.base",
+          "from": "etdx.ex.commands.base",
           "level": 0,
           "names": [
             {
@@ -7896,7 +7896,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.get_history_bars_range",
+          "from": "etdx.ex.commands.get_history_bars_range",
           "level": 0,
           "names": [
             {
@@ -7906,7 +7906,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.get_instrument_bars",
+          "from": "etdx.ex.commands.get_instrument_bars",
           "level": 0,
           "names": [
             {
@@ -7916,7 +7916,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.get_instrument_count",
+          "from": "etdx.ex.commands.get_instrument_count",
           "level": 0,
           "names": [
             {
@@ -7926,7 +7926,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.get_instrument_info",
+          "from": "etdx.ex.commands.get_instrument_info",
           "level": 0,
           "names": [
             {
@@ -7936,7 +7936,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.get_instrument_quote",
+          "from": "etdx.ex.commands.get_instrument_quote",
           "level": 0,
           "names": [
             {
@@ -7946,7 +7946,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.get_instrument_quote_list",
+          "from": "etdx.ex.commands.get_instrument_quote_list",
           "level": 0,
           "names": [
             {
@@ -7956,7 +7956,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.get_markets",
+          "from": "etdx.ex.commands.get_markets",
           "level": 0,
           "names": [
             {
@@ -7966,7 +7966,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.get_minute_time",
+          "from": "etdx.ex.commands.get_minute_time",
           "level": 0,
           "names": [
             {
@@ -7980,7 +7980,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.get_transaction",
+          "from": "etdx.ex.commands.get_transaction",
           "level": 0,
           "names": [
             {
@@ -7994,7 +7994,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.hosts",
+          "from": "etdx.ex.hosts",
           "level": 0,
           "names": [
             {
@@ -8008,7 +8008,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.models",
+          "from": "etdx.ex.models",
           "level": 0,
           "names": [
             {
@@ -8038,7 +8038,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.transport.sync",
+          "from": "etdx.ex.transport.sync",
           "level": 0,
           "names": [
             {
@@ -8072,7 +8072,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -8852,8 +8852,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/commands/__init__.py",
-      "module": "eltdx.ex.commands",
+      "path": "src/etdx/ex/commands/__init__.py",
+      "module": "etdx.ex.commands",
       "source_sha256": "4db186fbd395b055e15e0b8dec9c5655135e9ff1fa9d55241252f5427d6d734f",
       "scope": "public_candidate",
       "all": null,
@@ -8863,9 +8863,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/commands/base.py",
-      "module": "eltdx.ex.commands.base",
-      "source_sha256": "1c21dffc515a2a3b7e00e6fae4f3cdb046d5396d8297bdd62e162079cb965031",
+      "path": "src/etdx/ex/commands/base.py",
+      "module": "etdx.ex.commands.base",
+      "source_sha256": "6718693cf5a5180f4f3658f6de786823565def1a1efe63309afdb6b0f7eb2920",
       "scope": "public_candidate",
       "all": {
         "expression": "['BaseCommand']",
@@ -8885,7 +8885,7 @@
           ]
         },
         {
-          "from": "eltdx._command",
+          "from": "etdx._command",
           "level": 0,
           "names": [
             {
@@ -8900,9 +8900,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/commands/get_history_bars_range.py",
-      "module": "eltdx.ex.commands.get_history_bars_range",
-      "source_sha256": "c55bd6ea619c5abdb5105d295e330961a5d52e3da23f4334f3931255ffc74d42",
+      "path": "src/etdx/ex/commands/get_history_bars_range.py",
+      "module": "etdx.ex.commands.get_history_bars_range",
+      "source_sha256": "5b6dea7ffe57e41fc2cc3be46e437ad6de3d85faa5efc15a347285069a411f16",
       "scope": "public_candidate",
       "all": {
         "expression": "['GetExHistoryInstrumentBarsRangeCmd']",
@@ -8932,7 +8932,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.base",
+          "from": "etdx.ex.commands.base",
           "level": 0,
           "names": [
             {
@@ -8942,7 +8942,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.models",
+          "from": "etdx.ex.models",
           "level": 0,
           "names": [
             {
@@ -9058,9 +9058,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/commands/get_instrument_bars.py",
-      "module": "eltdx.ex.commands.get_instrument_bars",
-      "source_sha256": "de8f3644c2342bc18c471ae650dd6aae7aeccb3689b84f2b3622e1673d51220e",
+      "path": "src/etdx/ex/commands/get_instrument_bars.py",
+      "module": "etdx.ex.commands.get_instrument_bars",
+      "source_sha256": "4a2cec66206a9df0d1dd833f90d157b6d3b1dc6c3f96dde0fcfa87f608525b1c",
       "scope": "public_candidate",
       "all": {
         "expression": "['GetExInstrumentBarsCmd']",
@@ -9090,7 +9090,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.base",
+          "from": "etdx.ex.commands.base",
           "level": 0,
           "names": [
             {
@@ -9100,7 +9100,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.datetime_",
+          "from": "etdx.ex.datetime_",
           "level": 0,
           "names": [
             {
@@ -9110,7 +9110,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.models",
+          "from": "etdx.ex.models",
           "level": 0,
           "names": [
             {
@@ -9233,9 +9233,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/commands/get_instrument_count.py",
-      "module": "eltdx.ex.commands.get_instrument_count",
-      "source_sha256": "eb1a0b52bc40a7125e1ba19f46093815b94e635e653f07eb28ed7585fb4d715d",
+      "path": "src/etdx/ex/commands/get_instrument_count.py",
+      "module": "etdx.ex.commands.get_instrument_count",
+      "source_sha256": "c69df7edf469d5749568b3b2c70151803498f84302995184e88c1113c710c63d",
       "scope": "public_candidate",
       "all": {
         "expression": "['GetExInstrumentCountCmd']",
@@ -9255,7 +9255,7 @@
           ]
         },
         {
-          "from": "eltdx.ex._binary",
+          "from": "etdx.ex._binary",
           "level": 0,
           "names": [
             {
@@ -9265,7 +9265,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.base",
+          "from": "etdx.ex.commands.base",
           "level": 0,
           "names": [
             {
@@ -9336,9 +9336,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/commands/get_instrument_info.py",
-      "module": "eltdx.ex.commands.get_instrument_info",
-      "source_sha256": "24cf25851aaee07c378e9751328637ed5974244ec53c864376eba13a4c41baf9",
+      "path": "src/etdx/ex/commands/get_instrument_info.py",
+      "module": "etdx.ex.commands.get_instrument_info",
+      "source_sha256": "445c4e0c356841e0138c3462f7a7846b72ca4d3c4e4497c6178bcd6ff288e89b",
       "scope": "public_candidate",
       "all": {
         "expression": "['GetExInstrumentInfoCmd']",
@@ -9368,7 +9368,7 @@
           ]
         },
         {
-          "from": "eltdx.ex._binary",
+          "from": "etdx.ex._binary",
           "level": 0,
           "names": [
             {
@@ -9378,7 +9378,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.base",
+          "from": "etdx.ex.commands.base",
           "level": 0,
           "names": [
             {
@@ -9388,7 +9388,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.models",
+          "from": "etdx.ex.models",
           "level": 0,
           "names": [
             {
@@ -9490,9 +9490,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/commands/get_instrument_quote.py",
-      "module": "eltdx.ex.commands.get_instrument_quote",
-      "source_sha256": "56c51707b500b85f492fc85b76136f4a121e739f07b809c26a4bdf076c6d1655",
+      "path": "src/etdx/ex/commands/get_instrument_quote.py",
+      "module": "etdx.ex.commands.get_instrument_quote",
+      "source_sha256": "81b8f767e7b14c0b75130a19a481ca3ff7043394d17fc64ba873673205942e5d",
       "scope": "public_candidate",
       "all": {
         "expression": "['GetExInstrumentQuoteCmd']",
@@ -9522,7 +9522,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.base",
+          "from": "etdx.ex.commands.base",
           "level": 0,
           "names": [
             {
@@ -9532,7 +9532,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.models",
+          "from": "etdx.ex.models",
           "level": 0,
           "names": [
             {
@@ -9634,9 +9634,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/commands/get_instrument_quote_list.py",
-      "module": "eltdx.ex.commands.get_instrument_quote_list",
-      "source_sha256": "ddc9e416773e940ed82314203dbb60acda138072920d484919746be5b8e8082d",
+      "path": "src/etdx/ex/commands/get_instrument_quote_list.py",
+      "module": "etdx.ex.commands.get_instrument_quote_list",
+      "source_sha256": "af394c62ad6b14f077af14de11bd5139c7e1dd165af7fe256127f93187eeaf3f",
       "scope": "public_candidate",
       "all": {
         "expression": "['GetExInstrumentQuoteListCmd']",
@@ -9676,7 +9676,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.base",
+          "from": "etdx.ex.commands.base",
           "level": 0,
           "names": [
             {
@@ -9792,9 +9792,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/commands/get_markets.py",
-      "module": "eltdx.ex.commands.get_markets",
-      "source_sha256": "bc3b0bc3490aab819138f0c9af9fadfd5c1ed3c59475f7b85792278d7376d957",
+      "path": "src/etdx/ex/commands/get_markets.py",
+      "module": "etdx.ex.commands.get_markets",
+      "source_sha256": "5236fe9ef0888859462a25f0fd5d41550fd1ca90215e2e81a226dba129a27344",
       "scope": "public_candidate",
       "all": {
         "expression": "['GetExMarketsCmd']",
@@ -9824,7 +9824,7 @@
           ]
         },
         {
-          "from": "eltdx.ex._binary",
+          "from": "etdx.ex._binary",
           "level": 0,
           "names": [
             {
@@ -9834,7 +9834,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.base",
+          "from": "etdx.ex.commands.base",
           "level": 0,
           "names": [
             {
@@ -9844,7 +9844,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.models",
+          "from": "etdx.ex.models",
           "level": 0,
           "names": [
             {
@@ -9915,9 +9915,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/commands/get_minute_time.py",
-      "module": "eltdx.ex.commands.get_minute_time",
-      "source_sha256": "b04aa614c7d546dbfb8b3d714b26fcbafcb7326ecb29301b99166498437cb36a",
+      "path": "src/etdx/ex/commands/get_minute_time.py",
+      "module": "etdx.ex.commands.get_minute_time",
+      "source_sha256": "8b05c2ccc28080257414dd11cd1411585b37ac285e7086eb0c47bf52aaffa5bd",
       "scope": "public_candidate",
       "all": {
         "expression": "['GetExMinuteTimeDataCmd', 'GetExHistoryMinuteTimeDataCmd']",
@@ -9948,7 +9948,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.base",
+          "from": "etdx.ex.commands.base",
           "level": 0,
           "names": [
             {
@@ -9958,7 +9958,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.models",
+          "from": "etdx.ex.models",
           "level": 0,
           "names": [
             {
@@ -10153,9 +10153,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/commands/get_transaction.py",
-      "module": "eltdx.ex.commands.get_transaction",
-      "source_sha256": "f2d6c21220cdd86b95c87eeabbbc24747480e52576f2196353ec785ae786e1de",
+      "path": "src/etdx/ex/commands/get_transaction.py",
+      "module": "etdx.ex.commands.get_transaction",
+      "source_sha256": "4f0fe82e395939c5f245c76ed80e685c034e87544b744d5fc1dd614cd823dcf0",
       "scope": "public_candidate",
       "all": {
         "expression": "['GetExTransactionDataCmd', 'GetExHistoryTransactionDataCmd']",
@@ -10186,7 +10186,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.base",
+          "from": "etdx.ex.commands.base",
           "level": 0,
           "names": [
             {
@@ -10196,7 +10196,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.models",
+          "from": "etdx.ex.models",
           "level": 0,
           "names": [
             {
@@ -10419,9 +10419,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/commands/login.py",
-      "module": "eltdx.ex.commands.login",
-      "source_sha256": "36478bbdffb0f5138be7557282104775c6f38a920f0d21f73ec2f651827feb01",
+      "path": "src/etdx/ex/commands/login.py",
+      "module": "etdx.ex.commands.login",
+      "source_sha256": "8443bb41e8053683915a99652dca57d1a94e1fc115d504eec0b354c9aafb2522",
       "scope": "public_candidate",
       "all": {
         "expression": "['MacExLoginCmd']",
@@ -10451,7 +10451,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.base",
+          "from": "etdx.ex.commands.base",
           "level": 0,
           "names": [
             {
@@ -10522,9 +10522,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/datetime_.py",
-      "module": "eltdx.ex.datetime_",
-      "source_sha256": "39fa194e31c4d26e75eec1e08b1273f58c4fb97ef65cdf89cd1295444faab7c0",
+      "path": "src/etdx/ex/datetime_.py",
+      "module": "etdx.ex.datetime_",
+      "source_sha256": "cf56873128c9e92b8c0466c245df22dd062a38e8bf10d4658df413a2b3d161bd",
       "scope": "public_candidate",
       "all": {
         "expression": "['get_datetime', 'get_datetime_minute', 'get_datetime_day']",
@@ -10546,7 +10546,7 @@
           ]
         },
         {
-          "from": "eltdx.ex._binary",
+          "from": "etdx.ex._binary",
           "level": 0,
           "names": [
             {
@@ -10641,8 +10641,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/enums.py",
-      "module": "eltdx.ex.enums",
+      "path": "src/etdx/ex/enums.py",
+      "module": "etdx.ex.enums",
       "source_sha256": "8e1aea7ca9dfd489c7a757f964a5069827b1a95aa26534f38bed2ae5f5088bb8",
       "scope": "public_candidate",
       "all": {
@@ -10958,9 +10958,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/frame.py",
-      "module": "eltdx.ex.frame",
-      "source_sha256": "322f2ba9b817ff55e65e320978bee537e7c1dc4b5906654a3e5428eb04c86210",
+      "path": "src/etdx/ex/frame.py",
+      "module": "etdx.ex.frame",
+      "source_sha256": "c695d5bdf93025d71788af3275bde4be80a72c10bb4efb150748d21e0316a019",
       "scope": "public_candidate",
       "all": {
         "expression": "['HEADER_SIZE', 'FrameHeader', 'parse_header', 'decompress_body', 'encode_header']",
@@ -11014,7 +11014,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -11024,7 +11024,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.decompress",
+          "from": "etdx.protocol.decompress",
           "level": 0,
           "names": [
             {
@@ -11177,9 +11177,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/hosts.py",
-      "module": "eltdx.ex.hosts",
-      "source_sha256": "4684a6e0cdc3b2e5716cf6121adb457fc178fee7956abe2fee0ddb69e72e696e",
+      "path": "src/etdx/ex/hosts.py",
+      "module": "etdx.ex.hosts",
+      "source_sha256": "a9601fd13a4a9886e7e63118e09089e270052f2d891c409876fd9b7c34706f0c",
       "scope": "public_candidate",
       "all": {
         "expression": "['DEFAULT_EX_HOSTS', 'DEFAULT_EX_PORT', 'EX_HOSTS_ENV', 'EX_SERVER_FILE', 'EX_SERVER_SCHEMA_VERSION', 'KNOWN_EX_HOSTS', 'MAC_EX_HOSTS', 'PROBE_VERIFIED_EX_HOSTS', 'ex_server_file_path', 'load_ex_hosts', 'load_ex_hosts_from_env', 'load_ex_hosts_from_file', 'normalize_ex_host', 'parse_ex_hosts', 'save_ex_hosts']",
@@ -11281,7 +11281,7 @@
           ]
         },
         {
-          "from": "eltdx._paths",
+          "from": "etdx._paths",
           "level": 0,
           "names": [
             {
@@ -11429,9 +11429,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/mac_client.py",
-      "module": "eltdx.ex.mac_client",
-      "source_sha256": "d349e3dc9800eee846d898e065d2d73513099f6c042c22306fb9c923286ff97c",
+      "path": "src/etdx/ex/mac_client.py",
+      "module": "etdx.ex.mac_client",
+      "source_sha256": "c1b62938ca6e4ef2e18b4119acba4d54d4fcc07b12f6075c9b6b5bd1aeb50463",
       "scope": "public_candidate",
       "all": {
         "expression": "['MacExClient', 'Period', 'Adjust', 'FieldBit', 'build_mac_request']",
@@ -11499,7 +11499,7 @@
           ]
         },
         {
-          "from": "eltdx.ex._hk_transaction",
+          "from": "etdx.ex._hk_transaction",
           "level": 0,
           "names": [
             {
@@ -11517,7 +11517,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.base",
+          "from": "etdx.ex.commands.base",
           "level": 0,
           "names": [
             {
@@ -11527,7 +11527,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.get_instrument_count",
+          "from": "etdx.ex.commands.get_instrument_count",
           "level": 0,
           "names": [
             {
@@ -11537,7 +11537,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.get_instrument_info",
+          "from": "etdx.ex.commands.get_instrument_info",
           "level": 0,
           "names": [
             {
@@ -11547,7 +11547,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.login",
+          "from": "etdx.ex.commands.login",
           "level": 0,
           "names": [
             {
@@ -11557,7 +11557,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.hosts",
+          "from": "etdx.ex.hosts",
           "level": 0,
           "names": [
             {
@@ -11571,7 +11571,7 @@
           ]
         },
         {
-          "from": "eltdx.mac.enums",
+          "from": "etdx.mac.enums",
           "level": 0,
           "names": [
             {
@@ -11585,7 +11585,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.models",
+          "from": "etdx.ex.models",
           "level": 0,
           "names": [
             {
@@ -11595,7 +11595,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.mac_commands",
+          "from": "etdx.ex.mac_commands",
           "level": 0,
           "names": [
             {
@@ -11637,7 +11637,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.mac_models",
+          "from": "etdx.ex.mac_models",
           "level": 0,
           "names": [
             {
@@ -11663,7 +11663,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.transport.sync",
+          "from": "etdx.ex.transport.sync",
           "level": 0,
           "names": [
             {
@@ -11677,7 +11677,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -11691,7 +11691,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.enums",
+          "from": "etdx.ex.enums",
           "level": 0,
           "names": [
             {
@@ -11701,7 +11701,7 @@
           ]
         },
         {
-          "from": "eltdx.mac.bitmap",
+          "from": "etdx.mac.bitmap",
           "level": 0,
           "names": [
             {
@@ -11711,7 +11711,7 @@
           ]
         },
         {
-          "from": "eltdx.mac.codec",
+          "from": "etdx.mac.codec",
           "level": 0,
           "names": [
             {
@@ -12496,9 +12496,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/mac_commands.py",
-      "module": "eltdx.ex.mac_commands",
-      "source_sha256": "232595a3bdc665912fb0f09d58051a5c9c276505b1e5d25e0f4cd4ccfff9bde4",
+      "path": "src/etdx/ex/mac_commands.py",
+      "module": "etdx.ex.mac_commands",
+      "source_sha256": "0d15f5b667a92c28c156cc9e172718963a494df198151f520d1adff7daf50d61",
       "scope": "public_candidate",
       "all": {
         "expression": "['DEFAULT_QUOTE_FIELDS', 'Adjust', 'ChartSamplingCmd', 'GoodsListCmd', 'Period', 'SymbolBarCmd', 'SymbolQuotesCmd', 'SymbolTickChartCmd', 'SymbolTransactionCmd']",
@@ -12526,7 +12526,7 @@
           ]
         },
         {
-          "from": "eltdx.mac.bitmap",
+          "from": "etdx.mac.bitmap",
           "level": 0,
           "names": [
             {
@@ -12536,7 +12536,7 @@
           ]
         },
         {
-          "from": "eltdx.mac.commands",
+          "from": "etdx.mac.commands",
           "level": 0,
           "names": [
             {
@@ -12566,7 +12566,7 @@
           ]
         },
         {
-          "from": "eltdx.mac.enums",
+          "from": "etdx.mac.enums",
           "level": 0,
           "names": [
             {
@@ -12585,9 +12585,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/mac_models.py",
-      "module": "eltdx.ex.mac_models",
-      "source_sha256": "1b1cec96eaf2b3d68753102bd5fd6a138e8c417ec766fd07291bfa2a0a6f61f9",
+      "path": "src/etdx/ex/mac_models.py",
+      "module": "etdx.ex.mac_models",
+      "source_sha256": "813ba9965967aa04f6d0dc232270b23d411a33d6f2da00baf70b6771425370ec",
       "scope": "public_candidate",
       "all": {
         "expression": "['GoodsItem', 'MacBar', 'MacQuoteField', 'MacTick', 'MacTickChart', 'MacTransaction']",
@@ -12612,7 +12612,7 @@
           ]
         },
         {
-          "from": "eltdx.mac.models",
+          "from": "etdx.mac.models",
           "level": 0,
           "names": [
             {
@@ -12647,9 +12647,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/models.py",
-      "module": "eltdx.ex.models",
-      "source_sha256": "95a1af2bb8803451a210e4395037196f0b4cd2350409d7a58036e778af20c35a",
+      "path": "src/etdx/ex/models.py",
+      "module": "etdx.ex.models",
+      "source_sha256": "f71a10f968d1b7b91b90dde8e9a9d474bc21f23a0bbe264823b74f61453a9a2d",
       "scope": "public_candidate",
       "all": {
         "expression": "['KNOWN_EX_HOSTS', 'KNOWN_EX_MARKETS', 'MAC_EX_HOSTS', 'ExMarketInfo', 'ExInstrumentInfo', 'ExInstrumentQuote', 'ExInstrumentBar', 'ExMinuteBar', 'ExTransactionRecord']",
@@ -12691,7 +12691,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.hosts",
+          "from": "etdx.ex.hosts",
           "level": 0,
           "names": [
             {
@@ -13264,8 +13264,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/transport/__init__.py",
-      "module": "eltdx.ex.transport",
+      "path": "src/etdx/ex/transport/__init__.py",
+      "module": "etdx.ex.transport",
       "source_sha256": "3b5fdb55c6e8aa4e6452b71c8dc6d7c6440849222788043057d058ca495a57c3",
       "scope": "public_candidate",
       "all": null,
@@ -13275,9 +13275,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/ex/transport/sync.py",
-      "module": "eltdx.ex.transport.sync",
-      "source_sha256": "f0eaa18f78f96047d7e1e2ccfb4613825dfb8bba50ae8428df241555a1163fc8",
+      "path": "src/etdx/ex/transport/sync.py",
+      "module": "etdx.ex.transport.sync",
+      "source_sha256": "fc87179f18f39c4bda70c69cf3a9f68f1096ed6888eea819fe24151e4b819dd0",
       "scope": "public_candidate",
       "all": {
         "expression": "['DEFAULT_PROBE_TIMEOUT', 'DEFAULT_PROBE_WORKERS', 'ExHostProbe', 'ExTdxConnection', 'default_probe_command', 'ping_ex_all', 'ping_ex_host', 'probe_ex_host', 'probe_ex_hosts', 'rank_ex_hosts']",
@@ -13392,7 +13392,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.commands.get_markets",
+          "from": "etdx.ex.commands.get_markets",
           "level": 0,
           "names": [
             {
@@ -13402,7 +13402,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.frame",
+          "from": "etdx.ex.frame",
           "level": 0,
           "names": [
             {
@@ -13420,7 +13420,7 @@
           ]
         },
         {
-          "from": "eltdx.ex.hosts",
+          "from": "etdx.ex.hosts",
           "level": 0,
           "names": [
             {
@@ -13438,11 +13438,11 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
-              "name": "EltdxError",
+              "name": "EtdxError",
               "asname": null
             },
             {
@@ -13912,16 +13912,16 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/exceptions.py",
-      "module": "eltdx.exceptions",
-      "source_sha256": "8b56b53ee6abe3244730ed935fae154b10d9c53a10fde1357cdfb7c79a44f363",
+      "path": "src/etdx/exceptions.py",
+      "module": "etdx.exceptions",
+      "source_sha256": "d0a3311ec3ce1cd5c49aaf78ce1656eda32511730f74dc520ea0fd17312e09fc",
       "scope": "public_candidate",
       "all": null,
       "imports": [],
       "functions": [],
       "classes": [
         {
-          "name": "EltdxError",
+          "name": "EtdxError",
           "line": 4,
           "bases": [
             "Exception"
@@ -13937,7 +13937,7 @@
           "name": "ProtocolError",
           "line": 8,
           "bases": [
-            "EltdxError"
+            "EtdxError"
           ],
           "keywords": [],
           "decorators": [],
@@ -14001,7 +14001,7 @@
           "name": "ResourceFormatError",
           "line": 24,
           "bases": [
-            "EltdxError"
+            "EtdxError"
           ],
           "keywords": [],
           "decorators": [],
@@ -14027,7 +14027,7 @@
           "name": "ShortlineIndicatorsNotReadyError",
           "line": 32,
           "bases": [
-            "EltdxError"
+            "EtdxError"
           ],
           "keywords": [],
           "decorators": [],
@@ -14040,7 +14040,7 @@
           "name": "TransportError",
           "line": 36,
           "bases": [
-            "EltdxError"
+            "EtdxError"
           ],
           "keywords": [],
           "decorators": [],
@@ -14118,7 +14118,7 @@
           "name": "UnsupportedCommandError",
           "line": 60,
           "bases": [
-            "EltdxError"
+            "EtdxError"
           ],
           "keywords": [],
           "decorators": [],
@@ -14131,8 +14131,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/f10/__init__.py",
-      "module": "eltdx.f10",
+      "path": "src/etdx/f10/__init__.py",
+      "module": "etdx.f10",
       "source_sha256": "1f14414d3433b42b7893353c06e5c0d8792fadf2aa6e20d5bed03cfe00d7da62",
       "scope": "public_candidate",
       "all": {
@@ -14285,8 +14285,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/f10/_http.py",
-      "module": "eltdx.f10._http",
+      "path": "src/etdx/f10/_http.py",
+      "module": "etdx.f10._http",
       "source_sha256": "498f14479adca46836cee806788347aa68bdd7ff8ea342ec135ae06d455b0ff2",
       "scope": "internal_support",
       "all": null,
@@ -14374,9 +14374,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/f10/client.py",
-      "module": "eltdx.f10.client",
-      "source_sha256": "1400971ed883a294b86562fb0b183527bb4bdffe53bbfed7c091c3605248a59b",
+      "path": "src/etdx/f10/client.py",
+      "module": "etdx.f10.client",
+      "source_sha256": "f2f49b7b63fcbcbcef074e5cacfc5f175713e84b743fff000c9b3b223b399d14",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -14477,7 +14477,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -14491,7 +14491,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.unit",
+          "from": "etdx.protocol.unit",
           "level": 0,
           "names": [
             {
@@ -19922,8 +19922,8 @@
       ]
     },
     {
-      "path": "src/eltdx/f10/fields.py",
-      "module": "eltdx.f10.fields",
+      "path": "src/etdx/f10/fields.py",
+      "module": "etdx.f10.fields",
       "source_sha256": "ace8f7936ca1f360bae9c8678e854e0974ea7396a81d14f6a0240cba3df02418",
       "scope": "public_candidate",
       "all": {
@@ -20135,9 +20135,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/f10/fields_mg_hk.py",
-      "module": "eltdx.f10.fields_mg_hk",
-      "source_sha256": "8ccab7e03d9e15835dc665a96decc074609c0f712b752a242fb0b62b721b47c6",
+      "path": "src/etdx/f10/fields_mg_hk.py",
+      "module": "etdx.f10.fields_mg_hk",
+      "source_sha256": "4eb5b04cea9445cf9d97c9154c35f5c2638b64345c88be98ee53356db0b353b3",
       "scope": "public_candidate",
       "all": {
         "expression": "['FIELD_LABELS', 'describe_fields', 'is_mg_hk_entry', 'labels_for']",
@@ -20262,9 +20262,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/f10/models.py",
-      "module": "eltdx.f10.models",
-      "source_sha256": "4ae17751fc7d4b35e5a0f15215fce2090e5c0c0cf0f858c9ea5c7384281b474c",
+      "path": "src/etdx/f10/models.py",
+      "module": "etdx.f10.models",
+      "source_sha256": "18e86cf43629268351188f7d53a8b7b9ec57a24ec34f5604fd4f562d4eeeea26",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -20303,7 +20303,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.unit",
+          "from": "etdx.protocol.unit",
           "level": 0,
           "names": [
             {
@@ -22154,8 +22154,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/f10/news.py",
-      "module": "eltdx.f10.news",
+      "path": "src/etdx/f10/news.py",
+      "module": "etdx.f10.news",
       "source_sha256": "4e1ec2a5fa72a71ef3481a196544f5767116f1c1fc921ee63451500a889866b6",
       "scope": "public_candidate",
       "all": null,
@@ -22737,9 +22737,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/f10_smoke.py",
-      "module": "eltdx.f10_smoke",
-      "source_sha256": "ca909cc480259d490c8ce6dddb6fd7e344881e7715dbf74c3c562a8246db7fec",
+      "path": "src/etdx/f10_smoke.py",
+      "module": "etdx.f10_smoke",
+      "source_sha256": "e68627a576cf1abe7c85e8315879b05fffa630c6b0eb362a5a6fe1af85cef1d0",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -22774,7 +22774,7 @@
           ]
         },
         {
-          "from": "eltdx.f10",
+          "from": "etdx.f10",
           "level": 0,
           "names": [
             {
@@ -22850,9 +22850,9 @@
       ]
     },
     {
-      "path": "src/eltdx/financial.py",
-      "module": "eltdx.financial",
-      "source_sha256": "d9723df85daa8abddd37429647b02e64c8e02ca884785a7d18ac03f19c4d89f4",
+      "path": "src/etdx/financial.py",
+      "module": "etdx.financial",
+      "source_sha256": "e63d021e358d6f49959df14c5c38d157a778b920235f596d1af577701901557b",
       "scope": "public_candidate",
       "all": {
         "expression": "['CALC_HOSTS', 'FINANCIAL_LIST_PATH', 'FinancialFileInfo', 'FinancialRecord', 'list_archive_files', 'download_archive', 'download_records', 'open_calc_client', 'parse_financial_dat', 'parse_financial_file_list']",
@@ -22931,7 +22931,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -22941,7 +22941,7 @@
           ]
         },
         {
-          "from": "eltdx.offline.history_financial",
+          "from": "etdx.offline.history_financial",
           "level": 0,
           "names": [
             {
@@ -22959,7 +22959,7 @@
           ]
         },
         {
-          "from": "eltdx.offline.models",
+          "from": "etdx.offline.models",
           "level": 0,
           "names": [
             {
@@ -23089,8 +23089,8 @@
       ]
     },
     {
-      "path": "src/eltdx/helpers/__init__.py",
-      "module": "eltdx.helpers",
+      "path": "src/etdx/helpers/__init__.py",
+      "module": "etdx.helpers",
       "source_sha256": "c360e1299dcbf65ba06884064247b89c87a9542f9c2b92e5c7bc348dde236263",
       "scope": "public_candidate",
       "all": {
@@ -23243,9 +23243,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/helpers/boards.py",
-      "module": "eltdx.helpers.boards",
-      "source_sha256": "67227b9ca8e79d8937886e06957c70ad1f6001d66844ac79e1a0600fe444baf3",
+      "path": "src/etdx/helpers/boards.py",
+      "module": "etdx.helpers.boards",
+      "source_sha256": "62f4ef3f56c9cb90f8f2529e34219ed3d9498ed9ce44fd70fe6a9ea6bfdec414",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -23372,7 +23372,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.unit",
+          "from": "etdx.protocol.unit",
           "level": 0,
           "names": [
             {
@@ -23838,9 +23838,9 @@
       ]
     },
     {
-      "path": "src/eltdx/helpers/core.py",
-      "module": "eltdx.helpers.core",
-      "source_sha256": "d07af027413d8fca00c17a4f78759959bb2749c29d7de45cc8fe63069cb3fab5",
+      "path": "src/etdx/helpers/core.py",
+      "module": "etdx.helpers.core",
+      "source_sha256": "4fb692728e5024bad445ab930cce29ebbb837d91f6407e953fa785baca2ab423",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -23931,7 +23931,7 @@
           ]
         },
         {
-          "from": "eltdx.models",
+          "from": "etdx.models",
           "level": 0,
           "names": [
             {
@@ -23945,7 +23945,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.unit",
+          "from": "etdx.protocol.unit",
           "level": 0,
           "names": [
             {
@@ -26251,9 +26251,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/helpers/market.py",
-      "module": "eltdx.helpers.market",
-      "source_sha256": "18d3a83e6a762230902ebfebbaa05b58f6df8c94ddd38056e8c3738de206ce68",
+      "path": "src/etdx/helpers/market.py",
+      "module": "etdx.helpers.market",
+      "source_sha256": "034fb25a28152ad85c18ef8db6d3282baae07c471308f32fbbbb22a9501cf3bf",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -26278,7 +26278,7 @@
           ]
         },
         {
-          "from": "eltdx.models.trade",
+          "from": "etdx.models.trade",
           "level": 0,
           "names": [
             {
@@ -26549,9 +26549,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/helpers/shortline.py",
-      "module": "eltdx.helpers.shortline",
-      "source_sha256": "0bc2b950767ff79a09a4d7867f56e8c11e83d14e45b1f62bcfa670081f717767",
+      "path": "src/etdx/helpers/shortline.py",
+      "module": "etdx.helpers.shortline",
+      "source_sha256": "63a9fffccfc6aa2fd0a20c0378bac030748c387dcd61debf544bf04af4c513b1",
       "scope": "public_candidate",
       "all": {
         "expression": "['ShortlineIndicator', 'ShortlineIndicatorService', 'ShortlineIndicatorTable']",
@@ -26659,7 +26659,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -26677,7 +26677,7 @@
           ]
         },
         {
-          "from": "eltdx.models",
+          "from": "etdx.models",
           "level": 0,
           "names": [
             {
@@ -26695,7 +26695,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.unit",
+          "from": "etdx.protocol.unit",
           "level": 0,
           "names": [
             {
@@ -27203,9 +27203,9 @@
       ]
     },
     {
-      "path": "src/eltdx/hosts.py",
-      "module": "eltdx.hosts",
-      "source_sha256": "f36cdc43708bbcd578dbc8eabaafd985d8f2617c91edda51e7eb76012714ae64",
+      "path": "src/etdx/hosts.py",
+      "module": "etdx.hosts",
+      "source_sha256": "c32cfbfca3b9daa1e4f36c6dc7b78bd21c20da5680c86cccd9bf244c4db284ca",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -27372,7 +27372,7 @@
           ]
         },
         {
-          "from": "eltdx._paths",
+          "from": "etdx._paths",
           "level": 0,
           "names": [
             {
@@ -27798,9 +27798,9 @@
       ]
     },
     {
-      "path": "src/eltdx/http_server.py",
-      "module": "eltdx.http_server",
-      "source_sha256": "38ffe909755cfd51b1622f4b624bfca2ebe056da144c770d60e43e03aedb7ecd",
+      "path": "src/etdx/http_server.py",
+      "module": "etdx.http_server",
+      "source_sha256": "c2a0ddfbc4d6bb8819bc4b8f1935f47ee8918b4665a616a143bb87ac74281804",
       "scope": "public_candidate",
       "all": {
         "expression": "['create_app', 'main']",
@@ -27947,7 +27947,7 @@
           "level": 1,
           "names": [
             {
-              "name": "EltdxError",
+              "name": "EtdxError",
               "asname": null
             },
             {
@@ -28144,8 +28144,8 @@
       ]
     },
     {
-      "path": "src/eltdx/mac/__init__.py",
-      "module": "eltdx.mac",
+      "path": "src/etdx/mac/__init__.py",
+      "module": "etdx.mac",
       "source_sha256": "8be17c9626cb0c708dad8883201ab86d062bb5672883865ca1338420b17f3e0f",
       "scope": "public_candidate",
       "all": {
@@ -28427,9 +28427,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/mac/_binary.py",
-      "module": "eltdx.mac._binary",
-      "source_sha256": "0b6db07e1bb2b77f000d791866b465e4f5e349ffb06871e02a5d4bd05c93a09e",
+      "path": "src/etdx/mac/_binary.py",
+      "module": "etdx.mac._binary",
+      "source_sha256": "1ceb9148fcc03cfddc728e0a90722cbf74df4ce574693497019e4e59f701d055",
       "scope": "internal_support",
       "all": null,
       "imports": [
@@ -28594,8 +28594,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/mac/adjust.py",
-      "module": "eltdx.mac.adjust",
+      "path": "src/etdx/mac/adjust.py",
+      "module": "etdx.mac.adjust",
       "source_sha256": "e531fd559ba69f2fb3d3274f1701d146796a1e3c1447397a43154cde7c21a571",
       "scope": "public_candidate",
       "all": {
@@ -28828,9 +28828,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/mac/bitmap.py",
-      "module": "eltdx.mac.bitmap",
-      "source_sha256": "7608c8601f6687c07bb6c26e6593f15e6fb55a9ab19075391614ab38d3117869",
+      "path": "src/etdx/mac/bitmap.py",
+      "module": "etdx.mac.bitmap",
+      "source_sha256": "7b76cd8b550359b44a27837d5b686e494bd5a25a4b5dff9dc4df8cc5b98a9894",
       "scope": "public_candidate",
       "all": {
         "expression": "['BITMAP_SIZE', 'CONTROL_SIZE', 'CTRL_BYTE', 'CTRL_EXTENDED', 'FIELD_BITMAP_MAP', 'FIELD_BIT_LIMIT', 'FIELD_POSTPROCESS', 'FieldBit', 'FieldSelection', 'Fields', 'PresetField', 'RESP_BITMAP_SIZE', 'build_bitmap', 'build_exclude_flags', 'count_set_bits', 'get_active_fields', 'iter_set_bits', 'normalize_fields']",
@@ -29923,9 +29923,9 @@
       ]
     },
     {
-      "path": "src/eltdx/mac/client.py",
-      "module": "eltdx.mac.client",
-      "source_sha256": "60770e2a7ec33b9128d463366de0d3e1a8efec23345afe0b1a43aa61a6b25ebd",
+      "path": "src/etdx/mac/client.py",
+      "module": "etdx.mac.client",
+      "source_sha256": "6b01d3729747c9d327f49183a60a657e0a1427cf8712b8663110e75d3976cf55",
       "scope": "public_candidate",
       "all": {
         "expression": "['MacClient', 'convert_board_code']",
@@ -31534,9 +31534,9 @@
       ]
     },
     {
-      "path": "src/eltdx/mac/codec.py",
-      "module": "eltdx.mac.codec",
-      "source_sha256": "7e7dcce1674cbfaef7878e05ed4deb31d963e1be662549005fbfd0018288bfde",
+      "path": "src/etdx/mac/codec.py",
+      "module": "etdx.mac.codec",
+      "source_sha256": "c6ac67fc8a482d381a69d936a245d69ced6bf06f18c270ab3deabc6219c2959e",
       "scope": "public_candidate",
       "all": {
         "expression": "['HEADER_SIZE', 'MAC_HEADER_SIZE', 'MAC_HEAD_FLAG', 'MacFrameHeader', 'build_mac_request', 'decompress_mac_body', 'parse_mac_header']",
@@ -31774,9 +31774,9 @@
       ]
     },
     {
-      "path": "src/eltdx/mac/commands.py",
-      "module": "eltdx.mac.commands",
-      "source_sha256": "60dc04081d123b484c80d46c24cfc35592cb365bb6027888c4a4d61bfd49aeb5",
+      "path": "src/etdx/mac/commands.py",
+      "module": "etdx.mac.commands",
+      "source_sha256": "be5b56e37b197bc98806c793526330aa7d146bda196b1ae6592ef96446c52173",
       "scope": "public_candidate",
       "all": {
         "expression": "['BaseCommand', 'BoardListCmd', 'BoardMembersQuotesCmd', 'ChartSamplingCmd', 'FileDownloadCmd', 'FileListCmd', 'GoodsListCmd', 'KlineOffsetCmd', 'ServerInfoCmd', 'SymbolAuctionCmd', 'SymbolBarCmd', 'SymbolBelongBoardCmd', 'SymbolCapitalFlowCmd', 'SymbolInfoCmd', 'SymbolQuotesCmd', 'SymbolTickChartCmd', 'SymbolTransactionCmd', 'TickChartsCmd', 'UnusualCmd']",
@@ -33861,8 +33861,8 @@
       ]
     },
     {
-      "path": "src/eltdx/mac/enums.py",
-      "module": "eltdx.mac.enums",
+      "path": "src/etdx/mac/enums.py",
+      "module": "etdx.mac.enums",
       "source_sha256": "d95c2965f554ff957a3adaf9f23ecd401dd21a1d74ed908a32c2e126777ac63e",
       "scope": "public_candidate",
       "all": {
@@ -34873,8 +34873,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/mac/hosts.py",
-      "module": "eltdx.mac.hosts",
+      "path": "src/etdx/mac/hosts.py",
+      "module": "etdx.mac.hosts",
       "source_sha256": "dfc04ee3eab01a90cc1a6ea370bb9f71bb9ca100e97122af51450228f1a07385",
       "scope": "public_candidate",
       "all": {
@@ -34902,9 +34902,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/mac/models.py",
-      "module": "eltdx.mac.models",
-      "source_sha256": "51a6df1222faa294b4659997b226f093b72350937c876b1ebfc390a6e0edb645",
+      "path": "src/etdx/mac/models.py",
+      "module": "etdx.mac.models",
+      "source_sha256": "9dbaddc897e0c4d53357db1ed0f3a6729cb5b4a279addaa488bf8436e9ac63fa",
       "scope": "public_candidate",
       "all": {
         "expression": "['AuctionItem', 'BelongBoardInfo', 'BoardInfo', 'CapitalFlowData', 'FileMeta', 'GoodsItem', 'KlineOffsetInfo', 'MacBar', 'MacMultiTickChart', 'MacMultiTickDay', 'MacQuoteField', 'MacSymbolInfo', 'MacTick', 'MacTickChart', 'MacTransaction', 'ServerSession', 'UnusualItem']",
@@ -36143,8 +36143,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/mac/price_rules.py",
-      "module": "eltdx.mac.price_rules",
+      "path": "src/etdx/mac/price_rules.py",
+      "module": "etdx.mac.price_rules",
       "source_sha256": "b591450394a47ed370b904fd1e079a0ca601c248bc5b60a3b8e1246ce01671a4",
       "scope": "public_candidate",
       "all": {
@@ -36248,9 +36248,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/mac/transport.py",
-      "module": "eltdx.mac.transport",
-      "source_sha256": "ebcd6eeaa511e57a010a9bd174566a301c2b100a4c52a1106a907bae59afbec8",
+      "path": "src/etdx/mac/transport.py",
+      "module": "etdx.mac.transport",
+      "source_sha256": "1ec40d177b296b7e9947e41c164f7b7ca762124bcd9dc411fe2d82b8e50fa36f",
       "scope": "public_candidate",
       "all": {
         "expression": "['SETUP_CMD1', 'SETUP_CMD2', 'SETUP_CMD3', 'SETUP_COMMANDS', 'MacConnection', 'SocketFactory', 'SocketLike', 'ping_mac_all', 'ping_mac_host']",
@@ -36360,7 +36360,7 @@
               "asname": null
             },
             {
-              "name": "EltdxError",
+              "name": "EtdxError",
               "asname": null
             },
             {
@@ -36840,9 +36840,9 @@
       ]
     },
     {
-      "path": "src/eltdx/mcp.py",
-      "module": "eltdx.mcp",
-      "source_sha256": "2f3b24aae5560e7af50480d5e2970b15290c8ef3db1ecc530d68ded1228dbcd9",
+      "path": "src/etdx/mcp.py",
+      "module": "etdx.mcp",
+      "source_sha256": "2419b0f2d4160153b3b613543dda2b0ed54e8b7fee9c5278b341360473de62ae",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -38370,9 +38370,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/models/__init__.py",
-      "module": "eltdx.models",
-      "source_sha256": "128a35c658d7cdaac386addcae54c240460ae65320569ae601f6fc97f4991114",
+      "path": "src/etdx/models/__init__.py",
+      "module": "etdx.models",
+      "source_sha256": "d3432d3c73f4441cfecbe50753bb8dc7ec8663a3e05a42e9b135c8349ffac6e7",
       "scope": "public_candidate",
       "all": {
         "expression": "['AdjustmentFactor', 'AdjustmentFactorBatch', 'AdjustmentFactorResponse', 'AuctionPoint', 'AuctionSeries', 'BlockMeta', 'CapitalChangeBatch', 'CapitalChangeBlock', 'CapitalChangeRecord', 'CompanyInfoCategory', 'EquityRecord', 'EquityResponse', 'FactorRecord', 'FactorResponse', 'FinanceBatch', 'FinanceRecord', 'FundFlowHistoryRecord', 'FundFlowHistorySeries', 'FundFlowRangeSeries', 'FileContentChunk', 'HandshakeInfo', 'HeartbeatAck', 'KlineBar', 'KlineSeries', 'LegacyQuote', 'Market', 'MinuteAuxPoint', 'MinuteAuxSeries', 'MinutePoint', 'MinuteSeries', 'MoneyFlowBatch', 'MoneyFlowBlock', 'MoneyFlowDaily', 'CategoryQuotePage', 'CategoryQuoteRecord', 'QuoteLevel', 'QuoteRefreshPage', 'QuoteRefreshRecord', 'QuoteSnapshot', 'Response', 'SecurityCode', 'SpecialLimitPage', 'SpecialLimitRecord', 'SparklineSeries', 'TradePage', 'TradeBatch', 'TradeTick', 'TdxStat2Row', 'TdxStatRow', 'TdxStatsResource', 'XdxrRecord']",
@@ -38725,8 +38725,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/models/auction.py",
-      "module": "eltdx.models.auction",
+      "path": "src/etdx/models/auction.py",
+      "module": "etdx.models.auction",
       "source_sha256": "3974dce06d96d4fd7870eb8d8eb80a6f6015160e4ad3fa4c278fcd322e706135",
       "scope": "public_candidate",
       "all": null,
@@ -39014,8 +39014,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/models/corporate.py",
-      "module": "eltdx.models.corporate",
+      "path": "src/etdx/models/corporate.py",
+      "module": "etdx.models.corporate",
       "source_sha256": "30183bef81a779e409fa33a3b5b3cb6c89ae3ed86bfc70e9a7e7aba397619786",
       "scope": "public_candidate",
       "all": null,
@@ -40634,9 +40634,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/models/enums.py",
-      "module": "eltdx.models.enums",
-      "source_sha256": "62da698c7264298ecd5c8a2c3281249e09322ad4dd2d80b7722586cbbe2824c6",
+      "path": "src/etdx/models/enums.py",
+      "module": "etdx.models.enums",
+      "source_sha256": "887bc9b8eeeb5d1c4f7c8541b7fc6479d69bf498ad32eabdeb9521e4754d9d40",
       "scope": "public_candidate",
       "all": {
         "expression": "['Market']",
@@ -40723,8 +40723,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/models/kline.py",
-      "module": "eltdx.models.kline",
+      "path": "src/etdx/models/kline.py",
+      "module": "etdx.models.kline",
       "source_sha256": "d4d04f5104015b99b6e1069945dc5469c4cca7917802c7e13b7e043bc1bf368d",
       "scope": "public_candidate",
       "all": null,
@@ -41092,8 +41092,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/models/limit.py",
-      "module": "eltdx.models.limit",
+      "path": "src/etdx/models/limit.py",
+      "module": "etdx.models.limit",
       "source_sha256": "11f45370c3983793d93cf4cf7febc8933384b6e82846759a5185dc2f00247a34",
       "scope": "public_candidate",
       "all": null,
@@ -41307,8 +41307,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/models/minute.py",
-      "module": "eltdx.models.minute",
+      "path": "src/etdx/models/minute.py",
+      "module": "etdx.models.minute",
       "source_sha256": "dfa73d3b121fb408cd68f6a252cb3a6e9f53cfd24f411ac7a51a3b05e77a7a5a",
       "scope": "public_candidate",
       "all": null,
@@ -41934,8 +41934,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/models/money_flow.py",
-      "module": "eltdx.models.money_flow",
+      "path": "src/etdx/models/money_flow.py",
+      "module": "etdx.models.money_flow",
       "source_sha256": "68783b8bfbe1abdec8c82925a88c41241b7240fe54f348cff8aab0b43415da21",
       "scope": "public_candidate",
       "all": null,
@@ -42663,8 +42663,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/models/quote.py",
-      "module": "eltdx.models.quote",
+      "path": "src/etdx/models/quote.py",
+      "module": "etdx.models.quote",
       "source_sha256": "ef567710a00c03b8d685bb2068fc0c35854904d8e86ef9b45014b3c790769754",
       "scope": "public_candidate",
       "all": null,
@@ -44069,8 +44069,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/models/resource.py",
-      "module": "eltdx.models.resource",
+      "path": "src/etdx/models/resource.py",
+      "module": "etdx.models.resource",
       "source_sha256": "703f19163c8590334cca5756fe94f7a64c12f367a9ed172c297d8454d74c894c",
       "scope": "public_candidate",
       "all": null,
@@ -44591,8 +44591,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/models/response.py",
-      "module": "eltdx.models.response",
+      "path": "src/etdx/models/response.py",
+      "module": "etdx.models.response",
       "source_sha256": "e0c732279c9c71195cfa64883ba443ece1f4fcd72182a48e511148b7895d1651",
       "scope": "public_candidate",
       "all": null,
@@ -44652,8 +44652,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/models/security.py",
-      "module": "eltdx.models.security",
+      "path": "src/etdx/models/security.py",
+      "module": "etdx.models.security",
       "source_sha256": "f516989790140e01a8762dd37eaf5d29fc367648f3ad6751459c0422eee57ba0",
       "scope": "public_candidate",
       "all": null,
@@ -44826,8 +44826,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/models/session.py",
-      "module": "eltdx.models.session",
+      "path": "src/etdx/models/session.py",
+      "module": "etdx.models.session",
       "source_sha256": "a5da168e7aa39dbe3f3aa19242e1d694266db3a26c43304eede2f0d151f1a987",
       "scope": "public_candidate",
       "all": null,
@@ -45013,8 +45013,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/models/trade.py",
-      "module": "eltdx.models.trade",
+      "path": "src/etdx/models/trade.py",
+      "module": "etdx.models.trade",
       "source_sha256": "67eb07e852cd4bc1fe9690b97a2c44795b0c873a05870bc67c4d32d8c18759f8",
       "scope": "public_candidate",
       "all": null,
@@ -45568,9 +45568,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/models/trade_batch.py",
-      "module": "eltdx.models.trade_batch",
-      "source_sha256": "d44a230d07e8fbeea8d06e35f6b76ba8ddce17416ee66438b20dad0fb32791ff",
+      "path": "src/etdx/models/trade_batch.py",
+      "module": "etdx.models.trade_batch",
+      "source_sha256": "0e50399e31a4f41a947fd2434607d4558a979aa1f2f4fb221c53ff1c001a8a51",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -45990,9 +45990,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/offline/__init__.py",
-      "module": "eltdx.offline",
-      "source_sha256": "514a5a1e60d468206402dc72ac1e5152743cbe1728f65cdfdbfc9828f6678c2b",
+      "path": "src/etdx/offline/__init__.py",
+      "module": "etdx.offline",
+      "source_sha256": "3daab8d79b95bd7f7bd3156d3142c6faf75d94153bad58384a0e65afcaf7a6b7",
       "scope": "public_candidate",
       "all": {
         "expression": "['detect_tdx_home', 'resolve_vipdoc', 'market_to_exchange', 'DailyBar', 'MinBar', 'ExDailyBar', 'BlockInfo', 'CustomerBlock', 'FinancialFileInfo', 'FinancialRecord', 'GbbqRecord', 'read_daily_bar', 'write_daily_bar', 'append_daily_bar', 'get_last_bar_date', 'encode_daily_bar', 'find_daily_bar_file', 'detect_security_type', 'security_coefficients', 'read_min_bar', 'write_min_bar', 'append_min_bar', 'read_5min_bar', 'write_5min_bar', 'append_5min_bar', 'encode_min_bar', 'encode_5min_bar', 'get_last_min_bar_datetime', 'get_last_5min_bar_datetime', 'find_lc1_bar_file', 'find_lc5_bar_file', 'find_5min_bar_file', 'read_ex_daily_bar', 'write_ex_daily_bar', 'append_ex_daily_bar', 'get_last_ex_bar_date', 'encode_ex_daily_bar', 'read_block', 'read_customer_block', 'read_industry_cfg', 'parse_tdxhy_cfg', 'read_gbbq', 'read_history_financial', 'parse_financial_dat', 'parse_financial_file_list', 'ensure_aligned_for_append']",
@@ -46314,9 +46314,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/offline/alignment.py",
-      "module": "eltdx.offline.alignment",
-      "source_sha256": "ca507a8cf7c42ce1d9138ad416f854a0a737b3fca75d5def5af2e2a7443704be",
+      "path": "src/etdx/offline/alignment.py",
+      "module": "etdx.offline.alignment",
+      "source_sha256": "90c5e91e2a046b74b2850e9586dcc52fdf8feaa9c8157601069f8997c04df72b",
       "scope": "public_candidate",
       "all": {
         "expression": "['ensure_aligned_for_append']",
@@ -46346,7 +46346,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -46393,9 +46393,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/offline/block.py",
-      "module": "eltdx.offline.block",
-      "source_sha256": "1d13786dd29f1a8e14cc43041074b2d05920fc6180c08522ddcec8daced957be",
+      "path": "src/etdx/offline/block.py",
+      "module": "etdx.offline.block",
+      "source_sha256": "cc6a4d8cf5adc305582384af73503f51d788b3557b19795379843e2eb71623f6",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -46420,7 +46420,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -46484,8 +46484,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/offline/daily_bar.py",
-      "module": "eltdx.offline.daily_bar",
+      "path": "src/etdx/offline/daily_bar.py",
+      "module": "etdx.offline.daily_bar",
       "source_sha256": "af15b3fc0b3916d7e4606fd0259081732fb9c48de8783bca182b53636d63bb2f",
       "scope": "public_candidate",
       "all": null,
@@ -46664,8 +46664,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/offline/ex_daily_bar.py",
-      "module": "eltdx.offline.ex_daily_bar",
+      "path": "src/etdx/offline/ex_daily_bar.py",
+      "module": "etdx.offline.ex_daily_bar",
       "source_sha256": "6ede3b30ebfa3cfaf1970bb239fe17ad6999c26e545e09e35a54545d7cc12df4",
       "scope": "public_candidate",
       "all": null,
@@ -46751,8 +46751,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/offline/gbbq.py",
-      "module": "eltdx.offline.gbbq",
+      "path": "src/etdx/offline/gbbq.py",
+      "module": "etdx.offline.gbbq",
       "source_sha256": "803bcdd51cabcb2e3b77cf08c70abce275a470d6392ad669e7f57944d64aeb75",
       "scope": "public_candidate",
       "all": null,
@@ -46892,9 +46892,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/offline/history_financial.py",
-      "module": "eltdx.offline.history_financial",
-      "source_sha256": "00b5f3c7ffee21846f17c67433875e513d8d2038c9660e8c71fa2b482da86bb2",
+      "path": "src/etdx/offline/history_financial.py",
+      "module": "etdx.offline.history_financial",
+      "source_sha256": "40c496ef01e776aaf8100edf76278ac8cf9ebcca0c1cc18dde1cbdf221fb0a75",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -46939,7 +46939,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -47087,9 +47087,9 @@
       ]
     },
     {
-      "path": "src/eltdx/offline/industry.py",
-      "module": "eltdx.offline.industry",
-      "source_sha256": "cdb85f64e0dae1f5f874bc2482baa225d906ec49d51beaaa38cdc4aa3fe1b485",
+      "path": "src/etdx/offline/industry.py",
+      "module": "etdx.offline.industry",
+      "source_sha256": "ce43439619317b278d5d3c2a329bc506792989a305a921bc5c4cd9a3a7c9d10f",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -47114,7 +47114,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -47164,8 +47164,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/offline/min_bar.py",
-      "module": "eltdx.offline.min_bar",
+      "path": "src/etdx/offline/min_bar.py",
+      "module": "etdx.offline.min_bar",
       "source_sha256": "9e5b7217a12f33e7ecde3ef29a286f591d0f7204277a2a5cedbf904245d52232",
       "scope": "public_candidate",
       "all": null,
@@ -47392,9 +47392,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/offline/models.py",
-      "module": "eltdx.offline.models",
-      "source_sha256": "6686fcda4df2d0ce56d9da56687973fb3d82846628ee36c53a614385b76e2ad1",
+      "path": "src/etdx/offline/models.py",
+      "module": "etdx.offline.models",
+      "source_sha256": "f4da53b0919110dd8ba9affdd3ba3a506708592a3777fbe20ac9e7fdad83b0d6",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -47943,8 +47943,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/offline/paths.py",
-      "module": "eltdx.offline.paths",
+      "path": "src/etdx/offline/paths.py",
+      "module": "etdx.offline.paths",
       "source_sha256": "79ea77fefc041baec6e76ae894c26c87c6dbb3162be38c42b57d88f307700f0a",
       "scope": "public_candidate",
       "all": null,
@@ -48039,9 +48039,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/offline/write_daily.py",
-      "module": "eltdx.offline.write_daily",
-      "source_sha256": "bc840c3bbbffbc02cdd58c4153b48d196503c21fdd49e6d059dfb1bcd5616586",
+      "path": "src/etdx/offline/write_daily.py",
+      "module": "etdx.offline.write_daily",
+      "source_sha256": "23ee7cd41c2daf384f1d0b93e2a661e2399e3f29e164972b2cec4cf5fecf4095",
       "scope": "public_candidate",
       "all": {
         "expression": "['write_daily_bar', 'append_daily_bar', 'get_last_bar_date']",
@@ -48216,9 +48216,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/offline/write_ex_daily.py",
-      "module": "eltdx.offline.write_ex_daily",
-      "source_sha256": "bc524a9ac63ff523102dba7a214cac2f0c39cd34af5dcb2aa94eb72438da1b6c",
+      "path": "src/etdx/offline/write_ex_daily.py",
+      "module": "etdx.offline.write_ex_daily",
+      "source_sha256": "75147729dd4dba1cf7e92fcdfd2af94568e0f59cb6aa63a65642e2735f28f403",
       "scope": "public_candidate",
       "all": {
         "expression": "['write_ex_daily_bar', 'append_ex_daily_bar', 'get_last_ex_bar_date']",
@@ -48355,9 +48355,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/offline/write_min_bar.py",
-      "module": "eltdx.offline.write_min_bar",
-      "source_sha256": "9970bf6629c9b9ddb6e391b3f6feab82ba5c16a0f6ee57fe271d3a0db0a7a19d",
+      "path": "src/etdx/offline/write_min_bar.py",
+      "module": "etdx.offline.write_min_bar",
+      "source_sha256": "efb346ad76455c3613526e3ed7eca53ecda477677269d4f1a34075272e274710",
       "scope": "public_candidate",
       "all": {
         "expression": "['write_min_bar', 'append_min_bar', 'write_5min_bar', 'append_5min_bar', 'get_last_min_bar_datetime', 'get_last_5min_bar_datetime']",
@@ -48588,8 +48588,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/protocol/__init__.py",
-      "module": "eltdx.protocol",
+      "path": "src/etdx/protocol/__init__.py",
+      "module": "etdx.protocol",
       "source_sha256": "a56232cc7941da7215155d21eed4c6b1956b344bd2cabfe1bc29b37c6c7a1fb8",
       "scope": "public_candidate",
       "all": {
@@ -48698,8 +48698,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/protocol/codec.py",
-      "module": "eltdx.protocol.codec",
+      "path": "src/etdx/protocol/codec.py",
+      "module": "etdx.protocol.codec",
       "source_sha256": "bda4ff85d27ab178da16e9a91a87a04042f9812db79d9eb169a93bed363c25fe",
       "scope": "public_candidate",
       "all": null,
@@ -48744,8 +48744,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/protocol/commands/__init__.py",
-      "module": "eltdx.protocol.commands",
+      "path": "src/etdx/protocol/commands/__init__.py",
+      "module": "etdx.protocol.commands",
       "source_sha256": "fae69ebe213b2fa287e994c96eb3e991f14b603871266179ef86c1ce7698e700",
       "scope": "public_candidate",
       "all": {
@@ -48802,9 +48802,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/protocol/commands/codec.py",
-      "module": "eltdx.protocol.commands.codec",
-      "source_sha256": "55f9cdb8f3ebe5423cfbdc0ab9720627fd7bc70bafd7f88c1c0ba060a9c96746",
+      "path": "src/etdx/protocol/commands/codec.py",
+      "module": "etdx.protocol.commands.codec",
+      "source_sha256": "c80d8c31b1ce37bb75862ed40d20223fdea839504df2e7d9411b71244cf3fd20",
       "scope": "public_candidate",
       "all": {
         "expression": "['build_command_frame', 'parse_command_response']",
@@ -48835,7 +48835,7 @@
           ]
         },
         {
-          "from": "eltdx._native_models",
+          "from": "etdx._native_models",
           "level": 0,
           "names": [
             {
@@ -48845,7 +48845,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.frame",
+          "from": "etdx.protocol.frame",
           "level": 0,
           "names": [
             {
@@ -48859,7 +48859,7 @@
           ]
         },
         {
-          "from": "eltdx.transport.native",
+          "from": "etdx.transport.native",
           "level": 0,
           "names": [
             {
@@ -48941,8 +48941,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/protocol/commands/registry.py",
-      "module": "eltdx.protocol.commands.registry",
+      "path": "src/etdx/protocol/commands/registry.py",
+      "module": "etdx.protocol.commands.registry",
       "source_sha256": "82e26426cd0e63492ae0906801c98ddef72172ed11e036f9c38108c95a38c7a1",
       "scope": "public_candidate",
       "all": null,
@@ -49086,8 +49086,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/protocol/constants.py",
-      "module": "eltdx.protocol.constants",
+      "path": "src/etdx/protocol/constants.py",
+      "module": "etdx.protocol.constants",
       "source_sha256": "5dc624f83490e3f3c4a1655315351017f33f75e7c78cff3eaeb013c0732defa6",
       "scope": "public_candidate",
       "all": null,
@@ -49283,8 +49283,8 @@
       ]
     },
     {
-      "path": "src/eltdx/protocol/decompress.py",
-      "module": "eltdx.protocol.decompress",
+      "path": "src/etdx/protocol/decompress.py",
+      "module": "etdx.protocol.decompress",
       "source_sha256": "76651018efdbd375e07acb69beeac0004a248c738ffb6ae9581871fb8154688b",
       "scope": "public_candidate",
       "all": {
@@ -49367,9 +49367,9 @@
       ]
     },
     {
-      "path": "src/eltdx/protocol/frame.py",
-      "module": "eltdx.protocol.frame",
-      "source_sha256": "b6fc9acdcbb1992e6f3afea7952b00f1e18fff09afe4f0d0bf01f6960ec0a575",
+      "path": "src/etdx/protocol/frame.py",
+      "module": "etdx.protocol.frame",
+      "source_sha256": "8d6057e632727354bc42a9653a028216475199a4842f9e8c554a3a38b1b0f83b",
       "scope": "public_candidate",
       "all": {
         "expression": "['MAX_RESPONSE_PAYLOAD_SIZE', 'RequestFrame', 'ResponseFrame', 'decode_response']",
@@ -49402,7 +49402,7 @@
           ]
         },
         {
-          "from": "eltdx.transport.native",
+          "from": "etdx.transport.native",
           "level": 0,
           "names": [
             {
@@ -49593,9 +49593,9 @@
       ]
     },
     {
-      "path": "src/eltdx/protocol/unit.py",
-      "module": "eltdx.protocol.unit",
-      "source_sha256": "b7cf59f05264b7d9f23b72701f9d832f58b4c6db3dcf614104674d7e3e2c133c",
+      "path": "src/etdx/protocol/unit.py",
+      "module": "etdx.protocol.unit",
+      "source_sha256": "44d780a809c7a6afd861df5917eba94f75a2b4d9b15456efbed7bca0c0fa8e9b",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -49662,7 +49662,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -50079,9 +50079,9 @@
       ]
     },
     {
-      "path": "src/eltdx/serialization.py",
-      "module": "eltdx.serialization",
-      "source_sha256": "7d39365f8b9c657057c76f061208f622054db3645e9dc73e4829fe720e15d776",
+      "path": "src/etdx/serialization.py",
+      "module": "etdx.serialization",
+      "source_sha256": "7e7c04c19ea07298e745f95dd403395186ae1837d7158953264cfbb8e4363dab",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -50218,9 +50218,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/smoke.py",
-      "module": "eltdx.smoke",
-      "source_sha256": "95e926163f086a16cf4f7c84a0d4ee0883565c07d3d68642ed1d800206d38efb",
+      "path": "src/etdx/smoke.py",
+      "module": "etdx.smoke",
+      "source_sha256": "3ee4f5cb37a46bc5bf2d987efd83c9337a391b07f8d0a7791ee7d718fe513446",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -50265,7 +50265,7 @@
           ]
         },
         {
-          "from": "eltdx.client",
+          "from": "etdx.client",
           "level": 0,
           "names": [
             {
@@ -50275,7 +50275,7 @@
           ]
         },
         {
-          "from": "eltdx.transport._config",
+          "from": "etdx.transport._config",
           "level": 0,
           "names": [
             {
@@ -50609,9 +50609,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/stats.py",
-      "module": "eltdx.stats",
-      "source_sha256": "0e0c0e36f6750e3ea34c47699db12dff3d7e466a776fa103d274e7d9ef6712b2",
+      "path": "src/etdx/stats.py",
+      "module": "etdx.stats",
+      "source_sha256": "61dc590bb8a30001dd0276d7cbc2d4905224a295d0e25637a7eef6c576a1c83c",
       "scope": "public_candidate",
       "all": {
         "expression": "['parse_tdx_stats_archive']",
@@ -50695,7 +50695,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -50705,7 +50705,7 @@
           ]
         },
         {
-          "from": "eltdx.models",
+          "from": "etdx.models",
           "level": 0,
           "names": [
             {
@@ -50784,9 +50784,9 @@
       ]
     },
     {
-      "path": "src/eltdx/transport/__init__.py",
-      "module": "eltdx.transport",
-      "source_sha256": "b28e6023fee38e87b46cfb063ac7b93b65ea54be5aeb7ea8dce569c896263ffd",
+      "path": "src/etdx/transport/__init__.py",
+      "module": "etdx.transport",
+      "source_sha256": "744f96d0eb375c44b781fb04d598a4eaad55528bb3be94f6e9d262e2faca8892",
       "scope": "public_candidate",
       "all": {
         "expression": "['InMemoryTransport', 'PooledSocketTransport', 'SocketTransport', 'Transport']",
@@ -50844,8 +50844,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/transport/_config.py",
-      "module": "eltdx.transport._config",
+      "path": "src/etdx/transport/_config.py",
+      "module": "etdx.transport._config",
       "source_sha256": "a6072f65dec497de0b7b2e9312d2b285c648301683d5eeccd75eae8a1e077452",
       "scope": "internal_support",
       "all": null,
@@ -51107,8 +51107,8 @@
       ]
     },
     {
-      "path": "src/eltdx/transport/actor.py",
-      "module": "eltdx.transport.actor",
+      "path": "src/etdx/transport/actor.py",
+      "module": "etdx.transport.actor",
       "source_sha256": "06c14e9d6660f2d2f09df52c88e64ced32c102ba122ae4f49b4784b5731b459a",
       "scope": "public_candidate",
       "all": {
@@ -51338,8 +51338,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/transport/base.py",
-      "module": "eltdx.transport.base",
+      "path": "src/etdx/transport/base.py",
+      "module": "etdx.transport.base",
       "source_sha256": "324a9283766354281da6c0e96664bed17069fe34c5b12e3c822364a2159805b4",
       "scope": "public_candidate",
       "all": null,
@@ -51509,8 +51509,8 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/transport/memory.py",
-      "module": "eltdx.transport.memory",
+      "path": "src/etdx/transport/memory.py",
+      "module": "etdx.transport.memory",
       "source_sha256": "226fec4ff3eb40fe8fe0f57d3ec0b332150b8329974b903dfae129f8ac8b0b36",
       "scope": "public_candidate",
       "all": null,
@@ -51746,9 +51746,9 @@
       "aliases": []
     },
     {
-      "path": "src/eltdx/transport/native.py",
-      "module": "eltdx.transport.native",
-      "source_sha256": "17f393ce8e969c0d68abb771ab79972a777ed94441618d839d3ecf3f53cc808c",
+      "path": "src/etdx/transport/native.py",
+      "module": "etdx.transport.native",
+      "source_sha256": "976fb3492f06c8757719ee45056b8d79c24b0389b53311931b6d3777d0c9a58a",
       "scope": "public_candidate",
       "all": {
         "expression": "['call_native', 'map_native_error', 'native_module']",
@@ -51808,7 +51808,7 @@
           ]
         },
         {
-          "from": "eltdx._native_abi",
+          "from": "etdx._native_abi",
           "level": 0,
           "names": [
             {
@@ -51818,7 +51818,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -51925,9 +51925,9 @@
       ]
     },
     {
-      "path": "src/eltdx/transport/pool.py",
-      "module": "eltdx.transport.pool",
-      "source_sha256": "03752427107cdb4e4e206c750c4aeddcff0fbe33572cc9258689812f3d330362",
+      "path": "src/etdx/transport/pool.py",
+      "module": "etdx.transport.pool",
+      "source_sha256": "59aed1d622aa139d20d8a76c742dcffbddc0e4804cc763b3e682f74789421890",
       "scope": "public_candidate",
       "all": {
         "expression": "['BrokerSnapshot', 'DEFAULT_HEARTBEAT_INTERVAL', 'DEFAULT_MAX_PENDING_REQUESTS', 'DEFAULT_POOL_SIZE', 'DEFAULT_PUSH_QUEUE_BYTES', 'DEFAULT_PUSH_QUEUE_SIZE', 'PoolDiagnostics', 'PoolState', 'PinnedTransportProxy', 'PooledSocketTransport', 'validate_pool_size']",
@@ -52025,7 +52025,7 @@
           ]
         },
         {
-          "from": "eltdx._native_models",
+          "from": "etdx._native_models",
           "level": 0,
           "names": [
             {
@@ -52039,7 +52039,7 @@
           ]
         },
         {
-          "from": "eltdx.exceptions",
+          "from": "etdx.exceptions",
           "level": 0,
           "names": [
             {
@@ -52049,7 +52049,7 @@
           ]
         },
         {
-          "from": "eltdx.hosts",
+          "from": "etdx.hosts",
           "level": 0,
           "names": [
             {
@@ -52083,7 +52083,7 @@
           ]
         },
         {
-          "from": "eltdx.transport.native",
+          "from": "etdx.transport.native",
           "level": 0,
           "names": [
             {
@@ -53372,9 +53372,9 @@
       ]
     },
     {
-      "path": "src/eltdx/transport/socket.py",
-      "module": "eltdx.transport.socket",
-      "source_sha256": "326862b98d4ad1c6f56c155d6f876945d76d9e8427af623d301b8d9c4796dd60",
+      "path": "src/etdx/transport/socket.py",
+      "module": "etdx.transport.socket",
+      "source_sha256": "9d9c6a9a5dac67033a3e9308a950790d6375fdb599761e5429150d31399e1f54",
       "scope": "public_candidate",
       "all": {
         "expression": "['DEFAULT_HEARTBEAT_INTERVAL', 'DEFAULT_PUSH_QUEUE_BYTES', 'DEFAULT_PUSH_QUEUE_SIZE', 'SocketTransport', 'TransportDiagnostics']",
@@ -53428,7 +53428,7 @@
           ]
         },
         {
-          "from": "eltdx._native_models",
+          "from": "etdx._native_models",
           "level": 0,
           "names": [
             {
@@ -53446,7 +53446,7 @@
           ]
         },
         {
-          "from": "eltdx.hosts",
+          "from": "etdx.hosts",
           "level": 0,
           "names": [
             {
@@ -53464,7 +53464,7 @@
           ]
         },
         {
-          "from": "eltdx.transport.native",
+          "from": "etdx.transport.native",
           "level": 0,
           "names": [
             {
@@ -53984,9 +53984,9 @@
       ]
     },
     {
-      "path": "src/eltdx/workday.py",
-      "module": "eltdx.workday",
-      "source_sha256": "dfb6217828eb0fd9663a55e2eb418644a6668a6fbc312789817bb12af83d8a42",
+      "path": "src/etdx/workday.py",
+      "module": "etdx.workday",
+      "source_sha256": "cef7c239ba9620e580e168b175bf917f98cb2d732725c8729ca3ec260e496f1f",
       "scope": "public_candidate",
       "all": null,
       "imports": [
@@ -54063,7 +54063,7 @@
           ]
         },
         {
-          "from": "eltdx.protocol.unit",
+          "from": "etdx.protocol.unit",
           "level": 0,
           "names": [
             {

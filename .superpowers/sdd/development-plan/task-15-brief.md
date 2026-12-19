@@ -11,7 +11,7 @@ New `src/subscription/{mod,dispatcher,cursor,lease}.rs`, extend `services/quotes
 - One dispatcher consumes runtime queue; fanout routes by exact engine epoch/slot/TCP generation/security. Consumers cannot steal each other's pushes.
 - Cursor is source time-of-day, may roll150000→93000; next renewal uses93000, not max.
 - Explicit close/Drop/client close, slow consumer, queue overflow and recovery have meaningful test source.
-- Deferred `cargo test -p eltdx --test subscription --locked`; real1000-security online case opt-in only, not default suite.
+- Deferred `cargo test -p etdx --test subscription --locked`; real1000-security online case opt-in only, not default suite.
 
 ## Binding behavior
 
@@ -27,7 +27,7 @@ Refresh request single wire<=100, empty is legitimate activation/poll on same pi
 
 ## Source cases and workflow
 
-Read `src/eltdx/api/{subscription,quotes}.py`, runtime `push.rs` and Engine::poll_push/drain_push/PinHandle, current session resource tracking. Author deterministic channel/barrier/controlled-clock source cases:101 codes/group100+1/pool2/cold metadata, second activation fails=>2 releases; pool1=>0 pins/activations; dynamic capacity race; two overlapping subscriptions receive independent updates from one poll; stale epoch/slot/gen ignored;150000→93000 then renewal; queue2 plus3 updates=>reachable single gap; cancelled next_event leaves subscription active; setup token cancelled after established does not kill it; renewal uses fresh deadline; parent close without read releases; Drop no owner cycle; resync failure/oversized event explicit. No short sleep synchronization.
+Read `src/etdx/api/{subscription,quotes}.py`, runtime `push.rs` and Engine::poll_push/drain_push/PinHandle, current session resource tracking. Author deterministic channel/barrier/controlled-clock source cases:101 codes/group100+1/pool2/cold metadata, second activation fails=>2 releases; pool1=>0 pins/activations; dynamic capacity race; two overlapping subscriptions receive independent updates from one poll; stale epoch/slot/gen ignored;150000→93000 then renewal; queue2 plus3 updates=>reachable single gap; cancelled next_event leaves subscription active; setup token cancelled after established does not kill it; renewal uses fresh deadline; parent close without read releases; Drop no owner cycle; resync failure/oversized event explicit. No short sleep synchronization.
 
 Workspace `C:/Users/ax/.codex/worktrees/rust-sdk-implementation/tdx抓包`, branch `codex/rust-sdk-implementation`. Until ALL T01–T30 implementation code complete, NO tests/collection/build/check/clippy/doctest/network/compile/AST/format/diff checks or equivalent. Author source only, ordinary review diff generation and git checkpoints allowed. No subagents, push/tag/publish/merge, or controller ledger/status edits. Coordinate shared session/quote/bridge hooks, commit exact scope with hooks disabled.
 

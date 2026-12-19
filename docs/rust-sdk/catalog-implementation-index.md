@@ -8,7 +8,7 @@ phase remain outstanding. See [task-wide handoff](t26-implementation-index.md).
 
 ## Public entry points and source ownership
 
-`crates/eltdx/src/mac/ex_services.rs` adds the remaining seven named methods:
+`crates/etdx/src/mac/ex_services.rs` adds the remaining seven named methods:
 `goods_count`, `goods`, `instruments`, `macro_indicators`, `macro_quotes`,
 `macro_bars`, `quote_list`. MAC now has23/23 named method sources and MAC-EX
 has13/13. This count says nothing about successful compilation or production

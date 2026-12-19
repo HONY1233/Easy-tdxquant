@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from eltdx.protocol.commands import COMMANDS
+from etdx.protocol.commands import COMMANDS
 from scripts.fixtures.differential import (
     DifferentialCase,
     assert_exact,
@@ -20,7 +20,7 @@ from scripts.fixtures.differential import (
 )
 ROOT = Path(__file__).parents[2]
 FIXTURES_ROOT = Path(
-    os.environ.get("ELTDX_FIXTURES_ROOT", ROOT / "tests" / "fixtures" / "7709")
+    os.environ.get("ETDX_FIXTURES_ROOT", ROOT / "tests" / "fixtures" / "7709")
 )
 
 
@@ -35,7 +35,7 @@ ALL_CASES = _cases()
 #: 历史：``7057088`` 给命令注册表与 Rust 协议层新增了 3 个命令
 #: （``block_meta`` / ``company_info_category`` / ``company_info_content``），
 #: 但没补差分 fixture；补齐需要重编 ``_native``（请求编码与响应解析都在 Rust 侧，
-#: ``eltdx.protocol`` 走 ``call_native``，旧发布版 wheel 会抛
+#: ``etdx.protocol`` 走 ``call_native``，旧发布版 wheel 会抛
 #: ``UnsupportedCommandError``）。现已重编 ``_native`` 并补齐这 3 个 fixture
 #: （输入由 ``scripts/fixtures/materialize_static_inputs.py`` 合成），故本集合清空。
 #:

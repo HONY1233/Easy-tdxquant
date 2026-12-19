@@ -8,16 +8,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.exceptions import ProtocolError
-from eltdx.ex.commands import get_history_bars_range as ranges
-from eltdx.ex.commands import get_instrument_bars as bars
-from eltdx.ex.commands import get_instrument_count as counts
-from eltdx.ex.commands import get_instrument_info as info
-from eltdx.ex.commands import get_instrument_quote as quote
-from eltdx.ex.commands import get_instrument_quote_list as quotes
-from eltdx.ex.commands import get_markets as markets
-from eltdx.ex.commands import get_minute_time as minutes
-from eltdx.ex.commands import get_transaction as trades
+from etdx.exceptions import ProtocolError
+from etdx.ex.commands import get_history_bars_range as ranges
+from etdx.ex.commands import get_instrument_bars as bars
+from etdx.ex.commands import get_instrument_count as counts
+from etdx.ex.commands import get_instrument_info as info
+from etdx.ex.commands import get_instrument_quote as quote
+from etdx.ex.commands import get_instrument_quote_list as quotes
+from etdx.ex.commands import get_markets as markets
+from etdx.ex.commands import get_minute_time as minutes
+from etdx.ex.commands import get_transaction as trades
 
 
 def _minute_history_header(count):

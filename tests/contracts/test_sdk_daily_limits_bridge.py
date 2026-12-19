@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.helpers import core, shortline
+from etdx.helpers import core, shortline
 
 CODE = "sh" + str(600_001)
 DAY = date(2024, 6, 3)
@@ -119,7 +119,7 @@ def test_daily_limits_orchestration_preserves_source_order_and_input_occurrences
     assert result.rows[0].pre_close_trade_date == PRIOR
     assert result.codes == (CODE,)
     # Direct native entry accepts normalized occurrences without deduplicating.
-    from eltdx.transport.native import native_module
+    from etdx.transport.native import native_module
     rows = native_module().helper_daily_limits(helper, [CODE, CODE], DAY, vars(core))
     assert len(rows) == 2 and rows[0] == rows[1]
 
@@ -152,7 +152,7 @@ def test_daily_prior_close_uses_last_qualifying_row_not_latest_date():
 
 
 def test_daily_prior_close_preserves_optional_failure_and_base_exception():
-    from eltdx.transport.native import native_module
+    from etdx.transport.native import native_module
 
     def failure(code, **kwargs):
         raise ValueError("optional failed")

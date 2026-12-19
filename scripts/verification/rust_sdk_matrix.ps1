@@ -41,8 +41,8 @@ function Invoke-SdkCargo([string[]]$Arguments, [switch]$Capture) {
     Write-Host $taskText
 }
 function Assert-SdkClosure([string[]]$Features) {
-    $taskTree = Invoke-SdkCargo -Arguments (@('tree', '-p', 'eltdx', '--locked', '--no-default-features', '--edges', 'normal,build') + $Features) -Capture
-    if ($taskTree -match '(?m)(eltdx-python|pyo3(?:-ffi|-build-config)?|maturin)\s+v') {
+    $taskTree = Invoke-SdkCargo -Arguments (@('tree', '-p', 'etdx', '--locked', '--no-default-features', '--edges', 'normal,build') + $Features) -Capture
+    if ($taskTree -match '(?m)(etdx-python|pyo3(?:-ffi|-build-config)?|maturin)\s+v') {
         throw 'Rust production normal/build closure includes Python discovery or bindings.'
     }
 }
@@ -66,18 +66,18 @@ try {
             $taskFlags = @('--no-default-features')
             if ($taskSelected.Count -gt 0) { $taskFlags += @('--features', ($taskSelected -join ',')) }
             Write-Host "Checking explicit feature subset $taskMask : $($taskSelected -join ',')"
-            Invoke-SdkCargo -Arguments (@('check', '-p', 'eltdx', '--all-targets', '--locked') + $taskFlags)
+            Invoke-SdkCargo -Arguments (@('check', '-p', 'etdx', '--all-targets', '--locked') + $taskFlags)
         }
-        Invoke-SdkCargo -Arguments @('check', '-p', 'eltdx', '--all-targets', '--locked')
-        Invoke-SdkCargo -Arguments @('check', '-p', 'eltdx', '--all-targets', '--locked', '--no-default-features', '--features', 'full')
+        Invoke-SdkCargo -Arguments @('check', '-p', 'etdx', '--all-targets', '--locked')
+        Invoke-SdkCargo -Arguments @('check', '-p', 'etdx', '--all-targets', '--locked', '--no-default-features', '--features', 'full')
         Assert-SdkClosure -Features @()
         Assert-SdkClosure -Features @('--features', 'full')
     } else {
-        Invoke-SdkCargo -Arguments @('test', '-p', 'eltdx-protocol', '-p', 'eltdx-runtime', '--locked')
-        Invoke-SdkCargo -Arguments @('test', '-p', 'eltdx', '--locked', '--no-default-features')
-        Invoke-SdkCargo -Arguments @('test', '-p', 'eltdx', '--locked')
-        Invoke-SdkCargo -Arguments @('test', '-p', 'eltdx', '--all-targets', '--locked', '--no-default-features', '--features', 'full')
-        Invoke-SdkCargo -Arguments @('test', '-p', 'eltdx', '--test', 'serde_contract', '--locked', '--no-default-features', '--features', 'serde')
+        Invoke-SdkCargo -Arguments @('test', '-p', 'etdx-protocol', '-p', 'etdx-runtime', '--locked')
+        Invoke-SdkCargo -Arguments @('test', '-p', 'etdx', '--locked', '--no-default-features')
+        Invoke-SdkCargo -Arguments @('test', '-p', 'etdx', '--locked')
+        Invoke-SdkCargo -Arguments @('test', '-p', 'etdx', '--all-targets', '--locked', '--no-default-features', '--features', 'full')
+        Invoke-SdkCargo -Arguments @('test', '-p', 'etdx', '--test', 'serde_contract', '--locked', '--no-default-features', '--features', 'serde')
         $taskPreviousRustdocFlags = [System.Environment]::GetEnvironmentVariable('RUSTDOCFLAGS', 'Process')
         try {
             $env:RUSTDOCFLAGS = (@($taskPreviousRustdocFlags, '-D warnings') | Where-Object { $_ }) -join ' '
@@ -86,25 +86,25 @@ try {
                 if ($taskDocFeatures -eq 'minimal') { $taskDocFlags = @('--no-default-features') }
                 if ($taskDocFeatures -eq 'full') { $taskDocFlags = @('--no-default-features', '--features', 'full') }
                 if ($taskDocFeatures -in @('serde', 'f10')) { $taskDocFlags = @('--no-default-features', '--features', $taskDocFeatures) }
-                Invoke-SdkCargo -Arguments (@('test', '-p', 'eltdx', '--doc', '--locked') + $taskDocFlags)
-                Invoke-SdkCargo -Arguments (@('doc', '-p', 'eltdx', '--no-deps', '--locked') + $taskDocFlags)
+                Invoke-SdkCargo -Arguments (@('test', '-p', 'etdx', '--doc', '--locked') + $taskDocFlags)
+                Invoke-SdkCargo -Arguments (@('doc', '-p', 'etdx', '--no-deps', '--locked') + $taskDocFlags)
             }
         } finally {
             [System.Environment]::SetEnvironmentVariable('RUSTDOCFLAGS', $taskPreviousRustdocFlags, 'Process')
         }
-        Invoke-SdkCargo -Arguments @('clippy', '-p', 'eltdx', '--all-targets', '--locked', '--no-default-features', '--features', 'full', '--', '-D', 'warnings')
+        Invoke-SdkCargo -Arguments @('clippy', '-p', 'etdx', '--all-targets', '--locked', '--no-default-features', '--features', 'full', '--', '-D', 'warnings')
         Invoke-SdkCargo -Arguments @('fmt', '--all', '--check')
         Assert-SdkClosure -Features @()
         Assert-SdkClosure -Features @('--features', 'full')
     }
     if ($Mode -eq 'platform') {
-        $taskExternal = Join-Path ([System.IO.Path]::GetTempPath()) ('eltdx-rust-consumer-' + [Guid]::NewGuid().ToString('N'))
+        $taskExternal = Join-Path ([System.IO.Path]::GetTempPath()) ('etdx-rust-consumer-' + [Guid]::NewGuid().ToString('N'))
         [System.IO.Directory]::CreateDirectory($taskExternal) | Out-Null
         Copy-Item -LiteralPath 'tests/consumers/rust-sdk/src' -Destination (Join-Path $taskExternal 'src') -Recurse
         $taskConsumer = Join-Path $taskExternal 'Cargo.toml'
-        $taskCandidate = (Join-Path $taskRoot 'crates/eltdx').Replace('\', '/')
+        $taskCandidate = (Join-Path $taskRoot 'crates/etdx').Replace('\', '/')
         $taskManifest = [System.IO.File]::ReadAllText((Join-Path $taskRoot 'tests/consumers/rust-sdk/Cargo.toml'))
-        [System.IO.File]::WriteAllText($taskConsumer, $taskManifest.Replace('../../../crates/eltdx', $taskCandidate), $taskEncoding)
+        [System.IO.File]::WriteAllText($taskConsumer, $taskManifest.Replace('../../../crates/etdx', $taskCandidate), $taskEncoding)
         $taskReport.external_consumer = $taskExternal
         Invoke-SdkCargo -Arguments @('generate-lockfile', '--manifest-path', $taskConsumer)
         Invoke-SdkCargo -Arguments @('run', '--manifest-path', $taskConsumer, '--locked', '--no-default-features', '--', 'lazy')

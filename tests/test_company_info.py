@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from eltdx.api.company_info import CompanyInfoApi
-from eltdx.api.resources import ResourceApi
-from eltdx.models import BlockMeta, CompanyInfoCategory
-from eltdx.protocol.commands import COMMANDS, command_code
-from eltdx.protocol.constants import (
+from etdx.api.company_info import CompanyInfoApi
+from etdx.api.resources import ResourceApi
+from etdx.models import BlockMeta, CompanyInfoCategory
+from etdx.protocol.commands import COMMANDS, command_code
+from etdx.protocol.constants import (
     TYPE_BLOCK_META,
     TYPE_COMPANY_INFO_CATEGORY,
     TYPE_COMPANY_INFO_CONTENT,
 )
-from eltdx.transport.memory import InMemoryTransport
+from etdx.transport.memory import InMemoryTransport
 
 
 def test_company_info_category_assembles_payload_and_returns_catalog() -> None:

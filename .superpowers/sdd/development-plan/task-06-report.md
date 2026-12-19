@@ -2,7 +2,7 @@
 
 ## Scope
 
-Implemented the T06 runtime deadline and raw reply bridge in `crates/eltdx-runtime`.
+Implemented the T06 runtime deadline and raw reply bridge in `crates/etdx-runtime`.
 
 ## Changes
 

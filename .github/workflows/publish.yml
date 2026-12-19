@@ -85,8 +85,8 @@ jobs:
   crates-io:
     name: Publish and verify Rust crates on crates.io
     # Off by default: the crates.io and PyPI names belong to another account.
-    # Set the repository variable ELTDX_PUBLISH_REGISTRIES=true to opt in.
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.ELTDX_PUBLISH_REGISTRIES == 'true'
+    # Set the repository variable ETDX_PUBLISH_REGISTRIES=true to opt in.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.ETDX_PUBLISH_REGISTRIES == 'true'
     needs: [rust-dist, verify-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -113,12 +113,12 @@ jobs:
 
   pypi:
     name: Upload exact artifacts to PyPI
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.ELTDX_PUBLISH_REGISTRIES == 'true'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.ETDX_PUBLISH_REGISTRIES == 'true'
     needs: [native-dist, verify-release, crates-io]
     runs-on: ubuntu-24.04
     environment:
       name: pypi
-      url: https://pypi.org/p/eltdx
+      url: https://pypi.org/p/etdx
     permissions:
       id-token: write
     steps:
@@ -146,7 +146,7 @@ jobs:
     env:
       RUSTFLAGS: "-C target-feature=+crt-static"
       CARGO_TERM_COLOR: always
-      ELTDX_BUILD_COMMIT: ${{ github.sha }}
+      ETDX_BUILD_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust 1.89 with the MSVC target
@@ -221,12 +221,12 @@ jobs:
             [System.IO.Compression.CompressionLevel]::Optimal, $false)
           $raw = [math]::Round((Get-ChildItem $staged -Recurse -File |
             Measure-Object Length -Sum).Sum / 1MB, 1)
-          "ELTDX_WEBVIEW2_ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "ELTDX_WEBVIEW2_VERSION=$($runtime.Name)-full" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ETDX_WEBVIEW2_ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ETDX_WEBVIEW2_VERSION=$($runtime.Name)-full" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "staged $($runtime.Name): $raw MB raw -> $([math]::Round((Get-Item $zip).Length/1MB,1)) MB zip"
       - name: Build the console UI
         shell: pwsh
-        working-directory: crates/eltdx-console/web-src
+        working-directory: crates/etdx-console/web-src
         run: |
           node --version
           npm ci --no-audit --no-fund
@@ -238,11 +238,11 @@ jobs:
           "console UI: $([math]::Round((Get-Item $html).Length / 1KB, 1)) KB single file"
       - name: Build single static EXE
         shell: pwsh
-        run: cargo build --locked --release --target x86_64-pc-windows-msvc -p eltdx-app --bin eltdx
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc -p etdx-app --bin etdx
       - name: Smoke the embedded console and WebView2
         shell: pwsh
         run: |
-          $exe = "target\x86_64-pc-windows-msvc\release\eltdx.exe"
+          $exe = "target\x86_64-pc-windows-msvc\release\etdx.exe"
           # Hide the machine-wide runtime so a pass proves the embedded copy is used.
           $systemRuntime = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView"
           $hidden = "$systemRuntime.hidden"
@@ -252,9 +252,9 @@ jobs:
             catch { Write-Warning "could not hide the system runtime: $_" }
           }
           try {
-            $env:ELTDX_GUI_SMOKE = '1'
+            $env:ETDX_GUI_SMOKE = '1'
             $out = (& $exe 2>&1 | Out-String)
-            Remove-Item Env:\ELTDX_GUI_SMOKE
+            Remove-Item Env:\ETDX_GUI_SMOKE
             if ($LASTEXITCODE -ne 0 -or $out -notmatch 'GUI_SMOKE_OK target=http://') {
               throw "GUI smoke failed: $out"
             }
@@ -280,10 +280,10 @@ jobs:
           if (-not $match.Success) { throw "Could not read workspace version" }
           $version = $match.Groups[1].Value
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          $asset = "dist\eltdx-$version-windows-x86_64.exe"
-          Copy-Item "target\x86_64-pc-windows-msvc\release\eltdx.exe" $asset
+          $asset = "dist\etdx-$version-windows-x86_64.exe"
+          Copy-Item "target\x86_64-pc-windows-msvc\release\etdx.exe" $asset
           $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  eltdx-$version-windows-x86_64.exe" | Set-Content 'dist\SHA256SUMS-windows-exe.txt' -Encoding ascii
+          "$hash  etdx-$version-windows-x86_64.exe" | Set-Content 'dist\SHA256SUMS-windows-exe.txt' -Encoding ascii
           "packaged $asset ($((Get-Item $asset).Length) bytes)"
       - uses: actions/upload-artifact@v7
         with:

@@ -8,10 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx import ex, mac
-from eltdx.ex import enums as ex_enums, frame as ex_frame, mac_commands, mac_models, models as ex_models
-from eltdx.ex.transport.sync import ExHostProbe
-from eltdx.mac import adjust, bitmap, codec as mac_codec, enums as mac_enums, models as mac_models_impl
+from etdx import ex, mac
+from etdx.ex import enums as ex_enums, frame as ex_frame, mac_commands, mac_models, models as ex_models
+from etdx.ex.transport.sync import ExHostProbe
+from etdx.mac import adjust, bitmap, codec as mac_codec, enums as mac_enums, models as mac_models_impl
 
 
 @pytest.mark.parametrize("owner", [bitmap.PresetField.OHLC, bitmap.FieldSelection(bitmap.FieldBit.OPEN)])
@@ -196,7 +196,7 @@ def test_extension_ex_models_keep_fields_slots_raw_and_original_module():
     }
     for name, names in specifications.items():
         model = getattr(ex_models, name)
-        assert model.__module__ == "eltdx.ex.models"
+        assert model.__module__ == "etdx.ex.models"
         assert tuple(field.name for field in fields(model)) == (*names.split(), "_raw")
         value = model(*range(len(names.split())))
         assert value._raw == b"" and "_raw" not in repr(value)
@@ -231,10 +231,10 @@ def test_extension_mac_models_keep_field_layouts_and_shared_reexports():
     for name, names in specifications.items():
         model = getattr(mac_models_impl, name)
         assert tuple(field.name for field in fields(model)) == tuple(names.split())
-        assert model.__module__ == "eltdx.mac.models" and getattr(mac, name) is model
+        assert model.__module__ == "etdx.mac.models" and getattr(mac, name) is model
     for name in mac_models.__all__:
         assert getattr(mac_models, name) is getattr(mac_models_impl, name)
-    from eltdx.mac import commands
+    from etdx.mac import commands
 
     for name in mac_commands.__all__:
         if name == "DEFAULT_QUOTE_FIELDS":
@@ -297,13 +297,13 @@ def test_extension_market_enums_keep_distinct_classes_and_matching_values():
 
 
 def test_extension_package_exports_keep_lazy_mac_ex_class_and_attribute_error():
-    from eltdx.ex.mac_client import MacExClient
+    from etdx.ex.mac_client import MacExClient
 
     assert ex.MacExClient is MacExClient
     assert ex.__getattr__("MacExClient") is MacExClient
     with pytest.raises(AttributeError) as raised:
         ex.__getattr__("missing_object")
-    assert str(raised.value) == "module 'eltdx.ex' has no attribute 'missing_object'"
+    assert str(raised.value) == "module 'etdx.ex' has no attribute 'missing_object'"
     for name in ex.__all__:
         assert getattr(ex, name) is not None
     for name in mac.__all__:

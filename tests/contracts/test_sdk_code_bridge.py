@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.api.codes import CodeApi
-from eltdx.models.security import SecurityCode
+from etdx.api.codes import CodeApi
+from etdx.models.security import SecurityCode
 
 
 def _row(number, category, name="TEST"):

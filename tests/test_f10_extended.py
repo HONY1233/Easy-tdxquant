@@ -14,12 +14,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from eltdx.exceptions import ProtocolError
-from eltdx.f10.client import F10Client, _hk_code, _us_code
-from eltdx.f10.fields import describe_fields
-from eltdx.mac.client import MacClient
-from eltdx.mac.models import MacQuoteField
-from eltdx.protocol.unit import normalize_code
+from etdx.exceptions import ProtocolError
+from etdx.f10.client import F10Client, _hk_code, _us_code
+from etdx.f10.fields import describe_fields
+from etdx.mac.client import MacClient
+from etdx.mac.models import MacQuoteField
+from etdx.protocol.unit import normalize_code
 
 # ---------------------------------------------------------------------------
 # normalize_code：A 股回归 + 债券分流 + 边界
@@ -328,7 +328,7 @@ def test_describe_fields_unknown_scope_preserved() -> None:
     ],
 )
 def test_bond_code_accepts_valid(code: str, expected: str) -> None:
-    from eltdx.f10.client import _bond_code
+    from etdx.f10.client import _bond_code
 
     assert _bond_code(code) == expected
 
@@ -337,7 +337,7 @@ def test_bond_code_accepts_valid(code: str, expected: str) -> None:
 def test_bond_code_rejects_invalid(code: str) -> None:
     """边界：空/字母/5位/7位/带前缀的非数字 → ProtocolError。"""
 
-    from eltdx.f10.client import _bond_code
+    from etdx.f10.client import _bond_code
 
     with pytest.raises(ProtocolError):
         _bond_code(code)
@@ -356,7 +356,7 @@ def test_bond_code_rejects_invalid(code: str) -> None:
 def test_bond_sc_market_flag(code: str, expected: str) -> None:
     """sc 市场码：显式前缀优先；重叠段默认沪。"""
 
-    from eltdx.f10.client import _bond_sc
+    from etdx.f10.client import _bond_sc
 
     assert _bond_sc(code) == expected
 
@@ -552,7 +552,7 @@ def test_qh_position_report_unknown_section(monkeypatch) -> None:
 def test_mg_hk_entry_gateway_routing() -> None:
     """网关路由：qhf9 Entry 必须命中 page2（防缓存失效回归）。"""
 
-    from eltdx.f10.client import _QH_ENTRY_PREFIXES, _MG_HK_ENTRY_PREFIXES
+    from etdx.f10.client import _QH_ENTRY_PREFIXES, _MG_HK_ENTRY_PREFIXES
 
     assert "CWServ.qhf9_sp_ccbg_cjcc".startswith(_QH_ENTRY_PREFIXES)
     assert "CWServ.skef10_hy_hqtj".startswith(_MG_HK_ENTRY_PREFIXES)
@@ -563,7 +563,7 @@ def test_mg_hk_entry_gateway_routing() -> None:
 def test_bond_code_no_market_inference_collision() -> None:
     """沪深重叠段（110/113/120/122/124）不纯代码段推断，避免错分市场。"""
 
-    from eltdx.f10.client import _bond_code, _bond_sc
+    from etdx.f10.client import _bond_code, _bond_sc
 
     # 110043 沪市可转债 vs 深市重叠段：不抛错、默认沪
     assert _bond_code("110043") == "110043"

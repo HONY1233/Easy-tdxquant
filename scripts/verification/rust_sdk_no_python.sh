@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Intended for a clean Rust-only container, after all implementation sources.
 set -euo pipefail
-if [[ ${ELTDX_IMPLEMENTATION_COMPLETE:-} != yes ]]; then
-  echo 'Finish T01-T30 sources and set ELTDX_IMPLEMENTATION_COMPLETE=yes.' >&2
+if [[ ${ETDX_IMPLEMENTATION_COMPLETE:-} != yes ]]; then
+  echo 'Finish T01-T30 sources and set ETDX_IMPLEMENTATION_COMPLETE=yes.' >&2
   exit 2
 fi
 source_root=${1:?source checkout required}
@@ -25,7 +25,7 @@ for source_file in Cargo.toml Cargo.lock rust-toolchain.toml LICENSE README.md; 
 done
 cp -R "$source_root/tests/consumers/rust-sdk/." "$destination/consumer/"
 # Use a new consumer workspace outside the checkout and its own lock/target.
-sed 's|path = "../../../crates/eltdx"|path = "../candidate/crates/eltdx"|' \
+sed 's|path = "../../../crates/etdx"|path = "../candidate/crates/etdx"|' \
   "$destination/consumer/Cargo.toml" > "$destination/consumer/Cargo.toml.tmp"
 mv "$destination/consumer/Cargo.toml.tmp" "$destination/consumer/Cargo.toml"
 cd "$destination/consumer"
@@ -50,7 +50,7 @@ for mode in lazy loopback offline financial f10 ex mac mac-ex; do
 done
 cargo tree --locked --no-default-features --edges normal,build > "$destination/evidence/minimal-tree.txt"
 cargo tree --locked --no-default-features --features sdk-full --edges normal,build > "$destination/evidence/full-tree.txt"
-if grep -E '(eltdx-python|pyo3(-ffi|-build-config)?|maturin) v' "$destination/evidence/"*-tree.txt; then
+if grep -E '(etdx-python|pyo3(-ffi|-build-config)?|maturin) v' "$destination/evidence/"*-tree.txt; then
   echo 'Python dependency found in Rust consumer closure.' >&2
   exit 1
 fi
@@ -60,25 +60,25 @@ fi
 mkdir -p "$destination/negative/src"
 cat > "$destination/negative/Cargo.toml" <<'MANIFEST'
 [package]
-name = "eltdx-disabled-feature-consumer"
+name = "etdx-disabled-feature-consumer"
 version = "0.0.0"
 edition = "2021"
 [workspace]
 [dependencies]
-eltdx = { path = "../candidate/crates/eltdx", default-features = false }
+etdx = { path = "../candidate/crates/etdx", default-features = false }
 MANIFEST
-printf '%s\n' 'fn main() { let _ = eltdx::TdxClient::builder(); }' > "$destination/negative/src/main.rs"
+printf '%s\n' 'fn main() { let _ = etdx::TdxClient::builder(); }' > "$destination/negative/src/main.rs"
 cargo generate-lockfile --manifest-path "$destination/negative/Cargo.toml"
 cargo check --locked --manifest-path "$destination/negative/Cargo.toml"
 for module in offline f10 ex mac; do
-  printf 'use eltdx::%s;\nfn main() {}\n' "$module" > "$destination/negative/src/main.rs"
+  printf 'use etdx::%s;\nfn main() {}\n' "$module" > "$destination/negative/src/main.rs"
   if cargo check --locked --manifest-path "$destination/negative/Cargo.toml" > "$destination/evidence/disabled-$module.log" 2>&1; then
     echo "Disabled module $module was publicly accessible." >&2
     exit 1
   fi
   grep -F 'error[E0432]' "$destination/evidence/disabled-$module.log"
   grep -F "no \`$module\` in the root" "$destination/evidence/disabled-$module.log"
-  cargo check --locked --manifest-path "$destination/negative/Cargo.toml" --features "eltdx/$module"
+  cargo check --locked --manifest-path "$destination/negative/Cargo.toml" --features "etdx/$module"
 done
 sha256sum Cargo.lock
 echo 'Rust-only external consumer and feature exclusion checks passed.'

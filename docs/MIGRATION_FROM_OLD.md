@@ -1,6 +1,6 @@
-# 迁移到 eltdx 2.0
+# 迁移到 etdx 2.0
 
-eltdx 2.0 移除了 `TdxClient` 上的旧版扁平 `get_*` 兼容入口。安装升级不会失败，但仍调用旧方法的业务代码会收到 `AttributeError`，需要改用模块化 API。
+etdx 2.0 移除了 `TdxClient` 上的旧版扁平 `get_*` 兼容入口。安装升级不会失败，但仍调用旧方法的业务代码会收到 `AttributeError`，需要改用模块化 API。
 
 ## 原生接口迁移
 

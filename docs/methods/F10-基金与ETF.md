@@ -57,7 +57,7 @@ hide:
 ## 示例
 
 ```python
-from eltdx import F10Client
+from etdx import F10Client
 
 f10 = F10Client(timeout=3)
 

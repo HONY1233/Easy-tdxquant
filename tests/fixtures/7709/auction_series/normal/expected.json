@@ -1,6 +1,6 @@
 {
   "$type": "dataclass",
-  "module": "eltdx.models.auction",
+  "module": "etdx.models.auction",
   "qualname": "AuctionSeries",
   "fields": [
     [
@@ -58,7 +58,7 @@
         "items": [
           {
             "$type": "dataclass",
-            "module": "eltdx.models.auction",
+            "module": "etdx.models.auction",
             "qualname": "AuctionPoint",
             "fields": [
               [

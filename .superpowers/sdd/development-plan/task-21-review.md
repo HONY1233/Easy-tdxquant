@@ -4,8 +4,8 @@ Base `230e566`, reviewed head `9734db3`, package `task-21-review-9734db3.diff`. 
 
 Initial spec verdict: mostly compliant, one Important mismatch. Code-quality verdict: Needs fixes.
 
-- Important: `crates/eltdx/src/offline/block.rs:118` skipped an empty customer-block leaf with a diagnostic, contrary to the brief's requirement to reject empty leaf names. Reject as ResourceFormat while preserving the separate missing-file and empty-block-name skips.
-- Associated Minor: `crates/eltdx/tests/offline_blocks.rs:75` codified that empty-leaf skip; update the source case to assert rejection and retain independent skip cases.
+- Important: `crates/etdx/src/offline/block.rs:118` skipped an empty customer-block leaf with a diagnostic, contrary to the brief's requirement to reject empty leaf names. Reject as ResourceFormat while preserving the separate missing-file and empty-block-name skips.
+- Associated Minor: `crates/etdx/tests/offline_blocks.rs:75` codified that empty-leaf skip; update the source case to assert rejection and retain independent skip cases.
 
 The review supported byte layouts and source-value retention, whole-batch encoding before mutation, original-key append ordering, alignment checks, actual byte-count errors, durability reporting and symlink containment. Runtime behavior, GBK generated-table parity, platform paths and pending T10 Diagnostic integration remain unverified.
 

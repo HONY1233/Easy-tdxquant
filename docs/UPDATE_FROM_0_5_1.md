@@ -1,9 +1,9 @@
 # 从 v0.5.1 到 v1.0.0 的更新说明
 
 !!! warning "历史版本文档"
-    本页归档的是 `v1.0.0` 发布时相对 `v0.5.1` 的变化，文中的 `client.get_*()` 示例只适用于当时的 1.x API。当前 `v2.0.5` 已移除这些入口，请按 [迁移到 eltdx 2.0](MIGRATION_FROM_OLD.md) 使用模块化 API。
+    本页归档的是 `v1.0.0` 发布时相对 `v0.5.1` 的变化，文中的 `client.get_*()` 示例只适用于当时的 1.x API。当前 `v2.0.5` 已移除这些入口，请按 [迁移到 etdx 2.0](MIGRATION_FROM_OLD.md) 使用模块化 API。
 
-`eltdx v1.0.0`相比 `v0.5.1`，把行情协议、F10 资料接口、常用场景封装、MCP 工具和中文文档重新整理为一个完整的 Python 客户端。
+`etdx v1.0.0`相比 `v0.5.1`，把行情协议、F10 资料接口、常用场景封装、MCP 工具和中文文档重新整理为一个完整的 Python 客户端。
 
 ## 版本定位
 
@@ -12,7 +12,7 @@
 `v1.0.0` 当时推荐从 `TdxClient` 开始使用：
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3) as client:
     quote = client.get_quote("sz000001")
@@ -41,7 +41,7 @@ with TdxClient(timeout=3) as client:
 | 财务基础信息         | `client.corporate.finance_batch()`                  | 查询流通股本、总股本、EPS、资产、收入、利润等字段 |
 | 特殊品种涨跌停限制      | `client.limits.special()`                           | 查询特殊品种涨跌停限制表               |
 
-底层命令和业务 API 的对应关系见 [COMMANDS_7709.md](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/COMMANDS_7709.md)。
+底层命令和业务 API 的对应关系见 [COMMANDS_7709.md](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/COMMANDS_7709.md)。
 
 ## F10 / 资料能力
 
@@ -61,7 +61,7 @@ with TdxClient(timeout=3) as client:
 | 公告、新闻、研报 | `client.f10.news()` / `announcements()` / `company_news()` | 查询公司资讯、公告、研报和路演列表          |
 | 详情正文     | `client.f10.detail()`                                      | 按记录 ID 查询正文标题和正文内容         |
 
-完整 Entry 对照见 [F10_7615.md](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/F10_7615.md)。
+完整 Entry 对照见 [F10_7615.md](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/F10_7615.md)。
 
 ## 常用场景 Helper
 
@@ -69,13 +69,13 @@ with TdxClient(timeout=3) as client:
 
 | 常用问题                | 调用入口                                   | 文档                            |
 | ------------------- | -------------------------------------- | ----------------------------- |
-| 想拿某个或某些股票的表头信息怎么办？  | `client.helpers.stock_profile_table()` | [股票信息汇总](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/helpers/股票信息汇总.md)   |
-| 想查询某个股票都有哪些概念板块怎么办？ | `client.helpers.stock_topics()`        | [个股概念板块](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/helpers/个股概念板块.md)   |
-| 想查询某个概念板块都有哪些股票怎么办？ | `client.helpers.topic_stocks()`        | [概念板块成分股](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/helpers/概念板块成分股.md) |
-| 想拿集合竞价数据怎么办？        | `client.helpers.auction_data()`        | [竞价数据](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/helpers/竞价数据.md)       |
-| 想拿复权或不复权 K 线怎么办？    | `client.helpers.adjusted_kline()`      | [复权K线](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/helpers/复权K线.md)       |
+| 想拿某个或某些股票的表头信息怎么办？  | `client.helpers.stock_profile_table()` | [股票信息汇总](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/helpers/股票信息汇总.md)   |
+| 想查询某个股票都有哪些概念板块怎么办？ | `client.helpers.stock_topics()`        | [个股概念板块](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/helpers/个股概念板块.md)   |
+| 想查询某个概念板块都有哪些股票怎么办？ | `client.helpers.topic_stocks()`        | [概念板块成分股](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/helpers/概念板块成分股.md) |
+| 想拿集合竞价数据怎么办？        | `client.helpers.auction_data()`        | [竞价数据](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/helpers/竞价数据.md)       |
+| 想拿复权或不复权 K 线怎么办？    | `client.helpers.adjusted_kline()`      | [复权K线](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/helpers/复权K线.md)       |
 
-常用问题入口见 [helpers/README.md](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/helpers/README.md)。
+常用问题入口见 [helpers/README.md](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/helpers/README.md)。
 
 ## 连接、缓存和调试
 
@@ -93,25 +93,25 @@ with TdxClient(timeout=3) as client:
 新版把 MCP 作为正式能力接入，安装后可以启动：
 
 ```bash
-eltdx-mcp
+etdx-mcp
 ```
 
-当前 MCP 工具覆盖行情快照、K 线、个股题材、题材成分股、F10 概况、热点题材和 09:25 竞价成交快照。详细说明见 [MCP.md](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/MCP.md)。
+当前 MCP 工具覆盖行情快照、K 线、个股题材、题材成分股、F10 概况、热点题材和 09:25 竞价成交快照。详细说明见 [MCP.md](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/MCP.md)。
 
 ## 文档体系
 
 `v1.0.0` 补充了面向使用者的中文文档：
 
-- [README](https://github.com/electkismet/eltdx/blob/v1.0.0/README.md)：项目能力、安装方式、快速开始和文档入口。
-- [METHOD_REFERENCE.md](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/METHOD_REFERENCE.md)：每个调用方法的参数、底层接口和解析字段。
-- [methods/README.md](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/methods/README.md)：每个调用方法的独立说明页。
-- [FIELD_REFERENCE.md](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/FIELD_REFERENCE.md)：返回模型字段中文含义。
-- [COMMANDS_7709.md](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/COMMANDS_7709.md)：`7709` 命令和业务 API 对照。
-- [F10_7615.md](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/F10_7615.md)：`7615 / TQLEX` Entry 和资料接口说明。
-- [API_REFERENCE.md](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/API_REFERENCE.md)：`TdxClient`、`F10Client` 和业务 API 说明。
-- [EXAMPLES.md](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/EXAMPLES.md)：复制即用的调用示例。
-- [DEBUG_GUIDE.md](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/DEBUG_GUIDE.md)：主站、连接和协议排查。
-- [MCP.md](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/MCP.md)：MCP 工具服务说明。
+- [README](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/README.md)：项目能力、安装方式、快速开始和文档入口。
+- [METHOD_REFERENCE.md](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/METHOD_REFERENCE.md)：每个调用方法的参数、底层接口和解析字段。
+- [methods/README.md](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/methods/README.md)：每个调用方法的独立说明页。
+- [FIELD_REFERENCE.md](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/FIELD_REFERENCE.md)：返回模型字段中文含义。
+- [COMMANDS_7709.md](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/COMMANDS_7709.md)：`7709` 命令和业务 API 对照。
+- [F10_7615.md](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/F10_7615.md)：`7615 / TQLEX` Entry 和资料接口说明。
+- [API_REFERENCE.md](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/API_REFERENCE.md)：`TdxClient`、`F10Client` 和业务 API 说明。
+- [EXAMPLES.md](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/EXAMPLES.md)：复制即用的调用示例。
+- [DEBUG_GUIDE.md](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/DEBUG_GUIDE.md)：主站、连接和协议排查。
+- [MCP.md](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/MCP.md)：MCP 工具服务说明。
 
 ## 与旧版的主要差异
 
@@ -122,15 +122,15 @@ eltdx-mcp
 | F10 资料 | 覆盖较少                       | 新增 `7615 / TQLEX` F10 资料接口                                               |
 | 调用方式   | 部分旧函数和脚本入口                 | 统一通过 `TdxClient`、`F10Client` 和 `client.helpers` 调用                       |
 | 文档     | 以 README、CHANGELOG 和少量说明为主 | 中文 README、方法文档、字段手册、协议对照、F10 文档、MCP 文档                                   |
-| MCP    | 已有工具补充                     | 作为正式入口 `eltdx-mcp` 接入新版 API                                              |
+| MCP    | 已有工具补充                     | 作为正式入口 `etdx-mcp` 接入新版 API                                              |
 | 缓存和连接  | 基础连接能力                     | 主站测速、连接池、自动心跳、响应配对、推送队列和低频缓存                                             |
 
 ## v1.0.0 当时的迁移建议
 
-以下示例保留当时发布内容，不适用于当前 `v2.0.5`。当前代码请查看 [迁移到 eltdx 2.0](MIGRATION_FROM_OLD.md)。
+以下示例保留当时发布内容，不适用于当前 `v2.0.5`。当前代码请查看 [迁移到 etdx 2.0](MIGRATION_FROM_OLD.md)。
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3) as client:
     quote = client.get_quote(["sz000001", "sh600000"])
@@ -150,14 +150,14 @@ with TdxClient(timeout=3) as client:
 | 查询除权除息    | `client.get_xdxr()`                                                           |
 | 查询题材概念    | `client.helpers.stock_topics()` / `client.f10.hot_topics()`                   |
 | 查询 F10 资料 | `client.f10` 或 `F10Client`                                                    |
-| 启动 MCP    | `eltdx-mcp`                                                                   |
+| 启动 MCP    | `etdx-mcp`                                                                   |
 
-旧字段和当前字段的关系见 [FIELD_MIGRATION.md](https://github.com/electkismet/eltdx/blob/v1.0.0/docs/FIELD_MIGRATION.md)。
+旧字段和当前字段的关系见 [FIELD_MIGRATION.md](https://github.com/HONY1233/Easy-tdxquant/blob/v1.0.0/docs/FIELD_MIGRATION.md)。
 
 ## 安装和验证
 
 ```bash
-pip install eltdx
+pip install easy-tdxquant
 ```
 
 源码开发：
@@ -170,10 +170,10 @@ python -m pytest
 真实环境 smoke：
 
 ```bash
-eltdx-smoke --timeout 6 --no-heartbeat
-eltdx-f10-smoke --code 000034 --timeout 8
+etdx-smoke --timeout 6 --no-heartbeat
+etdx-f10-smoke --code 000034 --timeout 8
 ```
 
 ## 使用限制
 
-本项目仅供个人学习、数据接口与格式研究及非商业用途使用。禁止将本项目、衍生作品或通过本项目获取的数据用于商业活动、付费服务、生产服务、转售、营利性数据服务、自动化交易服务，或违反适用法律法规、交易所规则、第三方服务协议及他人权益的用途。使用者访问第三方服务器或服务时，需要自行遵守相关法律法规及服务协议。完整条款以 [LICENSE](https://github.com/electkismet/eltdx/blob/main/LICENSE) 为准。
+本项目仅供个人学习、数据接口与格式研究及非商业用途使用。禁止将本项目、衍生作品或通过本项目获取的数据用于商业活动、付费服务、生产服务、转售、营利性数据服务、自动化交易服务，或违反适用法律法规、交易所规则、第三方服务协议及他人权益的用途。使用者访问第三方服务器或服务时，需要自行遵守相关法律法规及服务协议。完整条款以 [LICENSE](https://github.com/HONY1233/Easy-tdxquant/blob/main/LICENSE) 为准。

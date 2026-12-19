@@ -4,7 +4,7 @@
 
 ## 1. 适用边界与计数规则
 
-本文件细化 [public-api.md](public-api.md)，执行策略与绑定边界详见 [execution-and-compatibility.md](execution-and-compatibility.md)。核心名称保持 `TdxClient`、`CodeService`、`QuoteService`、`KlineService`、`MinuteService`、`TradeService`、`AuctionService`、`CorporateService`、`CalendarService`、`ResourceService`、`PinnedSession`、`Subscription`。本文件其余 service、query、DTO 和方法均为**本分域新增拟议**，尚不属于已发布 API。新增 query/DTO 放 `eltdx::types`，服务类型的公共路径为 `eltdx::services`，不得一律重导出至根；该命名空间不限制源码物理目录。
+本文件细化 [public-api.md](public-api.md)，执行策略与绑定边界详见 [execution-and-compatibility.md](execution-and-compatibility.md)。核心名称保持 `TdxClient`、`CodeService`、`QuoteService`、`KlineService`、`MinuteService`、`TradeService`、`AuctionService`、`CorporateService`、`CalendarService`、`ResourceService`、`PinnedSession`、`Subscription`。本文件其余 service、query、DTO 和方法均为**本分域新增拟议**，尚不属于已发布 API。新增 query/DTO 放 `etdx::types`，服务类型的公共路径为 `etdx::services`，不得一律重导出至根；该命名空间不限制源码物理目录。
 
 `TdxClient` 已约定的 getter 不改名。以下是默认 HQ 域完整的15个 getter；均为 `pub fn <name>(&self) -> <Service>`、owned、可 Clone、不启动线程或网络。它们持同一 owner，任一 client close 封闭全部网络入口。`money_flow` 专门承载 HQ 0FFC；F10 历史资金流仍由独立 feature 服务提供。
 
@@ -38,15 +38,15 @@
 
 | 源码组 | 固定来源 |
 | --- | --- |
-| S01 代码与报价 | [codes.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/api/codes.py)、[quotes.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/api/quotes.py)、[_batch.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/api/_batch.py)、[subscription.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/api/subscription.py) |
-| S02 K线/分时 | [bars.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/api/bars.py)、[delisted_bars.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/api/delisted_bars.py)、[minutes.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/api/minutes.py)、[_bar_time.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/_bar_time.py) |
-| S03 逐笔/竞价/金额流 | [trades.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/api/trades.py)、[auctions.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/api/auctions.py)、[money_flow.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/api/money_flow.py) |
-| S04 企业/文件/会话 | [corporate.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/api/corporate.py)、[limits.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/api/limits.py)、[company_info.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/api/company_info.py)、[resources.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/api/resources.py)、[session.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/api/session.py)、[health.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/api/health.py) |
-| S05 helpers | [core.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/helpers/core.py)、[shortline.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/helpers/shortline.py)、[market.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/helpers/market.py)、[boards.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/helpers/boards.py) |
-| S06 equity/calendar/stats | [equity.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/equity.py)、[workday.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/workday.py)、[stats.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/stats.py)、[ApiBase](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/api/base.py) |
-| S07 数据模型 | [security.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/models/security.py)、[quote.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/models/quote.py)、[kline.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/models/kline.py)、[minute.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/models/minute.py)、[trade.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/models/trade.py)、[trade_batch.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/models/trade_batch.py) |
-| S08 更多模型 | [corporate.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/models/corporate.py)、[auction.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/models/auction.py)、[resource.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/models/resource.py)、[session.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/models/session.py)、[limit.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/models/limit.py)、[money_flow.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/models/money_flow.py) |
-| S09 wire规格 | [constants.py](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/protocol/constants.py)、[unit.rs](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/crates/eltdx-protocol/src/unit.rs)、[quotes.rs](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/crates/eltdx-protocol/src/commands/quotes.rs)、[resources.rs](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/crates/eltdx-protocol/src/commands/resources.rs)、[trades.rs](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/crates/eltdx-protocol/src/commands/trades.rs)、[corporate.rs](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/crates/eltdx-protocol/src/commands/corporate.rs)、[auctions.rs](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/crates/eltdx-protocol/src/commands/auctions.rs)、[security.rs](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/crates/eltdx-protocol/src/commands/security.rs) |
+| S01 代码与报价 | [codes.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/api/codes.py)、[quotes.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/api/quotes.py)、[_batch.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/api/_batch.py)、[subscription.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/api/subscription.py) |
+| S02 K线/分时 | [bars.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/api/bars.py)、[delisted_bars.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/api/delisted_bars.py)、[minutes.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/api/minutes.py)、[_bar_time.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/_bar_time.py) |
+| S03 逐笔/竞价/金额流 | [trades.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/api/trades.py)、[auctions.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/api/auctions.py)、[money_flow.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/api/money_flow.py) |
+| S04 企业/文件/会话 | [corporate.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/api/corporate.py)、[limits.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/api/limits.py)、[company_info.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/api/company_info.py)、[resources.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/api/resources.py)、[session.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/api/session.py)、[health.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/api/health.py) |
+| S05 helpers | [core.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/helpers/core.py)、[shortline.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/helpers/shortline.py)、[market.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/helpers/market.py)、[boards.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/helpers/boards.py) |
+| S06 equity/calendar/stats | [equity.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/equity.py)、[workday.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/workday.py)、[stats.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/stats.py)、[ApiBase](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/api/base.py) |
+| S07 数据模型 | [security.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/models/security.py)、[quote.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/models/quote.py)、[kline.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/models/kline.py)、[minute.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/models/minute.py)、[trade.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/models/trade.py)、[trade_batch.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/models/trade_batch.py) |
+| S08 更多模型 | [corporate.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/models/corporate.py)、[auction.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/models/auction.py)、[resource.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/models/resource.py)、[session.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/models/session.py)、[limit.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/models/limit.py)、[money_flow.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/models/money_flow.py) |
+| S09 wire规格 | [constants.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/protocol/constants.py)、[unit.rs](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/crates/etdx-protocol/src/unit.rs)、[quotes.rs](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/crates/etdx-protocol/src/commands/quotes.rs)、[resources.rs](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/crates/etdx-protocol/src/commands/resources.rs)、[trades.rs](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/crates/etdx-protocol/src/commands/trades.rs)、[corporate.rs](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/crates/etdx-protocol/src/commands/corporate.rs)、[auctions.rs](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/crates/etdx-protocol/src/commands/auctions.rs)、[security.rs](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/crates/etdx-protocol/src/commands/security.rs) |
 
 ## 3. 所有领域共用的返回、单位与限制
 
@@ -60,14 +60,14 @@
 
 | 名称组 | 公共路径与定义位置 |
 | --- | --- |
-| client、基础服务、PinnedSession | client/pin沿用根路径，服务为 `eltdx::services`；[主规格](public-api.md) 第3节“最小公共入口”与第4节“所有权与关闭”；新增6服务的状态和getter见本文第1/3节。 |
+| client、基础服务、PinnedSession | client/pin沿用根路径，服务为 `etdx::services`；[主规格](public-api.md) 第3节“最小公共入口”与第4节“所有权与关闭”；新增6服务的状态和getter见本文第1/3节。 |
 | Error、ErrorKind、Result | 根路径；主规格第10节“语言中立错误与 Python 映射”。 |
 | OperationOptions、CancellationToken | 根路径及主规格允许的types重导出；主规格第6节“操作期限、取消与重试预算”。 |
-| SecurityId、HqMarket、TradingDate、EventTime、Price、Quantity、Amount、Ratio、RawPolicy | 主规格第8节“类型、单位、日期和 raw 策略”；根路径及同一个 `eltdx::types` 定义。 |
-| BatchOutcome、BatchItem、MissingPolicy、SnapshotBatch、PageOptions | 主规格第9节“批量结果、缺失和分页”与本文第3/4节；根路径及同一个 `eltdx::types` 定义。 |
+| SecurityId、HqMarket、TradingDate、EventTime、Price、Quantity、Amount、Ratio、RawPolicy | 主规格第8节“类型、单位、日期和 raw 策略”；根路径及同一个 `etdx::types` 定义。 |
+| BatchOutcome、BatchItem、MissingPolicy、SnapshotBatch、PageOptions | 主规格第9节“批量结果、缺失和分页”与本文第3/4节；根路径及同一个 `etdx::types` 定义。 |
 | SubscriptionOptions、Subscription与其事件 | 主规格第5节；资源Subscription沿用根路径，其DTO走主规格的根/types重导出。 |
 | DownloadResult、DownloadCompletion | 主规格第9.3节“有界资源读取与完整下载”，本文第10节逐字复用；根/types同一类型。 |
-| 本文111个表项 | query集中在第4节，其余DTO/枚举按第3节、第5–14节的“类型”表定义，均 `eltdx::types`；唯一服务表项 `PinnedQuoteService<'a>` 位于第5节，路径 `eltdx::services`。 |
+| 本文111个表项 | query集中在第4节，其余DTO/枚举按第3节、第5–14节的“类型”表定义，均 `etdx::types`；唯一服务表项 `PinnedQuoteService<'a>` 位于第5节，路径 `etdx::services`。 |
 
 | 类型 | 本分域集中定义 |
 | --- | --- |
@@ -280,7 +280,7 @@ Rust以TradeQuery.date显式分派今日/历史，避免十余个仅日期位置
 | M54 | `CorporateService::adjustment_factors(&self, ids: &[SecurityId], query: &FactorQuery, options: &OperationOptions) -> Result<BatchOutcome<AdjustmentFactors>>` |
 | M55 | `CorporateService::finance(&self, ids: &[SecurityId], query: &FinanceQuery, options: &OperationOptions) -> Result<BatchOutcome<FinanceRecord>>` |
 | M56 | `CorporateService::finance_fields(&self, ids: &[SecurityId], fields: &[FinanceField], query: &FinanceQuery, options: &OperationOptions) -> Result<BatchOutcome<FinanceProjection>>` |
-| M57 | `eltdx::equity::build_adjustment_factors(changes: &CapitalChangeBlock, query: &FactorQuery) -> Result<AdjustmentFactors>` |
+| M57 | `etdx::equity::build_adjustment_factors(changes: &CapitalChangeBlock, query: &FactorQuery) -> Result<AdjustmentFactors>` |
 | M58 | `LimitService::special(&self, query: &SpecialLimitQuery, options: &OperationOptions) -> Result<DataPage<SpecialLimit>>` |
 | M59 | `LimitService::scan_special(&self, query: &SpecialLimitQuery, options: &OperationOptions) -> Result<Collected<SpecialLimit>>` |
 
@@ -428,7 +428,7 @@ T18 M90/M91源码补充（未执行）：公开模型在types::shortline及根�
 | M92 | `HelperService::auction_data(&self, id: &SecurityId, query: &AuctionDataQuery, options: &OperationOptions) -> Result<AuctionData>` |
 | M93 | `HelperService::market_stat(&self, options: &OperationOptions) -> Result<MarketStat>` |
 | M94 | `HelperService::today_fund_flow(&self, id: &SecurityId, options: &OperationOptions) -> Result<FundFlow>` |
-| M95 | `eltdx::helpers::classify_fund_flow(ticks: &[TradeTick]) -> Result<FundFlow>` |
+| M95 | `etdx::helpers::classify_fund_flow(ticks: &[TradeTick]) -> Result<FundFlow>` |
 
 | 类型 | 必需字段与含义 |
 | --- | --- |
@@ -446,7 +446,7 @@ T18 M92–M94源码补充（未执行）：market_stat按id识别必需三项，
 
 ## 14. 板块文件与成员行情（T17、T18）
 
-旧HelperApi可配置board_data_dir/board_definitions_dir；board_quotes(category="概念",refresh=False)，board_member_quotes(board_code,refresh=False)。BoardService先按服务端市场日缓存，数据默认取环境ELTDX_BOARD_DATA_DIR或cwd/downloads，定义还尝试cwd/downloads与固定C盘路径；Python保持这些搜索与磁盘行为。Rust改为BoardQuery显式目录，构造client/query不扫描磁盘。
+旧HelperApi可配置board_data_dir/board_definitions_dir；board_quotes(category="概念",refresh=False)，board_member_quotes(board_code,refresh=False)。BoardService先按服务端市场日缓存，数据默认取环境ETDX_BOARD_DATA_DIR或cwd/downloads，定义还尝试cwd/downloads与固定C盘路径；Python保持这些搜索与磁盘行为。Rust改为BoardQuery显式目录，构造client/query不扫描磁盘。
 
 | ID | 拟议签名 |
 | --- | --- |
@@ -520,8 +520,8 @@ T18 M96/M97源码补充（未执行）：BoardQuery增加固定五文件名allow
 下面只使用本文与主规格定义的名称；代码明确处理查询和关闭错误。`with_count`校验失败发生在创建client前；查询失败后仍显式close。close本身失败时记录清理未确认，而不是声称资源已全部回收。该示例尚未编译，因为SDK尚未实现；落地时必须作为外部consumer示例编译并使用loopback验证。
 
 ```rust,ignore
-use eltdx::{OperationOptions, Result, SecurityId, TdxClient};
-use eltdx::types::{KlinePeriod, KlineQuery};
+use etdx::{OperationOptions, Result, SecurityId, TdxClient};
+use etdx::types::{KlinePeriod, KlineQuery};
 use std::time::Duration;
 
 fn main() -> Result<()> {

@@ -1,4 +1,4 @@
-"""A 股涨跌停价规则（``eltdx.mac.price_rules``）的离线测试。
+"""A 股涨跌停价规则（``etdx.mac.price_rules``）的离线测试。
 
 覆盖评审点出的两处规则错误：
 
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from eltdx.mac.price_rules import compute_price_limits, get_no_limit_window_days
+from etdx.mac.price_rules import compute_price_limits, get_no_limit_window_days
 
 
 class TestChiNextSegment:

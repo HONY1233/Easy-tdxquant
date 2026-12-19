@@ -1,20 +1,20 @@
 # 跨语言 HTTP / WebSocket 网关
 
-FastAPI 网关用于从 Java、Go、C#、Node.js 等语言调用 `eltdx`。Python 用户继续直接使用 `TdxClient` 即可。
+FastAPI 网关用于从 Java、Go、C#、Node.js 等语言调用 `etdx`。Python 用户继续直接使用 `TdxClient` 即可。
 
 ## 安装和启动
 
 普通安装不包含网关依赖：
 
 ```bash
-pip install eltdx
+pip install easy-tdxquant
 ```
 
 需要网关时再安装 `http` 可选依赖：
 
 ```bash
-pip install "eltdx[http]"
-eltdx-http
+pip install "easy-tdxquant[http]"
+etdx-http
 ```
 
 默认监听 `127.0.0.1:8000`。启动后可访问：
@@ -137,7 +137,7 @@ HTTP 与 WebSocket 共用同一个长期运行的 `TdxClient` 和 7709 连接池
 ## 启动参数
 
 ```bash
-eltdx-http \
+etdx-http \
   --host 127.0.0.1 \
   --port 8000 \
   --server-count 2 \

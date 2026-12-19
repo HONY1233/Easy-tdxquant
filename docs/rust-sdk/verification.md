@@ -1,8 +1,8 @@
 # 纯 Rust SDK 验证与发布门禁
 
-本文规定拟议 `crates/eltdx` 的实现验收方法，配合 [架构设计](architecture.md)、[开发计划](development-plan.md)、[公开 API](public-api.md) 和 [能力矩阵](capability-matrix.md) 使用。验证对象包括复用的 `eltdx-protocol`、`eltdx-runtime`、新增业务 crate，以及调用该业务 crate 的 Python 绑定。
+本文规定拟议 `crates/etdx` 的实现验收方法，配合 [架构设计](architecture.md)、[开发计划](development-plan.md)、[公开 API](public-api.md) 和 [能力矩阵](capability-matrix.md) 使用。验证对象包括复用的 `etdx-protocol`、`etdx-runtime`、新增业务 crate，以及调用该业务 crate 的 Python 绑定。
 
-**状态说明：本文是开发设计，不是通过报告。** 本轮只读源码、测试、工作流并编写文档，没有执行本文命令，也没有取得新 SDK 的编译、联网、回放或压力测试结果。本文出现的 `crates/eltdx`、其集成测试、consumer 工程和 Rust 压力工具都是待实现交付物；命令用于实现后的验收，不表示这些目标现已存在。当前可以确认的是仓库中已有相应源文件、测试定义和 CI 配置，不能据此宣称当前提交已通过 CI。
+**状态说明：本文是开发设计，不是通过报告。** 本轮只读源码、测试、工作流并编写文档，没有执行本文命令，也没有取得新 SDK 的编译、联网、回放或压力测试结果。本文出现的 `crates/etdx`、其集成测试、consumer 工程和 Rust 压力工具都是待实现交付物；命令用于实现后的验收，不表示这些目标现已存在。当前可以确认的是仓库中已有相应源文件、测试定义和 CI 配置，不能据此宣称当前提交已通过 CI。
 
 ## 1. 证据等级与完成条件
 
@@ -23,7 +23,7 @@
 
 每次验收记录完整 Git SHA、工作区是否有修改、Rust 版本、OS/架构、feature 集、Cargo.lock 校验值、命令、退出码、日志路径及日志摘要。失败、超时、未运行和环境不适用必须分开记录。对既有 Python 行为有意调整时，能力矩阵应链接变更决定及对应新旧测试，不能通过改 expected 文件悄悄接受差异。
 
-2026-11-17实施状态补充：`crates/eltdx/examples/hq_query.rs`和`tests/consumers/rust-sdk/`已经有首批源码。后者使用独立Cargo workspace，仅直接依赖eltdx，以std实现本机HQ假服务器，覆盖非空目录分页、重复输入/反序行情、raw/source与关闭；README列出最终统一验收命令及workspace外复制要求。**尚未解析依赖、编译或运行，也未证明无Python环境或打包后的独立消费成功。** 其他章节的拟议consumer模板/平台矩阵仍是待执行要求，不能将这些源码当作通过报告。
+2026-11-17实施状态补充：`crates/etdx/examples/hq_query.rs`和`tests/consumers/rust-sdk/`已经有首批源码。后者使用独立Cargo workspace，仅直接依赖etdx，以std实现本机HQ假服务器，覆盖非空目录分页、重复输入/反序行情、raw/source与关闭；README列出最终统一验收命令及workspace外复制要求。**尚未解析依赖、编译或运行，也未证明无Python环境或打包后的独立消费成功。** 其他章节的拟议consumer模板/平台矩阵仍是待执行要求，不能将这些源码当作通过报告。
 
 沿用开发计划的 P0–P6 阶段标识，为每一阶段登记增量证据；本文件不重新定义阶段范围。基础 Rust 独立消费、相应业务语义和适用故障用例全部具备后，才把能力从“已实现”提升为“已验证”。
 
@@ -40,7 +40,7 @@
 | --- | --- | --- |
 | `tests/fixtures/7709/` 与 `tests/native/test_differential.py` | 测试声明覆盖当前25个注册命令；保存请求、响应、上下文、类型化 expected；包括部分错误、空页和原始精度用例 | Rust 原生 runner；非空业务样本；EX/MAC/F10 语料；独立于 Python 的消费测试 |
 | `scripts/ci/run_wire_golden.py` | 调用 Python fixture检查、差分和契约测试 | 文件中历史描述仍称21命令；以实际 registry/fixture 集合为准，不用标题当覆盖证明 |
-| `eltdx-protocol` 单测、属性测试；`eltdx-runtime` 单测、`loom` | 协议编解码、状态机、不变量及部分并发模型 | 新业务编排、可选模块、公开句柄、跨 feature 行为及真实 socket 路径 |
+| `etdx-protocol` 单测、属性测试；`etdx-runtime` 单测、`loom` | 协议编解码、状态机、不变量及部分并发模型 | 新业务编排、可选模块、公开句柄、跨 feature 行为及真实 socket 路径 |
 | `tests/integration/test_loopback_faults.py`、`test_loopback_concurrency.py` | Python 调用 native Engine 的握手、并发启动和回滚场景 | 不经过 PyO3 的 Rust socket 回环测试；EX/MAC 各自握手配置 |
 | `tests/stress/` 与 `build_stress_evidence.py` | 有10万请求、反复关闭、线程/RSS上限场景及按提交聚合 Linux/Windows 记录的机制 | Rust SDK独立运行版本；业务分页、句柄及推送生命周期；具体提交的新证据 |
 | `test_ex*.py`、`test_mac.py`、`test_macro_indicators.py` | 请求字节、字段位图、价格日期、路由、分页、切换、宏观解析等断言 | 不能把 Python mock 成功视作 Rust实现或真实服务器正确 |
@@ -77,7 +77,7 @@
 
 ### 3.1 拟定配置
 
-`eltdx` 的 `default = []`。HQ核心始终可用；它不是另一个名为 `core-HQ` 的可选 feature。最小配置表示未开启扩展功能，不表示 `no_std`、无异步运行时内部依赖或零第三方依赖。当前 `eltdx-runtime` 使用 Tokio 是实现事实；本期不承诺公开 async API。
+`etdx` 的 `default = []`。HQ核心始终可用；它不是另一个名为 `core-HQ` 的可选 feature。最小配置表示未开启扩展功能，不表示 `no_std`、无异步运行时内部依赖或零第三方依赖。当前 `etdx-runtime` 使用 Tokio 是实现事实；本期不承诺公开 async API。
 
 | 选择 | 必须可用 | 不应由此额外开启的公共能力 |
 | --- | --- | --- |
@@ -93,9 +93,9 @@ F10内部使用 `serde_json` 是正常功能依赖，不要求开启名为 `serd
 
 默认HQ的`read_stats`及相关helpers已经需要有界ZIP解析，因此最小配置不承诺排除ZIP依赖。ZIP库选型、压缩算法与feature限制在P2/T17消费统计资源前完成；P3/T19再完成HTTP库选型与连接行为验证，P3财报复用已验证ZIP能力并补DAT等专属测试。两项依赖决策分别记录MSRV、许可证、feature树和故障样本，不一并推迟至P3。
 
-在所有以上选择中，生产 `normal/build` 依赖图不得包含 `eltdx-python`、`pyo3`、`pyo3-ffi`、`pyo3-build-config`、`maturin`。测试fixture生成工具可以独立用Python，但不能被Rust `build.rs`、运行时或者文档示例暗中调用。MCP/HTTP服务适配器另外打包，不要求最小消费者安装Python或启动子进程。
+在所有以上选择中，生产 `normal/build` 依赖图不得包含 `etdx-python`、`pyo3`、`pyo3-ffi`、`pyo3-build-config`、`maturin`。测试fixture生成工具可以独立用Python，但不能被Rust `build.rs`、运行时或者文档示例暗中调用。MCP/HTTP服务适配器另外打包，不要求最小消费者安装Python或启动子进程。
 
-安装与开发门禁分开：Rust用户通过Cargo依赖已发布的`eltdx`即可，不需要Python、pip或maturin；Python用户安装受支持平台的预编译wheel只需`pip install eltdx`，不要求自行安装Rust工具链。Python源码构建、缺少对应wheel或开发绑定时才需要Rust与maturin，这个例外应在安装说明中单列，不能写成所有用户的前提。
+安装与开发门禁分开：Rust用户通过Cargo依赖已发布的`etdx`即可，不需要Python、pip或maturin；Python用户安装受支持平台的预编译wheel只需`pip install easy-tdxquant`，不要求自行安装Rust工具链。Python源码构建、缺少对应wheel或开发绑定时才需要Rust与maturin，这个例外应在安装说明中单列，不能写成所有用户的前提。
 
 ### 3.2 编译矩阵
 
@@ -115,15 +115,15 @@ F10内部使用 `serde_json` 是正常功能依赖，不要求开启名为 `serd
 以下是**实现后建议执行、尚未执行**的基础命令，在仓库根运行。显式包列表避免 `--workspace`把PyO3 crate拉入独立SDK门禁：
 
 ```sh
-cargo +1.89.0 check -p eltdx-protocol -p eltdx-runtime --all-targets --locked
-cargo +1.89.0 test -p eltdx-protocol -p eltdx-runtime --locked
-cargo +1.89.0 test -p eltdx-runtime --features loom --locked
+cargo +1.89.0 check -p etdx-protocol -p etdx-runtime --all-targets --locked
+cargo +1.89.0 test -p etdx-protocol -p etdx-runtime --locked
+cargo +1.89.0 test -p etdx-runtime --features loom --locked
 
-cargo +1.89.0 check -p eltdx --all-targets --no-default-features --locked
-cargo +1.89.0 test -p eltdx --no-default-features --locked
-cargo +1.89.0 test -p eltdx --locked
-cargo +1.89.0 test -p eltdx --no-default-features --features full --locked
-cargo +1.89.0 clippy -p eltdx --all-targets --no-default-features --features full --locked -- -D warnings
+cargo +1.89.0 check -p etdx --all-targets --no-default-features --locked
+cargo +1.89.0 test -p etdx --no-default-features --locked
+cargo +1.89.0 test -p etdx --locked
+cargo +1.89.0 test -p etdx --no-default-features --features full --locked
+cargo +1.89.0 clippy -p etdx --all-targets --no-default-features --features full --locked -- -D warnings
 cargo +1.89.0 fmt --all --check
 ```
 
@@ -144,7 +144,7 @@ for mask in $(seq 0 31); do
     joined=$(IFS=,; printf '%s' "${selected[*]}")
     args+=(--features "$joined")
   fi
-  cargo +1.89.0 check -p eltdx --all-targets --locked "${args[@]}"
+  cargo +1.89.0 check -p etdx --all-targets --locked "${args[@]}"
 done
 ```
 
@@ -152,9 +152,9 @@ done
 
 ```bash
 set -euo pipefail
-cargo +1.89.0 tree -p eltdx --no-default-features --edges normal,build --locked > minimal-dependencies.txt
-cargo +1.89.0 tree -p eltdx --no-default-features --features full --edges normal,build --locked > full-dependencies.txt
-if rg '(^|[[:space:]─├└│])(eltdx-python|pyo3|pyo3-ffi|pyo3-build-config|maturin)([[:space:]]|$)' minimal-dependencies.txt full-dependencies.txt; then
+cargo +1.89.0 tree -p etdx --no-default-features --edges normal,build --locked > minimal-dependencies.txt
+cargo +1.89.0 tree -p etdx --no-default-features --features full --edges normal,build --locked > full-dependencies.txt
+if rg '(^|[[:space:]─├└│])(etdx-python|pyo3|pyo3-ffi|pyo3-build-config|maturin)([[:space:]]|$)' minimal-dependencies.txt full-dependencies.txt; then
   exit 1
 fi
 ```
@@ -303,7 +303,7 @@ offline需验证大小端、record长度、截断尾部、非法日期、价格/
 
 ## 7. 真正的Rust回环、关闭与取消
 
-在 `crates/eltdx/tests/`实现独立集成测试，假服务器绑定`127.0.0.1:0`并返回已知fixtures；必要时单测IPv6 `::1`。测试内保存实际请求以便核验，使用barrier/channel协调阶段，不用长sleep制造“看似并发”。下面列出的测试名是待实现建议名，不是目前已有的target。先在相应开发任务创建并登记target，再执行命令；不存在target时应报告“待创建”，不能称测试通过或以零测试替代。
+在 `crates/etdx/tests/`实现独立集成测试，假服务器绑定`127.0.0.1:0`并返回已知fixtures；必要时单测IPv6 `::1`。测试内保存实际请求以便核验，使用barrier/channel协调阶段，不用长sleep制造“看似并发”。下面列出的测试名是待实现建议名，不是目前已有的target。先在相应开发任务创建并登记target，再执行命令；不存在target时应报告“待创建”，不能称测试通过或以零测试替代。
 
 | 建议target | 负责创建/补全的任务 | 适用范围 |
 | --- | --- | --- |
@@ -316,10 +316,10 @@ offline需验证大小端、record长度、截断尾部、非法日期、价格/
 T28–T30负责将这些target接入独立consumer、feature/平台与发布证据门禁。测试target命名可在实施时调整，但需要同步本文件和CI命令，不能遗留不可运行的文档命令。
 
 ```sh
-cargo +1.89.0 test -p eltdx --test hq_loopback --locked
-cargo +1.89.0 test -p eltdx --test lifecycle --locked
-cargo +1.89.0 test -p eltdx --no-default-features --features ex,mac --test extended_loopback --locked
-cargo +1.89.0 test -p eltdx --no-default-features --features f10 --test f10_http --locked
+cargo +1.89.0 test -p etdx --test hq_loopback --locked
+cargo +1.89.0 test -p etdx --test lifecycle --locked
+cargo +1.89.0 test -p etdx --no-default-features --features ex,mac --test extended_loopback --locked
+cargo +1.89.0 test -p etdx --no-default-features --features f10 --test f10_http --locked
 ```
 
 预期应包含一次公开服务句柄发起的非空正常业务响应，不只是直接调用内部Engine或创建builder。至少注入：
@@ -335,7 +335,7 @@ cargo +1.89.0 test -p eltdx --no-default-features --features f10 --test f10_http
 
 对每个测试记录请求状态、session generation、槽位/连接数、存活worker、原始/解码缓存峰值。收到预期错误后还要断言线程结束、服务器连接关闭、队列清空；仅断言异常抛出不足以证明清理完成。
 
-Python adapter另跑已有native/Python契约回归，包括异常、partial/missing、序列化、close/reopen、push以及2.1节的执行profile用例。现有Python回调、以及将来可选callback adapter的“回调内关闭”和“回调抛错”用例属于适配器验证，不能算作Rust第一版pull订阅API的承诺。此job可以安装maturin；它通过隐藏绑定桥选择`PythonLegacyExecutionProfile`，复用同一个 `eltdx`业务算法，不能复制另一套Python业务算法，也不能把策略区别误判成算法不一致。
+Python adapter另跑已有native/Python契约回归，包括异常、partial/missing、序列化、close/reopen、push以及2.1节的执行profile用例。现有Python回调、以及将来可选callback adapter的“回调内关闭”和“回调抛错”用例属于适配器验证，不能算作Rust第一版pull订阅API的承诺。此job可以安装maturin；它通过隐藏绑定桥选择`PythonLegacyExecutionProfile`，复用同一个 `etdx`业务算法，不能复制另一套Python业务算法，也不能把策略区别误判成算法不一致。
 
 ## 8. 公开API文档必须可执行
 
@@ -344,16 +344,16 @@ Python adapter另跑已有native/Python契约回归，包括异常、partial/mis
 全源码门槛后待执行的验收命令（当前均未运行）：
 
 ```sh
-cargo +1.89.0 test -p eltdx --doc --no-default-features --locked
-cargo +1.89.0 test -p eltdx --doc --locked
-cargo +1.89.0 test -p eltdx --doc --no-default-features --features serde --locked
-cargo +1.89.0 test -p eltdx --doc --no-default-features --features f10 --locked
-cargo +1.89.0 test -p eltdx --doc --no-default-features --features full --locked
-cargo +1.89.0 doc -p eltdx --no-deps --no-default-features --locked
-cargo +1.89.0 doc -p eltdx --no-deps --locked
-cargo +1.89.0 doc -p eltdx --no-deps --no-default-features --features serde --locked
-cargo +1.89.0 doc -p eltdx --no-deps --no-default-features --features f10 --locked
-cargo +1.89.0 doc -p eltdx --no-deps --no-default-features --features full --locked
+cargo +1.89.0 test -p etdx --doc --no-default-features --locked
+cargo +1.89.0 test -p etdx --doc --locked
+cargo +1.89.0 test -p etdx --doc --no-default-features --features serde --locked
+cargo +1.89.0 test -p etdx --doc --no-default-features --features f10 --locked
+cargo +1.89.0 test -p etdx --doc --no-default-features --features full --locked
+cargo +1.89.0 doc -p etdx --no-deps --no-default-features --locked
+cargo +1.89.0 doc -p etdx --no-deps --locked
+cargo +1.89.0 doc -p etdx --no-deps --no-default-features --features serde --locked
+cargo +1.89.0 doc -p etdx --no-deps --no-default-features --features f10 --locked
+cargo +1.89.0 doc -p etdx --no-deps --no-default-features --features full --locked
 ```
 
 `rust_sdk_matrix.ps1`的platform分支为上述最小/default/serde/f10/full命令设置`RUSTDOCFLAGS=-D warnings`、记录实际flag并在失败或成功后恢复原环境；另用单独serde feature执行`serde_contract`。`rust-sdk.yml`另有独立手动documentation job复用metadata/mirror、MkDocs strict及生成HTML本地链接/fragment检查。源码入口已写，不表示CI已执行。文档中的feature标签、单位、错误、顺序、missing语义、分页停止条件、缓存、同步/异步、线程安全、取消与close语义必须与行为测试关联。compile-fail示例验证私有 `OperationContext`不可访问、受控advanced边界、不Clone的资源句柄及关闭后使用的运行期结果；不把内部Engine所有方法自动重导出为长期公共API。
@@ -364,7 +364,7 @@ cargo +1.89.0 doc -p eltdx --no-deps --no-default-features --features full --loc
 
 ### 9.1 Path consumer：最小、默认和full
 
-在临时目录创建consumer，目录不能位于本仓库workspace树内，设独立target目录。consumer只依赖 `eltdx`，不能显式把 `eltdx-protocol`、`eltdx-runtime`、`eltdx-python`补进Cargo.toml才能编译。以下Linux CI Bash脚本是**待实现后运行的建议**：
+在临时目录创建consumer，目录不能位于本仓库workspace树内，设独立target目录。consumer只依赖 `etdx`，不能显式把 `etdx-protocol`、`etdx-runtime`、`etdx-python`补进Cargo.toml才能编译。以下Linux CI Bash脚本是**待实现后运行的建议**：
 
 ```bash
 set -euo pipefail
@@ -374,7 +374,7 @@ export CARGO_TARGET_DIR="$consumer_root/target"
 mkdir -p "$consumer_root/src"
 cat > "$consumer_root/Cargo.toml" <<EOF
 [package]
-name = "eltdx-independent-consumer"
+name = "etdx-independent-consumer"
 version = "0.0.0"
 edition = "2021"
 rust-version = "1.89"
@@ -383,14 +383,14 @@ rust-version = "1.89"
 
 [features]
 default = ["sdk-default"]
-sdk-default = ["eltdx/default"]
-sdk-full = ["eltdx/full"]
+sdk-default = ["etdx/default"]
+sdk-full = ["etdx/full"]
 
 [dependencies]
-eltdx = { path = "$sdk_root/crates/eltdx", default-features = false }
+etdx = { path = "$sdk_root/crates/etdx", default-features = false }
 EOF
 cat > "$consumer_root/src/main.rs" <<'EOF'
-use eltdx::TdxClient;
+use etdx::TdxClient;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = TdxClient::builder().build()?;
@@ -411,7 +411,7 @@ cargo +1.89.0 run --manifest-path "$consumer_root/Cargo.toml" --locked
 cargo +1.89.0 run --manifest-path "$consumer_root/Cargo.toml" --no-default-features --features sdk-full --locked
 ```
 
-这里的`eltdx/default`对应已定义但为空的default feature。第一条run是最小，第二条显式跟随SDK default，第三条是full。第一次`generate-lockfile`用于consumer自行解析依赖，不复用库workspace的lock；随后`--locked`才有意义。依赖解析可能访问Cargo注册表，与行情测试禁止公网采样是两件事。
+这里的`etdx/default`对应已定义但为空的default feature。第一条run是最小，第二条显式跟随SDK default，第三条是full。第一次`generate-lockfile`用于consumer自行解析依赖，不复用库workspace的lock；随后`--locked`才有意义。依赖解析可能访问Cargo注册表，与行情测试禁止公网采样是两件事。
 
 该最小consumer已由Rust1.89和1.100平台矩阵从独立临时目录实际编译并运行；`lazy`模式验证builder、服务句柄和close在无业务请求时可用，loopback及各业务域模式另行执行真正请求。完整source SHA、lock、工具链和退出码见对应matrix.json。CI仍应在Linux/macOS重跑；无业务请求的smoke本身不替代loopback或归档消费。
 
@@ -426,17 +426,17 @@ path consumer仍可能借到workspace文件；因此还需独立验证`.crate`�
 先对拟发布链条列包内容；这些命令不发布：
 
 ```sh
-cargo +1.89.0 package -p eltdx-protocol --list --locked
-cargo +1.89.0 package -p eltdx-runtime --list --locked
-cargo +1.89.0 package -p eltdx --list --locked
+cargo +1.89.0 package -p etdx-protocol --list --locked
+cargo +1.89.0 package -p etdx-runtime --list --locked
+cargo +1.89.0 package -p etdx --list --locked
 ```
 
-检查manifest中每条同仓库生产依赖均同时带`path`和可发布的`version`。当前path-only依赖在实施时需要修正。SDK首版按独立`0.x`版本发布；`eltdx-protocol`、`eltdx-runtime`沿用各自当前`3.x`或经批准调整的发布版本，不能默认三包同版。先从候选manifest读取并确认三个版本：
+检查manifest中每条同仓库生产依赖均同时带`path`和可发布的`version`。当前path-only依赖在实施时需要修正。SDK首版按独立`0.x`版本发布；`etdx-protocol`、`etdx-runtime`沿用各自当前`3.x`或经批准调整的发布版本，不能默认三包同版。先从候选manifest读取并确认三个版本：
 
 ```bash
-sdk_version="${SDK_VERSION:?set the eltdx candidate version from its manifest}"
-protocol_version="${PROTOCOL_VERSION:?set the eltdx-protocol candidate version from its manifest}"
-runtime_version="${RUNTIME_VERSION:?set the eltdx-runtime candidate version from its manifest}"
+sdk_version="${SDK_VERSION:?set the etdx candidate version from its manifest}"
+protocol_version="${PROTOCOL_VERSION:?set the etdx-protocol candidate version from its manifest}"
+runtime_version="${RUNTIME_VERSION:?set the etdx-runtime candidate version from its manifest}"
 ```
 
 SDK manifest的protocol/runtime依赖要求应分别匹配实际准备消费的版本，runtime的protocol依赖亦同；按版本策略决定精确固定还是兼容区间，并验证目标版本满足该要求。版本变化只更新需要发布的包和受影响依赖，不强制三包一致升级。Cargo发布后的依赖解析使用注册表版本，不会携带开发机path。workspace锁定成功不能证明注册表有正确下层版本。
@@ -451,26 +451,26 @@ SDK manifest的protocol/runtime依赖要求应分别匹配实际准备消费的�
 在候选依赖可解析后，建议命令：
 
 ```sh
-cargo +1.89.0 package -p eltdx-protocol --locked
-cargo +1.89.0 package -p eltdx-runtime --locked
-cargo +1.89.0 package -p eltdx --locked
-cargo +1.89.0 publish -p eltdx-protocol --dry-run --locked
-cargo +1.89.0 publish -p eltdx-runtime --dry-run --locked
-cargo +1.89.0 publish -p eltdx --dry-run --locked
+cargo +1.89.0 package -p etdx-protocol --locked
+cargo +1.89.0 package -p etdx-runtime --locked
+cargo +1.89.0 package -p etdx --locked
+cargo +1.89.0 publish -p etdx-protocol --dry-run --locked
+cargo +1.89.0 publish -p etdx-runtime --dry-run --locked
+cargo +1.89.0 publish -p etdx --dry-run --locked
 ```
 
-预期每个包的构建验证成功；consumer使用解包后的 `eltdx`manifest，重新生成lock，并运行最小/默认/full。不能复用开发目录的`target`来代替解包目录的构建结果。对下层使用patch时，在报告中列出三个解包路径、版本和归档SHA-256。
+预期每个包的构建验证成功；consumer使用解包后的 `etdx`manifest，重新生成lock，并运行最小/默认/full。不能复用开发目录的`target`来代替解包目录的构建结果。对下层使用patch时，在报告中列出三个解包路径、版本和归档SHA-256。
 
 以下给出解包consumer的具体命令。前提是三个候选归档已经生成，分别设置`SDK_VERSION`、`PROTOCOL_VERSION`、`RUNTIME_VERSION`为各归档内真实版本，且`CARGO_TARGET_DIR`指向生成归档的target目录。此命令中的patch验证解包候选，故不算注册表消费：
 
 ```bash
 set -euo pipefail
-sdk_version="${SDK_VERSION:?set the eltdx candidate version}"
-protocol_version="${PROTOCOL_VERSION:?set the eltdx-protocol candidate version}"
-runtime_version="${RUNTIME_VERSION:?set the eltdx-runtime candidate version}"
+sdk_version="${SDK_VERSION:?set the etdx candidate version}"
+protocol_version="${PROTOCOL_VERSION:?set the etdx-protocol candidate version}"
+runtime_version="${RUNTIME_VERSION:?set the etdx-runtime candidate version}"
 package_target="${CARGO_TARGET_DIR:-$PWD/target}"
 dist_root=$(mktemp -d)
-for package in "eltdx-protocol:$protocol_version" "eltdx-runtime:$runtime_version" "eltdx:$sdk_version"; do
+for package in "etdx-protocol:$protocol_version" "etdx-runtime:$runtime_version" "etdx:$sdk_version"; do
   crate="${package%%:*}"
   version="${package#*:}"
   archive="$package_target/package/$crate-$version.crate"
@@ -480,7 +480,7 @@ done
 mkdir -p "$dist_root/consumer/src"
 cat > "$dist_root/consumer/Cargo.toml" <<EOF
 [package]
-name = "eltdx-packaged-consumer"
+name = "etdx-packaged-consumer"
 version = "0.0.0"
 edition = "2021"
 rust-version = "1.89"
@@ -489,19 +489,19 @@ rust-version = "1.89"
 
 [features]
 default = ["sdk-default"]
-sdk-default = ["eltdx/default"]
-sdk-full = ["eltdx/full"]
+sdk-default = ["etdx/default"]
+sdk-full = ["etdx/full"]
 
 [dependencies]
-eltdx = { path = "$dist_root/eltdx-$sdk_version", default-features = false }
+etdx = { path = "$dist_root/etdx-$sdk_version", default-features = false }
 
 [patch.crates-io]
-eltdx-protocol = { path = "$dist_root/eltdx-protocol-$protocol_version" }
-eltdx-runtime = { path = "$dist_root/eltdx-runtime-$runtime_version" }
+etdx-protocol = { path = "$dist_root/etdx-protocol-$protocol_version" }
+etdx-runtime = { path = "$dist_root/etdx-runtime-$runtime_version" }
 EOF
 cat > "$dist_root/consumer/src/main.rs" <<'EOF'
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let client = eltdx::TdxClient::builder().build()?;
+    let client = etdx::TdxClient::builder().build()?;
     drop(client.quotes());
     client.close()?;
     Ok(())
@@ -521,23 +521,23 @@ cargo +1.89.0 run --manifest-path "$dist_root/consumer/Cargo.toml" --no-default-
 正式发布属于独立发布动作，下列命令只是手册，不由本文自动执行。优先使用临时registry演练；正式目标存在时，按依赖拓扑发布各自manifest声明的候选版本，并在每步等待版本可解析。若某个下层版本已发布且本次无需变更，则验证其版本及依赖可解析并跳过重发：
 
 ```sh
-cargo +1.89.0 publish -p eltdx-protocol --locked
+cargo +1.89.0 publish -p etdx-protocol --locked
 # 确认目标注册表可解析此候选版本后再继续。
-cargo +1.89.0 publish -p eltdx-runtime --locked
+cargo +1.89.0 publish -p etdx-runtime --locked
 # 确认runtime及其protocol依赖可解析后再继续。
-cargo +1.89.0 publish -p eltdx --locked
+cargo +1.89.0 publish -p etdx --locked
 ```
 
-若采用合并内部crate、私有registry或其他版本策略，必须调整拓扑与consumer依赖来源。不得无依据重发已经发布的同名同版本。`eltdx-python`继续走既有wheel/sdist流程，不是Rust consumer依赖，也不应作为Rust三包发布前置。
+若采用合并内部crate、私有registry或其他版本策略，必须调整拓扑与consumer依赖来源。不得无依据重发已经发布的同名同版本。`etdx-python`继续走既有wheel/sdist流程，不是Rust consumer依赖，也不应作为Rust三包发布前置。
 
 发布后创建第二个全新consumer，移除所有path、patch、replace，依赖固定的SDK候选`0.x`版本。下面Bash命令生成实际依赖行，`SDK_VERSION`必须来自发布后的SDK manifest，不能取protocol/runtime版本：
 
 ```bash
-sdk_version="${SDK_VERSION:?set the published eltdx version}"
-printf 'eltdx = { version = "=%s", default-features = false }\n' "$sdk_version"
+sdk_version="${SDK_VERSION:?set the published etdx version}"
+printf 'etdx = { version = "=%s", default-features = false }\n' "$sdk_version"
 ```
 
-在该目录执行 `cargo +1.89.0 generate-lockfile`、`cargo +1.89.0 run --no-default-features --locked`、`cargo +1.89.0 run --no-default-features --features eltdx/full --locked`，并核对lock中的registry来源。默认配置另用`default-features=true`生成独立lock并运行。所有结果绑定实际发布的版本；不能用发布前path consumer结果冒充。
+在该目录执行 `cargo +1.89.0 generate-lockfile`、`cargo +1.89.0 run --no-default-features --locked`、`cargo +1.89.0 run --no-default-features --features etdx/full --locked`，并核对lock中的registry来源。默认配置另用`default-features=true`生成独立lock并运行。所有结果绑定实际发布的版本；不能用发布前path consumer结果冒充。
 
 ## 10. 独立Rust CI与Python兼容CI
 
@@ -561,7 +561,7 @@ Rust主jobs用显式`-p`而非`--workspace`，feature矩阵不因Python构建成
 
 `python-wheel-consumer`与“无Python的Rust consumer”对称，必须和构建wheel的job隔离。运行镜像/机器只提供受支持Python、pip和操作系统运行库；没有`rustc`、`cargo`、`maturin`。仅创建venv不足以隔离PATH中的Rust，不能在同一个已安装Rust的runner上建venv后宣称满足条件。Linux使用干净运行镜像；Windows/macOS使用等价的运行环境并核对PATH/安装包清单。
 
-T18首次引入独立的`installed_wheel_loopback.py`检查脚本，后续T23/T27补迁移域，T28/T29接入consumer矩阵和发行平台。该脚本及必要fixture作为CI检查附件复制到源码树外，仅依赖Python标准库和已安装wheel；不导入仓库tests/helpers、`src`或已构建的工作区`.so/.pyd`。脚本需要启动本机假服务器，使用已安装的公开`TdxClient`执行至少一次正常非空行情查询，核对字段、原始值/单位和请求，再验证`close`释放连接、重复close及兼容重开语义。不能只做`import eltdx`或mock掉客户端/传输。
+T18首次引入独立的`installed_wheel_loopback.py`检查脚本，后续T23/T27补迁移域，T28/T29接入consumer矩阵和发行平台。该脚本及必要fixture作为CI检查附件复制到源码树外，仅依赖Python标准库和已安装wheel；不导入仓库tests/helpers、`src`或已构建的工作区`.so/.pyd`。脚本需要启动本机假服务器，使用已安装的公开`TdxClient`执行至少一次正常非空行情查询，核对字段、原始值/单位和请求，再验证`close`释放连接、重复close及兼容重开语义。不能只做`import etdx`或mock掉客户端/传输。
 
 以下是Linux干净运行镜像内的建议命令。`WHEELHOUSE`只含候选版本对应的构建wheel及确需的运行时wheel，`CHECKS_DIR`含待创建的独立脚本与fixture；均以只读附件提供。先创建这些交付物再运行，当前文档不表示脚本已存在或已通过：
 
@@ -580,7 +580,7 @@ assert "maturin" not in installed
 PY
 run_root=$(mktemp -d)
 cd "$run_root"
-python -I -m pip install --force-reinstall --no-index --find-links "$wheelhouse" --only-binary=:all: "eltdx==$python_version"
+python -I -m pip install --force-reinstall --no-index --find-links "$wheelhouse" --only-binary=:all: "easy-tdxquant==$python_version"
 python -I "$checks_dir/installed_wheel_loopback.py" --fixtures "$checks_dir/fixtures"
 python -I - <<'PY'
 import importlib.metadata
@@ -597,10 +597,10 @@ PY
 
 ## 11. 压力、资源与性能证据
 
-基础正确性通过后再运行压力。各任务先实现对应场景，T30创建并汇总独立Rust测试/runner，例如 `crates/eltdx/tests/stress.rs`中的ignored用例；确认`stress` target已登记存在后才执行以下建议命令，不能直接对当前未实现target宣称运行通过：
+基础正确性通过后再运行压力。各任务先实现对应场景，T30创建并汇总独立Rust测试/runner，例如 `crates/etdx/tests/stress.rs`中的ignored用例；确认`stress` target已登记存在后才执行以下建议命令，不能直接对当前未实现target宣称运行通过：
 
 ```sh
-cargo +1.89.0 test -p eltdx --test stress --no-default-features --features full --release --locked -- --ignored --test-threads=1
+cargo +1.89.0 test -p etdx --test stress --no-default-features --features full --release --locked -- --ignored --test-threads=1
 ```
 
 每个case记录实际次数、并发度、队列/连接配置、随机seed、payload大小和运行耗时。最低覆盖：

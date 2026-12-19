@@ -4,7 +4,7 @@ Authority: `docs/rust-sdk/development-plan.md` T09, `docs/rust-sdk/public-api.md
 
 ## Exact task
 
-**文件：** 修改 `crates/eltdx-protocol/src/{unit,response}.rs`、相关 `commands`；新增 `context.rs`；新增 `crates/eltdx/src/hq/decode.rs`、`tests/precision_isolation.rs`。
+**文件：** 修改 `crates/etdx-protocol/src/{unit,response}.rs`、相关 `commands`；新增 `context.rs`；新增 `crates/etdx/src/hq/decode.rs`、`tests/precision_isolation.rs`。
 
 **接口：** protocol 定义 `PricePrecisionSource`/`ParseOptions`/`parse_with_context`；legacy `parse` 暂保留；新 SDK 只用显式路径。
 
@@ -12,11 +12,11 @@ Authority: `docs/rust-sdk/development-plan.md` T09, `docs/rust-sdk/public-api.md
 - 新证券列表解析不写全局；旧入口兼容 wrapper 行为有单独测试。
 - 精度依赖整次 operation 捕获的单份 snapshot，所有分页/拆批/fallback 使用同一版本，不在每条请求或记录中重新读可变共享表。
 - `include_raw=false` 不创建永久 record hex；对保留字段进行语义和位级对照。
-- 最终统一验证：`cargo test -p eltdx-protocol context --locked`、`cargo test -p eltdx --test precision_isolation --locked`。
+- 最终统一验证：`cargo test -p etdx-protocol context --locked`、`cargo test -p etdx --test precision_isolation --locked`。
 
 ## Binding design and source pointers
 
-`eltdx-protocol` owns `PricePrecisionSource: Send + Sync`, its own `ParseRawPolicy`, and `ParseOptions<'a>` containing `&'a dyn PricePrecisionSource` plus raw policy. It cannot depend on SDK, metadata store, PyO3, or a mutable process/global/thread-local resolver. New aggregate signature is `CommandResponse::parse_with_context(request: CommandRequest, payload: bytes::Bytes, options: &ParseOptions<'_>) -> Result<Self, ProtocolError>`.
+`etdx-protocol` owns `PricePrecisionSource: Send + Sync`, its own `ParseRawPolicy`, and `ParseOptions<'a>` containing `&'a dyn PricePrecisionSource` plus raw policy. It cannot depend on SDK, metadata store, PyO3, or a mutable process/global/thread-local resolver. New aggregate signature is `CommandResponse::parse_with_context(request: CommandRequest, payload: bytes::Bytes, options: &ParseOptions<'_>) -> Result<Self, ProtocolError>`.
 
 At the start of T09 the aggregate parser in `response.rs` calls legacy functions; `unit::security_decimal` uses a global `OnceLock<RwLock<HashMap<String,u8>>>`, and `price_divisor` reads it before known ETF prefix fallback. `commands/security.rs::parse_security_list_payload` registers precision globally. `commands/quotes.rs` has direct global divisor reads in legacy/snapshot/category/refresh branches, and `commands/minutes.rs` in today/history/recent paths. Inspect actual current sources and preserve old output on old wrappers. Trades' milli-yuan rule must remain independent of quote decimal metadata. Context must reach every nested parser branch including refresh payload XOR handling, not just aggregate dispatch.
 

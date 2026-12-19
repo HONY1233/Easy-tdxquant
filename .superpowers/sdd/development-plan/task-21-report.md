@@ -108,9 +108,9 @@ GBBQ uses the exact copied original key bytes, explicit wrapping u32 additions, 
 
 The controller authorized exactly one source-data generation run to remove WHATWG/Python GBK mapping ambiguity. It used only the installed Python standard library and built-in `gbk` codec, without importing project modules, asserting results, comparing Rust/encoding_rs, invoking a test runner, compiling project code, parsing project ASTs, formatting, checking diffs, or making network calls.
 
-- Generator: `crates/eltdx/src/offline/generate_gbk_pairs.py`.
-- Generated source: `crates/eltdx/src/offline/gbk_pairs.rs`.
-- Recipe: `python -I -S crates/eltdx/src/offline/generate_gbk_pairs.py`.
+- Generator: `crates/etdx/src/offline/generate_gbk_pairs.py`.
+- Generated source: `crates/etdx/src/offline/gbk_pairs.rs`.
+- Recipe: `python -I -S crates/etdx/src/offline/generate_gbk_pairs.py`.
 - Executable: `C:\Program Files\WindowsApps\OpenAI.CodexPrimaryRuntime.v26-1112-737-0_26.1112.737.0_x64__3k8sg7r9htsxt\dependencies\python\python.exe`.
 - Python provenance from the generated file: `3.12.14 (main, Aug 25 2026, 14:01:42) [MSC v.1944 64 bit (AMD64)]`.
 - Table enumeration: lead 0x81..0xfe and valid two-byte trail 0x40..0xfe excluding 0x7f; accepted strict `gbk` scalar mappings are stored, undefined mappings are zero sentinels.
@@ -128,8 +128,8 @@ The Rust runtime uses this static table, with one-byte error replacement/resume 
 Deferred only, after ALL T01–T30 implementation code is complete:
 
 ```text
-cargo test -p eltdx --features offline --test offline_bars --test offline_blocks --test offline_industry --test gbbq --locked
-cargo test -p eltdx --features offline --lib offline::bars::authored_writer_cases --locked
+cargo test -p etdx --features offline --test offline_bars --test offline_blocks --test offline_industry --test gbbq --locked
+cargo test -p etdx --features offline --lib offline::bars::authored_writer_cases --locked
 ```
 
 No tests, collection, cargo build/check/clippy/doctest, network, project compile/AST, format/diff checks, or equivalent validation was executed. Ordinary source reading, source authoring, the explicitly authorized isolated codec DATA generator, git status, staging exact owned files, and checkpoints were the only work modes used. No compile or runtime success is asserted.
@@ -137,25 +137,25 @@ No tests, collection, cargo build/check/clippy/doctest, network, project compile
 ## Files owned by this task
 
 ```text
-crates/eltdx/src/offline/mod.rs
-crates/eltdx/src/offline/options.rs
-crates/eltdx/src/offline/models.rs
-crates/eltdx/src/offline/alignment.rs
-crates/eltdx/src/offline/bars.rs
-crates/eltdx/src/offline/paths.rs
-crates/eltdx/src/offline/daily.rs
-crates/eltdx/src/offline/minute.rs
-crates/eltdx/src/offline/ex_daily.rs
-crates/eltdx/src/offline/block.rs
-crates/eltdx/src/offline/industry.rs
-crates/eltdx/src/offline/gbbq.rs
-crates/eltdx/src/offline/gbbq_keys.rs
-crates/eltdx/src/offline/gbk_pairs.rs
-crates/eltdx/src/offline/generate_gbk_pairs.py
-crates/eltdx/tests/offline_bars.rs
-crates/eltdx/tests/offline_blocks.rs
-crates/eltdx/tests/offline_industry.rs
-crates/eltdx/tests/gbbq.rs
+crates/etdx/src/offline/mod.rs
+crates/etdx/src/offline/options.rs
+crates/etdx/src/offline/models.rs
+crates/etdx/src/offline/alignment.rs
+crates/etdx/src/offline/bars.rs
+crates/etdx/src/offline/paths.rs
+crates/etdx/src/offline/daily.rs
+crates/etdx/src/offline/minute.rs
+crates/etdx/src/offline/ex_daily.rs
+crates/etdx/src/offline/block.rs
+crates/etdx/src/offline/industry.rs
+crates/etdx/src/offline/gbbq.rs
+crates/etdx/src/offline/gbbq_keys.rs
+crates/etdx/src/offline/gbk_pairs.rs
+crates/etdx/src/offline/generate_gbk_pairs.py
+crates/etdx/tests/offline_bars.rs
+crates/etdx/tests/offline_blocks.rs
+crates/etdx/tests/offline_industry.rs
+crates/etdx/tests/gbbq.rs
 .superpowers/sdd/development-plan/task-21-report.md
 ```
 
@@ -175,8 +175,8 @@ Controller review at `9734db3` identified that `read_custom` treated an empty `b
 
 Exact changed paths:
 
-- `crates/eltdx/src/offline/block.rs`: reject empty leaf before path resolution or file lookup.
-- `crates/eltdx/tests/offline_blocks.rs`: remove the empty-leaf row from the successful skip fixture, keep empty-name/missing-file skips, and add an authored `ResourceFormat` plus row-index assertion for an empty leaf.
+- `crates/etdx/src/offline/block.rs`: reject empty leaf before path resolution or file lookup.
+- `crates/etdx/tests/offline_blocks.rs`: remove the empty-leaf row from the successful skip fixture, keep empty-name/missing-file skips, and add an authored `ResourceFormat` plus row-index assertion for an empty leaf.
 - `.superpowers/sdd/development-plan/task-21-report.md`: record this fix round.
 
 Source-only self-review confirmed the empty-leaf branch terminates before constructing a path, while the `!present || name.is_empty()` branch still reports and skips only the missing-file/empty-name cases. No tests, collection, build/check/clippy/doctest, network, compile/AST, formatting, diff checking, or equivalent validation was run for this round.

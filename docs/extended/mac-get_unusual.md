@@ -32,7 +32,7 @@ MacClient.get_unusual(market: int, start: int=0, count: int=0) -> list[UnusualIt
 示例代码用于展示调用方式。
 
 ```python
-from eltdx.mac import MacClient
+from etdx.mac import MacClient
 
 with MacClient() as client:
     result = client.get_unusual(0, start=0, count=100)
@@ -61,7 +61,7 @@ count=0 会转换为 600；这是单页请求，高层不自动取全。desc/val
 
 ## 来源与相关文档
 
-签名与行为依据当前仓库 `src/eltdx/mac/client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
+签名与行为依据当前仓库 `src/etdx/mac/client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
 
 - [完整接口索引](README.md)
 - [枚举与字段位图](枚举与字段位图.md)

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.api import money_flow as module
+from etdx.api import money_flow as module
 
 
 def api_for(response):

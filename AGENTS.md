@@ -40,20 +40,20 @@ git status --porcelain
 
 ## 1. Project overview
 
-eltdx 是通达信行情与数据客户端，Python API 与纯 Rust SDK 共用 Rust 协议核心，并提供原生 CLI、HTTP/WebSocket 网关和 MCP 服务。
+etdx 是通达信行情与数据客户端，Python API 与纯 Rust SDK 共用 Rust 协议核心，并提供原生 CLI、HTTP/WebSocket 网关和 MCP 服务。
 
 ## 2. Stack（写清版本）
 
-- Rust：工作区 `3.6.0`，edition 2021，MSRV 1.89；使用 Cargo 与 `Cargo.lock`。
+- Rust：工作区 `3.3.8`，edition 2021，MSRV 1.89；使用 Cargo 与 `Cargo.lock`。
 - Python：CPython 3.10–3.14；绑定通过 PyO3 0.29 与 maturin 构建。
 - Python 依赖：项目内 `.venv`，使用 uv；禁止全局安装。
-- 文档：MkDocs strict；根 `docs/` 为权威源，`src/eltdx/docs/` 为包内镜像。
+- 文档：MkDocs strict；根 `docs/` 为权威源，`src/etdx/docs/` 为包内镜像。
 
 ## 3. Project structure
 
-- `crates/eltdx`：独立 Rust SDK；`crates/eltdx-runtime`：连接与运行时；`crates/eltdx-protocol`：协议模型。
-- `crates/eltdx-python`：PyO3 绑定；`crates/eltdx-tools`：CLI、HTTP、MCP 与统一 Windows EXE。
-- `src/eltdx`：Python 公共 API；`tests/contracts`、`tests/integration`、`tests/packaging`：Python 合同与交付验证。
+- `crates/etdx`：独立 Rust SDK；`crates/etdx-runtime`：连接与运行时；`crates/etdx-protocol`：协议模型。
+- `crates/etdx-python`：PyO3 绑定；`crates/etdx-tools`：CLI、HTTP、MCP 与统一 Windows EXE。
+- `src/etdx`：Python 公共 API；`tests/contracts`、`tests/integration`、`tests/packaging`：Python 合同与交付验证。
 - `docs/rust-sdk`：跨会话恢复点、统一验证记录和最终验收索引。
 - `data/ outputs/ tmp/ logs/`：软链到 `~/.agent/projects/easy-tdxquant/`，不进 Git。
 
@@ -93,7 +93,7 @@ Never
 
 ## 7. 已知的坑
 
-- `crates/eltdx-tools/src/bin/cli/extension.rs` 与 `crates/eltdx-tools/src/gateway/helpers.rs` 的 `#[cfg(test)] mod tests` 必须位于文件末尾，否则严格 Clippy 会触发 `items_after_test_module`。
+- `crates/etdx-tools/src/bin/cli/extension.rs` 与 `crates/etdx-tools/src/gateway/helpers.rs` 的 `#[cfg(test)] mod tests` 必须位于文件末尾，否则严格 Clippy 会触发 `items_after_test_module`。
 - `tests/contracts/manifests/python_test_groups.json` 必须恰好登记每个 `tests/**/test_*.py` 一次；新增测试文件未登记会让 `round4-local` 的分组契约失败。
 - maturin 会在 sdist 中裁剪非 Python workspace 成员但保留完整 `Cargo.lock`；不要在 `[tool.maturin]` 全局设置 `locked = true`，发布 wheel 的锁定由工作流显式传入 `--locked`。
 - Windows 统一 EXE 的升级冒烟只能在 Windows runner 验证；WSL 静态检查不能替代该工作流。

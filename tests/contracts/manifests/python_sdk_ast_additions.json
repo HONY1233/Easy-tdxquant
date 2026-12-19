@@ -3,7 +3,7 @@
   "source_revision": "af471f1adf38757f6aa0188968db8110eb23f6ad",
   "review": "Additive Rust SDK adapters only; frozen source baseline remains unchanged. Existing imported bindings, signatures, defaults, aliases, fields and exports remain checked.",
   "modules": {
-    "src/eltdx/_bar_time.py": {
+    "src/etdx/_bar_time.py": {
       "imports": [
         {
           "source": "sys",
@@ -13,7 +13,7 @@
         }
       ]
     },
-    "src/eltdx/_native_models.py": {
+    "src/etdx/_native_models.py": {
       "functions": [
         {
           "name": "trade_opening_from_dto",
@@ -66,16 +66,16 @@
         }
       }
     },
-    "src/eltdx/api/auctions.py": {
+    "src/etdx/api/auctions.py": {
       "imports": [
         {
-          "source": "eltdx.transport",
+          "source": "etdx.transport",
           "level": 0,
           "name": "PooledSocketTransport",
           "asname": null
         },
         {
-          "source": "eltdx.transport",
+          "source": "etdx.transport",
           "level": 0,
           "name": "SocketTransport",
           "asname": null
@@ -153,7 +153,7 @@
         }
       }
     },
-    "src/eltdx/api/bars.py": {
+    "src/etdx/api/bars.py": {
       "imports": [
         {
           "source": null,
@@ -162,29 +162,29 @@
           "asname": null
         },
         {
-          "source": "eltdx.protocol.commands",
+          "source": "etdx.protocol.commands",
           "level": 0,
           "name": "command_code",
           "asname": null
         },
         {
-          "source": "eltdx.transport.native",
+          "source": "etdx.transport.native",
           "level": 0,
           "name": "native_module",
           "asname": null
         }
       ]
     },
-    "src/eltdx/api/base.py": {
+    "src/etdx/api/base.py": {
       "imports": [
         {
-          "source": "eltdx.transport",
+          "source": "etdx.transport",
           "level": 0,
           "name": "PooledSocketTransport",
           "asname": null
         },
         {
-          "source": "eltdx.transport",
+          "source": "etdx.transport",
           "level": 0,
           "name": "SocketTransport",
           "asname": null
@@ -276,54 +276,54 @@
         }
       }
     },
-    "src/eltdx/api/codes.py": {
+    "src/etdx/api/codes.py": {
       "imports": [
         {
-          "source": "eltdx.models.security",
+          "source": "etdx.models.security",
           "level": 0,
           "name": "SecurityCode",
           "asname": null
         },
         {
-          "source": "eltdx.protocol.commands",
+          "source": "etdx.protocol.commands",
           "level": 0,
           "name": "command_code",
           "asname": null
         }
       ]
     },
-    "src/eltdx/api/company_info.py": {
+    "src/etdx/api/company_info.py": {
       "imports": [
         {
-          "source": "eltdx.protocol.commands",
+          "source": "etdx.protocol.commands",
           "level": 0,
           "name": "command_code",
           "asname": null
         }
       ]
     },
-    "src/eltdx/api/corporate.py": {
+    "src/etdx/api/corporate.py": {
       "imports": [
         {
-          "source": "eltdx.protocol.commands",
+          "source": "etdx.protocol.commands",
           "level": 0,
           "name": "command_code",
           "asname": null
         },
         {
-          "source": "eltdx.transport",
+          "source": "etdx.transport",
           "level": 0,
           "name": "PooledSocketTransport",
           "asname": null
         },
         {
-          "source": "eltdx.transport",
+          "source": "etdx.transport",
           "level": 0,
           "name": "SocketTransport",
           "asname": null
         },
         {
-          "source": "eltdx.transport.native",
+          "source": "etdx.transport.native",
           "level": 0,
           "name": "native_module",
           "asname": null
@@ -342,16 +342,16 @@
         }
       ]
     },
-    "src/eltdx/api/delisted_bars.py": {
+    "src/etdx/api/delisted_bars.py": {
       "imports": [
         {
-          "source": "eltdx.protocol.commands",
+          "source": "etdx.protocol.commands",
           "level": 0,
           "name": "command_code",
           "asname": null
         },
         {
-          "source": "eltdx.transport.native",
+          "source": "etdx.transport.native",
           "level": 0,
           "name": "native_module",
           "asname": null
@@ -370,60 +370,60 @@
         }
       ]
     },
-    "src/eltdx/api/limits.py": {
+    "src/etdx/api/limits.py": {
       "imports": [
         {
-          "source": "eltdx.transport",
+          "source": "etdx.transport",
           "level": 0,
           "name": "SocketTransport",
           "asname": null
         },
         {
-          "source": "eltdx.transport",
+          "source": "etdx.transport",
           "level": 0,
           "name": "PooledSocketTransport",
           "asname": null
         },
         {
-          "source": "eltdx.transport.native",
+          "source": "etdx.transport.native",
           "level": 0,
           "name": "native_module",
           "asname": null
         }
       ]
     },
-    "src/eltdx/api/minutes.py": {
+    "src/etdx/api/minutes.py": {
       "imports": [
         {
-          "source": "eltdx.protocol.commands",
+          "source": "etdx.protocol.commands",
           "level": 0,
           "name": "command_code",
           "asname": null
         },
         {
-          "source": "eltdx.transport.native",
+          "source": "etdx.transport.native",
           "level": 0,
           "name": "native_module",
           "asname": null
         }
       ]
     },
-    "src/eltdx/api/money_flow.py": {
+    "src/etdx/api/money_flow.py": {
       "imports": [
         {
-          "source": "eltdx.transport",
+          "source": "etdx.transport",
           "level": 0,
           "name": "PooledSocketTransport",
           "asname": null
         },
         {
-          "source": "eltdx.transport",
+          "source": "etdx.transport",
           "level": 0,
           "name": "SocketTransport",
           "asname": null
         },
         {
-          "source": "eltdx.transport.native",
+          "source": "etdx.transport.native",
           "level": 0,
           "name": "native_module",
           "asname": null
@@ -529,7 +529,7 @@
         }
       }
     },
-    "src/eltdx/api/quotes.py": {
+    "src/etdx/api/quotes.py": {
       "imports": [
         {
           "source": null,
@@ -538,80 +538,80 @@
           "asname": null
         },
         {
-          "source": "eltdx.exceptions",
+          "source": "etdx.exceptions",
           "level": 0,
           "name": "MissingCodesError",
           "asname": null
         },
         {
-          "source": "eltdx.exceptions",
+          "source": "etdx.exceptions",
           "level": 0,
           "name": "MissingCodesWarning",
           "asname": null
         },
         {
-          "source": "eltdx.protocol.commands",
+          "source": "etdx.protocol.commands",
           "level": 0,
           "name": "command_code",
           "asname": null
         }
       ]
     },
-    "src/eltdx/api/resources.py": {
+    "src/etdx/api/resources.py": {
       "imports": [
         {
-          "source": "eltdx.transport",
+          "source": "etdx.transport",
           "level": 0,
           "name": "SocketTransport",
           "asname": null
         },
         {
-          "source": "eltdx.transport",
+          "source": "etdx.transport",
           "level": 0,
           "name": "PooledSocketTransport",
           "asname": null
         },
         {
-          "source": "eltdx.transport.pool",
+          "source": "etdx.transport.pool",
           "level": 0,
           "name": "PinnedTransportProxy",
           "asname": null
         },
         {
-          "source": "eltdx.transport.native",
+          "source": "etdx.transport.native",
           "level": 0,
           "name": "native_module",
           "asname": null
         },
         {
-          "source": "eltdx.protocol.commands",
+          "source": "etdx.protocol.commands",
           "level": 0,
           "name": "command_code",
           "asname": null
         }
       ]
     },
-    "src/eltdx/api/session.py": {
+    "src/etdx/api/session.py": {
       "imports": [
         {
-          "source": "eltdx.protocol.commands",
+          "source": "etdx.protocol.commands",
           "level": 0,
           "name": "command_code",
           "asname": null
         }
       ]
     },
-    "src/eltdx/api/subscription.py": {
+    "src/etdx/api/subscription.py": {
       "imports": [
         {
-          "source": "eltdx.transport.native",
+          "source": "etdx.transport.native",
           "level": 0,
           "name": "native_module",
           "asname": null
         }
       ]
     },
-    "src/eltdx/api/trades.py": {
+    "src/etdx/api/trades.py": {
       "imports": [
         {
           "source": "datetime",
@@ -632,14 +632,14 @@
           "asname": null
         },
         {
-          "source": "eltdx.transport.native",
+          "source": "etdx.transport.native",
           "level": 0,
           "name": "native_module",
           "asname": null
         }
       ]
     },
-    "src/eltdx/ex/_binary.py": {
+    "src/etdx/ex/_binary.py": {
       "imports": [
         {
           "source": "sys",
@@ -649,7 +649,7 @@
         }
       ]
     },
-    "src/eltdx/ex/_hk_transaction.py": {
+    "src/etdx/ex/_hk_transaction.py": {
       "imports": [
         {
           "source": "sys",
@@ -659,7 +659,7 @@
         }
       ]
     },
-    "src/eltdx/ex/client.py": {
+    "src/etdx/ex/client.py": {
       "imports": [
         {
           "source": "sys",
@@ -669,7 +669,7 @@
         }
       ]
     },
-    "src/eltdx/ex/commands/get_history_bars_range.py": {
+    "src/etdx/ex/commands/get_history_bars_range.py": {
       "imports": [
         {
           "source": "sys",
@@ -679,7 +679,7 @@
         }
       ]
     },
-    "src/eltdx/ex/commands/get_instrument_bars.py": {
+    "src/etdx/ex/commands/get_instrument_bars.py": {
       "imports": [
         {
           "source": "sys",
@@ -689,7 +689,7 @@
         }
       ]
     },
-    "src/eltdx/ex/commands/get_instrument_count.py": {
+    "src/etdx/ex/commands/get_instrument_count.py": {
       "imports": [
         {
           "source": "sys",
@@ -699,7 +699,7 @@
         }
       ]
     },
-    "src/eltdx/ex/commands/get_instrument_info.py": {
+    "src/etdx/ex/commands/get_instrument_info.py": {
       "imports": [
         {
           "source": "sys",
@@ -709,7 +709,7 @@
         }
       ]
     },
-    "src/eltdx/ex/commands/get_instrument_quote.py": {
+    "src/etdx/ex/commands/get_instrument_quote.py": {
       "imports": [
         {
           "source": "sys",
@@ -719,7 +719,7 @@
         }
       ]
     },
-    "src/eltdx/ex/commands/get_instrument_quote_list.py": {
+    "src/etdx/ex/commands/get_instrument_quote_list.py": {
       "imports": [
         {
           "source": "sys",
@@ -729,7 +729,7 @@
         }
       ]
     },
-    "src/eltdx/ex/commands/get_markets.py": {
+    "src/etdx/ex/commands/get_markets.py": {
       "imports": [
         {
           "source": "sys",
@@ -739,7 +739,7 @@
         }
       ]
     },
-    "src/eltdx/ex/commands/get_minute_time.py": {
+    "src/etdx/ex/commands/get_minute_time.py": {
       "imports": [
         {
           "source": "sys",
@@ -749,7 +749,7 @@
         }
       ]
     },
-    "src/eltdx/ex/commands/get_transaction.py": {
+    "src/etdx/ex/commands/get_transaction.py": {
       "imports": [
         {
           "source": "sys",
@@ -759,7 +759,7 @@
         }
       ]
     },
-    "src/eltdx/ex/commands/login.py": {
+    "src/etdx/ex/commands/login.py": {
       "imports": [
         {
           "source": "sys",
@@ -769,7 +769,7 @@
         }
       ]
     },
-    "src/eltdx/ex/datetime_.py": {
+    "src/etdx/ex/datetime_.py": {
       "imports": [
         {
           "source": "sys",
@@ -779,7 +779,7 @@
         }
       ]
     },
-    "src/eltdx/ex/frame.py": {
+    "src/etdx/ex/frame.py": {
       "imports": [
         {
           "source": "sys",
@@ -789,7 +789,7 @@
         }
       ]
     },
-    "src/eltdx/ex/hosts.py": {
+    "src/etdx/ex/hosts.py": {
       "imports": [
         {
           "source": "sys",
@@ -799,7 +799,7 @@
         }
       ]
     },
-    "src/eltdx/ex/mac_client.py": {
+    "src/etdx/ex/mac_client.py": {
       "imports": [
         {
           "source": "sys",
@@ -809,7 +809,7 @@
         }
       ]
     },
-    "src/eltdx/ex/transport/sync.py": {
+    "src/etdx/ex/transport/sync.py": {
       "imports": [
         {
           "source": "sys",
@@ -819,7 +819,7 @@
         }
       ]
     },
-    "src/eltdx/f10/client.py": {
+    "src/etdx/f10/client.py": {
       "imports": [
         {
           "source": "sys",
@@ -829,7 +829,7 @@
         }
       ]
     },
-    "src/eltdx/f10/fields.py": {
+    "src/etdx/f10/fields.py": {
       "imports": [
         {
           "source": "sys",
@@ -839,7 +839,7 @@
         }
       ]
     },
-    "src/eltdx/f10/fields_mg_hk.py": {
+    "src/etdx/f10/fields_mg_hk.py": {
       "imports": [
         {
           "source": "sys",
@@ -849,7 +849,7 @@
         }
       ]
     },
-    "src/eltdx/f10/models.py": {
+    "src/etdx/f10/models.py": {
       "imports": [
         {
           "source": "sys",
@@ -859,7 +859,7 @@
         }
       ]
     },
-    "src/eltdx/f10/news.py": {
+    "src/etdx/f10/news.py": {
       "imports": [
         {
           "source": "sys",
@@ -869,7 +869,7 @@
         }
       ]
     },
-    "src/eltdx/financial.py": {
+    "src/etdx/financial.py": {
       "imports": [
         {
           "source": null,
@@ -879,7 +879,7 @@
         }
       ]
     },
-    "src/eltdx/mac/_binary.py": {
+    "src/etdx/mac/_binary.py": {
       "imports": [
         {
           "source": "sys",
@@ -889,7 +889,7 @@
         }
       ]
     },
-    "src/eltdx/mac/adjust.py": {
+    "src/etdx/mac/adjust.py": {
       "imports": [
         {
           "source": "sys",
@@ -899,7 +899,7 @@
         }
       ]
     },
-    "src/eltdx/mac/bitmap.py": {
+    "src/etdx/mac/bitmap.py": {
       "imports": [
         {
           "source": "sys",
@@ -909,7 +909,7 @@
         }
       ]
     },
-    "src/eltdx/mac/client.py": {
+    "src/etdx/mac/client.py": {
       "imports": [
         {
           "source": "sys",
@@ -919,7 +919,7 @@
         }
       ]
     },
-    "src/eltdx/mac/codec.py": {
+    "src/etdx/mac/codec.py": {
       "imports": [
         {
           "source": "sys",
@@ -929,7 +929,7 @@
         }
       ]
     },
-    "src/eltdx/mac/commands.py": {
+    "src/etdx/mac/commands.py": {
       "imports": [
         {
           "source": "sys",
@@ -939,7 +939,7 @@
         }
       ]
     },
-    "src/eltdx/mac/price_rules.py": {
+    "src/etdx/mac/price_rules.py": {
       "imports": [
         {
           "source": "sys",
@@ -949,7 +949,7 @@
         }
       ]
     },
-    "src/eltdx/mac/transport.py": {
+    "src/etdx/mac/transport.py": {
       "imports": [
         {
           "source": "sys",
@@ -959,7 +959,7 @@
         }
       ]
     },
-    "src/eltdx/offline/alignment.py": {
+    "src/etdx/offline/alignment.py": {
       "imports": [
         {
           "source": null,
@@ -969,7 +969,7 @@
         }
       ]
     },
-    "src/eltdx/offline/block.py": {
+    "src/etdx/offline/block.py": {
       "imports": [
         {
           "source": "sys",
@@ -979,7 +979,7 @@
         }
       ]
     },
-    "src/eltdx/offline/daily_bar.py": {
+    "src/etdx/offline/daily_bar.py": {
       "imports": [
         {
           "source": null,
@@ -989,7 +989,7 @@
         }
       ]
     },
-    "src/eltdx/offline/ex_daily_bar.py": {
+    "src/etdx/offline/ex_daily_bar.py": {
       "imports": [
         {
           "source": null,
@@ -999,7 +999,7 @@
         }
       ]
     },
-    "src/eltdx/offline/gbbq.py": {
+    "src/etdx/offline/gbbq.py": {
       "imports": [
         {
           "source": "sys",
@@ -1009,7 +1009,7 @@
         }
       ]
     },
-    "src/eltdx/offline/history_financial.py": {
+    "src/etdx/offline/history_financial.py": {
       "imports": [
         {
           "source": null,
@@ -1019,7 +1019,7 @@
         }
       ]
     },
-    "src/eltdx/offline/min_bar.py": {
+    "src/etdx/offline/min_bar.py": {
       "imports": [
         {
           "source": null,
@@ -1029,7 +1029,7 @@
         }
       ]
     },
-    "src/eltdx/offline/paths.py": {
+    "src/etdx/offline/paths.py": {
       "imports": [
         {
           "source": "sys",
@@ -1039,7 +1039,7 @@
         }
       ]
     },
-    "src/eltdx/offline/write_daily.py": {
+    "src/etdx/offline/write_daily.py": {
       "imports": [
         {
           "source": null,
@@ -1049,7 +1049,7 @@
         }
       ]
     },
-    "src/eltdx/offline/write_ex_daily.py": {
+    "src/etdx/offline/write_ex_daily.py": {
       "imports": [
         {
           "source": null,
@@ -1059,7 +1059,7 @@
         }
       ]
     },
-    "src/eltdx/offline/write_min_bar.py": {
+    "src/etdx/offline/write_min_bar.py": {
       "imports": [
         {
           "source": null,
@@ -1069,7 +1069,7 @@
         }
       ]
     },
-    "src/eltdx/protocol/decompress.py": {
+    "src/etdx/protocol/decompress.py": {
       "imports": [
         {
           "source": "sys",
@@ -1079,10 +1079,10 @@
         }
       ]
     },
-    "src/eltdx/transport/pool.py": {
+    "src/etdx/transport/pool.py": {
       "imports": [
         {
-          "source": "eltdx._native_models",
+          "source": "etdx._native_models",
           "level": 0,
           "name": "legacy_snapshot_batch_from_dto",
           "asname": null
@@ -1723,10 +1723,10 @@
         ]
       }
     },
-    "src/eltdx/transport/socket.py": {
+    "src/etdx/transport/socket.py": {
       "imports": [
         {
-          "source": "eltdx._native_models",
+          "source": "etdx._native_models",
           "level": 0,
           "name": "legacy_snapshot_batch_from_dto",
           "asname": null
@@ -2305,17 +2305,17 @@
         ]
       }
     },
-    "src/eltdx/workday.py": {
+    "src/etdx/workday.py": {
       "imports": [
         {
-          "source": "eltdx.transport.native",
+          "source": "etdx.transport.native",
           "level": 0,
           "name": "native_module",
           "asname": null
         }
       ]
     },
-    "src/eltdx/mcp.py": {
+    "src/etdx/mcp.py": {
       "imports": [
         {
           "source": null,

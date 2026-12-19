@@ -1,6 +1,6 @@
 {
   "$type": "dataclass",
-  "module": "eltdx.models.corporate",
+  "module": "etdx.models.corporate",
   "qualname": "CapitalChangeBlock",
   "fields": [
     [
@@ -38,7 +38,7 @@
         "items": [
           {
             "$type": "dataclass",
-            "module": "eltdx.models.corporate",
+            "module": "etdx.models.corporate",
             "qualname": "CapitalChangeRecord",
             "fields": [
               [

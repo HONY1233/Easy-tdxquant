@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.helpers import shortline
-from eltdx.exceptions import ShortlineIndicatorsNotReadyError
+from etdx.helpers import shortline
+from etdx.exceptions import ShortlineIndicatorsNotReadyError
 
 CODE = "sh" + str(600_001)
 DAY = date(2024, 6, 3)
@@ -199,7 +199,7 @@ def test_shortline_price_tolerance_and_nan_keep_legacy_comparisons():
 
 
 def test_ladder_filters_and_orders_before_validating_count():
-    from eltdx.helpers.core import HelperApi
+    from etdx.helpers.core import HelperApi
 
     client = Client()
     helper = HelperApi(client)

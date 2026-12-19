@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.exceptions import ConnectionClosedError, ProtocolError, ResponseTimeoutError, TransportError
-from eltdx.ex.transport import sync as ex
-from eltdx.mac import transport as mac
+from etdx.exceptions import ConnectionClosedError, ProtocolError, ResponseTimeoutError, TransportError
+from etdx.ex.transport import sync as ex
+from etdx.mac import transport as mac
 
 
 @pytest.mark.parametrize("module,read", [(mac, mac._recv_exact), (ex, ex._recv_exact_sock)])

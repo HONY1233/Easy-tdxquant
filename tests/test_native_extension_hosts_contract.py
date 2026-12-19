@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.ex import hosts
+from etdx.ex import hosts
 
 
 @pytest.mark.parametrize("value,expected", [

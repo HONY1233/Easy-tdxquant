@@ -90,7 +90,7 @@ def _smoke_wheel(
     if actual_platform != platform:
         raise RuntimeError(f"runner platform {actual_platform} does not match requested {platform}")
 
-    with tempfile.TemporaryDirectory(prefix="eltdx-wheel-smoke-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="etdx-wheel-smoke-") as temporary:
         environment_root = Path(temporary) / "venv"
         venv.EnvBuilder(with_pip=True, clear=True).create(environment_root)
         python = _python(environment_root)
@@ -126,10 +126,10 @@ def _smoke_wheel(
         )
         scripts_dir = python.parent
         for executable in (
-            "eltdx-smoke",
-            "eltdx-f10-smoke",
-            "eltdx-mcp",
-            "eltdx-http",
+            "etdx-smoke",
+            "etdx-f10-smoke",
+            "etdx-mcp",
+            "etdx-http",
         ):
             suffix = ".exe" if os.name == "nt" else ""
             if not (scripts_dir / f"{executable}{suffix}").is_file():
@@ -153,7 +153,7 @@ def _current_platform() -> str:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Smoke one native eltdx wheel")
+    parser = argparse.ArgumentParser(description="Smoke one native etdx wheel")
     parser.add_argument("--artifact-dir", type=Path, required=True)
     parser.add_argument("--platform")
     parser.add_argument("--python-version")

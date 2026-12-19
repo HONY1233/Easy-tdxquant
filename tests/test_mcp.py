@@ -7,16 +7,16 @@ from pathlib import Path
 
 import pytest
 
-from eltdx import TdxClient
-from eltdx import hosts as hosts_module
-from eltdx.api.bars import BarApi
-from eltdx.api.corporate import CorporateApi
-from eltdx.api.money_flow import MoneyFlowApi
-from eltdx.api.minutes import MinuteApi
-from eltdx.api.quotes import QuoteApi
-from eltdx.api.trades import TradeApi
-from eltdx.f10 import F10Client, parse_tqlex_response
-from eltdx.mcp import (
+from etdx import TdxClient
+from etdx import hosts as hosts_module
+from etdx.api.bars import BarApi
+from etdx.api.corporate import CorporateApi
+from etdx.api.money_flow import MoneyFlowApi
+from etdx.api.minutes import MinuteApi
+from etdx.api.quotes import QuoteApi
+from etdx.api.trades import TradeApi
+from etdx.f10 import F10Client, parse_tqlex_response
+from etdx.mcp import (
     _ClientRegistry,
     _McpTools,
     create_mcp_server,
@@ -26,12 +26,12 @@ from eltdx.mcp import (
     quote_depth,
     trades,
 )
-from eltdx.models import KlineBar, KlineSeries, QuoteSnapshot
+from etdx.models import KlineBar, KlineSeries, QuoteSnapshot
 
 
 @pytest.fixture(autouse=True)
 def local_probe_results(tmp_path, monkeypatch):
-    monkeypatch.setenv("ELTDX_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ETDX_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(
         hosts_module, "probe_host",
         lambda host, **kwargs: hosts_module.HostProbeResult(host=host, ok=True, latency_ms=1.0),
@@ -41,9 +41,9 @@ def local_probe_results(tmp_path, monkeypatch):
 def test_mcp_docs_index_lists_main_documents() -> None:
     index = docs_index()
 
-    assert index["API"] == "eltdx://docs/api"
-    assert index["helpers"] == "eltdx://docs/helpers"
-    assert index["MCP"] == "eltdx://docs/mcp"
+    assert index["API"] == "etdx://docs/api"
+    assert index["helpers"] == "etdx://docs/helpers"
+    assert index["MCP"] == "etdx://docs/mcp"
 
 
 def test_mcp_quote_returns_jsonable_snapshot_and_closes(monkeypatch) -> None:
@@ -330,7 +330,7 @@ def test_mcp_registry_rolls_back_pending_key_when_client_construction_fails(
     def fail_client_construction(**_kwargs):
         raise RuntimeError("construction failed")
 
-    monkeypatch.setattr("eltdx.mcp.TdxClient", fail_client_construction)
+    monkeypatch.setattr("etdx.mcp.TdxClient", fail_client_construction)
 
     for _ in range(2):
         with pytest.raises(RuntimeError, match="construction failed"):
@@ -381,7 +381,7 @@ def test_mcp_registry_close_waits_for_client_construction(monkeypatch, construct
     assert not worker.is_alive()
     assert not closer.is_alive()
     assert finished.is_set()
-    assert errors == ["construction failed" if construction_fails else "the eltdx MCP client registry is closing"]
+    assert errors == ["construction failed" if construction_fails else "the etdx MCP client registry is closing"]
     assert len(closed) == (0 if construction_fails else 1)
     assert not registry._clients
     assert not registry._pending_keys
@@ -397,7 +397,7 @@ def test_mcp_registry_reserves_capacity_while_constructing(monkeypatch):
         entered.set()
         assert release.wait(timeout=3)
 
-    monkeypatch.setattr("eltdx.mcp._MAX_CLIENTS", 1)
+    monkeypatch.setattr("etdx.mcp._MAX_CLIENTS", 1)
     monkeypatch.setattr(TdxClient, "_prepare_host_rankings", prepare)
     monkeypatch.setattr(TdxClient, "connect", lambda self: None)
     monkeypatch.setattr(TdxClient, "close", lambda self: None)
@@ -405,7 +405,7 @@ def test_mcp_registry_reserves_capacity_while_constructing(monkeypatch):
     worker.start()
     try:
         assert entered.wait(timeout=1)
-        with pytest.raises(RuntimeError, match="all 1 eltdx MCP"):
+        with pytest.raises(RuntimeError, match="all 1 etdx MCP"):
             _use_registry_once(registry, timeout=2, host=None)
     finally:
         release.set()
@@ -991,41 +991,41 @@ def test_mcp_sdk2_lists_tools_and_reads_resources() -> None:
             tool_names = {tool.name for tool in tools.tools}
             assert len(tool_names) == 42
             assert {
-                "eltdx_quote",
-                "eltdx_kline",
-                "eltdx_capital_changes",
-                "eltdx_adjustment_factors",
-                "eltdx_money_flow",
-                "eltdx_daily_price_limits",
-                "eltdx_minute",
-                "eltdx_trades",
-                "eltdx_shortline_indicators",
-                "eltdx_docs_index",
-                "eltdx_call_auction",
-                "eltdx_opening_match_today",
-                "eltdx_opening_match_history",
-                "eltdx_limit_board_ladder",
-                "eltdx_limit_up_down_list",
-                "eltdx_market_news",
-                "eltdx_channel_news",
-                "eltdx_news_channels",
+                "etdx_quote",
+                "etdx_kline",
+                "etdx_capital_changes",
+                "etdx_adjustment_factors",
+                "etdx_money_flow",
+                "etdx_daily_price_limits",
+                "etdx_minute",
+                "etdx_trades",
+                "etdx_shortline_indicators",
+                "etdx_docs_index",
+                "etdx_call_auction",
+                "etdx_opening_match_today",
+                "etdx_opening_match_history",
+                "etdx_limit_board_ladder",
+                "etdx_limit_up_down_list",
+                "etdx_market_news",
+                "etdx_channel_news",
+                "etdx_news_channels",
             } <= tool_names
-            assert "eltdx_auction_today" not in tool_names
-            assert "eltdx_auction_history" not in tool_names
-            assert "eltdx_auction_0925" not in tool_names
+            assert "etdx_auction_today" not in tool_names
+            assert "etdx_auction_history" not in tool_names
+            assert "etdx_auction_0925" not in tool_names
             assert all(
                 "self" not in tool.input_schema.get("properties", {})
                 for tool in tools.tools
             )
             assert all(tool.output_schema is not None for tool in tools.tools)
 
-            result = await client.call_tool("eltdx_docs_index", {})
+            result = await client.call_tool("etdx_docs_index", {})
             assert result.is_error is False
-            assert result.structured_content["MCP"] == "eltdx://docs/mcp"
+            assert result.structured_content["MCP"] == "etdx://docs/mcp"
 
             resources = await client.list_resources()
             assert len(resources.resources) == 8
-            document = await client.read_resource("eltdx://docs/mcp")
+            document = await client.read_resource("etdx://docs/mcp")
             assert "# MCP" in document.contents[0].text
 
     asyncio.run(exercise())
@@ -1044,15 +1044,15 @@ def test_mcp_sdk2_real_stdio_process() -> None:
     async def exercise() -> None:
         parameters = StdioServerParameters(
             command=sys.executable,
-            args=["-m", "eltdx.mcp"],
+            args=["-m", "etdx.mcp"],
             env=environment,
         )
         async with Client(stdio_client(parameters), mode="legacy") as client:
             tools = await client.list_tools()
             assert len(tools.tools) == 42
-            result = await client.call_tool("eltdx_docs_index", {})
-            assert result.structured_content["MCP"] == "eltdx://docs/mcp"
-            document = await client.read_resource("eltdx://docs/mcp")
+            result = await client.call_tool("etdx_docs_index", {})
+            assert result.structured_content["MCP"] == "etdx://docs/mcp"
+            document = await client.read_resource("etdx://docs/mcp")
             assert "# MCP" in document.contents[0].text
 
     asyncio.run(exercise())
@@ -1079,10 +1079,10 @@ def test_mcp_sdk2_reuses_and_closes_client(monkeypatch) -> None:
     async def exercise() -> None:
         async with Client(create_mcp_server()) as client:
             first = await client.call_tool(
-                "eltdx_quote", {"codes": "sz000001", "timeout": 3}
+                "etdx_quote", {"codes": "sz000001", "timeout": 3}
             )
             second = await client.call_tool(
-                "eltdx_quote", {"codes": "sh600000", "timeout": 3}
+                "etdx_quote", {"codes": "sh600000", "timeout": 3}
             )
             assert first.is_error is False
             assert second.is_error is False
@@ -1104,14 +1104,14 @@ def test_mcp_sdk2_reports_bounded_input_errors() -> None:
     async def exercise() -> None:
         async with Client(create_mcp_server()) as client:
             result = await client.call_tool(
-                "eltdx_quote",
+                "etdx_quote",
                 {"codes": [f"sz{index:06d}" for index in range(201)]},
             )
             assert result.is_error is True
             # MCP SDK versions differ in whether tool exceptions are exposed
             # verbatim or wrapped as a generic execution error.
             assert result.content[0].text in {
-                "Error executing tool eltdx_quote",
+                "Error executing tool etdx_quote",
             } or "at most 200" in result.content[0].text
 
     asyncio.run(exercise())
@@ -1122,7 +1122,7 @@ def test_data_query_reads_only_whitelisted_tables_and_columns(
 ) -> None:
     import sqlite3
 
-    from eltdx import mcp as mcp_module
+    from etdx import mcp as mcp_module
 
     database = tmp_path / "console.db"
     connection = sqlite3.connect(database)
@@ -1149,7 +1149,7 @@ def test_data_query_reads_only_whitelisted_tables_and_columns(
         connection.commit()
     finally:
         connection.close()
-    monkeypatch.setenv("ELTDX_CONSOLE_DB", str(database))
+    monkeypatch.setenv("ETDX_CONSOLE_DB", str(database))
 
     page = mcp_module.data_query("klines", {"code": "sz000001"}, limit=10)
     assert page["columns"][0] == "code"
@@ -1176,7 +1176,7 @@ def test_data_query_reads_only_whitelisted_tables_and_columns(
 
 
 def test_date_bounds_are_normalized_and_validated() -> None:
-    from eltdx import mcp as mcp_module
+    from etdx import mcp as mcp_module
 
     assert mcp_module._date_bound("2026-11-01", "start_date") == "2026-11-01"
     assert mcp_module._date_bound("20261231", "end_date") == "2026-12-31"

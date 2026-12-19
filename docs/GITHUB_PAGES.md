@@ -1,6 +1,6 @@
 # GitHub Pages
 
-eltdx 的文档站是纯静态站点。GitHub Actions 使用 MkDocs Material 将仓库内 `docs/` 构建到根目录 `site/`，再把构建产物部署到 GitHub Pages。
+etdx 的文档站是纯静态站点。GitHub Actions 使用 MkDocs Material 将仓库内 `docs/` 构建到根目录 `site/`，再把构建产物部署到 GitHub Pages。
 
 ## 本地构建
 
@@ -21,7 +21,7 @@ python -m mkdocs serve
 
 ## 边界
 
-- MkDocs 只在文档构建环境安装，不属于 eltdx 运行时依赖。
+- MkDocs 只在文档构建环境安装，不属于 etdx 运行时依赖。
 - `site/` 是生成目录，已被 Git 忽略，不提交到仓库。
 - 接口目录的数据随静态 JavaScript 一起发布，打开页面不会请求行情主站、F10 网关或后台服务。
 - Pages 不改变 `TdxClient`、7709、7615 或 MCP 的运行方式。

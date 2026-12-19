@@ -28,7 +28,7 @@ ExTdxClient.get_markets() -> list[ExMarketInfo]
 示例代码用于展示调用方式。
 
 ```python
-from eltdx.ex import ExTdxClient
+from etdx.ex import ExTdxClient
 
 with ExTdxClient() as client:
     result = client.get_markets()
@@ -37,7 +37,7 @@ with ExTdxClient() as client:
 
 ## 分页、单位与限制
 
-仓库此前默认主机实测均超时，Python 方法本身没有枚举回退。只需要已知市场号时可离线使用 eltdx.ex.ExMarket；CLI 回退逻辑不代表此 Python 方法也回退。
+仓库此前默认主机实测均超时，Python 方法本身没有枚举回退。只需要已知市场号时可离线使用 etdx.ex.ExMarket；CLI 回退逻辑不代表此 Python 方法也回退。
 
 ## 返回字段
 
@@ -54,7 +54,7 @@ with ExTdxClient() as client:
 
 ## 来源与相关文档
 
-签名与行为依据当前仓库 `src/eltdx/ex/client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
+签名与行为依据当前仓库 `src/etdx/ex/client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
 
 - [完整接口索引](README.md)
 - [枚举与字段位图](枚举与字段位图.md)

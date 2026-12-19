@@ -1,7 +1,7 @@
 # Independent Rust consumer
 
 This is a source-only acceptance fixture for T18/T23/T28. It has not been compiled
-or executed. Its only direct dependency is the public `eltdx` library. The
+or executed. Its only direct dependency is the public `etdx` library. The
 fixture does not import protocol/runtime crate APIs, Python, PyO3 or repository
 test helpers, and does not start subprocesses.
 
@@ -62,7 +62,7 @@ cargo run --manifest-path tests/consumers/rust-sdk/Cargo.toml --no-default-featu
 ```
 
 T28 must additionally copy this entire consumer outside the repository, replace the
-`eltdx` path with the selected candidate's absolute path, resolve its own
+`etdx` path with the selected candidate's absolute path, resolve its own
 lockfile, and execute with a separate target directory in an environment without
 Python. Check its normal/build dependency graph for Python discovery, then
 repeat against unpacked packages and eventually published registry candidates.

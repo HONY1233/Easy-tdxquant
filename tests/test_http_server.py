@@ -3,8 +3,8 @@ from dataclasses import dataclass
 
 import pytest
 
-from eltdx import TdxClient
-from eltdx.http_server import create_app
+from etdx import TdxClient
+from etdx.http_server import create_app
 
 
 def _fastapi_test_client():

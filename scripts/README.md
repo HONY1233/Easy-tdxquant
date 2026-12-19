@@ -1,18 +1,18 @@
 # 脚本说明
 
-这里放源码仓库自带的辅助脚本。普通用户直接调用 `eltdx` API 或安装后的命令行入口即可；这些脚本主要用于开发、发布前自测和排查真实主站问题。
+这里放源码仓库自带的辅助脚本。普通用户直接调用 `etdx` API 或安装后的命令行入口即可；这些脚本主要用于开发、发布前自测和排查真实主站问题。
 
 安装后可直接使用的命令：
 
 ```bash
-eltdx-smoke --help
-eltdx-f10-smoke --help
+etdx-smoke --help
+etdx-f10-smoke --help
 ```
 
 MCP 工具服务启动后会占用当前终端作为 stdio 服务：
 
 ```bash
-eltdx-mcp
+etdx-mcp
 ```
 
 下面的 `python scripts/...` 写法适用于源码仓库目录。
@@ -26,7 +26,7 @@ eltdx-mcp
 查看帮助：
 
 ```bash
-eltdx-smoke --help
+etdx-smoke --help
 python scripts/smoke/live_smoke.py --help
 ```
 
@@ -44,7 +44,7 @@ python scripts/smoke/smoke_workday.py
 F10 / 资料网关检查：
 
 ```bash
-eltdx-f10-smoke --code 000034 --timeout 8
+etdx-f10-smoke --code 000034 --timeout 8
 python scripts/smoke/smoke_f10.py --code 000034 --timeout 8
 ```
 

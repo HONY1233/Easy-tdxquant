@@ -6,13 +6,13 @@ from datetime import date
 
 import pytest
 
-from eltdx.api.codes import CodeApi
-from eltdx.client import TdxClient
-from eltdx.exceptions import ProtocolError
-from eltdx.models.security import SecurityCode
-from eltdx.protocol.commands import parse_command_response
-from eltdx.protocol.frame import ResponseFrame
-from eltdx.transport import PooledSocketTransport, SocketTransport
+from etdx.api.codes import CodeApi
+from etdx.client import TdxClient
+from etdx.exceptions import ProtocolError
+from etdx.models.security import SecurityCode
+from etdx.protocol.commands import parse_command_response
+from etdx.protocol.frame import ResponseFrame
+from etdx.transport import PooledSocketTransport, SocketTransport
 
 from loopback_support import ScriptedServer, answer_handshake, read_request, response_bytes, wait_for_peer_close
 

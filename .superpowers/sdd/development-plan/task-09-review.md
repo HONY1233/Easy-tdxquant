@@ -2,7 +2,7 @@
 
 Spec compliance: approved. Task quality: approved. No Critical, Important, or Minor task findings. Compilation/runtime evidence deliberately deferred under the user instruction; this source-only approval makes no verified execution claim.
 
-Evidence: protocol-owned explicit precision/raw API in `crates/eltdx-protocol/src/context.rs:12`, aggregate `response.rs:177`, and SDK adapter `crates/eltdx/src/hq/decode.rs:47`. Explicit precision has no legacy fallback (`context.rs:160`), security list registration guarded by legacy branch (`commands/security.rs:226`). Retained Bytes/ranges and pre-allocation Omit behavior are implemented in common parser helpers (`context.rs:46,133,142`), including RefreshXor93.
+Evidence: protocol-owned explicit precision/raw API in `crates/etdx-protocol/src/context.rs:12`, aggregate `response.rs:177`, and SDK adapter `crates/etdx/src/hq/decode.rs:47`. Explicit precision has no legacy fallback (`context.rs:160`), security list registration guarded by legacy branch (`commands/security.rs:226`). Retained Bytes/ranges and pre-allocation Omit behavior are implemented in common parser helpers (`context.rs:46,133,142`), including RefreshXor93.
 
 Authored source cases exercise four quote and three priced minute branches, registration isolation, NaN/negative-zero bits, unknown fields, buffer sharing and on-demand hex (`context_tests.rs:92,155,183,233`); SDK cases check interleaved/concurrent captured precision values (`precision_isolation.rs:52,76`). All remain unexecuted.
 

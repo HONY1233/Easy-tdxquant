@@ -6,8 +6,8 @@ import weakref
 
 import pytest
 
-from eltdx.helpers.core import HelperApi
-from eltdx.protocol.unit import normalize_code
+from etdx.helpers.core import HelperApi
+from etdx.protocol.unit import normalize_code
 
 
 class Client:

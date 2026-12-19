@@ -1,6 +1,6 @@
-"""eltdx.ex MAC-EX 客户端（MacExClient）测试。
+"""etdx.ex MAC-EX 客户端（MacExClient）测试。
 
-依赖并发的 eltdx.mac 子包（codec.build_mac_request / bitmap.FieldBit）；
+依赖并发的 etdx.mac 子包（codec.build_mac_request / bitmap.FieldBit）；
 若尚未就绪则整文件跳过（不视为失败）。
 """
 
@@ -11,13 +11,13 @@ from datetime import datetime
 
 import pytest
 
-pytest.importorskip("eltdx.mac.codec")
-pytest.importorskip("eltdx.mac.bitmap")
+pytest.importorskip("etdx.mac.codec")
+pytest.importorskip("etdx.mac.bitmap")
 
-import eltdx.ex.mac_client as mc  # noqa: E402
-from eltdx.ex.commands.get_transaction import GetExTransactionDataCmd  # noqa: E402
-from eltdx.ex.commands.login import MacExLoginCmd  # noqa: E402
-from eltdx.ex.mac_commands import (  # noqa: E402
+import etdx.ex.mac_client as mc  # noqa: E402
+from etdx.ex.commands.get_transaction import GetExTransactionDataCmd  # noqa: E402
+from etdx.ex.commands.login import MacExLoginCmd  # noqa: E402
+from etdx.ex.mac_commands import (  # noqa: E402
     DEFAULT_QUOTE_FIELDS,
     ChartSamplingCmd,
     GoodsListCmd,
@@ -26,7 +26,7 @@ from eltdx.ex.mac_commands import (  # noqa: E402
     SymbolQuotesCmd,
     SymbolTransactionCmd,
 )
-from eltdx.ex.mac_client import MacExClient  # noqa: E402
+from etdx.ex.mac_client import MacExClient  # noqa: E402
 
 # 期望字节（由 build_mac_request 独立复算得到）
 EXPECTED_LOGIN = (

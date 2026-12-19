@@ -4,7 +4,7 @@
 
 **Goal:** 交付不依赖 Python 的 Rust SDK，并逐域让现有 Python API 复用同一份 Rust 业务逻辑。
 
-**Architecture:** 新增 `crates/eltdx` 作为公开 API 和共享业务实现，复用已有 protocol/runtime；PyO3 只保留兼容与转换。HQ、F10、EX、MAC、离线文件按边界分离；操作上下文和所有权语义贯穿实现。
+**Architecture:** 新增 `crates/etdx` 作为公开 API 和共享业务实现，复用已有 protocol/runtime；PyO3 只保留兼容与转换。HQ、F10、EX、MAC、离线文件按边界分离；操作上下文和所有权语义贯穿实现。
 
 **Tech Stack:** Rust 2021 / MSRV 1.89、现有 Tokio/bytes/encoding_rs/flate2、PyO3 0.29.2 兼容绑定、Python >=3.10；HQ 统计 ZIP 依赖在 P2 验证锁定，F10 HTTP 依赖在 P3 验证锁定。
 
@@ -76,9 +76,9 @@ P3 与 P4 可由不同人员并行；公共类型、owner 和 operation 的修�
 - [ ] 清单对每条能力记录 `id/source_files/feature/stage/status/fixtures/compatibility`，wire code 独立字段；money_flow 缺 registry 不是通过改数字掩盖。
 - [ ] 校验静态快照的签名、默认表达式、导出、属性及模型字段；补真实 import/继承/decorator/dataclass/enum 反射记录，不能把候选定义计数当稳定接口数。
 - [ ] 新增 registry 集合差异断言：显式记录允许的差异及原因，不硬编码“所有集合都相等”。
-- [ ] `migrated` 记录的 `sdk_evidence` 必须指向 `crates/eltdx/src/lib.rs::PublicSymbol`，并解析为 crate 根的公开声明或单符号 `pub use` 重导出；不得用私有父模块中的声明、注释或字符串文本充当证据，且 `lib.rs` 必须列在该记录 `source_files`。协议层 wire 支持不能充当 SDK 实现证据。
+- [ ] `migrated` 记录的 `sdk_evidence` 必须指向 `crates/etdx/src/lib.rs::PublicSymbol`，并解析为 crate 根的公开声明或单符号 `pub use` 重导出；不得用私有父模块中的声明、注释或字符串文本充当证据，且 `lib.rs` 必须列在该记录 `source_files`。协议层 wire 支持不能充当 SDK 实现证据。
 - [ ] `compatibility` 必须是 pytest 默认文件规则（`test_*.py` 或 `*_test.py`）可收集的精确节点，节点路径匹配模块级 `test_*` 函数或一个顶层 `Test*` 类中的 `test_*` 方法；不接受嵌套测试类。排除定义了 `__init__` 或 `__new__`、设置 `__test__ = False` 的测试类，以及被标记为 fixture 或设置 `__test__ = False` 的函数，不得仅凭 AST 中任意同名节点通过。
-- [ ] Python 模块覆盖按来源分别校验：`frozen_static_baseline` 必须映射到冻结快照模块；`migration_manifest` 必须以 `record_id` 绑定具有合法迁移状态的记录且模块路径出现在该记录 `source_files`；`compatibility_contract` 的精确 pytest 节点或测试模块级导入必须显式导入对应 `eltdx` Python 模块，其他测试函数的局部导入不得代替。
+- [ ] Python 模块覆盖按来源分别校验：`frozen_static_baseline` 必须映射到冻结快照模块；`migration_manifest` 必须以 `record_id` 绑定具有合法迁移状态的记录且模块路径出现在该记录 `source_files`；`compatibility_contract` 的精确 pytest 节点或测试模块级导入必须显式导入对应 `etdx` Python 模块，其他测试函数的局部导入不得代替。
 - [x] `test_unified_test_plan.py` 和 `test_command_registry_consistency.py`：最终 CI wheel 的[Stage180](unified-validation.md#stage180-final-python-contracts)通过 29 条，原始日志含收集数和具名结果。
 
 ### T02：补充独立样本与差分基线
@@ -116,7 +116,7 @@ P3 与 P4 可由不同人员并行；公共类型、owner 和 operation 的修�
 
 ### T04：新增 crate、稳定类型与纯配置构造
 
-**文件：** 新增 `crates/eltdx/Cargo.toml`、`src/lib.rs`、`client.rs`、`config.rs`、`types/{mod,security,time,numeric,raw,batch}.rs`、`error.rs`；修改根 `Cargo.toml`；新增 `crates/eltdx/tests/config.rs`。
+**文件：** 新增 `crates/etdx/Cargo.toml`、`src/lib.rs`、`client.rs`、`config.rs`、`types/{mod,security,time,numeric,raw,batch}.rs`、`error.rs`；修改根 `Cargo.toml`；新增 `crates/etdx/tests/config.rs`。
 
 **接口：** `TdxClient::builder() -> ClientBuilder`；`ClientBuilder::build() -> Result<TdxClient>`；公共类型按 API 文档；不立即导出未实现服务。
 
@@ -124,14 +124,14 @@ P3 与 P4 可由不同人员并行；公共类型、owner 和 operation 的修�
 - [ ] 测试默认 `build()`、clone、未启动 close 和第二次 close；不得依赖真实主机。
 - [ ] 实现验证后私有字段、窄枚举和 `#[non_exhaustive]` 错误种类；不得暴露 `python_kind` 给新 SDK。
 - [ ] 定义最低依赖和 feature 表；基础 crate 默认不拉 PyO3 或 HTTP。默认 HQ 所需内部 ZIP 解码在 T17 经验证后加入，不依赖公开 offline feature。
-- [x] `cargo test -p eltdx --test config --locked`、`cargo tree -p eltdx --edges normal,build --locked`：[Stage179](unified-validation.md#stage179-plan-commands) 在冻结候选通过 13 条配置用例，并核对默认生产依赖树。
+- [x] `cargo test -p etdx --test config --locked`、`cargo tree -p etdx --edges normal,build --locked`：[Stage179](unified-validation.md#stage179-plan-commands) 在冻结候选通过 13 条配置用例，并核对默认生产依赖树。
 
 最小测试形状（对应类型落地后执行）：
 
 ```rust
 #[test]
-fn build_and_close_without_network() -> eltdx::Result<()> {
-    let client = eltdx::TdxClient::builder().build()?;
+fn build_and_close_without_network() -> etdx::Result<()> {
+    let client = etdx::TdxClient::builder().build()?;
     let clone = client.clone();
     client.close()?;
     clone.close()?;
@@ -141,7 +141,7 @@ fn build_and_close_without_network() -> eltdx::Result<()> {
 
 ### T05：修复底层 pin/pending 交接
 
-**文件：** 修改 `crates/eltdx-runtime/src/engine.rs`、`pin.rs`、`supervisor.rs` 及所属 inline tests；新增 `crates/eltdx-runtime/tests/pin_handoff.rs`，必要时提取最小测试夹具。
+**文件：** 修改 `crates/etdx-runtime/src/engine.rs`、`pin.rs`、`supervisor.rs` 及所属 inline tests；新增 `crates/etdx-runtime/tests/pin_handoff.rs`，必要时提取最小测试夹具。
 
 **接口：** 现有公开 typed 方法保持；内部未交付 pin 必须退还；取消确认和正常完成共享唯一终态。
 
@@ -149,11 +149,11 @@ fn build_and_close_without_network() -> eltdx::Result<()> {
 - [x] 为“先成功后取消”“先取消后成功”“成功发送失败”“PendingPin 未 wait 就 drop”及失败结果交付竞态编写源码用例。
 - [x] 源码断言成功 grant 只有一个所有者，释放后 active leases=0；取消/未交付后归零，后续 pin 可重新取得且重复 release 无效。
 - [x] 为 pending request 丢弃添加非阻塞取消登记；源码覆盖取消确认超时触发现有 fail-closed 路径，并避免把成功结果误认为仍在执行。
-- [x] `cargo test -p eltdx-runtime pin --locked`：Stage179 通过 27 条；Stage167 的 Linux 完整 runtime 运行通过 136 条单元及集成用例，含 FIFO/fencing 回归。
+- [x] `cargo test -p etdx-runtime pin --locked`：Stage179 通过 27 条；Stage167 的 Linux 完整 runtime 运行通过 136 条单元及集成用例，含 FIFO/fencing 回归。
 
 ### T06：增加原始回复与绝对执行期限
 
-**文件：** 修改 runtime `engine.rs`、`request.rs`、`deadline.rs`；新增/提取 `execution.rs`；新增 `crates/eltdx-runtime/tests/deadline.rs`。
+**文件：** 修改 runtime `engine.rs`、`request.rs`、`deadline.rs`；新增/提取 `execution.rs`；新增 `crates/etdx-runtime/tests/deadline.rs`。
 
 **接口：** runtime `RawReply`、携带绝对 deadline 的提交 options、原始 pending/reply；现有 `execute(CommandRequest)` 继续兼容。
 
@@ -161,11 +161,11 @@ fn build_and_close_without_network() -> eltdx::Result<()> {
 - [ ] 新路径不得提前调用旧全局精度 parser；原始回包包含请求/epoch/slot/generation/host上下文。
 - [ ] 检查 raw reply 交付、丢弃和 parse error 后的预算释放，故障不得留存 lease。
 - [ ] 旧 typed execute 使用共同原始执行机制后调用旧 parser，避免两套调度器。
-- [x] `cargo test -p eltdx-runtime --test deadline --locked`：Stage179 通过 5 条；原有 close/retry/memory 回归见 Stage167 完整 runtime 日志。
+- [x] `cargo test -p etdx-runtime --test deadline --locked`：Stage179 通过 5 条；原有 close/retry/memory 回归见 Stage167 完整 runtime 日志。
 
 ### T07：SDK owner 与关闭状态机
 
-**文件：** 新增 `crates/eltdx/src/session.rs`、`hq/executor.rs`；修改 `client.rs`；新增 `tests/lifecycle.rs`。
+**文件：** 新增 `crates/etdx/src/session.rs`、`hq/executor.rs`；修改 `client.rs`；新增 `tests/lifecycle.rs`。
 
 **接口：** 私有 `SessionOwner`；公开 `TdxClient::close(&self) -> Result<()>`，`PinnedSession` 不 Clone；所有子服务共享 owner。
 
@@ -174,7 +174,7 @@ fn build_and_close_without_network() -> eltdx::Result<()> {
 - [ ] 正常Rust首次 close 创建 owner 级绝对 shutdown deadline；停止 admission、订阅、各专用池仅使用剩余预算，并发 closer 不重置期限。确认退出后才成功；错误时保留诊断和后续清理机会。Python兼容按原域顺序/独立预算触发分域gate，不提前全局封闭；COMP-013的阶段间并发与首错后可用域须先录制旧基线。
 - [ ] 测试 close 期间新请求拒绝、进行中请求被唤醒、pin释放无死锁；多个繁忙池和并发 closer 的总耗时不能累加为每池完整 timeout。
 - [ ] Python 兼容关闭单独冻结主 transport→资金流→竞价的旧顺序、各阶段期限和异常投影；私有 shutdown policy 复用清理状态机，不能给 Python 强套 Rust 总 1 秒。多池繁忙用例分别验证两种预算规则。
-- [x] `cargo test -p eltdx --test lifecycle --locked`：Stage179 Windows 和 Stage167 Linux 均通过同一组 3 条行为用例。
+- [x] `cargo test -p etdx --test lifecycle --locked`：Stage179 Windows 和 Stage167 Linux 均通过同一组 3 条行为用例。
 
 ### T08：操作上下文和错误边界
 
@@ -188,13 +188,13 @@ fn build_and_close_without_network() -> eltdx::Result<()> {
 - [ ] 将 close 与业务 token 分开；已经取消的 token 不能阻止释放。
 - [ ] 通过 `#[doc(hidden)] pub mod __python_compat` 暴露窄绑定桥接（跨 crate 不能用 `pub(crate)`），内部创建 legacy policy；无 PyO3 依赖、不新增 feature，普通 Rust API 不提供 legacy 切换，此桥接不承诺 SDK 公开稳定性。
 - [ ] 增加双 profile 对照：两页分别低于单请求上限、合计超过总上限时，Rust 超时，旧/新 Python 成功；预取、补查、空值 fallback 次数及无限页选项按各自契约验证。不得给 Python 暗加累计尝试上限。
-- [x] `cargo test -p eltdx --test operation --locked`：Stage179 通过 3 条。
+- [x] `cargo test -p etdx --test operation --locked`：Stage179 通过 3 条。
 
 T04–T12 的跨 crate 类型与执行顺序按 [内部实施规格](execution-and-compatibility.md) 实现；`RequestPermit` 将旧启动后计时与新绝对期限交给共同 runtime 执行，业务循环不自行重置 timeout。
 
 ### T09：无全局状态的解析上下文
 
-**文件：** 修改 `crates/eltdx-protocol/src/{unit,response}.rs`、相关 `commands`；新增 `context.rs`；新增 `crates/eltdx/src/hq/decode.rs`、`tests/precision_isolation.rs`。
+**文件：** 修改 `crates/etdx-protocol/src/{unit,response}.rs`、相关 `commands`；新增 `context.rs`；新增 `crates/etdx/src/hq/decode.rs`、`tests/precision_isolation.rs`。
 
 **接口：** protocol 定义 `PricePrecisionSource`/`ParseOptions`/`parse_with_context`；legacy `parse` 暂保留；新 SDK 只用显式路径。
 
@@ -202,7 +202,7 @@ T04–T12 的跨 crate 类型与执行顺序按 [内部实施规格](execution-a
 - [ ] 新证券列表解析不写全局；旧入口兼容 wrapper 行为有单独测试。
 - [ ] 精度依赖整次 operation 捕获的单份 snapshot，所有分页/拆批/fallback 使用同一版本，不在每条请求或记录中重新读可变共享表。
 - [ ] `include_raw=false` 不创建永久 record hex；对保留字段进行语义和位级对照。
-- [x] `cargo test -p eltdx-protocol context --locked`、`cargo test -p eltdx --test precision_isolation --locked`：Stage179 分别通过 18 条和 2 条。
+- [x] `cargo test -p etdx-protocol context --locked`、`cargo test -p etdx --test precision_isolation --locked`：Stage179 分别通过 18 条和 2 条。
 
 ### T10：元数据加载、单位投影和时钟
 
@@ -214,7 +214,7 @@ T04–T12 的跨 crate 类型与执行顺序按 [内部实施规格](execution-a
 - [ ] 测试刷新期间已开始请求仍用旧snapshot；两个owner互不污染。
 - [ ] 参数化股/手、万元/元、百分比/比值、f32位模式、债券精度、跨日时间；未知单位不猜。
 - [ ] 注入时钟验证上海日期边界与 metadata 过期，不改系统时钟。
-- [x] `cargo test -p eltdx --test metadata --test units --locked`：Stage179 通过 6 条。
+- [x] `cargo test -p etdx --test metadata --test units --locked`：Stage179 通过 6 条。
 
 ## 4. P2：HQ 完整业务及第一批 Python 迁移
 
@@ -230,11 +230,11 @@ T04–T12 的跨 crate 类型与执行顺序按 [内部实施规格](execution-a
 - [ ] 按 T02 用例实现二分补查，最多32次额外补查并服从操作总预算；具体兼容阈值见矩阵。
 - [ ] strict 在确认缺失时返回带原因的结构化错误；allow_partial 用槽位保留缺失原因。两种策略的损坏数据、取消和主请求连接失败都返回错误，不伪装为 missing。
 - [ ] 证券全表遇短页继续、空页停止、重复页/无进展报错；不先依赖 count 才能翻页。
-- [x] `cargo test -p eltdx --test codes --test quotes_batch --locked`：Stage179 通过 17 条。
+- [x] `cargo test -p etdx --test codes --test quotes_batch --locked`：Stage179 通过 17 条。
 
 ### T12：第一条跨语言业务链
 
-**文件：** 修改 `crates/eltdx-python/Cargo.toml`、绑定 `lib/request/response/transport`，新增 `service.rs`；修改 `src/eltdx/api/quotes.py`、`codes.py`、`client.py`；新增 `tests/contracts/test_sdk_quote_bridge.py`。
+**文件：** 修改 `crates/etdx-python/Cargo.toml`、绑定 `lib/request/response/transport`，新增 `service.rs`；修改 `src/etdx/api/quotes.py`、`codes.py`、`client.py`；新增 `tests/contracts/test_sdk_quote_bridge.py`。
 
 **接口：** native service 经绑定兼容桥接调用共享 Rust，输出原 tuple/dataclass；Python 特有别名、异常映射与逐请求计时保留。
 
@@ -256,7 +256,7 @@ T04–T12 的跨 crate 类型与执行顺序按 [内部实施规格](execution-a
 - [x] 已编写周/月/季/年、category8、HQ/EX/MAC时间差异HQ部分的测试源码；结束标签真实跨日并保存source_time。
 - [x] 退市结果raw保留首页，普通聚合legacy raw清空；Rust逐页payload/wire保留响应顺序，逐条range对应输出顺序。
 - [x] 无效日期、畸形计数、尾部数据按照协议parser契约处理；已编写边界测试源码，执行延期。
-- [x] `cargo test -p eltdx --test klines --test minutes --locked`：Stage179 通过 23 条。
+- [x] `cargo test -p etdx --test klines --test minutes --locked`：Stage179 通过 23 条。
 
 T13实现源码与自审已写完，尚未编译或运行；待T01–T30全部实现代码完成后统一验证。M25–M40及M98–M99已接入公开Rust服务，Python迁移仍由T18完成。
 
@@ -271,7 +271,7 @@ T13实现源码与自审已写完，尚未编译或运行；待T01–T30全部�
 - [x] 已写竞价原序列/秒/f32原位保留及可追踪开盘撮合，不添加固定时间窗过滤；执行延期。
 - [x] 已写代码3/整批min(n,8)×3≤24/操作额外预算的原子授权、独立空值策略及合成用例；执行延期。
 - [x] 当前未暴露历史区间stub，P3 F10 T20实现后启用；category22仍为实验路径。
-- [x] `cargo test -p eltdx --test trades --test auctions --test money_flow --locked`：Stage179 通过 25 条；`0x0ffc` 非空生产取证单列于 Stage168。
+- [x] `cargo test -p etdx --test trades --test auctions --test money_flow --locked`：Stage179 通过 25 条；`0x0ffc` 非空生产取证单列于 Stage168。
 
 T14全部13方法实现及自审源码已写完：M41–M52/M100。专属惰性池、owner物理连接上限、备用探测关闭和错误链一并实现；没有运行编译或测试。测试源码均为合成输入，完整0FFC真实抓包仍缺失。Python迁移及legacy计时/次数/raw投影由T18继续，不能以此任务状态声称两种语言已验证兼容。下一任务T15。
 
@@ -286,7 +286,7 @@ T14全部13方法实现及自审源码已写完：M41–M52/M100。专属惰性�
 - [x] 已写唯一dispatcher精确源路由、独立订阅与Python独占raw reader；保持原overflow计数/异常投影，执行延期。
 - [x] 已写按接收顺序保留跨日游标回退和独立gap控制状态，以及相关源码用例；执行延期。
 - [x] 已写close/Drop/父close/无owner环、慢消费者、溢出、源丢失及同源重同步成功/失败用例源码；执行延期。
-- [x] `cargo test -p eltdx --test subscription --locked`：Stage179 通过 19 条。
+- [x] `cargo test -p etdx --test subscription --locked`：Stage179 通过 19 条。
 - [ ] 真实 1000 证券在线用例单列 opt-in；离线用例不替代该生产观察。
 
 T15实现及限定源码自审检查点为`e35b5f2`，M24此前检查点为`e995825`。这里只关闭源码实施，不表示编译或运行通过；没有执行测试、构建或等价检查。下一任务T16。
@@ -299,7 +299,7 @@ T15实现及限定源码自审检查点为`e35b5f2`，M24此前检查点为`e995
 - [x] 已写scale+offset、同日原序、anchor/窗口/qfq/hfq及K线单位/来源保持源码与独立仿射预期；执行延期。
 - [x] 已写指定指数完整日线、owner不可变缓存、覆盖区间、午夜/清除/失败发布和父close源码与用例；无weekday回退，执行延期。
 - [x] 已写0452实际条数分页与空EOF、未知identity/f32位保留、有效日期profile应用及UnknownRule默认；六个T03冲突case源码保持未知，旧Python兼容映射由T18继续。
-- [x] `cargo test -p eltdx --test adjustment --test calendar --test price_limits --locked`：Stage179 通过 14 条。交易所实际参考价和限制类型另见 Stage176 取数清单。
+- [x] `cargo test -p etdx --test adjustment --test calendar --test price_limits --locked`：Stage179 通过 14 条。交易所实际参考价和限制类型另见 Stage176 取数清单。
 
 T16源码检查点`6fa4bc7`/`84061e7`，另有`tests/corporate.rs`与私有用例源码。M60返回Result传播Clock错误的规格补正见decision-register；没有运行任何编译或测试。后续T17源码已在`88b9036`接续完成。
 
@@ -313,7 +313,7 @@ T16源码检查点`6fa4bc7`/`84061e7`，另有`tests/corporate.rs`与私有用�
 - [x] 零/精确/超限、短/空块、offset及lost-pin不换源用例源码已写；stats上限加一且解压前拒绝。Python旧截取/逐请求/None行为由T18适配；执行延期。
 - [x] 统计文件解析保留源身份、日期、计数字符串与单位，95%/主日期规则留给T18；默认HQ注册唯一ZIP及GBK源码。
 - [x] 公司GBK字节范围/有损诊断、会话控制字段、ping/probe及公开客户端用例源码已写，执行延期。
-- [x] `resources`、`company_info`、`stats` 用 `cargo test -p eltdx --locked` 逐目标执行：Stage179 合计通过 32 条。
+- [x] `resources`、`company_info`、`stats` 用 `cargo test -p etdx --locked` 逐目标执行：Stage179 合计通过 32 条。
 - [x] 同一命令加入 `--test hq_loopback`，Stage179 通过 4 条，含公开 Client 的非空查询、分页和故障后关闭。
 
 T17 源码检查点 `88b9036`。Stage178 核对冻结候选的 ZIP 依赖锁、归档和源码许可证，以及 Stage167 已执行的相关行为用例；上述逐命令验收仍按实际运行记录核对。
@@ -346,7 +346,7 @@ T17 源码检查点 `88b9036`。Stage178 核对冻结候选的 ZIP 依赖锁、�
 
 源码首段`e3e768c`已写M95纯classify_fund_flow；第二段`d0f8c2c`增加M79–M85首批HelperService；第三段`14f590c`已写M86 profile/M87共享owner有界缓存/clear。第四段`ab5f8bf`增加M92 auction_data/M93 market_stat/M94 today_fund_flow。第五段`4823fb8`增加M88/M89及共享双stat对齐/缓存/parent collector。第六段`f6a99a8`增加M90短线/M91天梯及未执行用例，覆盖服务端就绪/源日期/单位/可选补扫/UnknownRule天梯诊断。第七段增加M96/M97板块、显式来源/固定HQ下载、内部文本/DBF解析、owner有界缓存、raw/display/excluded及8组公开用例源码。完整Python/native回迁、真实manifest迁移证据及consumer/example仍待完成，T18仍部分；已有M79–M97共19/19方法首批源码不等于完整T18或验证通过。全部执行验证延期，详情task-18-report。
 
-**文件：** 新增 `src/helpers/{mod,market,boards,shortline,profile}.rs` 和 `tests/hq_helpers.rs`；对上述服务及 HQ helpers 逐一修改 `src/eltdx/api`、`helpers`、`equity.py`、`workday.py`、`stats.py` 和 native 桥接；新增域级差分测试与 `crates/eltdx/examples/hq_query.rs`。
+**文件：** 新增 `src/helpers/{mod,market,boards,shortline,profile}.rs` 和 `tests/hq_helpers.rs`；对上述服务及 HQ helpers 逐一修改 `src/etdx/api`、`helpers`、`equity.py`、`workday.py`、`stats.py` 和 native 桥接；新增域级差分测试与 `crates/etdx/examples/hq_query.rs`。
 
 2026-11-17补充源码检查点：板块阶段已提交`1bb3c1a`；hq_query例子及`tests/consumers/rust-sdk/`独立manifest/std-only假服务器/非空分页、重复输入、乱序行情、raw/source和关闭consumer源码已写。均未编译运行，workspace外复制及依赖图/feature/MSRV/package实际验收仍延期；T18的完整Python/native和installed-wheel consumer尚待完成。
 
@@ -381,7 +381,7 @@ T17 源码检查点 `88b9036`。Stage178 核对冻结候选的 ZIP 依赖锁、�
 - [ ] 在默认 HQ feature 下实现矩阵中的 full_quotes、每日股本/涨跌停价、排行、board_quotes、limit_ladder、market_stat、shortline 和完整 stock_profile_table。现有 profile 仅依赖 HQ 的 full_quotes、证券目录和 finance_batch，不虚构 F10 依赖。
 - [ ] 按代码关联指数、市场统计及各批量来源；短线验证服务器日期、09:25、双文件主日期、>=95% 覆盖和前交易日对齐门槛，不能按返回位置猜对象。
 - [ ] 主数据链失败返回错误；full_quotes 刷新等已定义的可选补充源失败保留主数据并附诊断，新 Rust 取消/总 deadline 则终止操作。Python 逐请求超时、原可选请求超时降级条件与结果模型按旧样本验收。
-- [x] 运行 `cargo test -p eltdx --no-default-features --test hq_helpers --locked`，证明默认 HQ helpers 不暗含 f10/offline；另测可选功能关闭下的公开 API 编译边界。冻结候选的 52 条行为测试见 Stage174，feature 禁用的编译边界见 Stage169。
+- [x] 运行 `cargo test -p etdx --no-default-features --test hq_helpers --locked`，证明默认 HQ helpers 不暗含 f10/offline；另测可选功能关闭下的公开 API 编译边界。冻结候选的 52 条行为测试见 Stage174，feature 禁用的编译边界见 Stage169。
 - [ ] 按域替换算法，不一次删除所有Python实现；更新迁移清单的fixture和实际状态。
 - [ ] 保留close/reconnect generation、custom transport、缓存清理、默认参数与异常因果链。
 - [ ] 执行相关Python业务测试及native/contract/loopback套件；不得自动包含未声明在线测试。
@@ -410,7 +410,7 @@ T17 源码检查点 `88b9036`。Stage178 核对冻结候选的 ZIP 依赖锁、�
 - [x] 超时和响应字节限制在读取时执行：通过分片读取、压缩展开和连接释放用例；三平台 Rust 树无 Python 绑定，DNS fixture 使用显式配置，无全局替换。
 - [x] 已记录固定 HTTP 依赖的 MSRV、feature 树与许可证。F10 压缩复用 flate2 的 Rust 后端；财报与 T17 统计复用同一 ZIP 解码器。
 - [x] 已用独立字节预期验证紧凑 UTF-8 JSON、带 BOM 响应，以及业务错误与 HTTP 失败分开。
-- [x] `cargo test -p eltdx --features f10 --test f10_http --locked`：Stage179 在 F10 单 feature 下通过 27 条。
+- [x] `cargo test -p etdx --features f10 --test f10_http --locked`：Stage179 在 F10 单 feature 下通过 27 条。
 
 ### T20：F10 动态结果、端点与历史资金流
 
@@ -437,7 +437,7 @@ T17 源码检查点 `88b9036`。Stage178 核对冻结候选的 ZIP 依赖锁、�
 - [ ] 报告期→报表等依赖调用共享总deadline；资讯读取实际第二结果集。
 - [x] 历史资金流指定days；先反转服务端原始记录，再按距最新的start/count切片，绝不按日期sort（COMP-050）；不得改走category22或0FFC。源码已写，执行验收延期。
 - [ ] 为约定宽松输入保留Python映射；严格Rust输入另测，不顺便修正BRK.B等旧行为。
-- [x] `cargo test -p eltdx --features f10 --test f10_results --test f10_routes --locked`：Stage179 在 F10 单 feature 下通过 29 条。
+- [x] `cargo test -p etdx --features f10 --test f10_results --test f10_routes --locked`：Stage179 在 F10 单 feature 下通过 29 条。
 
 ### T21：本地行情、股本与行业配置读写
 
@@ -452,11 +452,11 @@ T17 源码检查点 `88b9036`。Stage178 核对冻结候选的 ZIP 依赖锁、�
 - [x] 日期边界及原始位、股/手与债券系数、ties-to-even 以位级记录、前缀表和并列小数用例核对。
 - [x] 路径发现只读元数据；板块拒绝越界文件名，Linux 文件用例核对实际及悬空符号链接；GBBQ 用独立模 `2^32` 语料核对 `wrapping u32` 解码。
 - [x] 行业配置验证 GBK 替换解码、少列/非六字符代码跳过、六字符非数字保留、同码后值覆盖、未知行业及空文件；字节与文件入口等价。
-- [x] `cargo test -p eltdx --features offline --test offline_bars --test offline_blocks --test offline_industry --test gbbq --locked`（Stage174 与 `financial` 合并执行）。
+- [x] `cargo test -p etdx --features offline --test offline_bars --test offline_blocks --test offline_industry --test gbbq --locked`（Stage174 与 `financial` 合并执行）。
 
 ### T22：专业财报、ZIP 与 DAT
 
-2026-11-17 Stage B第二段：财报集成已提交`6885e00`。补本地/下载Rust示例、required-feature声明及只依赖eltdx的std手写ZIP/DAT独立消费者；列表UTF-8替换解码增加有界取消检查和跨chunk用例。新增financial-implementation-index.md，明确共享ZIP/HQ、来源/完整性/日期/限制和T23差异。T22源码范围完成，所有编译/测试/示例/包消费者均未执行；21源码完整/3部分/6未开始，继续T23–T30与最终验证。
+2026-11-17 Stage B第二段：财报集成已提交`6885e00`。补本地/下载Rust示例、required-feature声明及只依赖etdx的std手写ZIP/DAT独立消费者；列表UTF-8替换解码增加有界取消检查和跨chunk用例。新增financial-implementation-index.md，明确共享ZIP/HQ、来源/完整性/日期/限制和T23差异。T22源码范围完成，所有编译/测试/示例/包消费者均未执行；21源码完整/3部分/6未开始，继续T23–T30与最终验证。
 
 2026-11-17 Stage B首段：在T20检查点`1722815`之后接入同一ZIP预检/解码循环的元数据索引选择和独立选中DAT限额，新增本地read/parse_zip与来源保留、offline根导出、FinancialService和惰性计算服务器构造。共享HQ下载支持分块数限制及u32 offset/总量校验，截断不算完整；list/download/ZIP/DAT复用同一operation。首批ZIP/本地/HQ故障用例源码已写，未执行；T22仍部分，待完整源码复核/consumer/文档收尾，T23继续Python旧策略适配。20/4/6不变，全部执行验证延期。
 
@@ -468,7 +468,7 @@ T17 源码检查点 `88b9036`。Stage178 核对冻结候选的 ZIP 依赖锁、�
 - [x] DAT `report_size` 非 4 倍数、每记录/累计 float 限额、索引越界/重复/重叠、空和短文件均有对应已运行用例。
 - [x] HQ 回环断言列表与下载使用 `0x06B9`；`max_bytes` 与 `max_chunks` 控制源请求，达到上限仍是 `LimitReached`，不会进入完整记录解析。
 - [x] 名单 hash 和 size 保留为服务端元数据；回环使用失真的 hash/size 检查不能把它们作为完整性或 EOF 凭据。ZIP CRC 单独验证。
-- [x] `cargo test -p eltdx --features offline --test financial --locked`（Stage174 与其他只依赖 `offline` 的目标合并执行）。
+- [x] `cargo test -p etdx --features offline --test financial --locked`（Stage174 与其他只依赖 `offline` 的目标合并执行）。
 
 ### T23：F10/文件组合 helpers 与 Python 回迁
 
@@ -481,7 +481,7 @@ T17 源码检查点 `88b9036`。Stage178 核对冻结候选的 ZIP 依赖锁、�
 - [ ] 完成 index_members/index_etfs/ipo_calendar、board_members、stock_topics/topic_stocks、theme_strength_rank 及财报等实际依赖 F10/文件的能力；完整 stock_profile_table 与其他 HQ-only helper 保持 T18 的默认 feature 可用性。
 - [ ] 每个跨来源 helper 固定必需/可选来源及降级条件；新 Rust 的主源失败/取消/总 deadline 终止，Python 按 legacy policy 保留原逐请求计时与降级，不能强套总期限。
 - [ ] 组合helper按实际feature启用，缺feature在编译时没有该方法，不在运行时跨Python补齐。
-- [x] `cargo test -p eltdx --features f10,offline --test helpers --locked` 在冻结候选通过 11 条（Stage174）；Python F10、helper、offline、financial 合同以最终 CI wheel 通过 367 条（Stage180）；迁移清单及具名证据见 Stage173。
+- [x] `cargo test -p etdx --features f10,offline --test helpers --locked` 在冻结候选通过 11 条（Stage174）；Python F10、helper、offline、financial 合同以最终 CI wheel 通过 367 条（Stage180）；迁移清单及具名证据见 Stage173。
 
 ## 6. P4：扩展市场
 
@@ -497,7 +497,7 @@ P3/P4 的 F10、EX、MAC、MAC-EX、offline 和财报接口由 [扩展逐接口�
 - [ ] 输入host优先级、非法配置报错、协议级探测和受限transport错误切换逐项对齐。
 - [ ] 同一连接串行请求，response关联校验只采用有录包证据的规则。
 - [ ] K线position/amount不同解释、原始record与动态quote缺口明确处理。
-- [x] `cargo test -p eltdx --features ex --test ex_wire --test ex_session --locked`（Stage174，40 条通过）。
+- [x] `cargo test -p etdx --features ex --test ex_wire --test ex_session --locked`（Stage174，40 条通过）。
 
 ### T25：MAC、MAC-EX 与未知字段
 
@@ -515,7 +515,7 @@ P3/P4 的 F10、EX、MAC、MAC-EX、offline 和财报接口由 [扩展逐接口�
 - [ ] 0x122B/0x122C不同bitmap布局；未知合法位消费4B并保留，reserved151..159不消费。
 - [ ] bit别名按上下文投影，原始bit id保留；MAC K线秒级时间不降到分钟。
 - [ ] 香港股票逐笔EX路径、其他市场MAC路径、价格除1000和性质转换有独立样本。
-- [x] `cargo test -p eltdx --features mac --test mac_wire --test mac_routing --locked`（Stage174 与 `extended_services` 合并执行）。
+- [x] `cargo test -p etdx --features mac --test mac_wire --test mac_routing --locked`（Stage174 与 `extended_services` 合并执行）。
 
 ### T26：扩展组合服务与目录缓存
 
@@ -535,8 +535,8 @@ P3/P4 的 F10、EX、MAC、MAC-EX、offline 和财报接口由 [扩展逐接口�
 - [ ] 板块金额/净流入排名先聚合再topN；N日排行受总预算约束。
 - [ ] MAC复权异常检测→原始K线→有效除权事件修复流程保留来源，不算transport重试。
 - [ ] 未实现排序参数不能假称支持；返回功能状态或在稳定API中拒绝。
-- [x] `cargo test -p eltdx --features mac --test extended_services --locked`（Stage174，三组只启用 `mac` 的目标合计 29 条通过）。
-- [x] 新增 `crates/eltdx/tests/extended_loopback.rs`，通过公开EX/MAC客户端覆盖各profile握手、半包、切换和释放；运行 `cargo test -p eltdx --features ex,mac --test extended_loopback --locked`（Stage174，14 条通过，生产握手证据另列）。
+- [x] `cargo test -p etdx --features mac --test extended_services --locked`（Stage174，三组只启用 `mac` 的目标合计 29 条通过）。
+- [x] 新增 `crates/etdx/tests/extended_loopback.rs`，通过公开EX/MAC客户端覆盖各profile握手、半包、切换和释放；运行 `cargo test -p etdx --features ex,mac --test extended_loopback --locked`（Stage174，14 条通过，生产握手证据另列）。
 
 ### T27：扩展 Python 迁移与全能力核对
 2026-11-17第二十一段源码恢复点（stage108，基础5bb5f34）：T27完整50项目录/实际符号/hash/用例/fixture及保留适配清单源码完成。权威验收状态和计数不提升，全部证据source_only_unverified；26源码完整/1部分(T19)/3未开始(T28–T30)。继续T28/T29/T30/T19全部源码，再统一验证。
@@ -579,7 +579,7 @@ P3/P4 的 F10、EX、MAC、MAC-EX、offline 和财报接口由 [扩展逐接口�
 
 2026-11-17第一段源码恢复点（stage88，基础5593729）：Python板块代码、FieldSelection/normalize、位图slots/count/active已接入native，共用严格Rust的plan/scan而保留Python动态数值/长度/对象/hooks/惰性策略；新增16个Python和2个Rust公开函数源码，全部未执行。T27仍部分，build/exclude/adjust/models和全部扩展业务/管理/配置/generation/raw/custom transport/manifest/consumer必须继续完整实现。当前25源码完整/2部分（T19/T27）/3未开始（T28–T30）；所有执行验收仍延期。
 
-**文件：** 修改 `src/eltdx/ex`、`mac`、native桥接及迁移清单；新增相应差分测试。
+**文件：** 修改 `src/etdx/ex`、`mac`、native桥接及迁移清单；新增相应差分测试。
 
 - [ ] EX/MAC/MAC-EX每个公开方法对照能力矩阵，并保留模型字段、raw和异常。
 - [ ] 独立客户端的host配置与关闭语义保留；不强行塞进HQ客户端池。
@@ -592,13 +592,13 @@ P3/P4 的 F10、EX、MAC、MAC-EX、offline 和财报接口由 [扩展逐接口�
 
 T28 执行证据见[独立消费者与平台索引](t28-verification-index.md)和[统一验证记录](unified-validation.md) Stage131–132、134、149、159、166。Linux 的 Rust 与 Python 消费分别有无对方工具链的镜像证据；Windows/macOS 的独立 Python 安装只验证受限进程 PATH。
 
-**文件：** 新增 `crates/eltdx/examples/`、CI Rust job、独立consumer fixture；`verification.md`包含具体执行模板。
+**文件：** 新增 `crates/etdx/examples/`、CI Rust job、独立consumer fixture；`verification.md`包含具体执行模板。
 
 - [x] 无Python环境先编译，再运行build/close及loopback真实请求；不是只导入crate。Stage149 的 Linux 隔离镜像执行 12 种消费者场景。
 - [x] default、no-default-features、单feature、代表组合、full均构建；mac蕴含ex。Stage132 的两套 Rust 版本各检查 32 个显式子集及 default/full。
 - [x] MSRV1.89与current stable，Windows/Linux/macOS运行有限离线用例。Windows 两套平台矩阵见 Stage131；Linux 的 1.89 和 stable 见 Stage134、148、167；macOS 两套矩阵见 Stage159。各报告保留实际候选 SHA。
 - [x] cargo tree确认无PyO3/Python discovery；新例子通过doctest或编译检查。见 Stage131–132、149、159 的依赖树、示例和文档命令。
-- [x] 对称验证普通 Python 安装：在未提供 rustc/cargo/maturin 的干净环境，仅用 `pip install --only-binary=:all: --no-index --find-links <wheelhouse> eltdx` 安装已构建 wheel，并执行公开 API 非空 loopback 查询及 close；没有匹配 wheel 必须失败，不允许回退 sdist。Stage166 的 Linux x64/ARM64 镜像中四组消费通过。
+- [x] 对称验证普通 Python 安装：在未提供 rustc/cargo/maturin 的干净环境，仅用 `pip install --only-binary=:all: --no-index --find-links <wheelhouse> etdx` 安装已构建 wheel，并执行公开 API 非空 loopback 查询及 close；没有匹配 wheel 必须失败，不允许回退 sdist。Stage166 的 Linux x64/ARM64 镜像中四组消费通过。
 - [x] 运行完整协议/运行时/SDK测试、fmt、clippy；在线和压力单列，失败不可改阈值后不说明。命令的候选、平台与记录见 Stage125、131、134、159；压力见 Stage134。
 
 ### T29：package 与版本矩阵
@@ -630,7 +630,7 @@ T29 的版本、归档和发布顺序见[发布政策](release-policy.md)。Stag
 
 - [ ] 核对R01–R12和能力矩阵逐项证据；实验category22等明确排除稳定承诺。
 - [x] 压力证据写入实际参数/计数/峰值/系统/SHA/日志hash，读原始日志复验；禁止只验证字段格式。Stage134 的 Windows/Linux 原始日志分别复验及合并复算通过。
-- [x] 新增 `crates/eltdx/tests/stress.rs` 的显式ignored压力用例及证据导出，按验证规范执行；与默认快速离线CI分开。Stage134 两平台各 10 个独立压力场景通过。
+- [x] 新增 `crates/etdx/tests/stress.rs` 的显式ignored压力用例及证据导出，按验证规范执行；与默认快速离线CI分开。Stage134 两平台各 10 个独立压力场景通过。
 - [x] 性能对比固定相同工作量和样本，区别Rust核心、Python转换、外部网络耗时。Stage135 两平台各 84 个配对运行和原始数据复验通过；外网时延未测，不以本地回环替代。
 - [ ] 所有示例标记feature需求、错误处理、显式close、单位/时间语义；不把raw=false宣传为零拷贝。
 - [x] 同步docs mirror并检查链接、严格构建；保留失败和未验证项。Stage166 的文档构建、链接、镜像和 diff 检查均通过。

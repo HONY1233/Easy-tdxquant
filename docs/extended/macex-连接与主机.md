@@ -100,7 +100,7 @@ MacExClient.ensure_connected() -> None
 ## 使用示例
 
 ```python
-from eltdx.ex import MacExClient
+from etdx.ex import MacExClient
 
 with MacExClient() as client:
     result = client.instruments(33, count=5)

@@ -4,7 +4,7 @@ T24 的 EX 客户端、协议、管理、用例和示例源码范围已写完。
 
 ## 安装和入口
 
-Rust 应用依赖 `eltdx` 并启用 `ex`，调用 `eltdx::ex::ExClient`。此 feature 激活共享的 Tokio、flate2 和 serde_json，不要求 F10、HTTP、Python 解释器或 PyO3。默认 HQ feature 集合仍为 `[]`。这些依赖图和打包承诺需要在最后阶段实际确认。
+Rust 应用依赖 `etdx` 并启用 `ex`，调用 `etdx::ex::ExClient`。此 feature 激活共享的 Tokio、flate2 和 serde_json，不要求 F10、HTTP、Python 解释器或 PyO3。默认 HQ feature 集合仍为 `[]`。这些依赖图和打包承诺需要在最后阶段实际确认。
 
 `ExClientBuilder::build()` 仅校验内存配置。它不读取环境、用户文件、安装目录或系统代理，不解析主机名，不创建运行时或探测服务器。endpoint 使用数字 socket 地址；有界 DNS 接口没有被隐式添加。需要旧配置优先级时显式调用 `ex::config::load_hosts`；写入只能显式调用 `save_hosts`。
 
@@ -12,7 +12,7 @@ Rust 应用依赖 `eltdx` 并启用 `ex`，调用 `eltdx::ex::ExClient`。此 fe
 
 ## 源码归属
 
-以下 Rust 路径相对 `crates/eltdx/src/ex/`。
+以下 Rust 路径相对 `crates/etdx/src/ex/`。
 
 | 功能 | 源码 | 对外结果或边界 |
 | --- | --- | --- |
@@ -78,4 +78,4 @@ worker 使用当前线程 Tokio runtime 完成有界异步 I/O；成功 socket �
 
 `tests/ex_wire.rs` 保留独立请求黄金、所有 split 位置、严格长度/解压、模型、时间和配置用例。新增 `tests/ex_session.rs` 的 15 个用例函数通过实际 ExClient 设计了：11 方法/非空响应、完整压缩 setup、克隆/关闭/不可重开、显式 Omit 覆盖、Unknown/RequestedCount、旧 socket 退役后换源、解码错误不连备用、分片握手取消、分片业务关闭、DataReady/TcpOnly、最后 owner Drop、body 前字节 cap、取消后新连接不受旧回复污染、并发不同响应布局、父探测取消、独立 range 序号和共享额外尝试上限。
 
-这些函数和 `examples/ex_query.rs` **均未编译或执行**。例子仅依赖 std 和 eltdx，要求显式数字 endpoint，并展示读取市场、单页目录及确认关闭。最终阶段必须运行真实命令、独立环境和平台检查，届时才可给出通过或失败结论。
+这些函数和 `examples/ex_query.rs` **均未编译或执行**。例子仅依赖 std 和 etdx，要求显式数字 endpoint，并展示读取市场、单页目录及确认关闭。最终阶段必须运行真实命令、独立环境和平台检查，届时才可给出通过或失败结论。

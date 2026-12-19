@@ -6,7 +6,7 @@
 
 [能力矩阵](capability-matrix.md) 用于分工，[逐项兼容案例](compatibility-cases.md) 用于行为验收；本快照固定源码中具体的参数、默认表达式、返回注解、dataclass 字段、属性、枚举、方法别名与 `__all__`。修改后应能够指出哪个契约发生了变化，不能仅以“主要方法还在”说明兼容。
 
-JSON 覆盖基线提交 `src/eltdx/` 下全部第一方 `.py` 模块，排除文档镜像。它保留公共名称定义和构造/容器/上下文协议方法，也记录内部支持模块的候选定义；**候选定义数量不是稳定 API 数量**。对外兼容范围由源码导出、文档使用、调用方依赖和能力矩阵共同判定。
+JSON 覆盖基线提交 `src/etdx/` 下全部第一方 `.py` 模块，排除文档镜像。它保留公共名称定义和构造/容器/上下文协议方法，也记录内部支持模块的候选定义；**候选定义数量不是稳定 API 数量**。对外兼容范围由源码导出、文档使用、调用方依赖和能力矩阵共同判定。
 
 实际静态提取结果：134 个模块、231 个类、247 个模块函数、724 个类方法/协议方法、1220 个带注解的类字段。这些计数来自本文生成器；属性包含在方法计数中，公开重导出不会重复复制定义，不能相加称为“总接口数”。
 
@@ -185,7 +185,7 @@ def module_record(path):
         parts.pop()
     module = ".".join(parts)
     private = any(part.startswith("_") and part != "__init__.py"
-                  for part in Path(path).relative_to("src/eltdx").parts)
+                  for part in Path(path).relative_to("src/etdx").parts)
     imports = []
     exports = None
     for node in tree.body:
@@ -219,7 +219,7 @@ def module_record(path):
     }
 
 paths = subprocess.check_output(
-    ["git", "ls-tree", "-r", "--name-only", REVISION, "src/eltdx"],
+    ["git", "ls-tree", "-r", "--name-only", REVISION, "src/etdx"],
     text=True, encoding="utf-8", cwd=ROOT,
 ).splitlines()
 paths = sorted(p for p in paths if p.endswith(".py") and "/docs/" not in p)

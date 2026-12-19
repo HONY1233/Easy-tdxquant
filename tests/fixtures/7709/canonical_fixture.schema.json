@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://eltdx.invalid/schemas/7709-canonical-fixture-v1.json",
-  "title": "eltdx 7709 typed canonical fixture",
+  "$id": "https://etdx.invalid/schemas/7709-canonical-fixture-v1.json",
+  "title": "etdx 7709 typed canonical fixture",
   "oneOf": [{"$ref": "#/$defs/value"}, {"$ref": "#/$defs/metadata"}],
   "$defs": {
     "value": {

@@ -12,7 +12,7 @@ Authority: `docs/rust-sdk/development-plan.md` T10; `architecture.md` §7; `publ
 - 刷新期间已开始请求仍用旧snapshot；两个owner互不污染。
 - 参数化股/手、万元/元、百分比/比值、f32位模式、债券精度、跨日时间；未知单位不猜。
 - 注入时钟验证上海日期边界与 metadata 过期，不改系统时钟。
-- 最终统一验证：`cargo test -p eltdx --test metadata --test units --locked`。
+- 最终统一验证：`cargo test -p etdx --test metadata --test units --locked`。
 
 ## Binding integration
 

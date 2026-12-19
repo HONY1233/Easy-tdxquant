@@ -1,9 +1,9 @@
 from dataclasses import dataclass
 from datetime import date
 
-from eltdx import HelperApi, TdxClient
-from eltdx.f10 import F10Client, parse_tqlex_response
-from eltdx.models import (
+from etdx import HelperApi, TdxClient
+from etdx.f10 import F10Client, parse_tqlex_response
+from etdx.models import (
     AuctionSeries,
     FinanceBatch,
     FinanceRecord,
@@ -197,7 +197,7 @@ def test_auction_data_combines_series_snapshot_and_open_change() -> None:
         limit_or_count_raw=0,
         points=(),
     )
-    from eltdx.models import TradeTick
+    from etdx.models import TradeTick
     snapshot = TradeTick(0, 0, 565, "09:25", None, 11.0, 11000, 123, 1, 2, "neutral", 0, 1100, event_kind="opening_match")
 
     @dataclass
@@ -323,7 +323,7 @@ def test_auction_data_skips_current_snapshot_when_disabled() -> None:
 
 
 def test_auction_data_does_not_use_current_quote_for_history_date() -> None:
-    from eltdx.models import TradePage, TradeTick
+    from etdx.models import TradePage, TradeTick
     auction = TradeTick(
         0,
         0,

@@ -1,4 +1,4 @@
-"""Materialize one reviewed 7709 fixture input case without importing eltdx."""
+"""Materialize one reviewed 7709 fixture input case without importing etdx."""
 
 from __future__ import annotations
 

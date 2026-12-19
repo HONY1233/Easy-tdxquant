@@ -65,13 +65,13 @@ than copying field-decoding algorithms or temporarily overriding a global table.
 
 ## Owned files
 
-- `crates/eltdx-protocol/src/context.rs`
-- `crates/eltdx-protocol/src/context_tests.rs`
-- `crates/eltdx-protocol/src/{lib,response,unit}.rs`
-- `crates/eltdx-protocol/src/commands/{auctions,corporate,delisted_bars,history_fund_flow,klines,limits,minutes,money_flow,quotes,resources,security,session,trades}.rs`
-- `crates/eltdx/Cargo.toml` (one authorized dependency line)
-- `crates/eltdx/src/hq/{decode,mod}.rs`
-- `crates/eltdx/tests/precision_isolation.rs`
+- `crates/etdx-protocol/src/context.rs`
+- `crates/etdx-protocol/src/context_tests.rs`
+- `crates/etdx-protocol/src/{lib,response,unit}.rs`
+- `crates/etdx-protocol/src/commands/{auctions,corporate,delisted_bars,history_fund_flow,klines,limits,minutes,money_flow,quotes,resources,security,session,trades}.rs`
+- `crates/etdx/Cargo.toml` (one authorized dependency line)
+- `crates/etdx/src/hq/{decode,mod}.rs`
+- `crates/etdx/tests/precision_isolation.rs`
 - This report.
 
 No edits were made to SDK root lib/session/operation/executor or runtime files;

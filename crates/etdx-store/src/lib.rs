@@ -1,0 +1,1494 @@
+//! SQLite persistence for the Easy-tdxquant local console.
+//!
+//! The store owns one serialized writer connection plus a small pool of
+//! read-only connections. Multi-table writes go through
+//! [`Store::write_batch`] so a shard commits as one unit; callers should invoke
+//! the store from `spawn_blocking` in async code and keep transactions short.
+
+pub mod batch;
+pub mod compress;
+pub mod data_query;
+pub mod error;
+pub mod maintenance;
+pub mod model;
+pub mod schema;
+mod store;
+
+pub use batch::{Batch, NewPayload};
+pub use compress::{ENC_PLAIN, ENC_ZLIB};
+pub use error::StoreError;
+pub use maintenance::{CompressProgress, PageStats, PayloadStats, TableFootprint};
+pub use model::{
+    AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, Classification, ClassifyRule,
+    ClassifyTarget, CollectionMode, CollectionTask, CoverageBar, DatasetExpectation, DatasetState,
+    F10Row, FinancialArchiveRow, FinancialReportRow, FinancialSnapshotRow, KlineRow, KlineVersion,
+    McpCallRow, McpToolState, MinuteRow, NewTask, NewsArticle, NewsArticleInput, NewsBody,
+    NewsChannel, PayloadRow, QuoteSnapshotRow, RunStart, RunStatus, RunSummary, SymbolDataset,
+    TickRow,
+};
+pub use store::{Result, Store};
+
+/// The read entry point a backtest or replay must use.
+///
+/// A trait rather than a convention: as long as business code holds a `Store` it
+/// can always call `list_klines` and get today's values for a historical date.
+/// Handing a replay engine a `PointInTimeReader` removes that option, which is
+/// the only version of "no look-ahead bias" that survives a refactor.
+pub trait PointInTimeReader {
+    fn bars_as_of(&self, code: &str, trade_date: &str, as_of: &str) -> Result<Option<KlineRow>>;
+}
+
+impl PointInTimeReader for Store {
+    /// Defaults to the daily forward-adjusted series, which is what equity
+    /// research reads. Other periods go through `Store::kline_as_of` directly.
+    fn bars_as_of(&self, code: &str, trade_date: &str, as_of: &str) -> Result<Option<KlineRow>> {
+        self.kline_as_of(code, "day", "qfq", trade_date, as_of)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use serde_json::json;
+
+    use super::*;
+
+    fn store() -> Store {
+        match Store::open_in_memory() {
+            Ok(store) => store,
+            Err(error) => panic!("open in-memory store: {error}"),
+        }
+    }
+
+    fn temp_path(name: &str) -> PathBuf {
+        let nanos = match SystemTime::now().duration_since(UNIX_EPOCH) {
+            Ok(duration) => duration.as_nanos(),
+            Err(_) => 0,
+        };
+        std::env::temp_dir().join(format!("etdx-store-{}-{nanos}-{name}", std::process::id()))
+    }
+
+    #[test]
+    fn migration_is_idempotent_and_seeds_settings() -> Result<()> {
+        let store = store();
+        assert_eq!(store.schema_version()?, crate::schema::SCHEMA_VERSION);
+        assert_eq!(store.get_setting("console.port")?, Some("8787".to_owned()));
+        assert_eq!(
+            store.get_setting("data.retention.raw_days")?,
+            Some("7".to_owned())
+        );
+        assert_eq!(
+            store.get_setting("data.retention.news_days")?,
+            Some("365".to_owned())
+        );
+
+        store.set_setting("console.port", "8790")?;
+        assert_eq!(store.get_setting("console.port")?, Some("8790".to_owned()));
+        store.migrate()?;
+        assert_eq!(store.schema_version()?, crate::schema::SCHEMA_VERSION);
+        Ok(())
+    }
+
+    #[test]
+    fn financial_and_capital_tables_upsert_idempotently() -> Result<()> {
+        let store = store();
+        store.upsert_financial_snapshot(
+            &FinancialSnapshotRow {
+                code: "sz000001".to_owned(),
+                updated_date: "2026-08-15".to_owned(),
+                ipo_date: Some("1991-04-03".to_owned()),
+                eps: Some(1.24),
+                bvps: Some(24.56),
+                total_assets: Some(6_028_785_152_000.0),
+                net_assets: Some(556_700_992_000.0),
+                revenue: Some(103_100_000_000.0),
+                net_profit: Some(39_186_000_000.0),
+                operating_profit: Some(46_847_000_000.0),
+                total_shares: Some(19_405_918_750.0),
+                float_shares: Some(19_405_685_000.0),
+                shareholders: Some(406_492),
+                province_code: Some(18),
+                industry_code: Some(1),
+            },
+            None,
+        )?;
+        store.upsert_financial_snapshot(
+            &FinancialSnapshotRow {
+                code: "sz000001".to_owned(),
+                updated_date: "2026-08-15".to_owned(),
+                ipo_date: Some("1991-04-03".to_owned()),
+                eps: Some(1.30),
+                bvps: Some(24.56),
+                total_assets: Some(6_028_785_152_000.0),
+                net_assets: Some(556_700_992_000.0),
+                revenue: Some(103_100_000_000.0),
+                net_profit: Some(39_186_000_000.0),
+                operating_profit: Some(46_847_000_000.0),
+                total_shares: Some(19_405_918_750.0),
+                float_shares: Some(19_405_685_000.0),
+                shareholders: Some(406_492),
+                province_code: Some(18),
+                industry_code: Some(1),
+            },
+            None,
+        )?;
+        assert_eq!(store.count_financial_snapshots()?, 1);
+        let snapshots = store.list_financial_snapshots(Some("sz000001"), 10, 0)?;
+        assert_eq!(snapshots[0].eps, Some(1.30));
+
+        store.upsert_capital_change(
+            &CapitalChangeRow {
+                code: "sz000001".to_owned(),
+                change_date: "1990-03-01".to_owned(),
+                category: 1,
+                category_name: Some("除权除息".to_owned()),
+                c1: Some(0.0),
+                c2: Some(3.56),
+                c3: Some(0.0),
+                c4: Some(1.0),
+            },
+            None,
+        )?;
+        store.upsert_capital_change(
+            &CapitalChangeRow {
+                code: "sz000001".to_owned(),
+                change_date: "1990-03-01".to_owned(),
+                category: 1,
+                category_name: Some("除权除息".to_owned()),
+                c1: Some(0.0),
+                c2: Some(3.60),
+                c3: Some(0.0),
+                c4: Some(1.0),
+            },
+            None,
+        )?;
+        assert_eq!(store.count_capital_changes()?, 1);
+        let changes = store.list_capital_changes(Some("sz000001"), 10, 0)?;
+        assert_eq!(changes[0].c2, Some(3.60));
+        Ok(())
+    }
+
+    #[test]
+    fn last_run_started_reports_the_newest_run() -> Result<()> {
+        let store = store();
+        let task = NewTask::new(
+            "probe",
+            7709,
+            "quote.snapshot",
+            "quotes.get_snapshots",
+            json!({"codes": ["sz000001"]}),
+            CollectionMode::Incremental,
+        );
+        let task_id = store.create_task(&task)?;
+        assert_eq!(store.last_run_started(task_id)?, None);
+        let first = store.start_run(&RunStart {
+            task_id,
+            trigger: "console",
+            mode: CollectionMode::Incremental,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        })?;
+        store.finish_run(first, RunStatus::Success, 1, 10, None, None)?;
+        let second = store.start_run(&RunStart {
+            task_id,
+            trigger: "schedule",
+            mode: CollectionMode::Incremental,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        })?;
+        store.finish_run(second, RunStatus::Success, 2, 20, None, None)?;
+        let latest = store.last_run_started(task_id)?;
+        assert!(latest.is_some(), "started_at must be recorded");
+        assert_eq!(store.last_run_started(task_id + 1)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn financial_reports_and_archives_round_trip() -> Result<()> {
+        let store = store();
+        let fields = [1.5_f64, 2.5, 3.5];
+        store.upsert_financial_report(
+            "000001",
+            0,
+            "2026-09-30",
+            3,
+            &fields,
+            "gpcw20260930.zip",
+            "2026-11-29T00:00:00.000Z",
+            None,
+        )?;
+        store.upsert_financial_report(
+            "000001",
+            0,
+            "2026-09-30",
+            3,
+            &[9.5_f64, 2.5, 3.5],
+            "gpcw20260930.zip",
+            "2026-11-29T00:00:00.000Z",
+            None,
+        )?;
+        assert_eq!(store.count_financial_reports()?, 1);
+        let rows = store.list_financial_reports(Some("000001"), None, 10, 0)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].report_date, "2026-09-30");
+        assert_eq!(rows[0].field_count, 3);
+        let stored =
+            store.get_financial_report_fields("000001", "2026-09-30", "gpcw20260930.zip")?;
+        assert_eq!(stored, Some(vec![9.5, 2.5, 3.5]));
+
+        store.record_financial_archive(
+            "gpcw20260930.zip",
+            1,
+            1,
+            Some(3),
+            "success",
+            None,
+            "2026-11-29T00:00:00.000Z",
+        )?;
+        store.record_financial_archive(
+            "gpcw20260930.zip",
+            1,
+            1,
+            Some(3),
+            "failed",
+            Some("synthetic"),
+            "2026-11-29T01:00:00.000Z",
+        )?;
+        let archives = store.list_financial_archives(10)?;
+        assert_eq!(archives.len(), 1);
+        assert_eq!(archives[0].status, "failed");
+        assert_eq!(archives[0].error.as_deref(), Some("synthetic"));
+        Ok(())
+    }
+
+    #[test]
+    fn tasks_round_trip_and_toggle() -> Result<()> {
+        let store = store();
+        let mut task = NewTask::new(
+            "daily kline",
+            7709,
+            "kline",
+            "bars.kline",
+            json!({"code": "sz000001"}),
+            CollectionMode::Incremental,
+        );
+        task.overlap_days = 3;
+        task.watermark_type = Some("trade_date".to_owned());
+        let id = store.create_task(&task)?;
+
+        let loaded = store.get_task(id)?;
+        let loaded = match loaded {
+            Some(task) => task,
+            None => panic!("task must exist"),
+        };
+        assert_eq!(loaded.name, "daily kline");
+        assert_eq!(loaded.port, 7709);
+        assert_eq!(loaded.mode, CollectionMode::Incremental);
+        assert_eq!(loaded.params["code"], "sz000001");
+        assert!(loaded.enabled);
+
+        store.set_task_enabled(id, false)?;
+        let loaded = store.get_task(id)?;
+        assert_eq!(loaded.map(|task| task.enabled), Some(false));
+        assert_eq!(store.list_tasks()?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn runs_checkpoints_and_watermarks_are_persisted() -> Result<()> {
+        let store = store();
+        let task = NewTask::new(
+            "backfill",
+            7709,
+            "kline",
+            "bars.kline",
+            json!({}),
+            CollectionMode::Full,
+        );
+        let task_id = store.create_task(&task)?;
+        let run_id = store.start_run(&RunStart {
+            task_id,
+            trigger: "manual",
+            mode: CollectionMode::Full,
+            range_start: Some("2026-01-01"),
+            range_end: Some("2026-11-28"),
+            watermark_before: None,
+            resumed_from: None,
+        })?;
+        store.save_checkpoint(run_id, "shard-1", &json!({"page": 3}), "running", 300)?;
+        store.save_checkpoint(run_id, "shard-1", &json!({"page": 4}), "done", 400)?;
+
+        let checkpoints = store.list_checkpoints(run_id)?;
+        assert_eq!(checkpoints.len(), 1);
+        assert_eq!(checkpoints[0].cursor["page"], 4);
+        assert_eq!(checkpoints[0].status, "done");
+
+        store.advance_watermark("kline", "sz000001:day:qfq", "2026-11-27", run_id)?;
+        let state = store.get_dataset_state("kline", "sz000001:day:qfq")?;
+        let state = match state {
+            Some(state) => state,
+            None => panic!("dataset state must exist"),
+        };
+        assert_eq!(state.watermark.as_deref(), Some("2026-11-27"));
+        assert_eq!(state.status, "success");
+        assert_eq!(state.last_run_id, Some(run_id));
+
+        store.mark_full("kline", "sz000001:day:qfq", run_id, 25)?;
+        let state = match store.get_dataset_state("kline", "sz000001:day:qfq")? {
+            Some(state) => state,
+            None => panic!("dataset state must exist"),
+        };
+        assert!(state.last_full_at.is_some());
+        assert_eq!(state.rows, 25);
+
+        store.finish_run(
+            run_id,
+            RunStatus::Success,
+            400,
+            8192,
+            None,
+            Some("2026-11-27"),
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn watermark_never_moves_backwards_and_pause_is_not_a_failure() -> Result<()> {
+        let store = store();
+        let task = NewTask::new(
+            "watermark",
+            7709,
+            "kline",
+            "bars.get",
+            json!({}),
+            CollectionMode::Incremental,
+        );
+        let task_id = store.create_task(&task)?;
+        let run_id = store.start_run(&RunStart {
+            task_id,
+            trigger: "manual",
+            mode: CollectionMode::Incremental,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        })?;
+
+        store.advance_watermark("kline", "port:7709", "2026-11-27", run_id)?;
+        // A backfill of an older range must not rewind the incremental cursor.
+        store.advance_watermark("kline", "port:7709", "2026-11-20", run_id)?;
+        let state = store
+            .get_dataset_state("kline", "port:7709")?
+            .unwrap_or_else(|| panic!("state must exist"));
+        assert_eq!(state.watermark.as_deref(), Some("2026-11-27"));
+
+        // Even a full upsert with an older watermark keeps the newer value.
+        let mut stale = state.clone();
+        stale.watermark = Some("2026-11-01".to_owned());
+        store.upsert_dataset_state(&stale)?;
+        let state = store
+            .get_dataset_state("kline", "port:7709")?
+            .unwrap_or_else(|| panic!("state must exist"));
+        assert_eq!(state.watermark.as_deref(), Some("2026-11-27"));
+
+        store.mark_dataset_paused("kline", "port:7709", run_id)?;
+        let state = store
+            .get_dataset_state("kline", "port:7709")?
+            .unwrap_or_else(|| panic!("state must exist"));
+        assert_eq!(state.status, "paused");
+        assert_eq!(state.consecutive_failures, 0);
+        assert_eq!(state.watermark.as_deref(), Some("2026-11-27"));
+        Ok(())
+    }
+
+    #[test]
+    fn coverage_lists_distinct_kline_days_in_range() -> Result<()> {
+        let store = store();
+        let mut first = bar(12.3);
+        first.trade_date = "2026-11-27".to_owned();
+        let mut second = bar(12.4);
+        second.trade_date = "2026-11-28".to_owned();
+        let mut outside = bar(12.5);
+        outside.trade_date = "2026-12-01".to_owned();
+        store.write_batch(|batch| batch.upsert_klines(&[first, second, outside], Some(1)))?;
+        assert_eq!(
+            store.distinct_kline_dates("sz000001", "2026-11-01", "2026-11-30")?,
+            vec!["2026-11-27".to_owned(), "2026-11-28".to_owned()]
+        );
+        assert!(store
+            .distinct_kline_dates("sh600000", "2026-11-01", "2026-11-30")?
+            .is_empty());
+        Ok(())
+    }
+
+    /// A daily bar, for the bitemporal tests.
+    fn bar(close: f64) -> KlineRow {
+        KlineRow {
+            code: "sz000001".to_owned(),
+            source: "tdx".to_owned(),
+            period: "day".to_owned(),
+            adjust: "qfq".to_owned(),
+            trade_date: "2026-11-28".to_owned(),
+            open: Some(12.0),
+            high: Some(12.5),
+            low: Some(11.9),
+            close: Some(close),
+            volume: Some(1_000.0),
+            amount: Some(12_300.0),
+        }
+    }
+
+    #[test]
+    fn identical_rewrites_do_not_create_a_new_bar_version() -> Result<()> {
+        let store = store();
+        store.write_batch(|batch| batch.upsert_klines(&[bar(12.3)], Some(1)))?;
+        store.write_batch(|batch| batch.upsert_klines(&[bar(12.3)], Some(2)))?;
+        let history = store.kline_history("sz000001", "2026-11-28")?;
+        // This is the property that keeps a nightly full re-collection from
+        // doubling the table: same values means the same version, only the
+        // run that last confirmed it changes.
+        assert_eq!(history.len(), 1, "unchanged values must not open a version");
+        assert_eq!(history[0].known_to, None);
+        assert_eq!(history[0].run_id, Some(2));
+
+        // The view over the table still answers the ordinary read path.
+        let rows = store.list_klines(Some("sz000001"), Some("day"), 10, 0)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].close, Some(12.3));
+        Ok(())
+    }
+
+    #[test]
+    fn a_revision_closes_the_old_version_and_as_of_sees_the_right_one() -> Result<()> {
+        let store = store();
+        store.write_batch(|batch| batch.upsert_klines(&[bar(12.3)], Some(1)))?;
+        let original = store.kline_history("sz000001", "2026-11-28")?;
+        assert_eq!(original.len(), 1);
+        let first_known_from = original[0].known_from.clone();
+
+        store.write_batch(|batch| batch.upsert_klines(&[bar(13.7)], Some(2)))?;
+        let history = store.kline_history("sz000001", "2026-11-28")?;
+        assert_eq!(history.len(), 2, "a changed value must open a version");
+        let current = history
+            .iter()
+            .find(|version| version.known_to.is_none())
+            .unwrap_or_else(|| panic!("one version must still be open"));
+        assert_eq!(current.close, Some(13.7));
+        let closed = history
+            .iter()
+            .find(|version| version.known_to.is_some())
+            .unwrap_or_else(|| panic!("the superseded version must be closed"));
+        assert_eq!(closed.close, Some(12.3));
+        // strictly ordered version chain, even inside one millisecond
+        assert!(
+            current.known_from > closed.known_from,
+            "version chain out of order: current={} closed={}",
+            current.known_from,
+            closed.known_from
+        );
+
+        // As of the moment the original became known, the original is what the
+        // backtest must see — this is the entire point of the columns.
+        let past = store.kline_as_of("sz000001", "day", "qfq", "2026-11-28", &first_known_from)?;
+        assert_eq!(past.and_then(|row| row.close), Some(12.3));
+        // And now it sees the revision.
+        let now = store.kline_as_of(
+            "sz000001",
+            "day",
+            "qfq",
+            "2026-11-28",
+            "2030-01-01T00:00:00Z",
+        )?;
+        assert_eq!(now.and_then(|row| row.close), Some(13.7));
+
+        // The trait is the entry point a replay engine should hold.
+        let via_trait =
+            PointInTimeReader::bars_as_of(&store, "sz000001", "2026-11-28", &first_known_from)?;
+        assert_eq!(via_trait.and_then(|row| row.close), Some(12.3));
+        Ok(())
+    }
+
+    #[test]
+    fn task_update_keeps_enabled_and_delete_cascades_runs() -> Result<()> {
+        let store = store();
+        let mut task = NewTask::new(
+            "edit me",
+            7709,
+            "kline",
+            "bars.kline",
+            json!({"code": "sz000001"}),
+            CollectionMode::Incremental,
+        );
+        task.overlap_days = 3;
+        let id = store.create_task(&task)?;
+        store.set_task_enabled(id, false)?;
+        let run_id = store.start_run(&RunStart {
+            task_id: id,
+            trigger: "manual",
+            mode: CollectionMode::Incremental,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        })?;
+
+        let mut edited = NewTask::new(
+            "edited",
+            7709,
+            "quotes",
+            "quotes.snapshot",
+            json!({"codes": ["sz000001"]}),
+            CollectionMode::Full,
+        );
+        edited.shard_size = 50;
+        edited.schedule_kind = "daily".to_owned();
+        edited.schedule_expr = Some("09:30".to_owned());
+        store.update_task(id, &edited)?;
+
+        let loaded = match store.get_task(id)? {
+            Some(task) => task,
+            None => panic!("task must exist"),
+        };
+        assert_eq!(loaded.name, "edited");
+        assert_eq!(loaded.dataset, "quotes");
+        assert_eq!(loaded.mode, CollectionMode::Full);
+        assert_eq!(loaded.shard_size, 50);
+        assert_eq!(loaded.schedule_expr.as_deref(), Some("09:30"));
+        // An edit must not silently re-enable a paused task.
+        assert!(!loaded.enabled);
+
+        // Deleting the task removes its run history through the cascade.
+        assert!(store.delete_task(id)?);
+        assert!(store.get_task(id)?.is_none());
+        assert!(store.recent_runs(10)?.iter().all(|run| run.id != run_id));
+        assert!(!store.delete_task(id)?);
+        Ok(())
+    }
+
+    #[test]
+    fn run_progress_heartbeat_updates_running_rows_only() -> Result<()> {
+        let store = store();
+        let task = NewTask::new(
+            "heartbeat",
+            7709,
+            "kline",
+            "bars.kline",
+            json!({}),
+            CollectionMode::Full,
+        );
+        let task_id = store.create_task(&task)?;
+        let run_id = store.start_run(&RunStart {
+            task_id,
+            trigger: "manual",
+            mode: CollectionMode::Full,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        })?;
+
+        store.touch_run_progress(run_id, 2, 120, 4096)?;
+        let running = match store
+            .recent_runs(5)?
+            .into_iter()
+            .find(|run| run.id == run_id)
+        {
+            Some(run) => run,
+            None => panic!("run must exist"),
+        };
+        assert_eq!(running.status, "running");
+        assert_eq!(running.pages, 2);
+        assert_eq!(running.rows, 120);
+
+        store.finish_run(run_id, RunStatus::Success, 200, 8192, None, None)?;
+        // A heartbeat arriving after completion must not overwrite the totals.
+        store.touch_run_progress(run_id, 9, 999, 999_999)?;
+        let finished = match store
+            .recent_runs(5)?
+            .into_iter()
+            .find(|run| run.id == run_id)
+        {
+            Some(run) => run,
+            None => panic!("run must exist"),
+        };
+        assert_eq!(finished.rows, 200);
+        assert_eq!(finished.pages, 2);
+        Ok(())
+    }
+
+    /// Builds a payload shaped like a real gateway response: heavy key
+    /// repetition, which is what makes the measured 15-25x ratio real rather
+    /// than a property of the test.
+    ///
+    /// Integers only, on purpose. serde_json does not round-trip every f64
+    /// bit-exactly (`11.120000000000001` comes back as `11.12`), and that is a
+    /// property of the JSON layer the compression sits under — asserting
+    /// byte equality on floats would test serde_json, not the compressor. The
+    /// float case is covered separately by comparing compressed and plain
+    /// reads against each other.
+    fn bulky_payload(points: usize) -> serde_json::Value {
+        let series: Vec<serde_json::Value> = (0..points)
+            .map(|i| {
+                json!({
+                    "price": 1000 + i,
+                    "volume": 100 + i,
+                    "amount": 1000 + i * 10,
+                })
+            })
+            .collect();
+        json!({ "code": "sz000001", "period": "day", "points": series })
+    }
+
+    #[test]
+    fn large_payload_is_compressed_and_reads_back_identical() -> Result<()> {
+        let store = store();
+        let payload = bulky_payload(400);
+        let expected = serde_json::to_string(&payload)?;
+        assert!(
+            expected.len() > crate::compress::DEFAULT_MIN_BYTES,
+            "test payload must clear the compression threshold, got {}",
+            expected.len()
+        );
+        store.upsert_payload(&NewPayload {
+            run_id: None,
+            port: 7709,
+            dataset: "kline.daily",
+            code: "sz000001",
+            trade_date: "2026-11-28",
+            params_hash: "hash",
+            payload: &payload,
+        })?;
+
+        // The value read back is the contract: compression is an on-disk
+        // detail, so anything that survives a round trip through
+        // `get_payload` byte-for-byte is correct regardless of the format.
+        //
+        // Compared as bytes rather than as `Value`: `Value` equality also asks
+        // whether `10.0` and `10` are the same number, which is a question
+        // about serde_json, not about whether the stored bytes survived.
+        let restored = match store.get_payload(1)? {
+            Some(value) => value,
+            None => panic!("payload 1 must exist"),
+        };
+        let restored_text = serde_json::to_string(&restored)?;
+        if restored_text != expected {
+            let pos = restored_text
+                .bytes()
+                .zip(expected.bytes())
+                .position(|(a, b)| a != b)
+                .unwrap_or(0);
+            let start = pos.saturating_sub(40);
+            let window = |text: &str| text.chars().skip(start).take(90).collect::<String>();
+            panic!(
+                "round trip changed the payload at byte {pos}\n  stored: ...{}...\n  raw:    ...{}...",
+                window(&restored_text),
+                window(&expected)
+            );
+        }
+
+        let stats = store.payload_stats()?;
+        assert_eq!(stats.rows, 1);
+        assert_eq!(stats.compressed_rows, 1, "large payload was not compressed");
+        assert_eq!(stats.pending_rows, 0);
+        assert!(
+            stats.packed_bytes < stats.logical_bytes,
+            "compressed size {} must be below logical {}",
+            stats.packed_bytes,
+            stats.logical_bytes
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn compression_is_transparent_for_float_payloads_too() -> Result<()> {
+        let store = store();
+        // Floats with no exact binary representation — the case serde_json
+        // cannot round-trip bit-exactly. Whatever it does to them, it must do
+        // exactly the same thing to a compressed row and a plain one, because
+        // the compressor is supposed to be invisible to the read path.
+        let points: Vec<serde_json::Value> = (0..300)
+            .map(|i| {
+                json!({
+                    "price": 10.0 + f64::from(i) * 0.01,
+                    "volume": 100 + i,
+                })
+            })
+            .collect();
+        let payload = json!({ "code": "sz000001", "points": points });
+        store.upsert_payload(&NewPayload {
+            run_id: None,
+            port: 7709,
+            dataset: "kline.daily",
+            code: "sz000001",
+            trade_date: "2026-11-28",
+            params_hash: "hash",
+            payload: &payload,
+        })?;
+        assert_eq!(store.payload_stats()?.compressed_rows, 1);
+        let compressed = store.get_payload(1)?;
+
+        // Same row, decompressed: this is the real rollback action, not a flag
+        // reset, so it is also what proves the stored blob is faithful.
+        assert_eq!(store.decompress_payloads(100)?, 1);
+        let plain = store.get_payload(1)?;
+
+        assert_eq!(
+            compressed, plain,
+            "compression changed what the read path sees"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn small_payload_stays_text_and_is_not_retried_forever() -> Result<()> {
+        let store = store();
+        store.upsert_payload(&NewPayload {
+            run_id: None,
+            port: 7709,
+            dataset: "quote",
+            code: "sz000001",
+            trade_date: "2026-11-28",
+            params_hash: "hash",
+            payload: &json!({"price": 10.0}),
+        })?;
+        let stats = store.payload_stats()?;
+        assert_eq!(stats.compressed_rows, 0);
+        // Below the threshold means "not worth looking at", not "pending": the
+        // maintenance pass filters on size before it filters on the flag.
+        assert_eq!(stats.pending_rows, 1);
+
+        let progress = store.compress_payloads(100, 512)?;
+        assert_eq!(progress.scanned, 0, "small payload should not be selected");
+        assert_eq!(store.get_payload(1)?, Some(json!({"price": 10.0})));
+        Ok(())
+    }
+
+    #[test]
+    fn compress_payloads_converts_legacy_rows_and_is_idempotent() -> Result<()> {
+        let store = store();
+        let payload = bulky_payload(300);
+        store.upsert_payload(&NewPayload {
+            run_id: None,
+            port: 7709,
+            dataset: "kline.daily",
+            code: "sz000001",
+            trade_date: "2026-11-28",
+            params_hash: "hash",
+            payload: &payload,
+        })?;
+
+        // Reconstruct the pre-v11 shape: plain text in the column, no flag, no
+        // size. Decompressing is how a legacy row actually looks, so this
+        // exercises the backfill across the same boundary a real upgrade does
+        // — a flag reset alone would leave a blob under `enc = 0`, a row shape
+        // that never exists in the wild.
+        assert_eq!(store.decompress_payloads(100)?, 1);
+        let before = store.payload_stats()?;
+        assert_eq!(before.compressed_rows, 0);
+        assert_eq!(before.pending_rows, 1);
+
+        let first = store.compress_payloads(100, 512)?;
+        assert_eq!(first.converted, 1);
+        assert!(first.bytes_after < first.bytes_before);
+        assert_eq!(store.get_payload(1)?, Some(payload.clone()));
+
+        // Second pass must find nothing: a row that is already compressed has
+        // `payload_raw_bytes` set, so the predicate excludes it.
+        let second = store.compress_payloads(100, 512)?;
+        assert_eq!(second.scanned, 0);
+        assert_eq!(second.converted, 0);
+        assert_eq!(store.payload_stats()?.pending_rows, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn decompress_restores_text_so_compression_is_reversible() -> Result<()> {
+        let store = store();
+        let payload = bulky_payload(200);
+        let expected = serde_json::to_string(&payload)?;
+        store.upsert_payload(&NewPayload {
+            run_id: None,
+            port: 7709,
+            dataset: "kline.daily",
+            code: "sz000001",
+            trade_date: "2026-11-28",
+            params_hash: "hash",
+            payload: &payload,
+        })?;
+        assert_eq!(store.payload_stats()?.compressed_rows, 1);
+
+        let restored = store.decompress_payloads(100)?;
+        assert_eq!(restored, 1);
+        let stats = store.payload_stats()?;
+        assert_eq!(stats.compressed_rows, 0);
+        // Back to "never evaluated", not "evaluated and skipped": the size was
+        // cleared, so a later pass may compress it again.
+        assert_eq!(stats.pending_rows, 1);
+        assert_eq!(store.get_payload(1)?, Some(payload));
+        let Some(reread) = store.get_payload(1)? else {
+            panic!("payload 1 must exist");
+        };
+        assert_eq!(serde_json::to_string(&reread)?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn page_stats_report_incremental_vacuum_on_a_fresh_database() -> Result<()> {
+        let store = store();
+        let stats = store.page_stats()?;
+        // 2 = INCREMENTAL, set by `configure()` at open. A file created before
+        // that ran keeps returning 0, which is the whole reason the offline
+        // tool needs a VACUUM action.
+        assert_eq!(
+            stats.auto_vacuum, 2,
+            "fresh database should use incremental"
+        );
+        assert!(stats.page_size > 0);
+        assert!(stats.page_count > 0);
+        assert_eq!(stats.file_bytes(), stats.page_size * stats.page_count);
+        Ok(())
+    }
+
+    #[test]
+    fn integrity_check_returns_ok_on_a_healthy_database() -> Result<()> {
+        let store = store();
+        assert_eq!(store.integrity_check()?, "ok");
+        Ok(())
+    }
+
+    #[test]
+    fn payload_and_kline_upserts_are_idempotent() -> Result<()> {
+        let store = store();
+        store.upsert_payload(&NewPayload {
+            run_id: None,
+            port: 7709,
+            dataset: "quote",
+            code: "sz000001",
+            trade_date: "2026-11-28",
+            params_hash: "hash",
+            payload: &json!({"price": 10.0}),
+        })?;
+        store.upsert_payload(&NewPayload {
+            run_id: None,
+            port: 7709,
+            dataset: "quote",
+            code: "sz000001",
+            trade_date: "2026-11-28",
+            params_hash: "hash",
+            payload: &json!({"price": 10.5}),
+        })?;
+        assert_eq!(store.count_payloads()?, 1);
+
+        store.upsert_kline(
+            "sz000001",
+            "7709",
+            "day",
+            "qfq",
+            "2026-11-28",
+            Some(10.0),
+            Some(11.0),
+            Some(9.5),
+            Some(10.5),
+            Some(100.0),
+            Some(1000.0),
+            None,
+        )?;
+        store.upsert_kline(
+            "sz000001",
+            "7709",
+            "day",
+            "qfq",
+            "2026-11-28",
+            Some(10.0),
+            Some(11.2),
+            Some(9.5),
+            Some(10.8),
+            Some(120.0),
+            Some(1200.0),
+            None,
+        )?;
+        assert_eq!(store.count_klines()?, 1);
+
+        store.upsert_quote_snapshot(
+            &QuoteSnapshotRow {
+                code: "sz000001".to_owned(),
+                ts: "2026-11-28T09:30:00Z".to_owned(),
+                price: Some(10.5),
+                pre_close: Some(10.0),
+                open: Some(10.1),
+                high: Some(10.8),
+                low: Some(10.0),
+                volume: Some(1000.0),
+                amount: Some(10500.0),
+            },
+            Some(&json!({"bid": [[10.49, 100]]})),
+            None,
+        )?;
+        store.upsert_quote_snapshot(
+            &QuoteSnapshotRow {
+                code: "sz000001".to_owned(),
+                ts: "2026-11-28T09:30:00Z".to_owned(),
+                price: Some(10.6),
+                pre_close: Some(10.0),
+                open: Some(10.1),
+                high: Some(10.8),
+                low: Some(10.0),
+                volume: Some(1100.0),
+                amount: Some(11660.0),
+            },
+            None,
+            None,
+        )?;
+        assert_eq!(store.count_quote_snapshots()?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn news_channels_articles_and_bodies_round_trip() -> Result<()> {
+        let store = store();
+        store.upsert_news_channel("tdx", 201, "财经要闻", Some("财经"), true)?;
+        store.upsert_news_channel("tdx", 201, "财经要闻（更新）", Some("财经"), true)?;
+        let channels = store.list_news_channels(true)?;
+        assert_eq!(channels.len(), 1);
+        assert_eq!(channels[0].name, "财经要闻（更新）");
+
+        let mut article = NewsArticleInput::new(
+            "news.market",
+            "tdx",
+            "channel",
+            "news:channel:201",
+            "news",
+            "rec-1",
+            "article-1",
+            "市场要闻标题",
+        );
+        article.channel_id = Some(201);
+        article.published_at = Some("2026-11-28 09:30:00".to_owned());
+        article.summary = Some("摘要".to_owned());
+        article.info_src = Some("通达信".to_owned());
+        article.content_hash = Some("hash-1".to_owned());
+
+        let id = store.upsert_news_article(&article)?;
+        assert_eq!(store.upsert_news_article(&article)?, id);
+        assert_eq!(store.count_news_articles()?, 1);
+        assert_eq!(store.latest_change_seq()?, 1);
+
+        let mut changed = article.clone();
+        changed.title = "市场要闻标题（修订）".to_owned();
+        changed.content_hash = Some("hash-2".to_owned());
+        assert_eq!(store.upsert_news_article(&changed)?, id);
+        assert_eq!(store.count_news_articles()?, 1);
+        assert_eq!(store.latest_change_seq()?, 2);
+
+        let loaded = match store.get_news_article_by_key("tdx", "news:channel:201", "article-1")? {
+            Some(article) => article,
+            None => panic!("news article must exist"),
+        };
+        assert_eq!(loaded.id, id);
+        assert_eq!(loaded.title, "市场要闻标题（修订）");
+        assert_eq!(loaded.channel_id, Some(201));
+        assert_eq!(store.list_news(Some("news.market"), None, 10)?.len(), 1);
+        assert!(store.list_news(Some("news.company"), None, 10)?.is_empty());
+
+        store.upsert_news_body(id, "sjqd", "第一版正文", Some("body-1"), None)?;
+        store.upsert_news_body(id, "sjqd", "第二版正文", Some("body-2"), None)?;
+        assert_eq!(store.count_news_bodies()?, 1);
+        let body = match store.get_news_body(id, "sjqd")? {
+            Some(body) => body,
+            None => panic!("news body must exist"),
+        };
+        assert_eq!(body.content, "第二版正文");
+        assert_eq!(body.content_hash.as_deref(), Some("body-2"));
+
+        assert_eq!(store.prune_news_before("9999-01-01")?, 1);
+        assert_eq!(store.count_news_articles()?, 0);
+        assert_eq!(store.count_news_bodies()?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn news_range_uses_first_seen_day_for_partial_publication_dates() -> Result<()> {
+        let store = store();
+        let mut article = NewsArticleInput::new(
+            "news.company",
+            "tdx",
+            "company",
+            "news:company:000001:digest",
+            "digest",
+            "rec-partial-date",
+            "article-partial-date",
+            "只有月日的公司新闻",
+        );
+        // 部分摘要源只给 MM-DD，无法可靠归入某个年份；区间导出应按首次
+        // 发现日期兜底，而不是让这条新闻从所有年度筛选中消失。
+        article.published_at = Some("12-01".to_owned());
+        store.upsert_news_article(&article)?;
+        let loaded = store
+            .get_news_article_by_key("tdx", "news:company:000001:digest", "article-partial-date")?
+            .ok_or_else(|| StoreError::Invalid("stored article is missing".to_owned()))?;
+        let day = &loaded.first_seen_at[..10];
+
+        let rows = store.list_news_page_range(None, None, Some(day), Some(day), 10, 0)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title, "只有月日的公司新闻");
+        Ok(())
+    }
+
+    #[test]
+    fn change_log_supports_cursor_replay_and_retention() -> Result<()> {
+        let store = store();
+        let first =
+            store.append_change("quote", "sz000001", "upsert", "sz000001", &json!({"v": 1}))?;
+        let second =
+            store.append_change("quote", "sz000002", "upsert", "sz000002", &json!({"v": 2}))?;
+        assert_eq!(first, 1);
+        assert_eq!(second, 2);
+        assert_eq!(store.latest_change_seq()?, 2);
+
+        let all = store.recent_changes(0, 10)?;
+        assert_eq!(all.len(), 2);
+        let after = store.recent_changes(first, 10)?;
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].scope_key, "sz000002");
+
+        assert_eq!(store.prune_change_log_keep(1)?, 1);
+        let kept = store.recent_changes(0, 10)?;
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].seq, second);
+        Ok(())
+    }
+
+    #[test]
+    fn audit_log_round_trips() -> Result<()> {
+        let store = store();
+        store.append_audit(
+            "admin",
+            "task.create",
+            "task:1",
+            &json!({"name": "daily"}),
+            Some("127.0.0.1"),
+        )?;
+        let entries = store.recent_audit(10)?;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].actor, "admin");
+        assert_eq!(entries[0].action, "task.create");
+        assert_eq!(entries[0].detail["name"], "daily");
+        Ok(())
+    }
+
+    #[test]
+    fn backup_contains_committed_state() -> Result<()> {
+        let source_path = temp_path("source.db");
+        let backup_path = temp_path("backup.db");
+        let source = Store::open(&source_path)?;
+        source.set_setting("backup.marker", "present")?;
+        source.backup_to(&backup_path)?;
+        drop(source);
+
+        let backup = Store::open(&backup_path)?;
+        assert_eq!(
+            backup.get_setting("backup.marker")?,
+            Some("present".to_owned())
+        );
+        drop(backup);
+
+        remove_database(&source_path);
+        remove_database(&backup_path);
+        Ok(())
+    }
+
+    #[test]
+    fn restore_replaces_the_target_database() -> Result<()> {
+        let backup_path = temp_path("restore-source.db");
+        let target_path = temp_path("restore-target.db");
+        let source = Store::open(&backup_path)?;
+        source.set_setting("restore.marker", "from-backup")?;
+        drop(source);
+
+        let target = Store::open(&target_path)?;
+        target.set_setting("restore.marker", "old")?;
+        drop(target);
+
+        Store::restore_database(&backup_path, &target_path)?;
+        let restored = Store::open(&target_path)?;
+        assert_eq!(
+            restored.get_setting("restore.marker")?,
+            Some("from-backup".to_owned())
+        );
+        drop(restored);
+
+        remove_database(&backup_path);
+        remove_database(&target_path);
+        Ok(())
+    }
+
+    /// The read slots are separate read-only connections, so they must observe
+    /// writes committed by the writer connection through WAL.
+    #[test]
+    fn read_slots_see_rows_committed_after_they_were_opened() -> Result<()> {
+        let path = temp_path("read-slots.db");
+        let store = Store::open(&path)?;
+        assert_eq!(store.count_klines()?, 0);
+        store.upsert_kline(
+            "sz000001",
+            "tdx",
+            "day",
+            "none",
+            "2026-11-28",
+            Some(10.0),
+            Some(11.0),
+            Some(9.5),
+            Some(10.5),
+            Some(100.0),
+            Some(1_000.0),
+            None,
+        )?;
+        assert_eq!(store.count_klines()?, 1);
+        assert_eq!(store.list_klines(Some("sz000001"), None, 10, 0)?.len(), 1);
+        drop(store);
+        remove_database(&path);
+        Ok(())
+    }
+
+    /// A read must not queue behind an open write transaction. Before the read
+    /// slots existed every `SELECT` waited on the writer mutex, which is what
+    /// made the console's polling collide with collection.
+    #[test]
+    fn reads_are_not_blocked_by_an_open_write_transaction() -> Result<()> {
+        use std::sync::{mpsc, Arc};
+        use std::time::{Duration, Instant};
+
+        let path = temp_path("read-while-writing.db");
+        let store = Arc::new(Store::open(&path)?);
+        store.upsert_kline(
+            "sz000001",
+            "tdx",
+            "day",
+            "none",
+            "2026-11-28",
+            Some(10.0),
+            Some(11.0),
+            Some(9.5),
+            Some(10.5),
+            Some(100.0),
+            Some(1_000.0),
+            None,
+        )?;
+
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let writer = Arc::clone(&store);
+        let worker = std::thread::spawn(move || {
+            writer.write_batch(|_batch| {
+                ready_tx.send(()).ok();
+                std::thread::sleep(Duration::from_millis(600));
+                Ok(())
+            })
+        });
+
+        match ready_rx.recv() {
+            Ok(()) => {}
+            Err(error) => panic!("writer never opened its transaction: {error}"),
+        }
+        let started = Instant::now();
+        let rows = store.count_klines()?;
+        let elapsed = started.elapsed();
+        assert_eq!(rows, 1);
+        assert!(
+            elapsed < Duration::from_millis(300),
+            "read waited {elapsed:?} on the writer transaction"
+        );
+
+        match worker.join() {
+            Ok(outcome) => outcome?,
+            Err(_) => panic!("writer thread panicked"),
+        }
+        drop(store);
+        remove_database(&path);
+        Ok(())
+    }
+
+    /// Retention deletes filter on `fetched_at` alone. Before v5 the only
+    /// payload index was `(dataset, fetched_at)`, whose leftmost column the
+    /// delete never binds, so it scanned the table. This pins the plan.
+    #[test]
+    fn payload_prune_reads_through_the_fetched_at_index() -> Result<()> {
+        use rusqlite::Connection;
+
+        let path = temp_path("prune-plan.db");
+        let store = Store::open(&path)?;
+        drop(store);
+
+        let conn = Connection::open(&path)?;
+        let mut statement = conn.prepare(
+            "EXPLAIN QUERY PLAN DELETE FROM collected_payloads WHERE rowid IN \
+             (SELECT rowid FROM collected_payloads WHERE fetched_at < ?1 LIMIT ?2)",
+        )?;
+        let mut rows = statement.query(rusqlite::params!["9999-01-01", 2_000])?;
+        let mut plan = String::new();
+        while let Some(row) = rows.next()? {
+            let detail: String = row.get(3)?;
+            plan.push_str(&detail);
+            plan.push('\n');
+        }
+        drop(rows);
+        drop(statement);
+        drop(conn);
+        remove_database(&path);
+
+        assert!(
+            plan.contains("idx_payloads_fetched"),
+            "prune plan does not use the fetched_at index:\n{plan}"
+        );
+        Ok(())
+    }
+
+    /// Upgrading an existing v4 database must add the v5 index without touching
+    /// data. Simulated by rolling `user_version` back and dropping the index.
+    #[test]
+    fn upgrading_a_v4_database_adds_the_retention_index() -> Result<()> {
+        use rusqlite::Connection;
+
+        let path = temp_path("migrate-v5.db");
+        {
+            let store = Store::open(&path)?;
+            assert_eq!(store.schema_version()?, crate::schema::SCHEMA_VERSION);
+        }
+        {
+            let conn = Connection::open(&path)?;
+            conn.execute_batch(
+                "DROP INDEX idx_payloads_fetched;
+                 DROP TRIGGER trg_runs_status_insert;
+                 DROP TRIGGER trg_runs_status_update;
+                 ALTER TABLE collection_runs DROP COLUMN total_shards;
+                 PRAGMA user_version = 4;",
+            )?;
+        }
+        let upgraded = Store::open(&path)?;
+        assert_eq!(upgraded.schema_version()?, crate::schema::SCHEMA_VERSION);
+        drop(upgraded);
+
+        let conn = Connection::open(&path)?;
+        let present: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_payloads_fetched'",
+            [],
+            |row| row.get(0),
+        )?;
+        drop(conn);
+        remove_database(&path);
+        assert_eq!(present, 1);
+        Ok(())
+    }
+
+    /// The console used to recompute the shard count from the task definition on
+    /// every read, so editing a task rewrote the progress denominator of runs
+    /// that had already finished. The count is a snapshot now.
+    #[test]
+    fn begin_run_snapshots_the_shard_count() -> Result<()> {
+        let path = temp_path("run-snapshot.db");
+        let store = Store::open(&path)?;
+        let task_id = store.create_task(&NewTask::new(
+            "snapshot",
+            7709,
+            "kline",
+            "bars.kline",
+            json!({"code": "sz000001"}),
+            CollectionMode::Full,
+        ))?;
+        let run_id = store.begin_run(
+            &RunStart {
+                task_id,
+                trigger: "manual",
+                mode: CollectionMode::Full,
+                range_start: None,
+                range_end: None,
+                watermark_before: None,
+                resumed_from: None,
+            },
+            Some(37),
+        )?;
+        let runs = store.recent_runs(1)?;
+        assert_eq!(runs.first().map(|run| run.id), Some(run_id));
+        assert_eq!(runs.first().and_then(|run| run.total_shards), Some(37));
+        drop(store);
+        remove_database(&path);
+        Ok(())
+    }
+
+    /// `collection_runs.status` cannot carry a `CHECK` (SQLite has no
+    /// `ADD CONSTRAINT`), so the guard is a trigger pair. A typo must fail at
+    /// write time instead of becoming a run stuck in an unknown state.
+    #[test]
+    fn status_guard_rejects_unknown_states() -> Result<()> {
+        use rusqlite::{params, Connection};
+
+        let path = temp_path("status-guard.db");
+        let store = Store::open(&path)?;
+        let task_id = store.create_task(&NewTask::new(
+            "guard",
+            7709,
+            "kline",
+            "bars.kline",
+            json!({"code": "sz000001"}),
+            CollectionMode::Full,
+        ))?;
+        let run_id = store.start_run(&RunStart {
+            task_id,
+            trigger: "manual",
+            mode: CollectionMode::Full,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        })?;
+        {
+            let conn = Connection::open(&path)?;
+            let rejected_update = conn.execute(
+                "UPDATE collection_runs SET status = 'bogus' WHERE id = ?1",
+                params![run_id],
+            );
+            assert!(rejected_update.is_err());
+            let rejected_insert = conn.execute(
+                "INSERT INTO collection_runs(task_id, \"trigger\", mode, started_at, status) \
+                 VALUES (?1, 'manual', 'full', '2026-01-01T00:00:00Z', 'bogus')",
+                params![task_id],
+            );
+            assert!(rejected_insert.is_err());
+        }
+        // Legal transitions still pass.
+        store.finish_run(run_id, RunStatus::Success, 0, 0, None, None)?;
+        let runs = store.recent_runs(1)?;
+        assert_eq!(runs.first().map(|run| run.status.as_str()), Some("success"));
+        drop(store);
+        remove_database(&path);
+        Ok(())
+    }
+
+    /// v6 is the first migration that removes data, so `Store::open` writes a
+    /// snapshot next to the database before touching it.
+    #[test]
+    fn upgrading_a_v5_database_keeps_a_snapshot_and_drops_login_tables() -> Result<()> {
+        use rusqlite::Connection;
+
+        let path = temp_path("migrate-v6.db");
+        {
+            let store = Store::open(&path)?;
+            assert_eq!(store.schema_version()?, crate::schema::SCHEMA_VERSION);
+        }
+        {
+            // Roll the file back to a v5 shape: no total_shards column, no
+            // status triggers, and the legacy login tables still present.
+            let conn = Connection::open(&path)?;
+            conn.execute_batch(
+                "CREATE TABLE admin_users (id INTEGER PRIMARY KEY, username TEXT NOT NULL);
+                 CREATE TABLE admin_sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL);
+                 INSERT INTO admin_users(id, username) VALUES (1, 'legacy');
+                 DROP TRIGGER trg_runs_status_insert;
+                 DROP TRIGGER trg_runs_status_update;
+                 ALTER TABLE collection_runs DROP COLUMN total_shards;
+                 PRAGMA user_version = 5;",
+            )?;
+        }
+
+        let upgraded = Store::open(&path)?;
+        assert_eq!(upgraded.schema_version()?, crate::schema::SCHEMA_VERSION);
+        drop(upgraded);
+
+        let mut backup_name = path.clone().into_os_string();
+        backup_name.push(".pre-v5.bak");
+        assert!(std::path::PathBuf::from(backup_name).exists());
+
+        let conn = Connection::open(&path)?;
+        let legacy_tables: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' \
+             AND name IN ('admin_users', 'admin_sessions')",
+            [],
+            |row| row.get(0),
+        )?;
+        let has_column: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('collection_runs') WHERE name = 'total_shards'",
+            [],
+            |row| row.get(0),
+        )?;
+        drop(conn);
+        remove_database(&path);
+        assert_eq!(legacy_tables, 0);
+        assert_eq!(has_column, 1);
+        Ok(())
+    }
+
+    /// A database whose `user_version` lags its actual structure must still
+    /// upgrade: `ALTER TABLE ADD COLUMN` is not idempotent, so the v6 step is
+    /// guarded by a column probe instead of failing with "duplicate column".
+    #[test]
+    fn migration_tolerates_a_version_that_lags_the_structure() -> Result<()> {
+        use rusqlite::Connection;
+
+        let path = temp_path("stale-version.db");
+        {
+            let store = Store::open(&path)?;
+            assert_eq!(store.schema_version()?, crate::schema::SCHEMA_VERSION);
+        }
+        {
+            // Structure already at v6, version number still at v5.
+            let conn = Connection::open(&path)?;
+            conn.execute_batch("PRAGMA user_version = 5;")?;
+        }
+        let upgraded = Store::open(&path)?;
+        assert_eq!(upgraded.schema_version()?, crate::schema::SCHEMA_VERSION);
+        drop(upgraded);
+        remove_database(&path);
+        Ok(())
+    }
+
+    #[test]
+    fn batch_append_change_is_visible_to_changes_since() -> Result<()> {
+        let store = store();
+        store.write_batch(|batch| {
+            batch.append_change(
+                "quote.snapshot",
+                "sz000001",
+                "upsert",
+                "codes:sz000001",
+                &json!({"rows": 1}),
+            )?;
+            batch.append_change(
+                "klines",
+                "sz000001",
+                "upsert",
+                "codes:sz000001",
+                &json!({"rows": 2}),
+            )
+        })?;
+        let changes = store.changes_since(0, None, 10)?;
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].dataset, "quote.snapshot");
+        assert_eq!(changes[1].seq, changes[0].seq + 1);
+        Ok(())
+    }
+
+    fn remove_database(path: &std::path::Path) {
+        let _ = fs::remove_file(path);
+        let _ = fs::remove_file(path.with_extension("db-wal"));
+        let _ = fs::remove_file(path.with_extension("db-shm"));
+        // Pre-migration snapshots are written next to the database as
+        // `<name>.pre-vN.bak`; leaving them behind would leak temp files.
+        if let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str()))
+        {
+            let prefix = format!("{name}.pre-v");
+            if let Ok(entries) = fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                        let _ = fs::remove_file(entry.path());
+                    }
+                }
+            }
+        }
+    }
+}

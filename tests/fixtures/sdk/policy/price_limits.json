@@ -43,7 +43,7 @@
         "level": "python_source_review",
         "rule_profile_approved": false,
         "dated_authoritative_rule_sources": [],
-        "implementation_sources": ["src/eltdx/helpers/core.py::_price_limit_ratio", "src/eltdx/helpers/shortline.py::_price_limit_ratio", "src/eltdx/mac/price_rules.py::compute_price_limits"],
+        "implementation_sources": ["src/etdx/helpers/core.py::_price_limit_ratio", "src/etdx/helpers/shortline.py::_price_limit_ratio", "src/etdx/mac/price_rules.py::compute_price_limits"],
         "spec_ref": "docs/rust-sdk/compatibility-cases.md#COMP-044",
         "independent_oracle": false
       }
@@ -67,7 +67,7 @@
         "level": "python_source_review",
         "rule_profile_approved": false,
         "dated_authoritative_rule_sources": [],
-        "implementation_sources": ["src/eltdx/helpers/core.py::_price_limit_ratio", "src/eltdx/helpers/shortline.py::_price_limit_ratio", "src/eltdx/mac/price_rules.py::compute_price_limits"],
+        "implementation_sources": ["src/etdx/helpers/core.py::_price_limit_ratio", "src/etdx/helpers/shortline.py::_price_limit_ratio", "src/etdx/mac/price_rules.py::compute_price_limits"],
         "spec_ref": "docs/rust-sdk/compatibility-cases.md#COMP-045",
         "independent_oracle": false
       }
@@ -85,7 +85,7 @@
         "level": "python_source_review",
         "rule_profile_approved": false,
         "dated_authoritative_rule_sources": [],
-        "implementation_sources": ["src/eltdx/helpers/core.py::_price_limit_ratio", "src/eltdx/helpers/shortline.py::_price_limit_ratio", "src/eltdx/mac/price_rules.py::_CHINEXT_CODES"],
+        "implementation_sources": ["src/etdx/helpers/core.py::_price_limit_ratio", "src/etdx/helpers/shortline.py::_price_limit_ratio", "src/etdx/mac/price_rules.py::_CHINEXT_CODES"],
         "spec_ref": "docs/rust-sdk/compatibility-cases.md#COMP-045",
         "independent_oracle": false
       }
@@ -103,7 +103,7 @@
         "level": "python_source_review",
         "rule_profile_approved": false,
         "dated_authoritative_rule_sources": [],
-        "implementation_sources": ["src/eltdx/helpers/core.py::_new_stock_phase", "src/eltdx/helpers/core.py::_price_limit_ratio", "src/eltdx/helpers/shortline.py::_price_limit_ratio", "src/eltdx/mac/price_rules.py::get_no_limit_window_days"],
+        "implementation_sources": ["src/etdx/helpers/core.py::_new_stock_phase", "src/etdx/helpers/core.py::_price_limit_ratio", "src/etdx/helpers/shortline.py::_price_limit_ratio", "src/etdx/mac/price_rules.py::get_no_limit_window_days"],
         "spec_ref": "docs/rust-sdk/compatibility-cases.md#COMP-045",
         "independent_oracle": false
       }
@@ -121,7 +121,7 @@
         "level": "python_source_review",
         "rule_profile_approved": false,
         "dated_authoritative_rule_sources": [],
-        "implementation_sources": ["src/eltdx/helpers/core.py::_price_limit_ratio", "src/eltdx/helpers/shortline.py::_price_limit_ratio", "src/eltdx/mac/price_rules.py::_is_index_like"],
+        "implementation_sources": ["src/etdx/helpers/core.py::_price_limit_ratio", "src/etdx/helpers/shortline.py::_price_limit_ratio", "src/etdx/mac/price_rules.py::_is_index_like"],
         "independent_oracle": false
       }
     },
@@ -138,7 +138,7 @@
         "level": "python_source_review",
         "rule_profile_approved": false,
         "dated_authoritative_rule_sources": [],
-        "implementation_sources": ["src/eltdx/helpers/core.py::_price_limit_ratio", "src/eltdx/helpers/shortline.py::_price_limit_ratio", "src/eltdx/mac/price_rules.py::compute_price_limits"],
+        "implementation_sources": ["src/etdx/helpers/core.py::_price_limit_ratio", "src/etdx/helpers/shortline.py::_price_limit_ratio", "src/etdx/mac/price_rules.py::compute_price_limits"],
         "independent_oracle": false
       }
     }

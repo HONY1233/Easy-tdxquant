@@ -8,19 +8,19 @@ from pathlib import Path
 
 import pytest
 
-from eltdx.client import TdxClient
-from eltdx.exceptions import ConnectionClosedError, MissingCodesError, MissingCodesWarning, ProtocolError
-from eltdx.models import HandshakeInfo, HeartbeatAck, QuoteRefreshPage
-from eltdx.protocol import decode_response
-from eltdx.protocol.constants import (
+from etdx.client import TdxClient
+from etdx.exceptions import ConnectionClosedError, MissingCodesError, MissingCodesWarning, ProtocolError
+from etdx.models import HandshakeInfo, HeartbeatAck, QuoteRefreshPage
+from etdx.protocol import decode_response
+from etdx.protocol.constants import (
     TYPE_HEARTBEAT,
     TYPE_REFRESH_STREAM,
     TYPE_SECURITY_COUNT,
 )
-from eltdx.protocol.frame import ResponseFrame
-from eltdx.transport import PooledSocketTransport, SocketTransport
-from eltdx.transport.actor import RuntimeState, TcpState
-from eltdx.transport.pool import PoolState
+from etdx.protocol.frame import ResponseFrame
+from etdx.transport import PooledSocketTransport, SocketTransport
+from etdx.transport.actor import RuntimeState, TcpState
+from etdx.transport.pool import PoolState
 
 from loopback_support import (
     ScriptedServer,
@@ -60,7 +60,7 @@ def _quote_bridge_snapshot_payload(codes: tuple[str, ...]) -> bytes:
 
 
 def _serve_quote_bridge(connection, *, snapshot_payload: bytes | None, snapshot_seen=None) -> None:
-    from eltdx.protocol.constants import TYPE_SECURITY_LIST, TYPE_SNAPSHOTS
+    from etdx.protocol.constants import TYPE_SECURITY_LIST, TYPE_SNAPSHOTS
 
     directory, _ = _quote_bridge_payloads()
     answer_handshake(connection)
@@ -82,7 +82,7 @@ def _serve_quote_bridge(connection, *, snapshot_payload: bytes | None, snapshot_
 
 
 def _serve_quote_bridge_recovery(connection, snapshot_payloads: tuple[bytes, ...]) -> None:
-    from eltdx.protocol.constants import TYPE_SECURITY_LIST, TYPE_SNAPSHOTS
+    from etdx.protocol.constants import TYPE_SECURITY_LIST, TYPE_SNAPSHOTS
 
     directory, _ = _quote_bridge_payloads()
     answer_handshake(connection)

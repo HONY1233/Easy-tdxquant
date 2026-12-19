@@ -1,4 +1,4 @@
-# eltdx 160+ TCP 连接线程层改造方案
+# etdx 160+ TCP 连接线程层改造方案
 
 > 状态：本机统一验证完成，等待跨平台 CI
 > 日期：2026-08-16
@@ -32,14 +32,14 @@
 
 ### 候选名单
 
-安装包内的 `src/eltdx/tdx_server.json` 保存43台官方候选服务器。它是候选来源，不保存某一台电脑的网络结果。
+安装包内的 `src/etdx/tdx_server.json` 保存43台官方候选服务器。它是候选来源，不保存某一台电脑的网络结果。
 
 每个用户另有可写的 `tdx_server_ranking.json`：
 
-- Windows：用户应用数据目录下的 `eltdx/tdx_server_ranking.json`
-- macOS：`~/Library/Application Support/eltdx/tdx_server_ranking.json`
-- Linux：`$XDG_DATA_HOME/eltdx/tdx_server_ranking.json`，未设置时使用 `~/.local/share/eltdx/`
-- 可用 `ELTDX_DATA_DIR` 改变目录
+- Windows：用户应用数据目录下的 `etdx/tdx_server_ranking.json`
+- macOS：`~/Library/Application Support/etdx/tdx_server_ranking.json`
+- Linux：`$XDG_DATA_HOME/etdx/tdx_server_ranking.json`，未设置时使用 `~/.local/share/etdx/`
+- 可用 `ETDX_DATA_DIR` 改变目录
 
 排名表记录服务器顺序、最近延迟、最近测速时间、最近成功时间和连续失败次数。写入必须先写临时文件，再原子替换，程序中断不能留下半个 JSON。
 

@@ -5,7 +5,7 @@ All code and examples below await the final T01–T30 execution gate.
 
 ## Rust entry points
 
-Enable `eltdx`'s `offline` feature. The financial module uses the ordinary HQ
+Enable `etdx`'s `offline` feature. The financial module uses the ordinary HQ
 resource service and its owner; it does not require `f10`, Python, EX or MAC.
 
 | API | Implementation | Purpose |
@@ -81,8 +81,8 @@ API. No hash-verification claim is made.
 
 | Source | Intended evidence after final execution |
 | --- | --- |
-| `crates/eltdx/tests/financial.rs` | DAT layouts/limits/bit preservation, dates, list parsing, local I/O, ZIP selection/provenance/CRC/encryption/limits |
-| `crates/eltdx/tests/financial_service.rs` | Actual HQ resource paths, lazy/closed owner, zero cap, EOF versus cap, complete composition, stale metadata, deadline/cancellation |
+| `crates/etdx/tests/financial.rs` | DAT layouts/limits/bit preservation, dates, list parsing, local I/O, ZIP selection/provenance/CRC/encryption/limits |
+| `crates/etdx/tests/financial_service.rs` | Actual HQ resource paths, lazy/closed owner, zero cap, EOF versus cap, complete composition, stale metadata, deadline/cancellation |
 | private financial source cases | Inherited errors, Unicode dates and UTF-8 replacement across cancellation chunks |
 | existing `tests/resources.rs` and `tests/stats.rs` | Regression coverage of the shared resource loop and ZIP decoder |
 | `examples/financial_read.rs` | Explicit local-path reader |
@@ -93,8 +93,8 @@ API. No hash-verification claim is made.
 No listed command has run. At the final execution gate, include:
 
 ```text
-cargo test -p eltdx --features offline --test financial --test financial_service --test resources --test stats --locked
-cargo build -p eltdx --features offline --examples --locked
+cargo test -p etdx --features offline --test financial --test financial_service --test resources --test stats --locked
+cargo build -p etdx --features offline --examples --locked
 cargo run --manifest-path tests/consumers/rust-sdk/Cargo.toml --features sdk-offline -- financial
 ```
 

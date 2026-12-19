@@ -3,7 +3,7 @@
   "items": [
     {
       "$type": "dataclass",
-      "module": "eltdx.models.quote",
+      "module": "etdx.models.quote",
       "qualname": "QuoteSnapshot",
       "fields": [
         [
@@ -160,7 +160,7 @@
             "items": [
               {
                 "$type": "dataclass",
-                "module": "eltdx.models.quote",
+                "module": "etdx.models.quote",
                 "qualname": "QuoteLevel",
                 "fields": [
                   [
@@ -197,7 +197,7 @@
             "items": [
               {
                 "$type": "dataclass",
-                "module": "eltdx.models.quote",
+                "module": "etdx.models.quote",
                 "qualname": "QuoteLevel",
                 "fields": [
                   [

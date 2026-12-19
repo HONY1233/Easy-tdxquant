@@ -7,9 +7,9 @@ import math
 
 import pytest
 
-from eltdx.mac import bitmap
-from eltdx.mac import client as mac
-from eltdx.mac import adjust
+from etdx.mac import bitmap
+from etdx.mac import client as mac
+from etdx.mac import adjust
 
 
 @pytest.mark.parametrize("text,expected", [

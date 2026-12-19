@@ -1,25 +1,25 @@
-<h1 align="center">eltdx</h1>
+<h1 align="center">easy-tdxquant</h1>
 
 <p align="center">
   <strong>通达信量化数据客户端，提供 Python 和 Rust API，共用 Rust 核心</strong>
 </p>
 
 <p align="center">
-  <a href="https://electkismet.github.io/eltdx/"><strong>接口一览</strong></a>
+  <a href="https://hony1233.github.io/Easy-tdxquant/"><strong>接口一览</strong></a>
   ·
-  <a href="https://pypi.org/project/eltdx/">PyPI</a>
+  <a href="https://pypi.org/project/easy-tdxquant/">PyPI</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/electkismet/eltdx/actions/workflows/ci.yml"><img alt="构建状态" src="https://img.shields.io/github/actions/workflow/status/electkismet/eltdx/ci.yml?branch=main&amp;label=%E6%A3%80%E6%9F%A5"></a>
-  <a href="https://pypi.org/project/eltdx/"><img alt="PyPI eltdx" src="https://img.shields.io/pypi/v/eltdx?label=PyPI&amp;color=0969da"></a>
-  <a href="https://electkismet.github.io/eltdx/"><img alt="文档站" src="https://img.shields.io/github/actions/workflow/status/electkismet/eltdx/pages.yml?branch=main&amp;label=%E6%96%87%E6%A1%A3"></a>
+  <a href="https://github.com/HONY1233/Easy-tdxquant/actions/workflows/ci.yml"><img alt="构建状态" src="https://img.shields.io/github/actions/workflow/status/HONY1233/Easy-tdxquant/ci.yml?branch=main&amp;label=%E6%A3%80%E6%9F%A5"></a>
+  <a href="https://pypi.org/project/easy-tdxquant/"><img alt="PyPI easy-tdxquant" src="https://img.shields.io/pypi/v/easy-tdxquant?label=PyPI&amp;color=0969da"></a>
+  <a href="https://hony1233.github.io/Easy-tdxquant/"><img alt="文档站" src="https://img.shields.io/github/actions/workflow/status/HONY1233/Easy-tdxquant/pages.yml?branch=main&amp;label=%E6%96%87%E6%A1%A3"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&amp;logoColor=white">
   <a href="./LICENSE"><img alt="Non-Commercial Learning and Data Research License" src="https://img.shields.io/badge/许可-非商业学习与数据研究-6f42c1"></a>
 </p>
 
-<a href="https://electkismet.github.io/eltdx/">
-  <img alt="eltdx 接口目录预览" src=".github/assets/eltdx-readme-banner-v3.6.0.png">
+<a href="https://hony1233.github.io/Easy-tdxquant/">
+  <img alt="easy-tdxquant 接口目录预览" src=".github/assets/etdx-readme-banner-v3.3.8.png">
 </a>
 
 <p align="center">
@@ -28,7 +28,7 @@
   </a>
 </p>
 
-> 如果需要多数据源可以关注新项目 [AxData](https://github.com/electkismet/AxData)：AxData 基于 eltdx 迭代开发，除通达信体系外，AxData 还通过插件机制整理接入交易所、巨潮、腾讯财经、新浪财经、东方财富、财联社、开盘红等公开源接口，并扩展了自由流通市值、开盘换手、开盘量比、开盘抢筹、竞价昨比、连板天梯、题材强度等更适合本地量化研究和短线数据分析的指标能力，但如果是用单一源的话，仍推荐eltdx，受制于架构axdata性能不如裸协议路径的eltdx。
+> 如果需要多数据源可以关注新项目 [AxData](https://github.com/electkismet/AxData)：AxData 基于上游项目迭代开发，除通达信体系外，AxData 还通过插件机制整理接入交易所、巨潮、腾讯财经、新浪财经、东方财富、财联社、开盘红等公开源接口，并扩展了自由流通市值、开盘换手、开盘量比、开盘抢筹、竞价昨比、连板天梯、题材强度等更适合本地量化研究和短线数据分析的指标能力，但如果是用单一源的话，仍推荐 easy-tdxquant，受制于架构 axdata 性能不如裸协议路径的 easy-tdxquant。
 
 通达信行情与数据 Python 库。支持 A 股行情、分时、成交明细、K 线、竞价、公司信息和题材信息；提供扩展行情（EX）、MAC / MAC-EX、基金与外盘相关接口，以及本地行情文件和专业财务数据读取能力。7709 协议核心由 Rust 实现，支持 MCP 工具和 HTTP 网关。各行情接口的数据覆盖以服务器实际支持为准。
 
@@ -40,11 +40,11 @@
 
 感谢 [injoyai/tdx](https://github.com/injoyai/tdx) 及 [rainx/pytdx](https://github.com/rainx/pytdx) 的启发。
 
-本分支为 [v3.6.0 草案](docs/releases/v3.6.0.md)，上一版本为 [v3.5.0](docs/releases/v3.5.0.md)。Python 用户安装 Python 包，Rust 用户添加 Cargo 依赖。
+当前版本为 [v3.3.8](docs/releases/v3.3.8.md)，版本号与上游主分支同步；分发包名为 `easy-tdxquant`，Python 导入名为 `etdx`。Python 用户安装 Python 包，Rust 用户添加 Cargo 依赖。
 
 ## 功能地图
 
-eltdx 默认按“想拿什么数据”组织入口。普通调用优先使用模块化 API 和 Helpers；需要核对底层字段时，再对照 `7709` 命令或 `7615` Entry。下表的代表调用均来自当前接口文档，点击方法名可直接查看参数、返回字段和同类方法。
+etdx 默认按“想拿什么数据”组织入口。普通调用优先使用模块化 API 和 Helpers；需要核对底层字段时，再对照 `7709` 命令或 `7615` Entry。下表的代表调用均来自当前接口文档，点击方法名可直接查看参数、返回字段和同类方法。
 
 <p align="center">
   <strong>Python / MCP</strong>
@@ -81,36 +81,36 @@ eltdx 默认按“想拿什么数据”组织入口。普通调用优先使用�
 | A 股常用榜单 | 每日股本、涨跌停价、实时榜单、连板天梯和题材强度 | [`client.helpers.realtime_rank()`](docs/helpers/A股常用封装.md) | `7709` + `Helpers 组合` |
 | 服务器文件 | 按分块自动下载并合并完整文件 | [`client.resources.download_file()`](docs/methods/7709-服务器文件下载.md) | `7709 原生协议` |
 | 连接与并发 | 主站测速、Rust 连接池、心跳、pin、push、缓存和 diagnostics | [`TdxClient()`](docs/METHOD_REFERENCE.md#tdxclient) | `Rust Engine` |
-| MCP 工具服务 | 将常用行情、F10、竞价和文档能力提供给 MCP 客户端 | [`eltdx-mcp`](docs/MCP.md#安装和启动) | `MCP` |
-| 跨语言网关 | 通过 HTTP JSON、WebSocket RPC 和实时订阅供其他语言调用 | [`eltdx-http`](docs/HTTP_GATEWAY.md) | `FastAPI` |
+| MCP 工具服务 | 将常用行情、F10、竞价和文档能力提供给 MCP 客户端 | [`etdx-mcp`](docs/MCP.md#安装和启动) | `MCP` |
+| 跨语言网关 | 通过 HTTP JSON、WebSocket RPC 和实时订阅供其他语言调用 | [`etdx-http`](docs/HTTP_GATEWAY.md) | `FastAPI` |
 
-完整接口目录见 [GitHub Pages](https://electkismet.github.io/eltdx/)。调用方法和返回字段看 [METHOD_REFERENCE.md](docs/METHOD_REFERENCE.md)，常用问题入口看 [docs/helpers/README.md](docs/helpers/README.md)，完整 API 看 [API_REFERENCE.md](docs/API_REFERENCE.md)，字段总表看 [FIELD_REFERENCE.md](docs/FIELD_REFERENCE.md)，F10 资料看 [F10_7615.md](docs/F10_7615.md)，MCP 工具看 [MCP.md](docs/MCP.md)。
+完整接口目录见 [GitHub Pages](https://hony1233.github.io/Easy-tdxquant/)。调用方法和返回字段看 [METHOD_REFERENCE.md](docs/METHOD_REFERENCE.md)，常用问题入口看 [docs/helpers/README.md](docs/helpers/README.md)，完整 API 看 [API_REFERENCE.md](docs/API_REFERENCE.md)，字段总表看 [FIELD_REFERENCE.md](docs/FIELD_REFERENCE.md)，F10 资料看 [F10_7615.md](docs/F10_7615.md)，MCP 工具看 [MCP.md](docs/MCP.md)。
 
 ## 安装
 
 ```bash
-pip install eltdx
+pip install easy-tdxquant
 ```
 
-> PyPI 上的稳定版目前是 **3.3.7**（3.4.x 只发布过 `3.4.0b1`–`b4` 预发布）。3.5.0 与本分支的
-> 3.6.0 草案均尚未发布到 PyPI；需要本版能力时请先从源码安装（见下），发布后本段会更新。
+> 本分支版本号锁定为 **3.3.8**，与上游主分支同步；新分发包名 `easy-tdxquant` 尚未发布到 PyPI，
+> 目前请先从源码安装（见下）。
 
 为 CPython 3.10-3.14 提供 Windows x64、manylinux x64/ARM64、macOS x64/ARM64 五个 `cp310-abi3` wheel。匹配 wheel 时不需要安装 Rust。没有匹配 wheel 的平台会尝试从 sdist 编译，需要 Rust 1.89 工具链；不提供纯 Python 7709 fallback。PyPy、free-threaded CPython、musllinux 和其他未列出的组合不在当前支持范围。
 
 如果需要启动 MCP stdio 工具服务，安装可选依赖：
 
 ```bash
-pip install "eltdx[mcp]"
+pip install "easy-tdxquant[mcp]"
 ```
 
 Java、Go、C#、Node.js 等语言需要通过 HTTP 或 WebSocket 调用时，再安装网关依赖：
 
 ```bash
-pip install "eltdx[http]"
-eltdx-http
+pip install "easy-tdxquant[http]"
+etdx-http
 ```
 
-默认 `pip install eltdx` 不会安装 FastAPI 或 Uvicorn，也不会启动额外服务。网关用法见 [跨语言 HTTP / WebSocket 网关](docs/HTTP_GATEWAY.md)。
+默认 `pip install easy-tdxquant` 不会安装 FastAPI 或 Uvicorn，也不会启动额外服务。网关用法见 [跨语言 HTTP / WebSocket 网关](docs/HTTP_GATEWAY.md)。
 
 源码目录安装：
 
@@ -121,21 +121,21 @@ python -m pip install -U pip
 pip install -e ".[dev,mcp]"
 ```
 
-源码安装会编译私有扩展 `eltdx._native`。Python 文件与 native 二进制的 ABI 不一致时，导入会立即失败，不会静默切换到旧实现。
+源码安装会编译私有扩展 `etdx._native`。Python 文件与 native 二进制的 ABI 不一致时，导入会立即失败，不会静默切换到旧实现。
 
-源码开发时建议始终先安装到当前虚拟环境；否则本机如果已有旧版 `eltdx`，`python -m eltdx...` 可能导入 site-packages 里的旧包。
+源码开发时建议始终先安装到当前虚拟环境；否则本机如果已有旧版 `etdx`，`python -m etdx...` 可能导入 site-packages 里的旧包。
 
 安装后可以先看命令帮助：
 
 ```bash
-eltdx-smoke --help
-eltdx-f10-smoke --help
+etdx-smoke --help
+etdx-f10-smoke --help
 ```
 
 MCP 工具服务启动后会占用当前终端作为 stdio 服务：
 
 ```bash
-eltdx-mcp
+etdx-mcp
 ```
 
 源码开发自测：
@@ -144,21 +144,21 @@ eltdx-mcp
 python -m pytest
 ```
 
-源码仓库里的 `scripts/` 目录用于开发和排查；通过 `pip install eltdx` 安装后，优先使用上面的命令行入口。
+源码仓库里的 `scripts/` 目录用于开发和排查；通过 `pip install easy-tdxquant` 安装后，优先使用上面的命令行入口。
 
 ### 从源码构建 Rust 工具
 
 需要 Rust 1.89 或更新版本。在仓库根目录运行：
 
 ```bash
-cargo build --locked --release -p eltdx-app
-./target/release/eltdx --help
-./target/release/eltdx-http --host 127.0.0.1 --port 8000
+cargo build --locked --release -p etdx-app
+./target/release/etdx --help
+./target/release/etdx-http --host 127.0.0.1 --port 8000
 ```
 
-MCP 客户端通过 stdio 启动 `target/release/eltdx-mcp`。配置里的 `command` 使用该文件的绝对路径。Windows 构建产物带 `.exe` 后缀。这三个入口直接调用 Rust SDK，运行时无需安装 Python。
+MCP 客户端通过 stdio 启动 `target/release/etdx-mcp`。配置里的 `command` 使用该文件的绝对路径。Windows 构建产物带 `.exe` 后缀。这三个入口直接调用 Rust SDK，运行时无需安装 Python。
 
-使用 MAC-EX、场外基金网络查询或 MCP 宏观数据工具前，设置 `ELTDX_MAC_EX_LOGIN_RULES` 指向经验证的登录规则 JSON 文件。文件需要提供字符串 `evidence` 和非空数组 `accepted_hex`，可选数组 `rejected_hex`。数组中的每项是完整登录响应载荷的十六进制字符串。
+使用 MAC-EX、场外基金网络查询或 MCP 宏观数据工具前，设置 `ETDX_MAC_EX_LOGIN_RULES` 指向经验证的登录规则 JSON 文件。文件需要提供字符串 `evidence` 和非空数组 `accepted_hex`，可选数组 `rejected_hex`。数组中的每项是完整登录响应载荷的十六进制字符串。
 
 网关客户端通过 `/ws` 的 `quotes.subscribe` 接收实时行情，不需要传入 Python 回调。`quotes.poll_push` 和 `quotes.drain_pushes` 可读取原始推送；`parse=true` 用于能够关联到订阅的行情帧。Rust 网关和 Python 网关的部分响应原始字段仍有差异。
 
@@ -167,7 +167,7 @@ MCP 客户端通过 stdio 启动 `target/release/eltdx-mcp`。配置里的 `comm
 查行情走 `TdxClient`
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3) as client:
     quote = client.quotes.get_snapshots(["sz000001", "sh600000"])
@@ -184,7 +184,7 @@ print(bars.bars[-1])
 查 F10 / 资料数据走 `client.f10`
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 client = TdxClient(timeout=3)
 profile = client.f10.company_profile("000034")
@@ -199,7 +199,7 @@ print(notices.rows[:3])
 如果只查 F10，也可以直接用轻量 HTTP 客户端：
 
 ```python
-from eltdx import F10Client
+from etdx import F10Client
 
 f10 = F10Client(timeout=3)
 print(f10.company_profile("000034").rows[0])
@@ -329,12 +329,12 @@ client.bars.get("sz000001", period="day", all_pages=True, page_size=800)
 - 测速只打开并关闭临时探测连接，不创建业务 Engine、不做协议握手。进入 `with` 或显式 `connect()` 连接普通池；集合竞价与资金流向的独立池仍在首次请求时按需建连、握手，后续复用连接。
 - 同一客户端生命周期内复用内存排名，不重复测速；内存和自定义非池化 transport 不触发测速。
 - 测速检查的是 TCP connect 延迟，用来快速排除连不上或延迟高的主站；它不等于完整业务请求质量测试。
-- 排名会原子写入当前用户数据目录的 `tdx_server_ranking.json`。下次启动先使用上次排名，然后重新测速刷新；升级 eltdx 不会覆盖这份用户排名。
+- 排名会原子写入当前用户数据目录的 `tdx_server_ranking.json`。下次启动先使用上次排名，然后重新测速刷新；升级 etdx 不会覆盖这份用户排名。
 
 也可以手动重测候选主站并持久化结果：
 
 ```python
-from eltdx.hosts import refresh_server_ranking
+from etdx.hosts import refresh_server_ranking
 
 ranking = refresh_server_ranking(timeout=1.2)
 for item in ranking[:10]:
@@ -344,7 +344,7 @@ for item in ranking[:10]:
 如果不想自动选站，可以直接指定一台主站：
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(host="HOST:PORT", timeout=3) as client:
     print(client.helpers.full_quotes("sz000001"))
@@ -419,7 +419,7 @@ ticks = client.trades.history("sz000001", "2026-05-20", include_raw=True)
 返回模型可以直接转 JSON：
 
 ```python
-from eltdx import to_json, to_jsonable
+from etdx import to_json, to_jsonable
 
 data = to_jsonable(client.helpers.full_quotes("sz000001"))
 text = to_json(data, indent=2)
@@ -428,8 +428,8 @@ text = to_json(data, indent=2)
 真实环境 smoke：
 
 ```bash
-eltdx-smoke --timeout 6 --no-heartbeat
-eltdx-f10-smoke --code 000034 --timeout 8
+etdx-smoke --timeout 6 --no-heartbeat
+etdx-f10-smoke --code 000034 --timeout 8
 ```
 
 源码仓库可运行更多开发脚本，例如批量导出某段日期的 09:25 竞价成交快照：
@@ -444,13 +444,13 @@ python scripts/smoke/export_auction_925_daily.py --code sz000001 --start 2026-04
 
 | 想查什么 | 文档入口 |
 | --- | --- |
-| 搜索全部功能和调用 | [接口目录](https://electkismet.github.io/eltdx/) |
+| 搜索全部功能和调用 | [接口目录](https://hony1233.github.io/Easy-tdxquant/) |
 | 常用场景和可复制示例 | [Helpers](docs/helpers/README.md) · [示例](docs/EXAMPLES.md) |
 | 方法参数、返回字段和完整 API | [方法手册](docs/METHOD_REFERENCE.md) · [字段手册](docs/FIELD_REFERENCE.md) · [API 参考](docs/API_REFERENCE.md) |
 | 底层协议和 F10 Entry | [7709 命令](docs/COMMANDS_7709.md) · [7615 F10](docs/F10_7615.md) |
 | 连接、测速、并发和故障排查 | [调试指南](docs/DEBUG_GUIDE.md) · [架构](docs/ARCHITECTURE.md) |
 | MCP 安装、工具和资源 | [MCP 文档](docs/MCP.md) |
-| 当前版本、变更和旧 API 迁移 | [v3.5.0](docs/releases/v3.5.0.md) · [变更记录](docs/CHANGELOG.md) · [迁移说明](docs/MIGRATION_FROM_OLD.md) |
+| 当前版本、变更和旧 API 迁移 | [v3.3.8](docs/releases/v3.3.8.md) · [变更记录](docs/CHANGELOG.md) · [迁移说明](docs/MIGRATION_FROM_OLD.md) |
 
 ## 常用问题
 
@@ -464,7 +464,7 @@ python scripts/smoke/export_auction_925_daily.py --code sz000001 --start 2026-04
 常用组合调用示例：
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3) as client:
     table = client.helpers.stock_profile_table(["sz000001", "sh600000"])

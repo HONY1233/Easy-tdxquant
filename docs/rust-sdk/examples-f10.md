@@ -7,8 +7,8 @@
 独立 F10 client 不会使用 HQ 连接代取 HTTP 数据。这里的 MSFT 只是显式 ticker，示例不会自动选择或探测真实服务器；实际端点由调用者通过 builder 配置。
 
 ```no_run
-use eltdx::{OperationOptions, Result};
-use eltdx::f10::{F10Client, MgNameQuery, UsTicker};
+use etdx::{OperationOptions, Result};
+use etdx::f10::{F10Client, MgNameQuery, UsTicker};
 fn company_name(client: &F10Client, options: &OperationOptions) -> Result<()> {
     let query = MgNameQuery::new(UsTicker::new("MSFT")?);
     let response = client.mg_name(&query, options)?;
@@ -22,8 +22,8 @@ fn company_name(client: &F10Client, options: &OperationOptions) -> Result<()> {
 只有已知 Entry 与对应的 checked query 才应交给底层 call。Body/Params 是互斥枚举，不接受两套模糊参数。动态表中的重复列、重复原始键和数字 lexeme 由类型保留。
 
 ```no_run
-use eltdx::{OperationOptions, Result};
-use eltdx::f10::{CallQuery, F10Client};
+use etdx::{OperationOptions, Result};
+use etdx::f10::{CallQuery, F10Client};
 fn raw_call(client: &F10Client, query: &CallQuery, options: &OperationOptions) -> Result<()> {
     let response = client.call(query, options)?;
     println!("{response:?}");
@@ -37,8 +37,8 @@ fn raw_call(client: &F10Client, query: &CallQuery, options: &OperationOptions) -
 
 ```no_run
 use std::num::NonZeroU32;
-use eltdx::{OperationOptions, Result};
-use eltdx::f10::{AshareCode, F10Client, F10MarketCode, MoneyFlowHistoryQuery};
+use etdx::{OperationOptions, Result};
+use etdx::f10::{AshareCode, F10Client, F10MarketCode, MoneyFlowHistoryQuery};
 fn history(client: &F10Client, options: &OperationOptions) -> Result<()> {
     let code = AshareCode::new(F10MarketCode::new(1), "600000")?;
     let query = MoneyFlowHistoryQuery::new(code).with_days(20)?

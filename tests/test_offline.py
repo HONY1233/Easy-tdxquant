@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from eltdx.offline import (
+from etdx.offline import (
     DailyBar,
     ExDailyBar,
     MinBar,
@@ -25,7 +25,7 @@ from eltdx.offline import (
     write_ex_daily_bar,
     write_min_bar,
 )
-from eltdx.offline.gbbq import _BIN_KEYS
+from etdx.offline.gbbq import _BIN_KEYS
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -277,7 +277,7 @@ class TestMinRoundTrip:
         assert len(read_min_bar(filepath)) == 2
 
     def test_5min_round_trip(self, tmp_path: Path) -> None:
-        from eltdx.offline import read_5min_bar, write_5min_bar
+        from etdx.offline import read_5min_bar, write_5min_bar
 
         filepath = tmp_path / "sh600000.5"
         write_5min_bar(filepath, [_make_min_bar(open_=10.25, close=10.30)])
@@ -449,7 +449,7 @@ class TestAppendRejectsPartialTail:
         return filepath.stat().st_size
 
     def test_daily_append_rejects_partial_tail(self, tmp_path: Path) -> None:
-        from eltdx.exceptions import ResourceFormatError
+        from etdx.exceptions import ResourceFormatError
 
         filepath = tmp_path / "sh600000.day"
         write_daily_bar(filepath, [_make_daily_bar(day=6)])
@@ -462,7 +462,7 @@ class TestAppendRejectsPartialTail:
         assert filepath.stat().st_size == size_before
 
     def test_ex_daily_append_rejects_partial_tail(self, tmp_path: Path) -> None:
-        from eltdx.exceptions import ResourceFormatError
+        from etdx.exceptions import ResourceFormatError
 
         filepath = tmp_path / "ds_day.bin"
         write_ex_daily_bar(filepath, [_make_ex_bar(day=6)])
@@ -474,7 +474,7 @@ class TestAppendRejectsPartialTail:
         assert filepath.stat().st_size == size_before
 
     def test_min_append_rejects_partial_tail(self, tmp_path: Path) -> None:
-        from eltdx.exceptions import ResourceFormatError
+        from etdx.exceptions import ResourceFormatError
 
         filepath = tmp_path / "sh600000.lc1"
         write_min_bar(filepath, [_make_min_bar(hour=9, minute=31)])
@@ -486,9 +486,9 @@ class TestAppendRejectsPartialTail:
         assert filepath.stat().st_size == size_before
 
     def test_5min_append_rejects_partial_tail(self, tmp_path: Path) -> None:
-        from eltdx.exceptions import ResourceFormatError
+        from etdx.exceptions import ResourceFormatError
 
-        from eltdx.offline import write_5min_bar
+        from etdx.offline import write_5min_bar
 
         filepath = tmp_path / "sh600000.5"
         write_5min_bar(filepath, [_make_min_bar(hour=9, minute=35)])
@@ -502,7 +502,7 @@ class TestAppendRejectsPartialTail:
     def test_append_after_manual_truncation_works_again(self, tmp_path: Path) -> None:
         """报错文案指引的修复动作（截断到记录边界）确实能恢复写入。"""
 
-        from eltdx.exceptions import ResourceFormatError
+        from etdx.exceptions import ResourceFormatError
 
         filepath = tmp_path / "sh600000.day"
         write_daily_bar(filepath, [_make_daily_bar(day=6)])
@@ -560,7 +560,7 @@ class TestLastBarDatetimeAlignment:
     """
 
     def test_last_min_bar_datetime_ignores_partial_tail(self, tmp_path: Path) -> None:
-        from eltdx.offline import get_last_min_bar_datetime
+        from etdx.offline import get_last_min_bar_datetime
 
         filepath = tmp_path / "sh600000.lc1"
         write_min_bar(filepath, [_make_min_bar(day=6), _make_min_bar(day=7)])
@@ -573,7 +573,7 @@ class TestLastBarDatetimeAlignment:
         assert get_last_min_bar_datetime(filepath) == expected
 
     def test_last_5min_bar_datetime_ignores_partial_tail(self, tmp_path: Path) -> None:
-        from eltdx.offline import get_last_5min_bar_datetime
+        from etdx.offline import get_last_5min_bar_datetime
 
         filepath = tmp_path / "sh600000.5"
         write_min_bar(filepath, [_make_min_bar(day=6), _make_min_bar(day=7)])
@@ -590,7 +590,7 @@ class TestSecurityCoefficients:
     """回归：``SZ_BOND`` 量系数写成了 1.0，债券成交量放大 100 倍。"""
 
     def test_sz_bond_volume_coefficient(self, tmp_path: Path) -> None:
-        from eltdx.offline.daily_bar import security_coefficients
+        from etdx.offline.daily_bar import security_coefficients
 
         _, vol_coeff = security_coefficients("sz123456.day")
         assert vol_coeff == pytest.approx(0.01)
@@ -609,12 +609,12 @@ class TestBarFileLocations:
     """回归：``.lc1`` 在标准布局里位于 ``minline``，不是 ``fzline``。"""
 
     def test_lc1_uses_minline(self, tmp_path: Path) -> None:
-        from eltdx.offline import find_lc1_bar_file
+        from etdx.offline import find_lc1_bar_file
 
         assert find_lc1_bar_file(0, "600000", tmp_path).parent.name == "minline"
 
     def test_lc5_and_5_use_fzline(self, tmp_path: Path) -> None:
-        from eltdx.offline import find_5min_bar_file, find_lc5_bar_file
+        from etdx.offline import find_5min_bar_file, find_lc5_bar_file
 
         assert find_lc5_bar_file(0, "600000", tmp_path).parent.name == "fzline"
         assert find_5min_bar_file(0, "600000", tmp_path).parent.name == "fzline"
@@ -636,15 +636,15 @@ class TestCustomerBlockPathTraversal:
         ["../evil", "..\\evil", "/etc/passwd", "C://Windows//win", "sub/dir", ".."],
     )
     def test_rejects_path_components(self, tmp_path: Path, bad_name: str) -> None:
-        from eltdx.exceptions import ResourceFormatError
-        from eltdx.offline import read_customer_block
+        from etdx.exceptions import ResourceFormatError
+        from etdx.offline import read_customer_block
 
         block_dir = self._prepare(tmp_path, bad_name)
         with pytest.raises(ResourceFormatError, match="非法|越界"):
             read_customer_block(block_dir)
 
     def test_normal_name_still_works(self, tmp_path: Path) -> None:
-        from eltdx.offline import read_customer_block
+        from etdx.offline import read_customer_block
 
         block_dir = self._prepare(tmp_path, "ZXG")
         (block_dir / "ZXG.blk").write_text("1600000\n0000001\n", encoding="utf-8")
@@ -657,7 +657,7 @@ class TestBlockTruncatedRecords:
     """回归：``read_block`` 遇到截断记录直接 ``break``，静默丢掉尾部数据。"""
 
     def test_truncated_block_file_raises(self, tmp_path: Path) -> None:
-        from eltdx.exceptions import ResourceFormatError
+        from etdx.exceptions import ResourceFormatError
 
         filepath = tmp_path / "block_zs.dat"
         data = _build_block_dat("银行", ["600000"])
@@ -676,8 +676,8 @@ class TestHistoryFinancialLimits:
     """回归：``history_financial`` 的 ZIP 路径无任何限额、``report_size`` 被静默截断。"""
 
     def test_parse_rejects_report_size_not_multiple_of_four(self) -> None:
-        from eltdx.exceptions import ResourceFormatError
-        from eltdx.offline import parse_financial_dat
+        from etdx.exceptions import ResourceFormatError
+        from etdx.offline import parse_financial_dat
 
         # <1hI1H3L>：unknown, report_date, max_count, unknown1, report_size, unknown2
         header = struct.pack("<1hI1H3L", 0, 20260331, 0, 0, 6, 0)
@@ -685,8 +685,8 @@ class TestHistoryFinancialLimits:
             parse_financial_dat(header)
 
     def test_parse_rejects_absurd_report_size(self) -> None:
-        from eltdx.exceptions import ResourceFormatError
-        from eltdx.offline import parse_financial_dat
+        from etdx.exceptions import ResourceFormatError
+        from etdx.offline import parse_financial_dat
 
         header = struct.pack("<1hI1H3L", 0, 20260331, 0, 0, 4 * 10_000_000, 0)
         with pytest.raises(ResourceFormatError, match="字段数超出上限"):
@@ -695,20 +695,20 @@ class TestHistoryFinancialLimits:
     def test_zip_rejects_too_many_entries(self, tmp_path: Path) -> None:
         import zipfile
 
-        from eltdx.exceptions import ResourceFormatError
+        from etdx.exceptions import ResourceFormatError
 
         path = tmp_path / "gpcw.zip"
         with zipfile.ZipFile(path, "w") as archive:
             for i in range(5):
                 archive.writestr(f"x{i}.bin", b"0")
 
-        from eltdx.offline import history_financial as hf
+        from etdx.offline import history_financial as hf
 
         original = hf.MAX_HISTORY_ZIP_ENTRIES
         hf.MAX_HISTORY_ZIP_ENTRIES = 2
         try:
             with pytest.raises(ResourceFormatError, match="条目过多"):
-                from eltdx.offline import read_history_financial
+                from etdx.offline import read_history_financial
 
                 read_history_financial(path)
         finally:
@@ -717,8 +717,8 @@ class TestHistoryFinancialLimits:
     def test_zip_rejects_oversized_dat(self, tmp_path: Path) -> None:
         import zipfile
 
-        from eltdx.exceptions import ResourceFormatError
-        from eltdx.offline import history_financial as hf
+        from etdx.exceptions import ResourceFormatError
+        from etdx.offline import history_financial as hf
 
         path = tmp_path / "gpcw.zip"
         with zipfile.ZipFile(path, "w") as archive:
@@ -728,7 +728,7 @@ class TestHistoryFinancialLimits:
         hf.MAX_HISTORY_DAT_BYTES = 16
         try:
             with pytest.raises(ResourceFormatError, match="解压后超出上限"):
-                from eltdx.offline import read_history_financial
+                from etdx.offline import read_history_financial
 
                 read_history_financial(path)
         finally:
@@ -762,8 +762,8 @@ class TestHistoryFinancialMemoryAmplification:
         return bytes(data)
 
     def test_duplicate_index_offsets_are_rejected(self) -> None:
-        from eltdx.exceptions import ResourceFormatError
-        from eltdx.offline import parse_financial_dat
+        from etdx.exceptions import ResourceFormatError
+        from etdx.offline import parse_financial_dat
 
         # 1600 条索引全部指向同一段 4 KB 数据 → 早前会解出 1600 份完整 float 列表
         dat = self._dat(1600, 4096, lambda i, start: start)
@@ -773,8 +773,8 @@ class TestHistoryFinancialMemoryAmplification:
     def test_duplicate_offsets_stay_small_in_memory(self) -> None:
         import tracemalloc
 
-        from eltdx.exceptions import ResourceFormatError
-        from eltdx.offline import parse_financial_dat
+        from etdx.exceptions import ResourceFormatError
+        from etdx.offline import parse_financial_dat
 
         dat = self._dat(1600, 4096, lambda i, start: start)
         tracemalloc.start()
@@ -790,8 +790,8 @@ class TestHistoryFinancialMemoryAmplification:
     def test_offset_overlapping_but_unique_is_capped_by_total_floats(self) -> None:
         """偏移互不重复、但大量重叠时，由总解析量上限兜底。"""
 
-        from eltdx.exceptions import ResourceFormatError
-        from eltdx.offline import parse_financial_dat
+        from etdx.exceptions import ResourceFormatError
+        from etdx.offline import parse_financial_dat
 
         # 5000 条索引、每条 1024 个字段，偏移逐个 +1 字节（互不重复）
         dat = self._dat(5000, 4096, lambda i, start: start + i)
@@ -799,7 +799,7 @@ class TestHistoryFinancialMemoryAmplification:
             parse_financial_dat(dat)
 
     def test_normal_dat_is_unaffected(self) -> None:
-        from eltdx.offline import parse_financial_dat
+        from etdx.offline import parse_financial_dat
 
         # 每条索引占独立一段、互不重叠 —— 正常财报布局
         def offsets(i: int, start: int) -> int:
@@ -814,8 +814,8 @@ class TestHistoryFinancialMemoryAmplification:
     def test_zip_entry_point_also_rejects_duplicates(self, tmp_path: Path) -> None:
         import zipfile
 
-        from eltdx.exceptions import ResourceFormatError
-        from eltdx.offline import read_history_financial
+        from etdx.exceptions import ResourceFormatError
+        from etdx.offline import read_history_financial
 
         path = tmp_path / "gpcw20260331.zip"
         with zipfile.ZipFile(path, "w") as archive:

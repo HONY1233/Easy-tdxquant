@@ -1,4 +1,4 @@
-"""Smoke-test an installed eltdx MCP stdio entry point."""
+"""Smoke-test an installed etdx MCP stdio entry point."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from mcp import Client, StdioServerParameters, stdio_client
 
 
 async def _check() -> None:
-    executable = shutil.which("eltdx-mcp")
+    executable = shutil.which("etdx-mcp")
     if executable is None:
-        raise RuntimeError("installed eltdx-mcp console script is unavailable")
+        raise RuntimeError("installed etdx-mcp console script is unavailable")
     parameters = StdioServerParameters(
         command=executable,
         args=[],
@@ -23,7 +23,7 @@ async def _check() -> None:
         resources = await client.list_resources()
         if len(resources.resources) != 8:
             raise RuntimeError(f"expected 8 MCP resources, got {len(resources.resources)}")
-        document = await client.read_resource("eltdx://docs/mcp")
+        document = await client.read_resource("etdx://docs/mcp")
         if "# MCP" not in document.contents[0].text:
             raise RuntimeError("bundled MCP documentation is unavailable")
 

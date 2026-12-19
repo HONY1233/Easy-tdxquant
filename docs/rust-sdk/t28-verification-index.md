@@ -12,7 +12,7 @@
 | runtime 并发模型 | `rust-sdk.yml` 的独立 loom job | 单列运行和失败日志，不能代替 socket 用例 |
 | Python 普通二进制安装 | `consume_python_wheel.py`、`native-wheels.yml` | 构建与消费 job 分离；只装本地 wheel、外部目录导入、native 字节匹配，Python3.10/3.14 × 五个平台 wheel |
 
-Rust 消费者只有一个直接依赖 `eltdx`，内部 wire fixture 只用 std。扩展源码核对独立字面量请求、字段和 raw，显式关闭后必须观测 EOF。MAC-EX 只在该合成 fixture 显式配置合成登录规则，不补造生产默认值。独立 consumer 的源码存在不能证明 `.crate` 内容完整；T29 的归档消费者另列。
+Rust 消费者只有一个直接依赖 `etdx`，内部 wire fixture 只用 std。扩展源码核对独立字面量请求、字段和 raw，显式关闭后必须观测 EOF。MAC-EX 只在该合成 fixture 显式配置合成登录规则，不补造生产默认值。独立 consumer 的源码存在不能证明 `.crate` 内容完整；T29 的归档消费者另列。
 
 无 Python 的 Linux job 使用 Rust-only slim 容器，并在复制/编译前拒绝 `python/python3/pip/pip3/maturin` 可执行入口。Python-only Linux 消费 job 使用独立 Python slim 镜像，在创建 venv 前拒绝 Rust/maturin。Windows/macOS hosted job 证明消费进程拿不到构建工具；报告明确为 `process-path-only`，不能升级为整台机器未安装编译器。更强的桌面隔离证据需最终执行时提供专用干净镜像。
 

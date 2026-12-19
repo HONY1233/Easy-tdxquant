@@ -82,12 +82,12 @@ def test_round_two_filters_have_static_rust_test_targets() -> None:
     )
     steps = {step.name: step for step in round_two.steps}
     expected = {
-        "frame-fragmentation": ("crates/eltdx-protocol/src", "frame_decoder"),
-        "parser-properties": ("crates/eltdx-protocol/src", "parser_properties"),
-        "runtime-properties": ("crates/eltdx-runtime/src", "arbitrary_"),
-        "loom": ("crates/eltdx-runtime/src", "loom"),
-        "parser-fuzz-corpus": ("crates/eltdx-protocol/src", "fuzz_corpus"),
-        "panic-and-limits": ("crates/eltdx-protocol/src", "protocol_limits"),
+        "frame-fragmentation": ("crates/etdx-protocol/src", "frame_decoder"),
+        "parser-properties": ("crates/etdx-protocol/src", "parser_properties"),
+        "runtime-properties": ("crates/etdx-runtime/src", "arbitrary_"),
+        "loom": ("crates/etdx-runtime/src", "loom"),
+        "parser-fuzz-corpus": ("crates/etdx-protocol/src", "fuzz_corpus"),
+        "panic-and-limits": ("crates/etdx-protocol/src", "protocol_limits"),
     }
     for step_name, (source_root, test_filter) in expected.items():
         step = steps[step_name]
@@ -104,7 +104,7 @@ def test_round_two_filters_have_static_rust_test_targets() -> None:
 
     loom = steps["loom"]
     assert loom.argv[4:6] == ("--features", "loom")
-    runtime_lib = (root / "crates/eltdx-runtime/src/lib.rs").read_text(encoding="utf-8")
+    runtime_lib = (root / "crates/etdx-runtime/src/lib.rs").read_text(encoding="utf-8")
     assert '#[cfg(all(test, feature = "loom"))]\nmod loom_tests;' in runtime_lib
 
 
@@ -224,7 +224,7 @@ def test_command_environment_follows_explicit_python_virtualenv(
 
     assert environment["VIRTUAL_ENV"] == str(virtualenv)
     assert environment["PATH"].split(os.pathsep)[0] == str(executable_dir)
-    assert environment["ELTDX_FIXTURES_ROOT"] == "fixtures"
+    assert environment["ETDX_FIXTURES_ROOT"] == "fixtures"
 
 
 def test_step_cleanliness_failure_is_recorded(

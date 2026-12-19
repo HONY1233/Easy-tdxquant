@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.f10 import client as f10
+from etdx.f10 import client as f10
 
 
 def test_f10_shared_table_parser_preserves_duplicate_collisions_and_identity():
@@ -1363,7 +1363,7 @@ def test_f10_ladder_row_conversion_remains_lazy_for_tuple_override(monkeypatch):
 
 
 def test_f10_field_dictionary_keeps_scope_metadata_and_copy():
-    from eltdx.f10 import fields
+    from etdx.f10 import fields
 
     entry = "CWServ.tdxf10_gg_cwfx"
     body = {"Params": ["600000", "zcfzb"]}
@@ -1376,7 +1376,7 @@ def test_f10_field_dictionary_keeps_scope_metadata_and_copy():
 
 
 def test_f10_field_projection_retains_distinct_empty_label_policies(monkeypatch):
-    from eltdx.f10 import fields, fields_mg_hk
+    from etdx.f10 import fields, fields_mg_hk
 
     known = {"x": "base", "x__2": "", "x__3": None}
     monkeypatch.setattr(fields, "field_labels_for", lambda *a, **k: known)
@@ -1392,7 +1392,7 @@ def test_f10_field_projection_retains_distinct_empty_label_policies(monkeypatch)
 def test_f10_duplicate_suffix_keeps_unicode_and_two_conversions(monkeypatch, module_name):
     from importlib import import_module
 
-    module = import_module("eltdx.f10." + module_name)
+    module = import_module("etdx.f10." + module_name)
     assert module._split_duplicate_suffix("x__００２") == ("x", 2)
     assert module._split_duplicate_suffix("x__001") == ("x__001", None)
     with pytest.raises(ValueError):
@@ -1404,7 +1404,7 @@ def test_f10_duplicate_suffix_keeps_unicode_and_two_conversions(monkeypatch, mod
 
 
 def test_f10_international_exact_empty_map_does_not_use_wildcard(monkeypatch):
-    from eltdx.f10 import fields_mg_hk as fields
+    from etdx.f10 import fields_mg_hk as fields
 
     entry = "CWServ.skef10_mg_jyfx"
     monkeypatch.setattr(fields, "FIELD_LABELS", {
@@ -1414,7 +1414,7 @@ def test_f10_international_exact_empty_map_does_not_use_wildcard(monkeypatch):
 
 
 def test_f10_field_notes_keep_empty_value_and_original_order(monkeypatch):
-    from eltdx.f10 import fields
+    from etdx.f10 import fields
 
     monkeypatch.setattr(fields, "field_notes_for", lambda *a, **k: {"x": "", "y": "note"})
     notes = fields.describe_field_notes("e", {}, ["y__2", "x__3", "missing", "y__2"])
@@ -1422,7 +1422,7 @@ def test_f10_field_notes_keep_empty_value_and_original_order(monkeypatch):
 
 
 def test_f10_field_projection_keeps_live_split_and_format_special_method(monkeypatch):
-    from eltdx.f10 import fields
+    from etdx.f10 import fields
 
     class Label:
         def __format__(self, spec):
@@ -1436,7 +1436,7 @@ def test_f10_field_projection_keeps_live_split_and_format_special_method(monkeyp
 
 
 def test_f10_field_scope_preserves_negative_custom_index_and_str_hooks(monkeypatch):
-    from eltdx.f10 import fields, fields_mg_hk
+    from etdx.f10 import fields, fields_mg_hk
 
     for module, scope in [(fields, fields._field_scope), (fields_mg_hk, fields_mg_hk._scope)]:
         monkeypatch.setattr(module, "_SCOPE_PARAM_INDEX", {"custom": -1})
@@ -1445,7 +1445,7 @@ def test_f10_field_scope_preserves_negative_custom_index_and_str_hooks(monkeypat
 
 
 def test_f10_international_entry_retains_live_startswith():
-    from eltdx.f10 import fields_mg_hk
+    from etdx.f10 import fields_mg_hk
 
     marker = object()
 
@@ -1462,7 +1462,7 @@ def test_f10_international_entry_retains_live_startswith():
     ("channel_name", "NEWS_CHANNEL_LABELS", 200),
 ])
 def test_f10_news_name_eager_fallback_and_live_registry(monkeypatch, function, registry, key):
-    from eltdx.f10 import news
+    from etdx.f10 import news
 
     calls = []
 
@@ -1478,7 +1478,7 @@ def test_f10_news_name_eager_fallback_and_live_registry(monkeypatch, function, r
 
 
 def test_f10_news_name_default_conversion_can_fail_even_for_known_key(monkeypatch):
-    from eltdx.f10 import news
+    from etdx.f10 import news
 
     calls = []
 
@@ -1495,7 +1495,7 @@ def test_f10_news_name_default_conversion_can_fail_even_for_known_key(monkeypatc
 
 
 def test_f10_news_rows_copies_only_second_table_and_retains_values():
-    from eltdx.f10 import news
+    from etdx.f10 import news
 
     marker = object()
     row = {"Title": "news", "extra": marker}
@@ -1509,7 +1509,7 @@ def test_f10_news_rows_copies_only_second_table_and_retains_values():
 
 
 def test_f10_news_rows_only_catches_initial_attribute_error():
-    from eltdx.f10 import news
+    from etdx.f10 import news
 
     with pytest.raises(AttributeError):
         news.extract_news_rows(SimpleNamespace(result_sets=(None, object())))
@@ -1524,7 +1524,7 @@ def test_f10_news_rows_only_catches_initial_attribute_error():
 
 
 def test_f10_news_rows_reads_live_dict_for_each_row(monkeypatch):
-    from eltdx.f10 import news
+    from etdx.f10 import news
 
     calls = []
 
@@ -1638,7 +1638,7 @@ def test_f10_ladder_row_keeps_raw_identity_and_preparation_order(monkeypatch):
 
 
 def test_f10_model_identity_keeps_market_id_and_inference_policies(monkeypatch):
-    from eltdx.f10 import models
+    from etdx.f10 import models
 
     member = models.IndexMember("600000", "name", None, None, {})
     assert (member.market, member.full_code) == ("sh", "sh600000")
@@ -1652,7 +1652,7 @@ def test_f10_model_identity_keeps_market_id_and_inference_policies(monkeypatch):
 
 
 def test_f10_model_market_inference_preserves_exception_boundary(monkeypatch):
-    from eltdx.f10 import models
+    from etdx.f10 import models
 
     monkeypatch.setattr(models, "normalize_code", lambda code: (_ for _ in ()).throw(ValueError("invalid")))
     assert models._infer_market("bad") is None
@@ -1673,7 +1673,7 @@ def test_f10_model_market_inference_preserves_exception_boundary(monkeypatch):
 
 
 def test_f10_model_sequences_keep_duplicates_and_first_seen_unique_order():
-    from eltdx.f10 import models
+    from etdx.f10 import models
 
     rows = tuple(SimpleNamespace(code=code, full_code=full) for code, full in [
         ("a", "sha"), ("b", "shb"), ("a", "sza"), (None, None)])
@@ -1685,7 +1685,7 @@ def test_f10_model_sequences_keep_duplicates_and_first_seen_unique_order():
 
 
 def test_f10_model_sequence_remains_lazy_with_tuple_override(monkeypatch):
-    from eltdx.f10 import models
+    from etdx.f10 import models
 
     iterator = []
     reads = []
@@ -1704,7 +1704,7 @@ def test_f10_model_sequence_remains_lazy_with_tuple_override(monkeypatch):
 
 
 def test_f10_model_etf_prefixes_keep_original_rows():
-    from eltdx.f10 import models
+    from etdx.f10 import models
 
     rows = tuple(SimpleNamespace(code=code) for code in ("510300", "159001", "600000", None, "160000"))
     table = models.IndexTrackingTable("index", 5, rows)
@@ -1713,7 +1713,7 @@ def test_f10_model_etf_prefixes_keep_original_rows():
 
 
 def test_f10_ladder_model_retains_merged_ranges_day_order_and_rates_above_one():
-    from eltdx.f10 import models
+    from etdx.f10 import models
 
     def row(day, level, status="limit_up"):
         return SimpleNamespace(status=status, board_level=level, trading_date_value=day, trading_date=None)
@@ -1728,7 +1728,7 @@ def test_f10_ladder_model_retains_merged_ranges_day_order_and_rates_above_one():
 
 
 def test_f10_market_overview_keeps_topic_filters_and_raw_values():
-    from eltdx.f10 import models
+    from etdx.f10 import models
 
     marker = object()
     row = {"N001": "", "t001": "day", "N002": marker, "N009": "topic", "N010": 5,
@@ -1741,7 +1741,7 @@ def test_f10_market_overview_keeps_topic_filters_and_raw_values():
 
 
 def test_f10_board_record_key_and_raise_amount_keep_objects():
-    from eltdx.f10 import models
+    from etdx.f10 import models
 
     marker = object()
     board = models.BoardMember("600000", None, 1, "plan", None, marker, "record", "ex", "period", {})

@@ -54,7 +54,7 @@ def environment(output, toolchain):
         raise ValueError("Remove custom Rust flags for comparable release measurements")
     result = os.environ.copy()
     result.update(PROFILE)
-    result.update(ELTDX_IMPLEMENTATION_COMPLETE="yes", CARGO_TARGET_DIR=str(output / "target"),
+    result.update(ETDX_IMPLEMENTATION_COMPLETE="yes", CARGO_TARGET_DIR=str(output / "target"),
                   RUSTUP_TOOLCHAIN=toolchain)
     result.pop("PYTHONPATH", None)
     return result
@@ -120,7 +120,7 @@ def wheel_record(path):
         if item["exit_code"] != 0 or sha(path.parent / item["log"]) != item["log_sha256"]:
             raise ValueError("Failed or altered wheel preparation evidence")
     with zipfile.ZipFile(record["wheel"]) as archive:
-        native = [name for name in archive.namelist() if name.startswith("eltdx/_native") and name.endswith((".pyd", ".so"))]
+        native = [name for name in archive.namelist() if name.startswith("etdx/_native") and name.endswith((".pyd", ".so"))]
         if len(native) != 1:
             raise ValueError("Require exactly one candidate native extension")
         record["native_sha256"] = hashlib.sha256(archive.read(native[0])).hexdigest()
@@ -271,9 +271,9 @@ def run(output, baseline_path, candidate_path, toolchain, external_endpoint):
             report["scripts"][name] = sha(Path(__file__).with_name(name))
             shutil.copyfile(Path(__file__).with_name(name), output / "scripts" / name)
         report["script_blobs"] = {name: git(ROOT, "rev-parse", "HEAD:scripts/verification/" + name) for name in report["scripts"]}
-        report["rust_worker_source_sha256"] = sha(ROOT / "crates/eltdx/examples/measure_candidate.rs")
-        report["rust_worker_source_blob"] = git(ROOT, "rev-parse", "HEAD:crates/eltdx/examples/measure_candidate.rs")
-        shutil.copyfile(ROOT / "crates/eltdx/examples/measure_candidate.rs", output / "measure_candidate.rs")
+        report["rust_worker_source_sha256"] = sha(ROOT / "crates/etdx/examples/measure_candidate.rs")
+        report["rust_worker_source_blob"] = git(ROOT, "rev-parse", "HEAD:crates/etdx/examples/measure_candidate.rs")
+        shutil.copyfile(ROOT / "crates/etdx/examples/measure_candidate.rs", output / "measure_candidate.rs")
         worker = output / "worker.py"
         shutil.copyfile(Path(__file__).with_name("performance_python_worker.py"), worker)
         fixture = output / "fixture.dat"
@@ -288,7 +288,7 @@ def run(output, baseline_path, candidate_path, toolchain, external_endpoint):
             execute([str(python), "-I", "-m", "pip", "install", "--no-index", "--only-binary=:all:", built["wheel"]],
                     output, output, label + "-install.log", env, report)
             interpreters[label] = str(python)
-        build = execute(["cargo", "+" + toolchain, "build", "-p", "eltdx", "--example", "measure_candidate", "--locked",
+        build = execute(["cargo", "+" + toolchain, "build", "-p", "etdx", "--example", "measure_candidate", "--locked",
                          "--release", "--no-default-features", "--features", "offline", "--message-format=json"],
                         ROOT, output, "build-rust.log", env, report)
         binaries = []
@@ -405,7 +405,7 @@ def verify(output):
         raise ValueError("Different measured binary or lockfile")
     if sha(output / "measure_candidate.rs") != report["rust_worker_source_sha256"]:
         raise ValueError("Different Rust worker source snapshot")
-    source_name = "crates/eltdx/examples/measure_candidate.rs"
+    source_name = "crates/etdx/examples/measure_candidate.rs"
     if (report["rust_worker_source_blob"] != git(ROOT, "rev-parse", report["candidate_sha"] + ":" + source_name)
             or sha(output / "measure_candidate.rs") != source_sha256(report["candidate_sha"], source_name)):
         raise ValueError("Rust worker source does not match the actual candidate blob")

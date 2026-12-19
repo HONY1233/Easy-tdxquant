@@ -1,4 +1,4 @@
-# eltdx 7709 单线程非阻塞 Actor 改造方案
+# etdx 7709 单线程非阻塞 Actor 改造方案
 
 > 状态：实施规范（authoritative implementation spec）
 > 适用仓库：`<repository-root>`
@@ -850,8 +850,8 @@ class TransportCloseTimeoutError(TransportError): ...
 
 | 文件 | 内容 |
 | --- | --- |
-| `src/eltdx/transport/actor.py` | Runtime、Actor、Generation、Ticket、Envelope、事件循环 |
-| `src/eltdx/transport/push.py` | 有界共享 PushBuffer 和 gap 语义 |
+| `src/etdx/transport/actor.py` | Runtime、Actor、Generation、Ticket、Envelope、事件循环 |
+| `src/etdx/transport/push.py` | 有界共享 PushBuffer 和 gap 语义 |
 | `tests/test_frame_stream.py` | 增量帧、边界和安全解压测试 |
 | `tests/test_transport_actor.py` | Actor 状态机、故障注入和 close/reopen 测试 |
 | `tests/test_transport_stress.py` | 有界快速 stress；重型 soak 可按 marker 分离 |
@@ -861,14 +861,14 @@ class TransportCloseTimeoutError(TransportError): ...
 
 | 文件 | 内容 |
 | --- | --- |
-| `src/eltdx/transport/socket.py` | 删除旧 reader/heartbeat，实现同步 facade |
-| `src/eltdx/transport/pool.py` | FIFO admission、lease、pin proxy、并行 connect、rollback |
-| `src/eltdx/protocol/frame.py` | 增量 decoder、安全 zlib、长度上限 |
-| `src/eltdx/protocol/commands/registry.py` | `retry_safe` metadata |
-| `src/eltdx/hosts.py` | endpoint 解析与缓存 |
-| `src/eltdx/client.py` | 透传容量参数 |
-| `src/eltdx/exceptions.py` | `PoolBusyError`、`PushOverflowError`、`TransportCloseTimeoutError` |
-| `src/eltdx/transport/__init__.py` | 必要导出，Actor 内部类型不公开 |
+| `src/etdx/transport/socket.py` | 删除旧 reader/heartbeat，实现同步 facade |
+| `src/etdx/transport/pool.py` | FIFO admission、lease、pin proxy、并行 connect、rollback |
+| `src/etdx/protocol/frame.py` | 增量 decoder、安全 zlib、长度上限 |
+| `src/etdx/protocol/commands/registry.py` | `retry_safe` metadata |
+| `src/etdx/hosts.py` | endpoint 解析与缓存 |
+| `src/etdx/client.py` | 透传容量参数 |
+| `src/etdx/exceptions.py` | `PoolBusyError`、`PushOverflowError`、`TransportCloseTimeoutError` |
+| `src/etdx/transport/__init__.py` | 必要导出，Actor 内部类型不公开 |
 | `tests/test_socket_transport.py` | 改为新 facade 和兼容性测试 |
 | `tests/test_transport_pool.py` | lease、公平性、pin、rollback、close 测试 |
 | `tests/test_client.py` | 参数透传和异常兼容测试 |
@@ -1176,7 +1176,7 @@ campaign 结果。以下旧实现对比已经执行；必须继续完整报告�
   `elapsed_ns`、SHA/dirty/config identity、worker 数和 server max active。
   current cohort 在每个边界还必须证明 idle slots 全归还、waiter/pin
   waiter/active lease 全为 0。
-- 独立 stdlib verifier 不导入 `eltdx`，只信原始数组。吞吐按所有固定
+- 独立 stdlib verifier 不导入 `etdx`，只信原始数组。吞吐按所有固定
   trial 的 `sum(requests) / sum(elapsed)` 聚合并用整数交叉乘判门；p50
   使用完整 pooled raw 样本的中位数，p99 使用排序索引
   `floor((N-1)*0.99)`。

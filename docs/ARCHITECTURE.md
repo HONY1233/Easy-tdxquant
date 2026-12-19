@@ -1,6 +1,6 @@
-# eltdx 3.0 架构说明
+# etdx 3.0 架构说明
 
-`eltdx 3.0` 仍是 Python 包，公开入口、业务 API、dataclass、Helpers、F10、MCP 和 CLI 保持 Python 形态。变化发生在包内部：完整 7709 wire 编解码和网络运行核心由 Rust 实现，不提供纯 Python 7709 fallback。
+`etdx 3.0` 仍是 Python 包，公开入口、业务 API、dataclass、Helpers、F10、MCP 和 CLI 保持 Python 形态。变化发生在包内部：完整 7709 wire 编解码和网络运行核心由 Rust 实现，不提供纯 Python 7709 fallback。
 
 本文描述当前3.0候选架构。160条以上 TCP 连接、多线程 Tokio runtime、服务器连接分布和 Engine 全局内存预算已经进入实现，设计边界见 [线程层扩容方案](THREADING_SCALE_PLAN.md)。本机统一验证已经完成，跨平台结果以候选提交的 CI 为准。
 
@@ -11,13 +11,13 @@
 
 | 层 | 目录 | 职责 |
 | --- | --- | --- |
-| Python 产品层 | `src/eltdx/` | `TdxClient`、业务 API、公开模型、异常、Helpers、F10、MCP、CLI |
-| Python 兼容门面 | `src/eltdx/protocol/`、`transport/` | 保留公开 import、frame/snapshot 类型和同步 Transport 接口 |
-| PyO3 边界 | `crates/eltdx-python` | ABI 校验、强类型请求转换、紧凑 DTO、错误映射、GIL/信号边界 |
-| 协议核心 | `crates/eltdx-protocol` | 7709 命令、帧、增量解码、zlib、GBK、长度和内存限制 |
-| 运行核心 | `crates/eltdx-runtime` | Engine、Supervisor、Slot、FIFO admission、pin、push、心跳、关闭 |
+| Python 产品层 | `src/etdx/` | `TdxClient`、业务 API、公开模型、异常、Helpers、F10、MCP、CLI |
+| Python 兼容门面 | `src/etdx/protocol/`、`transport/` | 保留公开 import、frame/snapshot 类型和同步 Transport 接口 |
+| PyO3 边界 | `crates/etdx-python` | ABI 校验、强类型请求转换、紧凑 DTO、错误映射、GIL/信号边界 |
+| 协议核心 | `crates/etdx-protocol` | 7709 命令、帧、增量解码、zlib、GBK、长度和内存限制 |
+| 运行核心 | `crates/etdx-runtime` | Engine、Supervisor、Slot、FIFO admission、pin、push、心跳、关闭 |
 
-三个 Rust crate 的职责刻意分离。协议 crate 不依赖 Tokio 或 Python；runtime crate 不依赖 PyO3；Python crate 只做私有扩展 `eltdx._native`，不会向用户暴露新的业务 `PyClass`。
+三个 Rust crate 的职责刻意分离。协议 crate 不依赖 Tokio 或 Python；runtime crate 不依赖 PyO3；Python crate 只做私有扩展 `etdx._native`，不会向用户暴露新的业务 `PyClass`。
 
 ## 调用链
 
@@ -25,7 +25,7 @@
 TdxClient
   -> api/*
   -> SocketTransport / PooledSocketTransport Python facade
-  -> eltdx._native.NativeEngine.execute(command, payload)
+  -> etdx._native.NativeEngine.execute(command, payload)
   -> Rust CommandRequest
   -> Pool Supervisor -> Slot task -> TcpStream
   -> Rust CommandResponse
@@ -35,7 +35,7 @@ TdxClient
 
 `Transport.execute(command, payload)` 仍是公开动态边界，因此自定义 Transport 和 `InMemoryTransport` 不受影响。进入 native 后，payload 在一次 PyO3 调用内转换成强类型枚举，包含 22 个 registry 命令及独立资金流向命令；Rust 核心不传递 Python dict，也不使用 JSON 或 MessagePack 作为 FFI 中间格式。
 
-公开 `eltdx.protocol` 继续提供 `RequestFrame`、`ResponseFrame`、`build_command_frame()`、`decode_response()` 和 `parse_command_response()`。这些函数全部委托无状态 Rust 入口，不创建 Engine，也不能组合成纯 Python backend。
+公开 `etdx.protocol` 继续提供 `RequestFrame`、`ResponseFrame`、`build_command_frame()`、`decode_response()` 和 `parse_command_response()`。这些函数全部委托无状态 Rust 入口，不创建 Engine，也不能组合成纯 Python backend。
 
 ## Engine 和 Slot
 
@@ -77,7 +77,7 @@ PyO3 网络等待每 25 ms 重新取得 GIL 并检查 Python signal。`KeyboardI
 
 ## ABI 和打包
 
-Python 期望 ABI 常量与 `_native.ABI_VERSION` 不一致时立即抛 `ImportError`。版本权威来源是 Cargo workspace；安装后的 `eltdx.__version__` 读取 distribution metadata。
+Python 期望 ABI 常量与 `_native.ABI_VERSION` 不一致时立即抛 `ImportError`。版本权威来源是 Cargo workspace；安装后的 `etdx.__version__` 读取 distribution metadata。
 
 首发产物是 Windows x64、manylinux x64/ARM64、macOS x64/ARM64 五个 `cp310-abi3` wheel 和一个 sdist。CPython 3.10 到 3.14 共用 ABI3 wheel。没有匹配 wheel 的平台需要 Rust 工具链从 sdist 构建，或继续使用最后一个 2.x；3.0 不提供纯 Python fallback。
 
@@ -88,10 +88,10 @@ Python 期望 ABI 常量与 `_native.ABI_VERSION` 不一致时立即抛 `ImportE
 | 层 | crate / 目录 | 职责 |
 | --- | --- | --- |
 | 交付形态 | 单个 Windows exe（内嵌 WebView2 + 单文件 HTML）、wheel、CLI | 三种入口同一份 Rust 核心 |
-| 前端 | `crates/eltdx-console/web-src` | Vite + React，构建产物由 `build.rs` 内嵌进二进制 |
-| 接入层 | `eltdx-console/src/server.rs` | axum 路由；只接受回环绑定，不设登录层 |
+| 前端 | `crates/etdx-console/web-src` | Vite + React，构建产物由 `build.rs` 内嵌进二进制 |
+| 接入层 | `etdx-console/src/server.rs` | axum 路由；只接受回环绑定，不设登录层 |
 | 编排层 | `collect.rs`、`news_collect.rs`、`scheduler.rs`、`retention.rs` | 分片、并发、水位、断点、调度、清理 |
-| 数据层 | `eltdx-store` | **唯一写者**；schema 迁移、水位、审计、保留策略 |
+| 数据层 | `etdx-store` | **唯一写者**；schema 迁移、水位、审计、保留策略 |
 | 只读旁路 | `api_ops.rs` 的 SQL 探索台、`Store` 的读连接池 | `SQLITE_OPEN_READ_ONLY`，由引擎拒绝写入 |
 
 ### 写入是一个原子单元

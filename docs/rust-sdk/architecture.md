@@ -29,7 +29,7 @@ Python 用户无需因这次迁移修改安装命令、导入、调用参数或�
 
 | 现状 | 设计含义 |
 | --- | --- |
-| `eltdx-protocol` 已实现 26 个 wire command 的编码/解析 | 保留协议资产；25 项 Python registry 与 124 项文档能力不是同一计数 |
+| `etdx-protocol` 已实现 26 个 wire command 的编码/解析 | 保留协议资产；25 项 Python registry 与 124 项文档能力不是同一计数 |
 | `Engine::execute` 返回 `Result<CommandResponse, RuntimeError>` | 已有 typed Rust 调用，不需要要求用户手动解析二进制 |
 | `PendingExecution::wait_timeout` 在 caller 中调用 `CommandResponse::parse` | 可保持解析在 I/O 调度器之外，并为显式解析上下文增加新路径 |
 | `unit.rs` 全局精度缓存影响解析，证券列表解析会写缓存 | 新 SDK 必须绕开该隐式状态，而非仅在 Client 外包缓存 |
@@ -38,7 +38,7 @@ Python 用户无需因这次迁移修改安装命令、导入、调用参数或�
 | F10、EX、MAC 和多数业务组合在 Python | 全功能 SDK 仍需分阶段迁移这些实现 |
 | 发布验证围绕 wheel/sdist | 增加独立 Cargo 消费、crate 打包和 feature 矩阵 |
 
-可核对位置：`crates/eltdx-runtime/src/engine.rs` 的 `execute`、`PendingExecution`、`PendingPin`、`EngineInner::drop`；`crates/eltdx-protocol/src/unit.rs` 的 `SECURITY_DECIMALS`；`src/eltdx/api`、`helpers`、`ex`、`mac`、`f10`、`offline`。
+可核对位置：`crates/etdx-runtime/src/engine.rs` 的 `execute`、`PendingExecution`、`PendingPin`、`EngineInner::drop`；`crates/etdx-protocol/src/unit.rs` 的 `SECURITY_DECIMALS`；`src/etdx/api`、`helpers`、`ex`、`mac`、`f10`、`offline`。
 
 ## 3. 方案比较与选择
 
@@ -53,28 +53,28 @@ Python 用户无需因这次迁移修改安装命令、导入、调用参数或�
 ## 4. crate 与模块边界
 
 ```text
-Rust application ───────────────> eltdx
-Python application -> eltdx-python ─┘
+Rust application ───────────────> etdx
+Python application -> etdx-python ─┘
                                     |
                           shared services / domain
                              |              |
-                  eltdx-runtime       optional drivers
+                  etdx-runtime       optional drivers
                              |        F10 / EX / MAC / files
-                    eltdx-protocol
+                    etdx-protocol
 ```
 
 ### 4.1 第一阶段 crate
 
 | crate | 职责 | 禁止承担的职责 |
 | --- | --- | --- |
-| `eltdx-protocol` | 字节编码、帧、解析、命令原始模型、解析上下文接口 | 联网、Python 对象、业务缓存调度 |
-| `eltdx-runtime` | 7709 会话、队列、socket、deadline、取消、pin、push 原始帧 | 复权、证券筛选、F10 HTTP、用户模型 |
-| `eltdx`（新增） | 稳定 API、领域类型、元数据、业务编排、可选扩展 | PyO3、Python 反向调用、FastAPI/MCP |
-| `eltdx-python` | Python 参数/异常/DTO 兼容，绑定调用共享服务 | 新增独立分页、计算或容错算法 |
+| `etdx-protocol` | 字节编码、帧、解析、命令原始模型、解析上下文接口 | 联网、Python 对象、业务缓存调度 |
+| `etdx-runtime` | 7709 会话、队列、socket、deadline、取消、pin、push 原始帧 | 复权、证券筛选、F10 HTTP、用户模型 |
+| `etdx`（新增） | 稳定 API、领域类型、元数据、业务编排、可选扩展 | PyO3、Python 反向调用、FastAPI/MCP |
+| `etdx-python` | Python 参数/异常/DTO 兼容，绑定调用共享服务 | 新增独立分页、计算或容错算法 |
 
-初期不新增 `eltdx-core`/`eltdx-sdk`/每协议一个 crate。可选模块仍可单独测试。只有独立版本周期、明显依赖隔离或外部复用需求经验证后，才提案拆 crate。
+初期不新增 `etdx-core`/`etdx-sdk`/每协议一个 crate。可选模块仍可单独测试。只有独立版本周期、明显依赖隔离或外部复用需求经验证后，才提案拆 crate。
 
-### 4.2 `crates/eltdx` 目标目录
+### 4.2 `crates/etdx` 目标目录
 
 ```text
 src/
@@ -163,7 +163,7 @@ deadline 从入口 Instant 推导，有界输入验证也计入耗时。同一�
 
 新增原始执行入口和绝对 deadline/options 入口；保留当前 typed 入口以兼容直接依赖低层 crate 的调用方。`RawReply` 的字段只包含 owned 请求上下文、帧与会话身份，不返回 socket 或调度器锁。
 
-protocol 增加 `ParseOptions`/`PricePrecisionSource` 及 `parse_with_context`。接口由 protocol 定义，`eltdx` 实现，所以没有反向依赖。新路径无全局状态读写；旧 `parse` 可暂留兼容 wrapper。证券列表解码在新路径仅产生记录，由业务层决定何时原子提交元数据。
+protocol 增加 `ParseOptions`/`PricePrecisionSource` 及 `parse_with_context`。接口由 protocol 定义，`etdx` 实现，所以没有反向依赖。新路径无全局状态读写；旧 `parse` 可暂留兼容 wrapper。证券列表解码在新路径仅产生记录，由业务层决定何时原子提交元数据。
 
 不要先调用旧 typed parser，再对错误精度的 float 做二次乘除来冒充上下文隔离；那样仍存在竞态、舍入及不可逆信息损失。
 
@@ -197,7 +197,7 @@ protocol 增加 `ParseOptions`/`PricePrecisionSource` 及 `parse_with_context`�
 
 `max_pages=None` 等原允许选项也要保留，不能通过换算成一个很大的总 timeout 假装等价。两种策略共用循环、解析、合并与资源所有权，policy 负责申请子请求预算和判定何时停止；不要复制两套分页算法。兼容策略不恢复资源泄漏，资源交接修复仍共用。
 
-`eltdx-python` 是独立 crate，不能访问业务 crate 的 `pub(crate)`。因此通过 `#[doc(hidden)] pub mod __python_compat` 提供窄的绑定专用入口，由其内部选择兼容 policy。此模块不依赖 PyO3、不新增 Cargo feature，不进入普通 SDK 稳定 API 承诺；Rust 可见性不是安全边界，不能称它物理上不可被外部调用。常规 `TdxClient` 不提供切到 legacy 的开关。
+`etdx-python` 是独立 crate，不能访问业务 crate 的 `pub(crate)`。因此通过 `#[doc(hidden)] pub mod __python_compat` 提供窄的绑定专用入口，由其内部选择兼容 policy。此模块不依赖 PyO3、不新增 Cargo feature，不进入普通 SDK 稳定 API 承诺；Rust 可见性不是安全边界，不能称它物理上不可被外部调用。常规 `TdxClient` 不提供切到 legacy 的开关。
 
 验收要包括两页各自小于 8 秒、合计超过 8 秒的对照：新 Rust 总期限超时，旧/新 Python 均按原行为成功；另测预取、恢复次数、`max_pages=None` 和补充源失败。具体测试用可控时钟或缩短比例的本地回环完成，不靠公网时延。Python 若要未来引入总期限，应作为独立、显式的新选项与发布变更。
 
@@ -342,7 +342,7 @@ F10 不继承 HQ 自动重试；在没有接口幂等性和服务行为证据前
 
 ## 12. 发布与设计治理
 
-先完成纯 Rust `cargo package` 和外部 consumer；原有 Python wheel/sdist 继续独立验证。还需在没有 rustc/cargo/maturin 的干净 Python 环境中用 `--only-binary=:all:` 安装已构建 wheel，执行非空 loopback 查询及 close，证明普通 Python 用户不需要构建工具链。内部 path 依赖补版本，发布顺序为 protocol→runtime→eltdx；bindings 不进入 Rust 用户依赖链。
+先完成纯 Rust `cargo package` 和外部 consumer；原有 Python wheel/sdist 继续独立验证。还需在没有 rustc/cargo/maturin 的干净 Python 环境中用 `--only-binary=:all:` 安装已构建 wheel，执行非空 loopback 查询及 close，证明普通 Python 用户不需要构建工具链。内部 path 依赖补版本，发布顺序为 protocol→runtime→etdx；bindings 不进入 Rust 用户依赖链。
 
 Python 包与 Rust SDK 共用项目版本，从同一个 Git 标签发布。预发布时，Cargo 的 `3.4.0-beta.1` 对应 Python 的 `3.4.0b1`；正式版的版本号直接一致。Rust API 的成熟度由测试版标记和已知限制说明。
 

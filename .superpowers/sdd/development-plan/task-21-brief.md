@@ -1,6 +1,6 @@
 # T21 — 完整本地行情、股本与行业读写
 
-Read first. Requirements `docs/rust-sdk/development-plan.md` T21, `extension-api-spec.md` §§1,6 entire, policy fixtures/COMP local-file decisions, actual `src/eltdx/offline/{__init__,models,daily_bar,min_bar,ex_daily_bar,write_daily,write_min_bar,write_ex_daily,alignment,paths,industry,block,gbbq}.py`. This task covers all local capabilities except financial functions reserved T22. Offline is feature-gated and independent of Python or network EX.
+Read first. Requirements `docs/rust-sdk/development-plan.md` T21, `extension-api-spec.md` §§1,6 entire, policy fixtures/COMP local-file decisions, actual `src/etdx/offline/{__init__,models,daily_bar,min_bar,ex_daily_bar,write_daily,write_min_bar,write_ex_daily,alignment,paths,industry,block,gbbq}.py`. This task covers all local capabilities except financial functions reserved T22. Offline is feature-gated and independent of Python or network EX.
 
 ## Scope
 
@@ -18,7 +18,7 @@ New SDK `src/offline/{mod,paths,alignment,bars,block,industry,gbbq}.rs` and focu
 
 ## Authored cases
 
-All four format byte roundtrips, reserved/f32/HK dual bits, coefficient and ties-even bounds, real Gregorian dates, reader tail vs strict, missing/directory/short last key, empty append tail rejection/original byte equality, reverse/duplicate/overlap input, actual last key, no parent creation, durability failures, cancellation/partial bytes. Industry bytes/file parity cases includeabcdef, fewer cols, non6, unknown/duplicate, empty. Block truncation, count>400 and symlink escape; GBBQ independent vectors/count faults/wrapping. Deferred `cargo test -p eltdx --features offline --test offline_bars --test offline_blocks --test offline_industry --test gbbq --locked`.
+All four format byte roundtrips, reserved/f32/HK dual bits, coefficient and ties-even bounds, real Gregorian dates, reader tail vs strict, missing/directory/short last key, empty append tail rejection/original byte equality, reverse/duplicate/overlap input, actual last key, no parent creation, durability failures, cancellation/partial bytes. Industry bytes/file parity cases includeabcdef, fewer cols, non6, unknown/duplicate, empty. Block truncation, count>400 and symlink escape; GBBQ independent vectors/count faults/wrapping. Deferred `cargo test -p etdx --features offline --test offline_bars --test offline_blocks --test offline_industry --test gbbq --locked`.
 
 ## Workflow/report
 

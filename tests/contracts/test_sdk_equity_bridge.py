@@ -7,9 +7,9 @@ import math
 
 import pytest
 
-from eltdx import equity
-from eltdx.api.corporate import CorporateApi
-from eltdx.models import CapitalChangeBatch, CapitalChangeBlock, CapitalChangeRecord
+from etdx import equity
+from etdx.api.corporate import CorporateApi
+from etdx.models import CapitalChangeBatch, CapitalChangeBlock, CapitalChangeRecord
 
 CODE = "sh" + str(600_001)
 

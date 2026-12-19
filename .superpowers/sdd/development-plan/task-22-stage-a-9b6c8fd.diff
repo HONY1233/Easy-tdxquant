@@ -2,8 +2,8 @@ Base: 7a85f5c Head: 9b6c8fd
 9b6c8fd feat(financial): finish stage A policy seams and handoff report
 d6de324 feat(financial): author isolated DAT and list parsing stage A
  .../sdd/development-plan/task-22-report.md         |  86 ++++
- crates/eltdx/src/offline/financial.rs              | 573 +++++++++++++++++++++
- crates/eltdx/tests/financial.rs                    | 347 +++++++++++++
+ crates/etdx/src/offline/financial.rs              | 573 +++++++++++++++++++++
+ crates/etdx/tests/financial.rs                    | 347 +++++++++++++
  3 files changed, 1006 insertions(+)
 diff --git a/.superpowers/sdd/development-plan/task-22-report.md b/.superpowers/sdd/development-plan/task-22-report.md
 new file mode 100644
@@ -15,12 +15,12 @@ index 0000000..78959ac
 +
 +Status: Stage A source implementation complete; public registration, shared ZIP integration and all network composition remain Stage B. No compilation or executable verification has occurred. No whole-T22 completion claim is made.
 +
-+Authority: `task-22-brief.md` staged authorization; development-plan T22; extension-api-spec sections 6–7; public-api raw/resource/error contracts; current T21 offline implementation; Python `src/eltdx/offline/history_financial.py` and `src/eltdx/financial.py`. The controller supplied review base `7a85f5c` for T10 context, not ownership of T10 edits. T17 `cd6735b` has a scoped static Stage A approval, not dependency/build/runtime validation. The later controller ruling in decision-register fixes new Rust financial ZIP total expanded bytes at 256 MiB across all members, separate from the selected-DAT cap.
++Authority: `task-22-brief.md` staged authorization; development-plan T22; extension-api-spec sections 6–7; public-api raw/resource/error contracts; current T21 offline implementation; Python `src/etdx/offline/history_financial.py` and `src/etdx/financial.py`. The controller supplied review base `7a85f5c` for T10 context, not ownership of T10 edits. T17 `cd6735b` has a scoped static Stage A approval, not dependency/build/runtime validation. The later controller ruling in decision-register fixes new Rust financial ZIP total expanded bytes at 256 MiB across all members, separate from the selected-DAT cap.
 +
 +Owned paths only:
 +
-+- `crates/eltdx/src/offline/financial.rs`
-+- `crates/eltdx/tests/financial.rs`
++- `crates/etdx/src/offline/financial.rs`
++- `crates/etdx/tests/financial.rs`
 +- `.superpowers/sdd/development-plan/task-22-report.md`
 +
 +Source checkpoint: `d6de324` (`feat(financial): author isolated DAT and list parsing stage A`) contains the initial parser/models/options/tests. The final owned-path checkpoint containing this report and follow-up source review changes is returned to the controller with its exact SHA. Hooks are disabled for both checkpoints. No shared root/offline registration, archive.rs, Cargo, encoding, T10 files, ledger or controller status files were edited.
@@ -96,12 +96,12 @@ index 0000000..78959ac
 +
 +Self-review read source against contracts and fixed: an initially invalid index-context string conversion; negative-zero size handling; delayed retained payload allocation until header/index/field checks finish; missing effective-legacy-date diagnostic; deadline/cancellation callbacks through DAT and list CPU loops; cancellation while assigning row payloads. Normal source reads and owned-path Git checkpointing only were used. Source files remain unregistered by design, so authored integration cases cannot yet be collected successfully. Unused private Stage B seam warnings are possible until integration.
 +
-+Explicitly not run: tests or test collection, build/check/clippy/doctest, cargo metadata/resolution, dependency download, network, compile/AST/format/diff checks or equivalent validation. No claim about compilation, dependency API/MSRV/license, runtime behavior, passing cases or performance. Deferred command after all T01–T30 implementation and Stage B completion: `cargo test -p eltdx --features offline --test financial --locked`.
-diff --git a/crates/eltdx/src/offline/financial.rs b/crates/eltdx/src/offline/financial.rs
++Explicitly not run: tests or test collection, build/check/clippy/doctest, cargo metadata/resolution, dependency download, network, compile/AST/format/diff checks or equivalent validation. No claim about compilation, dependency API/MSRV/license, runtime behavior, passing cases or performance. Deferred command after all T01–T30 implementation and Stage B completion: `cargo test -p etdx --features offline --test financial --locked`.
+diff --git a/crates/etdx/src/offline/financial.rs b/crates/etdx/src/offline/financial.rs
 new file mode 100644
 index 0000000..96359a0
 --- /dev/null
-+++ b/crates/eltdx/src/offline/financial.rs
++++ b/crates/etdx/src/offline/financial.rs
 @@ -0,0 +1,573 @@
 +//! Pure historical financial DAT/list parsing and bounded local DAT reads.
 +//!
@@ -676,19 +676,19 @@ index 0000000..96359a0
 +        assert!(ArchiveProvenance::new(b"a.dat".to_vec(), 0, 20, 19, DatSelector::RequireSingle).is_err());
 +    }
 +}
-diff --git a/crates/eltdx/tests/financial.rs b/crates/eltdx/tests/financial.rs
+diff --git a/crates/etdx/tests/financial.rs b/crates/etdx/tests/financial.rs
 new file mode 100644
 index 0000000..1cb6bf2
 --- /dev/null
-+++ b/crates/eltdx/tests/financial.rs
++++ b/crates/etdx/tests/financial.rs
 @@ -0,0 +1,347 @@
 +#![cfg(feature = "offline")]
 +//! Authored source cases; execution is deferred by the T01-T30 implementation gate.
 +//! The public offline module registration belongs to T22 Stage B.
 +use std::path::PathBuf;
 +use std::sync::atomic::{AtomicU64, Ordering};
-+use eltdx::{CancellationToken, ErrorKind, RawPolicy, TradingDate};
-+use eltdx::offline::financial::{self, python_legacy, DatSelector, FinancialArchiveName,
++use etdx::{CancellationToken, ErrorKind, RawPolicy, TradingDate};
++use etdx::offline::financial::{self, python_legacy, DatSelector, FinancialArchiveName,
 +    FinancialCompletion, FinancialParseOptions, FinancialReadOptions, FinancialRecordsQuery,
 +    ReportDateSource};
 +
@@ -721,7 +721,7 @@ index 0000000..1cb6bf2
 +}
 +fn options() -> FinancialParseOptions { FinancialParseOptions::default() }
 +fn sample() -> Vec<u8> { fixture(&[(*b"600000", 1, vec![0x3f800000])], 20240331) }
-+fn kind<T: std::fmt::Debug>(value: eltdx::Result<T>, expected: ErrorKind) {
++fn kind<T: std::fmt::Debug>(value: etdx::Result<T>, expected: ErrorKind) {
 +    assert_eq!(value.expect_err("expected rejection").kind(), expected);
 +}
 +
@@ -996,7 +996,7 @@ index 0000000..1cb6bf2
 +struct Scratch(PathBuf);
 +impl Scratch {
 +    fn new() -> std::io::Result<Self> {
-+        let path = std::env::temp_dir().join(format!("eltdx-financial-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
++        let path = std::env::temp_dir().join(format!("etdx-financial-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
 +        std::fs::create_dir(&path)?; Ok(Self(path))
 +    }
 +}

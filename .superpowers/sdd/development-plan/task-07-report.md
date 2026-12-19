@@ -22,7 +22,7 @@ Implemented the SDK owner lifecycle foundation and absolute runtime close deadli
 
 ## Deferred integration
 
-No business service or Engine creation path exists in `eltdx` yet. `SessionOwner::register_engine` and the crate-private `PinnedSession::new` are the controlled attachment points for later executor work; no Engine is created during build or close of an unstarted client. Subscription remains to be implemented with the same owner child-resource lifecycle.
+No business service or Engine creation path exists in `etdx` yet. `SessionOwner::register_engine` and the crate-private `PinnedSession::new` are the controlled attachment points for later executor work; no Engine is created during build or close of an unstarted client. Subscription remains to be implemented with the same owner child-resource lifecycle.
 
 ## Review follow-up, round 2
 

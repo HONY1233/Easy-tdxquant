@@ -31,7 +31,7 @@ class ScriptedServer:
         self.host = f"{address}:{port}"
         self._acceptor = threading.Thread(
             target=self._serve,
-            name="eltdx-native-loopback-acceptor",
+            name="etdx-native-loopback-acceptor",
             daemon=True,
         )
         self._acceptor.start()
@@ -81,7 +81,7 @@ class ScriptedServer:
                 worker = threading.Thread(
                     target=self._run_handler,
                     args=(connection, handler),
-                    name=f"eltdx-native-loopback-{index}",
+                    name=f"etdx-native-loopback-{index}",
                     daemon=True,
                 )
                 self._workers.append(worker)
@@ -156,7 +156,7 @@ def handshake_payload() -> bytes:
     payload[42:46] = (20260815).to_bytes(4, "little")
     payload[50:54] = (20260815).to_bytes(4, "little")
     payload[68:152] = b"native-loopback".ljust(84, b"\x00")
-    payload[160:189] = b"eltdx-3-runtime".ljust(29, b"\x00")
+    payload[160:189] = b"etdx-3-runtime".ljust(29, b"\x00")
     return bytes(payload)
 
 

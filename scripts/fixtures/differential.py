@@ -232,7 +232,7 @@ def _assert_bytes(expected: bytes, actual: bytes, *, label: str) -> None:
 
 
 def assert_request_case(case: DifferentialCase) -> None:
-    from eltdx.protocol import build_command_frame
+    from etdx.protocol import build_command_frame
 
     frame = build_command_frame(case.command_code, dict(case.request_payload), case.message_id)
     _assert_bytes(
@@ -248,7 +248,7 @@ def assert_request_case(case: DifferentialCase) -> None:
 
 
 def parse_actual(case: DifferentialCase) -> dict[str, Any]:
-    from eltdx.protocol import decode_response, parse_command_response
+    from etdx.protocol import decode_response, parse_command_response
 
     response = decode_response(case.response_bytes)
     if response.msg_id != case.message_id:
@@ -270,7 +270,7 @@ def assert_parse_case(case: DifferentialCase) -> dict[str, Any]:
 
 
 def assert_error_case(case: DifferentialCase) -> None:
-    from eltdx.protocol import build_command_frame
+    from etdx.protocol import build_command_frame
 
     expected_exception = case.expected_exception
     if expected_exception is None:

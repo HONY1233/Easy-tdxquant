@@ -3,12 +3,12 @@ Head: bcd6a8f
 bcd6a8f refactor(encoding): share original GBK mapping and scanner
 7a85f5c feat(sdk): integrate owner metadata lifecycle and frozen decoding
  .../sdd/development-plan/task-17-report.md         | 65 ++++++++++++++
- .../eltdx/src/{offline => encoding}/gbk_pairs.rs   |  2 +
+ .../etdx/src/{offline => encoding}/gbk_pairs.rs   |  2 +
  .../{offline => encoding}/generate_gbk_pairs.py    |  4 +-
- crates/eltdx/src/encoding/mod.rs                   | 71 ++++++++++++++++
- crates/eltdx/src/lib.rs                            |  3 +
- crates/eltdx/src/offline/mod.rs                    | 35 ++------
- crates/eltdx/tests/encoding.rs                     | 99 ++++++++++++++++++++++
+ crates/etdx/src/encoding/mod.rs                   | 71 ++++++++++++++++
+ crates/etdx/src/lib.rs                            |  3 +
+ crates/etdx/src/offline/mod.rs                    | 35 ++------
+ crates/etdx/tests/encoding.rs                     | 99 ++++++++++++++++++++++
  7 files changed, 249 insertions(+), 30 deletions(-)
 diff --git a/.superpowers/sdd/development-plan/task-17-report.md b/.superpowers/sdd/development-plan/task-17-report.md
 index b7ea153..dd81b75 100644
@@ -30,18 +30,18 @@ index b7ea153..dd81b75 100644
 +  `C:\Users\ax\.codex\worktrees\rust-sdk-implementation\tdx抓包`
 +  before native PowerShell `Move-Item` calls. Destination nonexistence was
 +  checked. No recursive move/delete or cross-shell filesystem operations ran.
-+- Moved `crates/eltdx/src/offline/gbk_pairs.rs` to
-+  `crates/eltdx/src/encoding/gbk_pairs.rs`. The actual mapping constants were
++- Moved `crates/etdx/src/offline/gbk_pairs.rs` to
++  `crates/etdx/src/encoding/gbk_pairs.rs`. The actual mapping constants were
 +  preserved by moving the original file, without parsing/regenerating/replacing
 +  mapping values. Two comment lines record the move and current generator path;
 +  original generator/recipe, executable and Python 3.12.14 provenance are kept.
-+- Moved `crates/eltdx/src/offline/generate_gbk_pairs.py` to
-+  `crates/eltdx/src/encoding/generate_gbk_pairs.py`. Only the two emitted
++- Moved `crates/etdx/src/offline/generate_gbk_pairs.py` to
++  `crates/etdx/src/encoding/generate_gbk_pairs.py`. Only the two emitted
 +  generator/recipe path strings now name `encoding/`. Its codec, iteration,
 +  sentinel, indexing and generation logic are unchanged. **The generator was
 +  not run**, and no byte/hash/diff equivalence check was executed. Preservation
 +  is by the native move and the intentionally comment-only table edit.
-+- Added `crates/eltdx/src/encoding/mod.rs` with private `gbk_scalar` strict
++- Added `crates/etdx/src/encoding/mod.rs` with private `gbk_scalar` strict
 +  two-byte lookup and allocation-free `scan_gbk`. The scanner takes explicit
 +  `Replace`/`Ignore` policies, reports whether invalid bytes occurred, and emits
 +  one scalar at a time. Invalid lead/undefined pair consumes only one byte;
@@ -51,7 +51,7 @@ index b7ea153..dd81b75 100644
 +  Errors propagate unchanged; already-emitted output belongs to the caller
 +  and cannot be delivered as complete after a boundary error. Output allocation
 +  and input limits remain each consumer's responsibility.
-+- Added only private `mod encoding;` to `crates/eltdx/src/lib.rs`. No archive,
++- Added only private `mod encoding;` to `crates/etdx/src/lib.rs`. No archive,
 +  stats, services or other module registration was made in this checkpoint.
 +- Removed the old `offline::gbk_pairs` module declaration and changed existing
 +  `offline::decode_gbk` to delegate to `encoding::scan_gbk(Replace)` using an
@@ -64,7 +64,7 @@ index b7ea153..dd81b75 100644
 +  No caller-injected production codec, copied mapping table or public encoding
 +  API was introduced. Stage B may consolidate its scan loop only with explicit
 +  scope approval; it already shares the strict scalar source.
-+- Added `crates/eltdx/tests/encoding.rs`: source cases for known strict pairs,
++- Added `crates/etdx/tests/encoding.rs`: source cases for known strict pairs,
 +  ASCII/NUL, invalid lead/trail and undefined pairs, standalone 0x80, replacement
 +  versus ignore with recovery, cancellation before emission/between chunks/at
 +  final return, empty input, a valid pair straddling a chunk boundary, and the
@@ -83,8 +83,8 @@ index b7ea153..dd81b75 100644
 +dependencies and public resource/owner integration remain outstanding.
 +
  Status: **partial T17 implementation only; authored, not executed or validated**.
- Stage A owns only `crates/eltdx/src/archive.rs`, `crates/eltdx/src/stats.rs`,
- `crates/eltdx/tests/stats.rs`, and this report. No Stage B public service, Cargo,
+ Stage A owns only `crates/etdx/src/archive.rs`, `crates/etdx/src/stats.rs`,
+ `crates/etdx/tests/stats.rs`, and this report. No Stage B public service, Cargo,
  root registration, DTO, Python, shared owner/operation or ledger changes are part
  of this checkpoint. Reviewed base was d8574bb; the controller's documentation
  checkpoint bf94f0b was HEAD when authoring began. The commit containing this
@@ -94,19 +94,19 @@ index b7ea153..dd81b75 100644
  
  Read the T17 brief, HQ API §10 and limits/F23–F27, public API download/statistics
  contract, decision register §3/E04, Python `stats.py`, resource/company/session/
-diff --git a/crates/eltdx/src/offline/gbk_pairs.rs b/crates/eltdx/src/encoding/gbk_pairs.rs
+diff --git a/crates/etdx/src/offline/gbk_pairs.rs b/crates/etdx/src/encoding/gbk_pairs.rs
 similarity index 99%
-rename from crates/eltdx/src/offline/gbk_pairs.rs
-rename to crates/eltdx/src/encoding/gbk_pairs.rs
+rename from crates/etdx/src/offline/gbk_pairs.rs
+rename to crates/etdx/src/encoding/gbk_pairs.rs
 index 3330283..935d74c 100644
---- a/crates/eltdx/src/offline/gbk_pairs.rs
-+++ b/crates/eltdx/src/encoding/gbk_pairs.rs
+--- a/crates/etdx/src/offline/gbk_pairs.rs
++++ b/crates/etdx/src/encoding/gbk_pairs.rs
 @@ -1,15 +1,17 @@
  // Generated source DATA from the Python standard-library gbk codec.
- // Generator: crates/eltdx/src/offline/generate_gbk_pairs.py
- // Recipe: python -I -S crates/eltdx/src/offline/generate_gbk_pairs.py
+ // Generator: crates/etdx/src/offline/generate_gbk_pairs.py
+ // Recipe: python -I -S crates/etdx/src/offline/generate_gbk_pairs.py
 +// T17 Stage A2: moved unchanged mapping data to encoding/; not regenerated.
-+// Current generator: crates/eltdx/src/encoding/generate_gbk_pairs.py
++// Current generator: crates/etdx/src/encoding/generate_gbk_pairs.py
  // Executable: C:\Program Files\WindowsApps\OpenAI.CodexPrimaryRuntime.v26-1112-737-0_26.1112.737.0_x64__3k8sg7r9htsxt\dependencies\python\python.exe
  // Python: 3.12.14 (main, Aug 25 2026, 14:01:42) [MSC v.1944 64 bit (AMD64)]
  // Codec: gbk; strict two-byte decoding. Undefined entries are zero.
@@ -119,13 +119,13 @@ index 3330283..935d74c 100644
      0x4e5b, 0x4e62, 0x4e63, 0x4e64, 0x4e65, 0x4e67, 0x4e68, 0x4e6a, 0x4e6b, 0x4e6c,
      0x4e6d, 0x4e6e, 0x4e6f, 0x4e72, 0x4e74, 0x4e75, 0x4e76, 0x4e77, 0x4e78, 0x4e79,
      0x4e7a, 0x4e7b, 0x4e7c, 0x4e7d, 0x4e7f, 0x4e80, 0x4e81, 0x4e82, 0x4e83, 0x4e84,
-diff --git a/crates/eltdx/src/offline/generate_gbk_pairs.py b/crates/eltdx/src/encoding/generate_gbk_pairs.py
+diff --git a/crates/etdx/src/offline/generate_gbk_pairs.py b/crates/etdx/src/encoding/generate_gbk_pairs.py
 similarity index 90%
-rename from crates/eltdx/src/offline/generate_gbk_pairs.py
-rename to crates/eltdx/src/encoding/generate_gbk_pairs.py
+rename from crates/etdx/src/offline/generate_gbk_pairs.py
+rename to crates/etdx/src/encoding/generate_gbk_pairs.py
 index bcd1895..a66bb53 100644
---- a/crates/eltdx/src/offline/generate_gbk_pairs.py
-+++ b/crates/eltdx/src/encoding/generate_gbk_pairs.py
+--- a/crates/etdx/src/offline/generate_gbk_pairs.py
++++ b/crates/etdx/src/encoding/generate_gbk_pairs.py
 @@ -4,26 +4,26 @@ Run once with an isolated interpreter: python -I -S generate_gbk_pairs.py
  This generator never imports the project, invokes a test, or compares implementations.
  Zero denotes an undefined two-byte mapping, never a decoded NUL character.
@@ -139,10 +139,10 @@ index bcd1895..a66bb53 100644
      output = Path(__file__).with_name("gbk_pairs.rs")
      lines = [
          "// Generated source DATA from the Python standard-library gbk codec.",
--        "// Generator: crates/eltdx/src/offline/generate_gbk_pairs.py",
--        "// Recipe: python -I -S crates/eltdx/src/offline/generate_gbk_pairs.py",
-+        "// Generator: crates/eltdx/src/encoding/generate_gbk_pairs.py",
-+        "// Recipe: python -I -S crates/eltdx/src/encoding/generate_gbk_pairs.py",
+-        "// Generator: crates/etdx/src/offline/generate_gbk_pairs.py",
+-        "// Recipe: python -I -S crates/etdx/src/offline/generate_gbk_pairs.py",
++        "// Generator: crates/etdx/src/encoding/generate_gbk_pairs.py",
++        "// Recipe: python -I -S crates/etdx/src/encoding/generate_gbk_pairs.py",
          "// Executable: " + sys.executable,
          "// Python: " + sys.version.replace("\n", " "),
          "// Codec: gbk; strict two-byte decoding. Undefined entries are zero.",
@@ -155,11 +155,11 @@ index bcd1895..a66bb53 100644
              if trail == 0x7F:
                  continue
              try:
-diff --git a/crates/eltdx/src/encoding/mod.rs b/crates/eltdx/src/encoding/mod.rs
+diff --git a/crates/etdx/src/encoding/mod.rs b/crates/etdx/src/encoding/mod.rs
 new file mode 100644
 index 0000000..9933f43
 --- /dev/null
-+++ b/crates/eltdx/src/encoding/mod.rs
++++ b/crates/etdx/src/encoding/mod.rs
 @@ -0,0 +1,71 @@
 +//! Private, feature-independent Python GBK source decoding.
 +//!
@@ -232,10 +232,10 @@ index 0000000..9933f43
 +    boundary()?;
 +    Ok(had_errors)
 +}
-diff --git a/crates/eltdx/src/lib.rs b/crates/eltdx/src/lib.rs
+diff --git a/crates/etdx/src/lib.rs b/crates/etdx/src/lib.rs
 index 5ae2ad7..072283a 100644
---- a/crates/eltdx/src/lib.rs
-+++ b/crates/eltdx/src/lib.rs
+--- a/crates/etdx/src/lib.rs
++++ b/crates/etdx/src/lib.rs
 @@ -1,30 +1,33 @@
  #![forbid(unsafe_code)]
  
@@ -270,10 +270,10 @@ index 5ae2ad7..072283a 100644
  pub use types::security::{HqMarket, SecurityId};
  pub use types::time::{EventTime, EventTimeSource, TradingDate};
 +pub use types::time::{Clock, SystemClock};
-diff --git a/crates/eltdx/src/offline/mod.rs b/crates/eltdx/src/offline/mod.rs
+diff --git a/crates/etdx/src/offline/mod.rs b/crates/etdx/src/offline/mod.rs
 index cbf0caa..0297be1 100644
---- a/crates/eltdx/src/offline/mod.rs
-+++ b/crates/eltdx/src/offline/mod.rs
+--- a/crates/etdx/src/offline/mod.rs
++++ b/crates/etdx/src/offline/mod.rs
 @@ -6,25 +6,24 @@
  
  pub mod alignment;
@@ -360,11 +360,11 @@ index cbf0caa..0297be1 100644
          '\u{85}', '\u{2028}', '\u{2029}'])
  }
  
-diff --git a/crates/eltdx/tests/encoding.rs b/crates/eltdx/tests/encoding.rs
+diff --git a/crates/etdx/tests/encoding.rs b/crates/etdx/tests/encoding.rs
 new file mode 100644
 index 0000000..1736186
 --- /dev/null
-+++ b/crates/eltdx/tests/encoding.rs
++++ b/crates/etdx/tests/encoding.rs
 @@ -0,0 +1,99 @@
 +//! Shared GBK source cases. Authored only; do not execute before the plan gate.
 +#![allow(dead_code)]
@@ -459,7 +459,7 @@ index 0000000..1736186
 +#[cfg(feature = "offline")]
 +#[test]
 +fn public_offline_reader_preserves_replacement_policy() {
-+    let records = eltdx::offline::industry::parse(b"0|000001|\x80\xb9\xab\xcb\xbe|||\xa1@").expect("source industry row");
++    let records = etdx::offline::industry::parse(b"0|000001|\x80\xb9\xab\xcb\xbe|||\xa1@").expect("source industry row");
 +    assert_eq!(records.len(), 1);
 +    let row = records.get("000001").expect("known source identity");
 +    assert_eq!(row.tdx(), "�公司");

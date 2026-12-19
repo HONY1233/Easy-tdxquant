@@ -1,6 +1,6 @@
 {
   "$type": "dataclass",
-  "module": "eltdx.models.quote",
+  "module": "etdx.models.quote",
   "qualname": "CategoryQuotePage",
   "fields": [
     [

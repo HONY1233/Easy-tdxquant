@@ -5,7 +5,7 @@
 ## 交付范围
 
 - SDK examples、运行时复制到workspace外的独立Rust consumer fixture、Python wheel consumer附件、独立Rust CI jobs、平台矩阵和验证命令。保留旧Python兼容job；不能仅修改job名称或用含PyO3的--workspace构建证明独立性。
-- Rust consumer只直接依赖eltdx，不显式补protocol/runtime/Python依赖。实际调用build、服务getter、close/重复close，以及至少一个非空HQ公开回环查询，核对请求、字段、单位和清理。扩展/F10 consumer按feature调用相应API。运行不安装Python/maturin、不访问外网；独立lock/target在末尾验证阶段生成，实际依赖图确认没有PyO3/Python discovery。
+- Rust consumer只直接依赖etdx，不显式补protocol/runtime/Python依赖。实际调用build、服务getter、close/重复close，以及至少一个非空HQ公开回环查询，核对请求、字段、单位和清理。扩展/F10 consumer按feature调用相应API。运行不安装Python/maturin、不访问外网；独立lock/target在末尾验证阶段生成，实际依赖图确认没有PyO3/Python discovery。
 - 编写真实compile-fail/feature禁用/NonClone/private OperationContext用例，后续由编译器验证，不能用字符串搜索代替。default=[]、no-default、serde/offline/f10/ex/mac单feature、32个子集、代表组合和full按验证规范覆盖；mac蕴含ex，full精确等于五项合集。关闭feature后相关方法不可见；默认HQ的ZIP/stats/helpers仍可用。
 - MSRV1.89/current stable；Windows/Linux/macOS的规定离线集合。Rust job显式选择三个Rust库，接入protocol/runtime/SDK测试、fmt、clippy、doctest、RUSTDOCFLAGS=-Dwarnings。目标名称必须真实存在，文档命令同步。
 - 示例使用真实公共API、feature标签、错误处理、单位/时间/raw语义和显式close；不能全部ignore。展示Python与Rust各自安装和使用，无需同时安装两个产品。

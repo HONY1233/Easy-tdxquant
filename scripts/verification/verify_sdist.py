@@ -23,11 +23,11 @@ REQUIRED_FILES = frozenset(
     }
 )
 REQUIRED_PREFIXES = (
-    "crates/eltdx-protocol/",
-    "crates/eltdx-runtime/",
-    "crates/eltdx-python/",
-    "src/eltdx/",
-    "src/eltdx/docs/",
+    "crates/etdx-protocol/",
+    "crates/etdx-runtime/",
+    "crates/etdx-python/",
+    "src/etdx/",
+    "src/etdx/docs/",
     "docs/",
     "tests/",
     "scripts/",
@@ -90,7 +90,7 @@ def inspect_sdist(path: Path) -> dict[str, Any]:
         if not docs:
             raise ValueError("sdist root docs are empty")
         for root_doc in docs:
-            packaged_doc = f"src/eltdx/{root_doc}"
+            packaged_doc = f"src/etdx/{root_doc}"
             if packaged_doc not in regular_files:
                 raise ValueError(f"packaged docs mirror is missing: {packaged_doc}")
             source_bytes = _read_member(archive, members[root_doc])
@@ -118,7 +118,7 @@ def _read_member(archive: tarfile.TarFile, member: tarfile.TarInfo) -> bytes:
 
 def build_from_sdist(path: Path) -> str:
     inventory = inspect_sdist(path)
-    with tempfile.TemporaryDirectory(prefix="eltdx-sdist-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="easy-tdxquant-sdist-") as temporary:
         temporary_root = Path(temporary)
         source_root = temporary_root / "source"
         wheel_root = temporary_root / "wheel"
@@ -150,21 +150,21 @@ def build_from_sdist(path: Path) -> str:
             check=True,
             env=environment,
         )
-        wheels = list(wheel_root.glob("eltdx-*-cp310-abi3-*.whl"))
+        wheels = list(wheel_root.glob("easy_tdxquant-*-cp310-abi3-*.whl"))
         if len(wheels) != 1:
             raise RuntimeError(f"sdist build did not produce one cp310-abi3 wheel: {wheels!r}")
         return wheels[0].name
 
 
 def _find_sdist(artifact_dir: Path) -> Path:
-    sdists = sorted(artifact_dir.resolve().glob("eltdx-*.tar.gz"))
+    sdists = sorted(artifact_dir.resolve().glob("easy_tdxquant-*.tar.gz"))
     if len(sdists) != 1:
-        raise ValueError(f"expected one eltdx sdist in {artifact_dir}, got {len(sdists)}")
+        raise ValueError(f"expected one easy-tdxquant sdist in {artifact_dir}, got {len(sdists)}")
     return sdists[0]
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Verify and build the eltdx release sdist")
+    parser = argparse.ArgumentParser(description="Verify and build the easy-tdxquant release sdist")
     parser.add_argument("--artifact-dir", type=Path, required=True)
     parser.add_argument("--inspect-only", action="store_true")
     return parser

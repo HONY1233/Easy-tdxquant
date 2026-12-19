@@ -61,7 +61,7 @@
   "push_host": null,
   "expected_exception": {
     "phase": "parse",
-    "type": "eltdx.exceptions:ProtocolError",
+    "type": "etdx.exceptions:ProtocolError",
     "message": "unexpected trailing category quotes payload bytes: 1",
     "context": {
       "$type": "missing"

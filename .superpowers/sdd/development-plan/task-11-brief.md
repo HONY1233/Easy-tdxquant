@@ -12,11 +12,11 @@ Read this first: these are your requirements. Authority: `docs/rust-sdk/developm
 - Bounded binary recovery follows T02 fixtures, at most 32 additional recovery requests and the stricter operation-wide budget.
 - Strict confirmed absence produces structured `MissingData` with identity and reason. AllowPartial retains an occurrence slot with a reason. Corrupt data, cancellation and connection failure always remain errors.
 - Security full scans continue on short pages, stop on empty page, reject repeated/no-progress pages, and do not require a count call before paging.
-- Final deferred commands: `cargo test -p eltdx --test codes --test quotes_batch --locked`.
+- Final deferred commands: `cargo test -p etdx --test codes --test quotes_batch --locked`.
 
 ## Complete domain scope and interfaces
 
-Implement every `CodeService` method M01–M17 from HQ §5, including ordered all-market aggregation, filters/counts, ST aliases' underlying Rust operations and suspension via the actual 0x20 status bit. Implement QuoteService M18–M22 (snapshots/default and explicit missing policy, legacy, category, temporary-pinned depth). Permanent pinned refresh and subscriptions are T15; do not expose stub subscription APIs. Queries and DTOs use HQ §§3–5 exact field/getter/builder contract. `Security`, `Snapshot`, `LegacyQuote`, `CategoryQuote`, `QuoteLevel`, `QuoteUpdates` and their query types are under `eltdx::types`; owned Clone services are under `eltdx::services`. Client getters are lazy and share owner. Replace the T04 generic placeholder SnapshotBatch alias with the documented concrete `BatchOutcome<Snapshot>` without introducing a second batch type.
+Implement every `CodeService` method M01–M17 from HQ §5, including ordered all-market aggregation, filters/counts, ST aliases' underlying Rust operations and suspension via the actual 0x20 status bit. Implement QuoteService M18–M22 (snapshots/default and explicit missing policy, legacy, category, temporary-pinned depth). Permanent pinned refresh and subscriptions are T15; do not expose stub subscription APIs. Queries and DTOs use HQ §§3–5 exact field/getter/builder contract. `Security`, `Snapshot`, `LegacyQuote`, `CategoryQuote`, `QuoteLevel`, `QuoteUpdates` and their query types are under `etdx::types`; owned Clone services are under `etdx::services`. Client getters are lazy and share owner. Replace the T04 generic placeholder SnapshotBatch alias with the documented concrete `BatchOutcome<Snapshot>` without introducing a second batch type.
 
 All public network entry methods capture Instant before validation and use T08 begin_context_at. Validate total input before copying: 65535 occurrences, checked 7-byte normalized HQ identity logical accounting against 2097152; bounded reserve for indices/results. Empty ids returns empty without metadata/connection work. Preserve duplicates and input_index; do not replace one occurrence's legitimate distinct result with another unless wire deduplication is explicit and provenance remains clear. COMP-028 expects A/B/A inputs to preserve independently returned A prices 10 and 12. Unexpected IDs or conflicting excess records are Protocol, not missing.
 
@@ -30,7 +30,7 @@ Keep compatibility projection possible for T12. The one shared retrieval/recover
 
 ## Source anchors and useful source cases
 
-- `src/eltdx/api/{codes,quotes,_batch,base}.py`, `src/eltdx/models/{security,quote}.py`, `src/eltdx/client.py`.
+- `src/etdx/api/{codes,quotes,_batch,base}.py`, `src/etdx/models/{security,quote}.py`, `src/etdx/client.py`.
 - Protocol `commands/{security,quotes}.rs`, `request.rs`, `response.rs`, current SDK metadata/operation/executor modules.
 - `tests/fixtures/sdk/cases/`, policy normalization/units; COMP-008–010, COMP-028/029 and HQ domain F cases.
 - Cases include cancelled second chunk; total operation timeout on second recovery; unknown/duplicate IDs; zero budget forbids recovery but allows initial success; short/short/empty directory; repeat page; cap before EOF; two owners disagree on precision; empty batch leaves no new resources; retained page/range origin; nonfinite required value rejection; real public client loopback where practical (source only).

@@ -14,8 +14,8 @@ import zipfile
 
 import pytest
 
-from eltdx.exceptions import ResourceFormatError
-from eltdx.financial import (
+from etdx.exceptions import ResourceFormatError
+from etdx.financial import (
     CALC_HOSTS,
     FinancialFileInfo,
     FinancialRecord,
@@ -208,11 +208,11 @@ class TestDownloadRecordsZipLimits:
     """财报 zip 的限额必须在**解压/读取之前**校验。
 
     回归：``archive.read()`` 不看 ``file_size``，一个几 KB 的 zip 可以先撑爆内存
-    再报错。与 :mod:`eltdx.stats` 的 ``MAX_STATS_*`` 同思路。
+    再报错。与 :mod:`etdx.stats` 的 ``MAX_STATS_*`` 同思路。
     """
 
     def test_rejects_oversized_uncompressed_dat(self, monkeypatch) -> None:
-        import eltdx.financial as financial
+        import etdx.financial as financial
 
         monkeypatch.setattr(financial, "MAX_FINANCIAL_DAT_BYTES", 16)
         client = _FakeClient(
@@ -222,7 +222,7 @@ class TestDownloadRecordsZipLimits:
             download_records(client, "tdxfin/gpcw20260331.zip")
 
     def test_rejects_oversized_zip_payload(self, monkeypatch) -> None:
-        import eltdx.financial as financial
+        import etdx.financial as financial
 
         monkeypatch.setattr(financial, "MAX_FINANCIAL_ZIP_BYTES", 8)
         client = _FakeClient(
@@ -232,7 +232,7 @@ class TestDownloadRecordsZipLimits:
             download_records(client, "tdxfin/gpcw20260331.zip")
 
     def test_rejects_too_many_entries(self, monkeypatch) -> None:
-        import eltdx.financial as financial
+        import etdx.financial as financial
 
         monkeypatch.setattr(financial, "MAX_FINANCIAL_ZIP_ENTRIES", 1)
         buffer = io.BytesIO()
@@ -264,7 +264,7 @@ class TestDownloadAndZipGuards:
     def test_download_archive_passes_max_bytes(self) -> None:
         """限额必须下推到传输层，否则超大响应会先被完整分配进内存。"""
 
-        import eltdx.financial as financial
+        import etdx.financial as financial
 
         client = _FakeClient({"tdxfin/gpcw20260331.zip": b""})
         financial.download_archive(client, "tdxfin/gpcw20260331.zip")

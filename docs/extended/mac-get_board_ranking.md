@@ -33,7 +33,7 @@ MacClient.get_board_ranking(board_type: BoardType=BoardType.HY, top_n: int=50, s
 示例代码用于展示调用方式。
 
 ```python
-from eltdx.mac import MacClient, BoardType
+from etdx.mac import MacClient, BoardType
 
 with MacClient() as client:
     result = client.get_board_ranking(BoardType.HY, top_n=10, sort_by="amount")
@@ -55,7 +55,7 @@ sort_by 仅接受 change_pct、amount、vol、main_net_amount。按涨幅排序�
 
 ## 来源与相关文档
 
-签名与行为依据当前仓库 `src/eltdx/mac/client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
+签名与行为依据当前仓库 `src/etdx/mac/client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
 
 - [完整接口索引](README.md)
 - [枚举与字段位图](枚举与字段位图.md)

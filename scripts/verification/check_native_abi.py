@@ -7,18 +7,18 @@ from types import ModuleType
 
 
 def main() -> int:
-    import eltdx
-    from eltdx import _native
-    from eltdx._native_abi import (
+    import etdx
+    from etdx import _native
+    from etdx._native_abi import (
         EXPECTED_NATIVE_ABI_VERSION,
         load_native,
         require_native_abi,
     )
 
-    installed_version = importlib.metadata.version("eltdx")
-    if eltdx.__version__ != installed_version:
+    installed_version = importlib.metadata.version("easy-tdxquant")
+    if etdx.__version__ != installed_version:
         raise AssertionError(
-            f"package version mismatch: module={eltdx.__version__!r}, "
+            f"package version mismatch: module={etdx.__version__!r}, "
             f"metadata={installed_version!r}"
         )
     if load_native() is not _native:
@@ -29,7 +29,7 @@ def main() -> int:
             f"expected={EXPECTED_NATIVE_ABI_VERSION!r}"
         )
 
-    mismatched = ModuleType("eltdx._native_mismatch_probe")
+    mismatched = ModuleType("etdx._native_mismatch_probe")
     mismatched.ABI_VERSION = EXPECTED_NATIVE_ABI_VERSION + 1
     try:
         require_native_abi(mismatched)
@@ -40,7 +40,7 @@ def main() -> int:
     else:
         raise AssertionError("a mismatched native ABI was accepted")
 
-    print(f"eltdx={installed_version} native_abi={_native.ABI_VERSION}")
+    print(f"etdx={installed_version} native_abi={_native.ABI_VERSION}")
     return 0
 
 

@@ -6,8 +6,8 @@ from zipfile import ZIP_BZIP2, ZIP_LZMA, ZIP_STORED, ZipFile
 
 import pytest
 
-from eltdx import stats
-from eltdx.exceptions import ResourceFormatError
+from etdx import stats
+from etdx.exceptions import ResourceFormatError
 
 
 def _line(width, *, market="1", code="600001", day="20260710", value="1.25"):

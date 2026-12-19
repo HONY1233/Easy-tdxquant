@@ -1,6 +1,6 @@
 {
   "$type": "dataclass",
-  "module": "eltdx.models.corporate",
+  "module": "etdx.models.corporate",
   "qualname": "BlockMeta",
   "fields": [
     [

@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.exceptions import TransportError
-from eltdx.ex.transport import sync as ex
-from eltdx.mac import commands, transport as mac
+from etdx.exceptions import TransportError
+from etdx.ex.transport import sync as ex
+from etdx.mac import commands, transport as mac
 
 
 class Future:
@@ -144,7 +144,7 @@ def test_native_ex_probe_none_loads_config_and_clamps_workers(monkeypatch):
     events, _, _ = ex_pool(monkeypatch, [Future(value) for value in results])
     monkeypatch.setattr(ex, "load_ex_hosts", lambda: ["a", "b"])
     assert ex.probe_ex_hosts(None, max_workers="500") == results
-    assert events[0] == ("pool", {"max_workers": 2, "thread_name_prefix": "eltdx-ex-probe"})
+    assert events[0] == ("pool", {"max_workers": 2, "thread_name_prefix": "etdx-ex-probe"})
     assert events[-2:] == ["abort", ("shutdown", {"wait": True, "cancel_futures": True})]
 
 

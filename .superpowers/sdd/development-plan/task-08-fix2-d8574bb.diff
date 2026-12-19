@@ -2,13 +2,13 @@ T08 fix round 2; base fc90734; head d8574bb; one source-case correction only.
 --- Commits ---
 d8574bb fix(sdk): use concrete reservation in clock regression source
 --- Stat ---
- crates/eltdx/src/operation_tests.rs | 3 ++-
+ crates/etdx/src/operation_tests.rs | 3 ++-
  1 file changed, 2 insertions(+), 1 deletion(-)
 --- Diff ---
-diff --git a/crates/eltdx/src/operation_tests.rs b/crates/eltdx/src/operation_tests.rs
+diff --git a/crates/etdx/src/operation_tests.rs b/crates/etdx/src/operation_tests.rs
 index 40fee9c..342e98b 100644
---- a/crates/eltdx/src/operation_tests.rs
-+++ b/crates/eltdx/src/operation_tests.rs
+--- a/crates/etdx/src/operation_tests.rs
++++ b/crates/etdx/src/operation_tests.rs
 @@ -203,21 +203,22 @@ fn owner_close_rechecks_at_start_and_refunds_reserved_attempt() {
      closer.join().expect("closer").expect("confirmed owner close");
  }

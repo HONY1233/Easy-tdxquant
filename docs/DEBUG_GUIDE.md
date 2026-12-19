@@ -7,20 +7,20 @@
 普通受支持平台应安装 `cp310-abi3` wheel，不需要本机 Rust：
 
 ```bash
-python -m pip install -U eltdx
-python -c "import eltdx, eltdx._native; print(eltdx.__version__, eltdx._native.ABI_VERSION)"
+python -m pip install -U easy-tdxquant
+python -c "import etdx, etdx._native; print(etdx.__version__, etdx._native.ABI_VERSION)"
 ```
 
 如果没有匹配 wheel，pip 会尝试从 sdist 构建，此时需要项目锁定的 Rust 工具链。3.0 没有纯 Python 7709 fallback。
 
-`ImportError: eltdx native ABI mismatch` 表示 Python 文件和 `_native` 二进制来自不同构建。卸载所有旧副本，确认虚拟环境和 `python -m pip` 属于同一解释器，再重新安装；不要复制单独的 `.so` / `.pyd` 文件。
+`ImportError: etdx native ABI mismatch` 表示 Python 文件和 `_native` 二进制来自不同构建。卸载所有旧副本，确认虚拟环境和 `python -m pip` 属于同一解释器，再重新安装；不要复制单独的 `.so` / `.pyd` 文件。
 
 ## 连不上主站
 
 先检查 TCP 可达性：
 
 ```python
-from eltdx.hosts import refresh_server_ranking
+from etdx.hosts import refresh_server_ranking
 
 for item in refresh_server_ranking(timeout=1.2):
     print(item.host, item.ok, item.latency_ms, item.error)
@@ -66,7 +66,7 @@ client = TdxClient(heartbeat_interval=None)  # disable
 诊断快照不触发网络 I/O：
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(pool_size=4, timeout=3) as client:
     snapshot = client.transport.diagnostics

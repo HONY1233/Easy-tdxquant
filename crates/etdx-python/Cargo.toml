@@ -1,0 +1,22 @@
+[package]
+name = "etdx-python"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+etdx = { path = "../etdx", version = "=3.3.8", features = ["offline", "f10", "mac"] }
+etdx-protocol = { path = "../etdx-protocol", version = "=3.3.8" }
+etdx-runtime = { path = "../etdx-runtime", version = "=3.3.8" }
+pyo3 = { workspace = true, features = ["abi3-py310", "extension-module"] }
+thiserror.workspace = true
+
+[lints]
+workspace = true

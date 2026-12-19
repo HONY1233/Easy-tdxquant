@@ -18,7 +18,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from eltdx.f10.client import F10Client
+from etdx.f10.client import F10Client
 
 
 def _capture(monkeypatch) -> tuple[F10Client, list]:

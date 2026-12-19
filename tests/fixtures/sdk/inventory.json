@@ -19,7 +19,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/auction_series/normal/expected.json",
-        "sha256": "453f17f3c2e247d2cbe2a92cc512e76b4ac4ff0987d3c27cae7a73523a61582f",
+        "sha256": "544485f924431c2f5be84fb958618cdfda6075c59baf5c8ac7b34245103c374f",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -45,7 +45,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/block_meta/normal/expected.json",
-        "sha256": "c80fc4189aeda43be36704eaa7c3a88329f3ca296d279de08e1950e4139d8489",
+        "sha256": "805bab1f70a7dec78890e049d22e5430993b57f21914cdccb108314f46d52b87",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -71,7 +71,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/capital_changes/normal/expected.json",
-        "sha256": "e2d7c6db2ab23c60eecf35a69e19d7d57392fed51e97eddcc07bd1e2561dd4b5",
+        "sha256": "6eaedcbc762b7ba1efe96eba0cbe295ae0f4fc0d34ad228b9968fae701a78626",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -97,7 +97,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/category_quotes/normal/expected.json",
-        "sha256": "757e0ac3d7f2a348e3c6146ca65085e5a9e6da6f5b7376702a27702f953f2a29",
+        "sha256": "dded4382ab1373fc22ff71a10ffa41223f1ba72cad60c755d47aa2b46c6bae86",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -149,7 +149,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/company_info_category/normal/expected.json",
-        "sha256": "9dbdcce227e8079a5dfc33e94d2ffd0685ab71d7a1bcf391e7c41e81466d2c4f",
+        "sha256": "0407c23d2e94d263d3141f110e5188a9d64e4ed897a664a8e9e1714e991e99a1",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -204,7 +204,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/delisted_bars/normal/expected.json",
-        "sha256": "48b0474a7856af82a453e09a9da176b75bd27b8752afd911f003f59ecdb4822d",
+        "sha256": "21902bab75cf31deb7e9d87cb893f45bf19777daf294d7ebb76396585b666d4e",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -230,7 +230,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/file_content/max_chunk_empty/expected.json",
-        "sha256": "b4dacc93758db0369031f7d400db8ee2b0c3115890420e753a72203b5ff558c8",
+        "sha256": "df280cd87c219b70b3a1f413c921ed94a2567cb2e5d08aa4805de6bdee07d827",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -256,7 +256,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/file_content/normal/expected.json",
-        "sha256": "1cc81adeeac65e2f497df7156c437426ee01ab4923ecaf0917e2e16760a1f28d",
+        "sha256": "f793d5d2e00ef59d4a5a42c103acb603168f3443e4b2633b62ec30ea96f610fc",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -282,7 +282,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/finance_batch/normal/expected.json",
-        "sha256": "dd5e7632b94c8f493ed6408ca6bace517c1417e09a75a4e92d0fccb57cb30c38",
+        "sha256": "aa9ef58990c2ffc2818dae7898625a9587c2d622b8664727f2b9eafb07dccfd8",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -308,7 +308,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/handshake/normal/expected.json",
-        "sha256": "3be82ba15b6ca3cd35c17ede38305c92ccec1623ed34827e2985a076900ff749",
+        "sha256": "bfcb670a89f8f7bf4f178cffb4ed8880057265f9fc7050ec8de556616ed05649",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -360,7 +360,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/heartbeat/compressed/expected.json",
-        "sha256": "cea805154aabee52dcbbae647daffe95b36e4371e24bf80db5ac2d2af655d20c",
+        "sha256": "32b48983f61c2302a4e9231ef499486df83bfa079c70eca9b9288807b01f5b3e",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -386,7 +386,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/heartbeat/normal/expected.json",
-        "sha256": "cea805154aabee52dcbbae647daffe95b36e4371e24bf80db5ac2d2af655d20c",
+        "sha256": "32b48983f61c2302a4e9231ef499486df83bfa079c70eca9b9288807b01f5b3e",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -438,7 +438,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/historical_intraday/normal/expected.json",
-        "sha256": "f02d49e70b63d2f848dd29c1434022e7cc27ceaccc93b075776f96c46475f510",
+        "sha256": "e42a8883e38caf103bc403145aaf8f657d500a7e32b1a5f501f5014df61994de",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -464,7 +464,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/historical_ticks/normal/expected.json",
-        "sha256": "8643c12ced5dc07d3d267dec273c41185979d1bac6295406071bcd3cc6cc12c0",
+        "sha256": "b742ba4d3a082b394e89e7312021820662d7ebb74491ea4562ab65bee24c3ec7",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -490,7 +490,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/intraday_aux/normal/expected.json",
-        "sha256": "00334532ccaa23bcae20e82bd3d3f82c6e91445d61b29f496de0da3dcb0e65d1",
+        "sha256": "7eab11a832a6e3b25bfe8fd0ea13100ac6f1e9b3cedac86f7bdfe86aa3cf509d",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -516,7 +516,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/klines/include_raw_false/expected.json",
-        "sha256": "f5e0631e7e7875f5b2de685c2eacb597b92fa75c0a45be9e1f28bf8851996f31",
+        "sha256": "d7b27e7c7e7067f4649c55327f0733b0b2f8ceb47afffbb47090dcef0bf5a3fb",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -542,7 +542,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/klines/max_page_empty/expected.json",
-        "sha256": "345be200429070bdeaa025948e45a2b744e6afbeb7a31ff4abe2598e3404a4f7",
+        "sha256": "328213e6e3ee45052c6b8376105e51040199543fa4a08938f6f9358edee61fe7",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -568,7 +568,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/klines/normal/expected.json",
-        "sha256": "3791b85cc49c715808eb587532ec77a7f6f3d840788a7f820b7e7650cde914a5",
+        "sha256": "de15005627a9b33855cc5917186deb24cafc052259bd768c8f5a2468e9c6722d",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -594,7 +594,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/legacy_quotes/normal/expected.json",
-        "sha256": "f8035c9959ac3b7ef532edd2c089de366d68908e5a84d2d231c51e8571e3e8fd",
+        "sha256": "a17d8855d29bd5cd2e25c6f6c555128786ccb0a24bc86382b02769fcb6d45599",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -620,7 +620,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/recent_intraday/include_raw_false/expected.json",
-        "sha256": "5bcfd3fd098da733d8c5f85976082dc2f94fbb3b4ccfaf45918f78602d93ed8c",
+        "sha256": "69bb7864a8739570d2d75930f6ff4714fa726330ee61d36fb02fb6ec3caf28d5",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -646,7 +646,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/recent_intraday/normal/expected.json",
-        "sha256": "d2d42ae066e6e4a9bfc712a65a404a612ae15e28616e608cc03f062766d4f16f",
+        "sha256": "baef6c6276b01c63a2931ad746706395526f53cba67ab0f334e38b039f81ceb0",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -672,7 +672,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/refresh_stream/normal/expected.json",
-        "sha256": "5bd1f4f634b8742206935ebdff67df2aba2c20ed9f8d8cf30c6679beeadcbf72",
+        "sha256": "0128c267ba0c79753d2b3993e8ae188ff9434ca2cc3d21fe32564f906b58f0ae",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -750,7 +750,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/security_list/normal/expected.json",
-        "sha256": "83fa41ed08427006f0acef46f592b7f1e37937fbb40320ce553b2c438472b79e",
+        "sha256": "8c94b9c01fcb119340df104d7f7361795391cc673485be824aab7656070fd635",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -828,7 +828,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/snapshots/normal/expected.json",
-        "sha256": "4472e475d2e96af9b44da323d39fb24809f34f7f6b7e20befbed59a60013af1e",
+        "sha256": "120ff8db039d3508da4384871fb16ab2242b5ac36e9aaf102b89788857e35011",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -880,7 +880,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/sparkline/normal/expected.json",
-        "sha256": "aa1d935c581d10b675e7fab86997c34ca0d7c00262cd2e3d61fd6c8bd2872894",
+        "sha256": "a349624b8a2fc0841484d246ec8d144e4893aebcf68b9fa748b9e25cc5f853e9",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -906,7 +906,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/special_limits/normal/expected.json",
-        "sha256": "52a145217802f8df9e87fe4df69ff598ea3d27a6ee614c63ba922666dda535f4",
+        "sha256": "cdc01df23053736bee3d38a5d43307a01de139cc7eeceac4c8c6b67fe1857b22",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -932,7 +932,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/today_intraday/normal/expected.json",
-        "sha256": "31229b62e17131cc8acbf3f2d73f9054b16d22843c31eec202511726265aec1d",
+        "sha256": "89a8e53161df834eba7426f2802d582f024a682b40b9c83a9dfb2903ce6a98d3",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -958,7 +958,7 @@
       },
       "expected": {
         "path": "tests/fixtures/7709/today_ticks/normal/expected.json",
-        "sha256": "9911f3f7405bbeb4912161c5af53837af8b7961e85016a5df3fb85ddd4981ee6",
+        "sha256": "b92514ceab4049169c6ada6d2fc632173a6889162e54807f19a2fdb6d0904cc9",
         "source_revision": "0fb9d00ebbb2dabc1f40f511919a192003896e36",
         "generated_by": "scripts/fixtures/export_current_golden.py",
         "evidence_level": "python_regression_baseline",
@@ -1137,17 +1137,17 @@
       "source_revision": "401dda95dd337ddf1440c18629be37d39d134d2c",
       "request": {
         "path": "tests/fixtures/sdk/cases/7709_invalid_compression.json",
-        "sha256": "102222befbf3e1049ecfca25b11bf15711e905e31698dfad6e0cafcad27029da",
+        "sha256": "183cecf80bf84a8189eb5c893ee1334dd6eaed56b430a001166792c99c52b044",
         "json_pointer": "/request"
       },
       "response": {
         "path": "tests/fixtures/sdk/cases/7709_invalid_compression.json",
-        "sha256": "102222befbf3e1049ecfca25b11bf15711e905e31698dfad6e0cafcad27029da",
+        "sha256": "183cecf80bf84a8189eb5c893ee1334dd6eaed56b430a001166792c99c52b044",
         "json_pointer": "/response"
       },
       "expected": {
         "path": "tests/fixtures/sdk/cases/7709_invalid_compression.json",
-        "sha256": "102222befbf3e1049ecfca25b11bf15711e905e31698dfad6e0cafcad27029da",
+        "sha256": "183cecf80bf84a8189eb5c893ee1334dd6eaed56b430a001166792c99c52b044",
         "json_pointer": "/expected",
         "evidence_level": "protocol_regression_input",
         "independent_oracle": false

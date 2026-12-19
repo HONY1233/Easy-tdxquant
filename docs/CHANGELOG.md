@@ -1,5 +1,14 @@
 # 变更记录
 
+## v3.3.8
+
+- 项目更名：Python 分发包改为 `easy-tdxquant`，导入名改为 `etdx`，Rust crate 与命令行入口统一使用 `etdx` 前缀；仓库与文档站地址同步更新。
+- 版本号与上游主分支同步锁定为 3.3.8。
+- 修复统计指数计数缩放：涨跌家数等字段按 `round(值)` 取整，不再额外乘以 10。
+- 修复近期历史分时选择器编码：按 `YYYYMMDD` 的 32 位补码编码，并保留旧常量兼容。
+- 修复 GBK 定宽文本字段在 NUL 字节处未截断导致残留内容混入的问题。
+- 修复控制台无令牌模式的 CSRF 与 DNS rebinding 风险：拒绝跨站状态变更请求与跨站 WebSocket 握手，并要求回环 Host。
+
 ## v3.6.0
 
 - 采集语义：窗口元数据（incremental/backfill/refresh）、水位单调、暂停/继续、记录上限、覆盖对账。详见 [v3.6.0 发布说明](releases/v3.6.0.md)。
@@ -7,7 +16,7 @@
 - 数据接出：只读 `data_query`、`GET /api/data/changes`、`WS /api/data/stream`（snapshot/task/lagged）、3 个 MCP 数据工具（数据库路径解析、启停、调用日志）。
 - 修复采集不写 `change_log`：载荷、投影、检查点与变更记录同一事务。
 - 端口目录：`GET /api/catalog` 从注册表生成，272 个网关方法 / 42 个 MCP 工具，`index_close` 改走 7709 指数日线后不再是 `partial`。
-- 桌面运维：`ELTDX_DATA_DIR` 便携模式、同库单实例复用、`/api/backup` `/api/backups` `/api/restore`（恢复前快照、运行中 409、审计）。
+- 桌面运维：`ETDX_DATA_DIR` 便携模式、同库单实例复用、`/api/backup` `/api/backups` `/api/restore`（恢复前快照、运行中 409、审计）。
 - schema v13：允许 `dataset_state.status='paused'`。
 - 控制台 v2：导航 5 常用 + 7 高级；首页状态与动作、采集套餐、接出四通道与实时演示、我的数据搜索/导出/补齐、设置页（备份恢复二次确认、运行自检与一键修复）。
 - 接出：限流、WS 一次性票据、7 天调用统计、统一导出、套餐覆盖率与三档速度。
@@ -18,7 +27,7 @@
 
 - schema v7–v12 一次到位：`dataset_state` 状态机与新鲜度预期（v7）、行情表保留策略与冗余索引清理（v8）、资讯分类字典与规则（v9）、`kline_bars` 双时态重建（v10）、载荷压缩编码（v11）、分类开关播种（v12）。详见 [v3.5.0 发布说明](releases/v3.5.0.md)。
 - 载荷压缩：超过 512 字节的载荷以 zlib 存入 `payload_json`，`payload_enc` 区分明文/压缩，`payload_raw_bytes` 保留未压缩体积，避免界面体积读数静默缩小。
-- 新增 `eltdx-maintain` 离线维护工具：`report` / `verify` / `compress`，默认 dry-run，`--apply` 前自动快照；独立于控制台二进制，防止误启动。
+- 新增 `etdx-maintain` 离线维护工具：`report` / `verify` / `compress`，默认 dry-run，`--apply` 前自动快照；独立于控制台二进制，防止误启动。
 - `kline_bars` 重建为双时态表：修订不再覆盖，`known_from`/`known_to` 记录版本区间；视图顶替原表名，读路径零改动。
 - 网关：WebSocket 关闭帧、服务端心跳、无法解析代码的降级返回。
 - 桌面端：复用 WebView2 运行时前逐项核验组件完整性；修复窗口内实时行情不可达。
@@ -53,37 +62,37 @@
 
 ## v3.4.5
 
-- `eltdx.exe` 内嵌 WebView2 固定版本运行时，首次启动解压到 `%LOCALAPPDATA%\eltdx\webview2\<版本>` 并设为浏览器目录，目标机器无需预装任何运行时。
-- 新增 `eltdx-app/build.rs`：按 `ELTDX_WEBVIEW2_ZIP` 决定是否把运行时包编进二进制；未提供时回退系统运行时。
+- `etdx.exe` 内嵌 WebView2 固定版本运行时，首次启动解压到 `%LOCALAPPDATA%\etdx\webview2\<版本>` 并设为浏览器目录，目标机器无需预装任何运行时。
+- 新增 `etdx-app/build.rs`：按 `ETDX_WEBVIEW2_ZIP` 决定是否把运行时包编进二进制；未提供时回退系统运行时。
 - 冒烟测试先隐藏机器上的 `EdgeWebView` 再启动，通过即证明不依赖系统组件。详见 [v3.4.5 发布说明](releases/v3.4.5.md)。
 
 ## v3.4.4
 
-- 发布物改为裸 `eltdx.exe`：说明、许可与构建信息全部编译进二进制，不再附带 `USAGE.txt`、`LICENSE`、`build-manifest.json`，也不再打 zip。
-- 新增 `eltdx usage`、`eltdx license`、`eltdx about` 三个子命令；`about` 的 `commit` 由发布流水线注入。详见 [v3.4.4 发布说明](releases/v3.4.4.md)。
+- 发布物改为裸 `etdx.exe`：说明、许可与构建信息全部编译进二进制，不再附带 `USAGE.txt`、`LICENSE`、`build-manifest.json`，也不再打 zip。
+- 新增 `etdx usage`、`etdx license`、`etdx about` 三个子命令；`about` 的 `commit` 由发布流水线注入。详见 [v3.4.4 发布说明](releases/v3.4.4.md)。
 
 ## v3.4.3
 
 - 发布链收成一条：`Publish` 同时构建 wheel、sdist 与 Windows 单文件 EXE，并由同一处创建 GitHub Release，不再产生草稿或重复资产。
-- `crates-io` 与 `pypi` 默认关闭，需仓库变量 `ELTDX_PUBLISH_REGISTRIES=true` 才执行；自用分支只向本仓库 Release 发布制品。
+- `crates-io` 与 `pypi` 默认关闭，需仓库变量 `ETDX_PUBLISH_REGISTRIES=true` 才执行；自用分支只向本仓库 Release 发布制品。
 - `Windows Unified EXE` 不再响应版本标签，避免与主流水线重复构建。详见 [v3.4.3 发布说明](releases/v3.4.3.md)。
 
 ## v3.4.2
 
-- Windows 版收成单个 `eltdx.exe`：控制台在同一进程的后台运行时中启动，不再需要并列的 `eltdx-console.exe`。
-- 新增 `eltdx-app` crate 承载统一入口，解开 `eltdx-tools` bin 与 `eltdx-console` 之间的依赖环；`eltdx-tools` 只保留库。
-- 构建入口改为 `cargo build -p eltdx-app --bin eltdx`。安装方式和已知限制见 [v3.4.2 发布说明](releases/v3.4.2.md)。
+- Windows 版收成单个 `etdx.exe`：控制台在同一进程的后台运行时中启动，不再需要并列的 `etdx-console.exe`。
+- 新增 `etdx-app` crate 承载统一入口，解开 `etdx-tools` bin 与 `etdx-console` 之间的依赖环；`etdx-tools` 只保留库。
+- 构建入口改为 `cargo build -p etdx-app --bin etdx`。安装方式和已知限制见 [v3.4.2 发布说明](releases/v3.4.2.md)。
 
 ## v3.4.1
 
 - Windows 单文件版的窗口改为内嵌 WebView2，直接显示本机控制台，替代原来的原生工具窗口。
-- 控制台随包分发为同目录的 `eltdx-console.exe`，由 `eltdx.exe` 管理其生命周期；exe 拉起时数据库默认落在 `%APPDATA%\eltdx\console.db`。
-- 新增 `ELTDX_GUI_SMOKE=1` 无头冒烟，供流水线验证控制台与 WebView2 启动。
+- 控制台随包分发为同目录的 `etdx-console.exe`，由 `etdx.exe` 管理其生命周期；exe 拉起时数据库默认落在 `%APPDATA%\etdx\console.db`。
+- 新增 `ETDX_GUI_SMOKE=1` 无头冒烟，供流水线验证控制台与 WebView2 启动。
 - 安装方式和已知限制见 [v3.4.1 发布说明](releases/v3.4.1.md)。
 
 ## v3.4.0
 
-- 新增本机管理控制台 `eltdx-console`：采集编排（分片、超时、重试、并发、协作式取消）、定时调度、数据浏览与 CSV 导出、MCP 工具管理、保留清理与审计日志，单进程 SQLite 存储。
+- 新增本机管理控制台 `etdx-console`：采集编排（分片、超时、重试、并发、协作式取消）、定时调度、数据浏览与 CSV 导出、MCP 工具管理、保留清理与审计日志，单进程 SQLite 存储。
 - 采集结果按数据集写入类型化结构表（快照、K 线、分时、逐笔、F10、财务快照、股本变迁、专业财报），缺失数值写 NULL 而非 0。
 - 新增专业财报 `gpcw` 归档下载与解析，不可解析的归档自动回退到最近可用归档并记录失败原因。
 - 版本由 `3.4.0-beta.2` 升为 `3.4.0`。安装方式和已知限制见 [v3.4.0 发布说明](releases/v3.4.0.md)。
@@ -162,7 +171,7 @@
 - 新增 `TradeBatch`，支持按列读取、按索引筛选、按需转换 `TradeTick` / `TradePage`，并支持显式 JSON 导出。
 - 池化、单连接和 pin transport 直接复用原始字段块；只实现旧接口的自定义 transport 保持兼容。批量路径不修改 Rust 协议及 ABI。
 
-- 分时 Python 接口及 `eltdx_minute`、`eltdx_trades` MCP 工具新增代码列表，并通过 `batch_size` 控制并发；`eltdx_trades` 对应的 Python 成交接口列表能力不属于本版本新增。
+- 分时 Python 接口及 `etdx_minute`、`etdx_trades` MCP 工具新增代码列表，并通过 `batch_size` 控制并发；`etdx_trades` 对应的 Python 成交接口列表能力不属于本版本新增。
 - `TradeBatch` 复用现有 Rust native DTO，本版本未修改 Rust 协议或 ABI。
 
 ## v3.2.1 - 2026-09-13
@@ -193,13 +202,13 @@
 ## v3.1.4 - 2026-09-05
 
 - 修正涨跌停列表解析：使用 `lbts` 作为单只股票板位，补充 `highest_board_level`、`status`、`reason` 字段。
-- 新增 `client.f10.limit_up_down_list()` 与 MCP 工具 `eltdx_limit_up_down_list`，旧连板天梯名称继续兼容。
+- 新增 `client.f10.limit_up_down_list()` 与 MCP 工具 `etdx_limit_up_down_list`，旧连板天梯名称继续兼容。
 - 补充市场概况、梯队数量与晋级率统计，日期范围按交易日返回对应统计。
 
 ## v3.1.3 - 2026-09-05
 
 - `client.bars.get()` 支持传入代码列表，按连接池并发返回以规范化完整代码为键的结果字典；`batch_size` 可限制并发数。
-- 新增 `client.f10.limit_board_ladder()` 和 `eltdx_limit_board_ladder`，通过 `CWServ.cfg_fx_lbtt` 查询指定日期 / 日期范围的逐股连板明细，并可选返回市场概况。
+- 新增 `client.f10.limit_board_ladder()` 和 `etdx_limit_board_ladder`，通过 `CWServ.cfg_fx_lbtt` 查询指定日期 / 日期范围的逐股连板明细，并可选返回市场概况。
 - 补充连板天梯 F10 模型、字段映射、接口目录和包内文档镜像。
 
 ## v3.1.2 - 2026-09-05
@@ -226,7 +235,7 @@
 - 新增 `client.money_flow.daily(code)`，接入 7709 `0x0ffc` 日资金流向服务。
 - `client.money_flow.daily()` 支持传入代码列表，并按连接池并发返回 `MoneyFlowBatch`。
 - 返回主力净额、主买净额及两种口径各自的超大单、大单、中单、小单净额。
-- MCP 新增 `eltdx_money_flow`，参数和批量规则与 Python API 保持一致。
+- MCP 新增 `etdx_money_flow`，参数和批量规则与 Python API 保持一致。
 - 新增资金流向独立详情页、接口目录条目、命令映射、字段说明和真实返回样本。
 
 ## v3.0.9 - 2026-08-30
@@ -241,7 +250,7 @@
 - 参考价改为取 T 日之前最近一根不复权日线；停牌导致没有 T-1 日线时，继续使用最近实际成交日线，找不到则明确返回 `missing_pre_close`，不再使用实时快照兜底。
 - 应用 T 日 `0x000f` 权息事件，并输出 `pre_close_trade_date` 和 `pre_close_source`。
 - 更新 2026 年 7 月 6 日起主板 ST/*ST 涨跌幅为 10% 的规则。
-- MCP 新增 `eltdx_daily_price_limits`，`trade_date` 为必填参数；同步 MCP 文档和工具契约。
+- MCP 新增 `etdx_daily_price_limits`，`trade_date` 为必填参数；同步 MCP 文档和工具契约。
 
 ## v3.0.7 - 2026-08-28
 
@@ -250,9 +259,9 @@
 
 ## v3.0.6 - 2026-08-28
 
-- 新增可选的 FastAPI 跨语言网关 `eltdx-http`，通过 HTTP JSON 和 WebSocket RPC 调用公开 API。
+- 新增可选的 FastAPI 跨语言网关 `etdx-http`，通过 HTTP JSON 和 WebSocket RPC 调用公开 API。
 - WebSocket 支持桥接原生 `0x0547` 行情增量订阅；普通 RPC 仍然是一问一答，推送频率由 7709 主站决定。
-- 默认 `pip install eltdx` 不增加 FastAPI/Uvicorn 依赖，也不会启动额外服务；网关依赖通过 `eltdx[http]` 单独安装。
+- 默认 `pip install easy-tdxquant` 不增加 FastAPI/Uvicorn 依赖，也不会启动额外服务；网关依赖通过 `easy-tdxquant[http]` 单独安装。
 - 新增网关文档、订阅测试、发行包 smoke 检查，并同步包内文档镜像。
 
 ## v3.0.5 - 2026-08-27
@@ -260,7 +269,7 @@
 - `client.corporate.capital_changes()` 和 `adjustment_factors()` 支持代码列表，默认每批 75 只，可通过 `batch_size=1..200` 调整；主站短响应会自动补拉，批次按连接池并发执行。
 - `capital_changes()` 覆盖标签 `1..15` 的广义权息、股本变迁、增发、回购、缩股和权证资料；新增 `CapitalChangeBatch` 和 `AdjustmentFactorBatch`。
 - 新增 `client.corporate.adjustment_factors()`，仅使用 `0x000f` 标签 `1` 在本地计算事件级前、后复权仿射系数。
-- MCP 新增 `eltdx_capital_changes` 和 `eltdx_adjustment_factors`，与 Python API 的批量参数保持同步；MCP 工具总数为 20 个。
+- MCP 新增 `etdx_capital_changes` 和 `etdx_adjustment_factors`，与 Python API 的批量参数保持同步；MCP 工具总数为 20 个。
 - 修正配股字段映射、标签解析、TCP 拆包和复权事件复合逻辑，并补充多市场和批量回归测试。
 
 ## v3.0.4 - 2026-08-22
@@ -300,7 +309,7 @@
 - 新增 Engine 全局 raw/decoded 内存预算和峰值 diagnostics；默认 push 字节上限提高到64 MiB，并增加连接池压力与资源归零合同。
 - 保持 `TdxClient`、模块化业务 API、公开 dataclass、异常、Helpers、F10、MCP 和 CLI，完整 7709 构包、解析和网络运行核心迁入 Rust。
 - 新增无 Tokio/Python 依赖的协议 crate、Supervisor/Slot runtime crate 和私有 PyO3 ABI3 扩展 crate。
-- 21 个命令全部使用强类型 Rust request/response；公开 `eltdx.protocol` 继续存在，但只委托无状态 native 入口。
+- 21 个命令全部使用强类型 Rust request/response；公开 `etdx.protocol` 继续存在，但只委托无状态 native 入口。
 - `SocketTransport` 与 `PooledSocketTransport` 统一使用每 Engine 一个 Rust runtime，并实现有界 FIFO admission、absolute deadline、一次安全重试、pin-local FIFO、低优先级心跳和有界 push。
 - 保留 diagnostics 和 `ActorSnapshot` 公开字段名；`actor_alive` 现在映射 Rust Slot task，不再存在 Python Actor 运行核心。
 - 增加显式 Python/native ABI 校验，移除纯 Python 7709 fallback；安装版本来自 Cargo/distribution metadata。
@@ -386,6 +395,6 @@
 - `timeout` 现在覆盖数字 IP/已缓存 endpoint 的排队、连接、握手、发送、响应和一次 retry。
 - push queue 改为有界 buffer；溢出会丢弃最旧帧并通过 `PushOverflowError` 明确报告 gap。
 - 新增 `max_pending_requests`、`push_queue_size`、`push_queue_bytes`，以及 `PoolBusyError`、`PushOverflowError`、`TransportCloseTimeoutError`。
-- `TdxClient`、`TdxClient.from_hosts()`、`PooledSocketTransport` 和 `eltdx-smoke` 的 `pool_size` 默认值统一为 `1`；该参数现在必须是正整数，非法值直接抛出 `ValueError`，不再静默截断或改写。
+- `TdxClient`、`TdxClient.from_hosts()`、`PooledSocketTransport` 和 `etdx-smoke` 的 `pool_size` 默认值统一为 `1`；该参数现在必须是正整数，非法值直接抛出 `ValueError`，不再静默截断或改写。
 - 自定义 hostname 的首次 DNS 仍使用标准库阻塞解析，但在 Actor 外执行，不占 slot；该解析无法提供严格取消保证。
 - Actor fatal 或 close deadline 到期现在 fail-closed，不会悄悄创建替代线程。

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.helpers import boards
+from etdx.helpers import boards
 
 DAY = date(2024, 6, 3)
 CODE = "sh" + str(600_001)
@@ -75,7 +75,7 @@ def test_board_prepare_memory_hit_skips_disk_and_sources(tmp_path):
 
 
 def test_board_prepare_disk_hit_reuses_empty_security_and_skips_download(tmp_path):
-    (tmp_path / ".eltdx_board_cache.json").write_text(json.dumps({"last_success_date": DAY.isoformat()}))
+    (tmp_path / ".etdx_board_cache.json").write_text(json.dumps({"last_success_date": DAY.isoformat()}))
     client = Client()
     service = boards.BoardService(client, data_dir=tmp_path)
     service._market_date = lambda: DAY
@@ -99,7 +99,7 @@ def test_board_prepare_keeps_memory_publication_before_failed_metadata_write(tmp
     original = Path.write_text
 
     def write(path, *args, **kwargs):
-        if path.name == ".eltdx_board_cache.json":
+        if path.name == ".etdx_board_cache.json":
             raise OSError("metadata full")
         return original(path, *args, **kwargs)
 

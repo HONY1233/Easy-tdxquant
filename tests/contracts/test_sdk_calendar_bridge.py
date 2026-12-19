@@ -7,7 +7,7 @@ import gc
 
 import pytest
 
-from eltdx.workday import WorkdayService, _weekday_range
+from etdx.workday import WorkdayService, _weekday_range
 
 
 class Client:

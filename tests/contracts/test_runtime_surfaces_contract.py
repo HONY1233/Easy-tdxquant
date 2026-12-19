@@ -73,7 +73,7 @@ def test_protocol_wire_facade_is_native_only() -> None:
     for path in contract["native_wire_entrypoints"]:
         value = _resolve(path)
         source = inspect.getsource(value)
-        assert "_native" in source, f"{path} does not delegate to eltdx._native"
+        assert "_native" in source, f"{path} does not delegate to etdx._native"
     for module_name in contract["forbidden_runtime_modules"]:
         assert importlib.util.find_spec(module_name) is None, module_name
 
@@ -101,7 +101,7 @@ def test_transport_public_signatures_and_properties() -> None:
 
 
 def test_pinned_proxy_contract_is_owned_by_pool_context_manager() -> None:
-    contract = _load_manifest()["transports"]["eltdx.transport.pool:PinnedTransportProxy"]
+    contract = _load_manifest()["transports"]["etdx.transport.pool:PinnedTransportProxy"]
     owner = _resolve(contract["context_manager_owner"])
     assert hasattr(owner, "__wrapped__"), "pin() must remain a contextmanager"
     assert contract["close_shared_pool"] is False
@@ -109,7 +109,7 @@ def test_pinned_proxy_contract_is_owned_by_pool_context_manager() -> None:
 
 
 def test_mcp_tool_and_resource_snapshot() -> None:
-    from eltdx import mcp as mcp_module
+    from etdx import mcp as mcp_module
 
     contract = _load_manifest()["mcp"]
     assert mcp_module._MCP_POOL_SIZE == contract["pool_size"]
@@ -142,7 +142,7 @@ def test_mcp_sdk_generated_output_schemas_and_resources() -> None:
 
     import asyncio
 
-    from eltdx.mcp import create_mcp_server
+    from etdx.mcp import create_mcp_server
 
     contract = _load_manifest()["mcp"]
 
@@ -152,7 +152,7 @@ def test_mcp_sdk_generated_output_schemas_and_resources() -> None:
             assert {tool.name for tool in tools.tools} == set(contract["tools"])
             for tool in tools.tools:
                 method_name = contract["tools"][tool.name]["method"]
-                signature = inspect.signature(getattr(_resolve("eltdx.mcp:_McpTools"), method_name))
+                signature = inspect.signature(getattr(_resolve("etdx.mcp:_McpTools"), method_name))
                 parameters = [
                     parameter
                     for parameter in signature.parameters.values()
@@ -225,14 +225,14 @@ def _parser_options(parser: argparse.ArgumentParser) -> dict[str, dict[str, Any]
     return result
 
 
-@pytest.mark.parametrize("command", ["eltdx-smoke", "eltdx-f10-smoke"])
+@pytest.mark.parametrize("command", ["etdx-smoke", "etdx-f10-smoke"])
 def test_cli_parser_defaults(monkeypatch: pytest.MonkeyPatch, command: str) -> None:
     contract = _load_manifest()["cli"][command]
     parser = _capture_parser(monkeypatch, _resolve(contract["main"]))
     assert _parser_options(parser) == contract["options"]
 
 
-@pytest.mark.parametrize("command", ["eltdx-smoke", "eltdx-f10-smoke"])
+@pytest.mark.parametrize("command", ["etdx-smoke", "etdx-f10-smoke"])
 def test_cli_help_and_parse_error_exit_codes(monkeypatch: pytest.MonkeyPatch, command: str) -> None:
     contract = _load_manifest()["cli"][command]
     main = _resolve(contract["main"])
@@ -248,9 +248,9 @@ def test_cli_help_and_parse_error_exit_codes(monkeypatch: pytest.MonkeyPatch, co
 
 
 def test_smoke_invalid_counts_exit_nonzero(monkeypatch: pytest.MonkeyPatch) -> None:
-    contract = _load_manifest()["cli"]["eltdx-smoke"]
+    contract = _load_manifest()["cli"]["etdx-smoke"]
     main = _resolve(contract["main"])
-    monkeypatch.setattr(sys, "argv", ["eltdx-smoke", "--quote-count", "0"])
+    monkeypatch.setattr(sys, "argv", ["etdx-smoke", "--quote-count", "0"])
     with pytest.raises(SystemExit) as invalid:
         main()
     assert invalid.value.code
@@ -263,14 +263,14 @@ def test_installed_console_entry_points_match_contract() -> None:
     expected = _load_manifest()["cli"]["entry_points"]
     observed = {
         entry.name: entry.value
-        for entry in distribution("eltdx").entry_points
+        for entry in distribution("easy-tdxquant").entry_points
         if entry.group == "console_scripts" and entry.name in expected
     }
     assert observed == expected
 
 
 def test_console_entry_points_preserve_success_codes(monkeypatch: pytest.MonkeyPatch) -> None:
-    from eltdx import cli, mcp
+    from etdx import cli, mcp
 
     monkeypatch.setattr(cli, "smoke_main", lambda: 0)
     monkeypatch.setattr(cli, "f10_smoke_main", lambda: 0)
@@ -285,11 +285,11 @@ def test_console_entry_points_preserve_success_codes(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(mcp, "create_mcp_server", Server)
     assert mcp.main() == 0
-    assert calls == [_load_manifest()["cli"]["eltdx-mcp"]["transport"]]
+    assert calls == [_load_manifest()["cli"]["etdx-mcp"]["transport"]]
 
 
 def test_removed_flat_client_api_stays_removed() -> None:
-    from eltdx import TdxClient
+    from etdx import TdxClient
 
     client = TdxClient.in_memory()
     for name in _load_manifest()["removed_client_attributes"]:

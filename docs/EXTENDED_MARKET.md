@@ -1,14 +1,14 @@
 # 扩展行情：EX（7727）、MAC 与 MAC-EX
 
-eltdx 除 A 股 7709 主站外，还提供三个**独立协议栈**，用于期货、期权、港股、外盘、外汇等非 A 股市场，以及新版通达信的 MAC 通道。它们分别是独立子包，各自管理连接与帧编解码，不经过标准 7709 TdxClient 引擎。MacClient 自身默认仍连接 7709 端口。
+etdx 除 A 股 7709 主站外，还提供三个**独立协议栈**，用于期货、期权、港股、外盘、外汇等非 A 股市场，以及新版通达信的 MAC 通道。它们分别是独立子包，各自管理连接与帧编解码，不经过标准 7709 TdxClient 引擎。MacClient 自身默认仍连接 7709 端口。
 
 | 能力 | 子包 | 端口 / 帧 | 说明 |
 | --- | --- | --- | --- |
-| 扩展行情 | `eltdx.ex` | 7727 / 0x01 帧 | 期货、期权、港股、外盘、外汇等 |
-| MAC 协议 | `eltdx.mac` | MAC 服务器 / 0x1c 帧 | 批量报价、排行、复权 K 线、板块、异动、集合竞价等 |
-| MAC-EX | `eltdx.ex.MacExClient` | 7727 / MAC 风格命令 | 在扩展行情连接上使用 MAC 命令（登录 `0x2454` + goods 系列） |
+| 扩展行情 | `etdx.ex` | 7727 / 0x01 帧 | 期货、期权、港股、外盘、外汇等 |
+| MAC 协议 | `etdx.mac` | MAC 服务器 / 0x1c 帧 | 批量报价、排行、复权 K 线、板块、异动、集合竞价等 |
+| MAC-EX | `etdx.ex.MacExClient` | 7727 / MAC 风格命令 | 在扩展行情连接上使用 MAC 命令（登录 `0x2454` + goods 系列） |
 
-命令行入口见 [CLI.md](CLI.md)（`eltdx ex` / `eltdx mac` / `eltdx macex` / `eltdx fund`）。
+命令行入口见 [CLI.md](CLI.md)（`etdx ex` / `etdx mac` / `etdx macex` / `etdx fund`）。
 
 完整的逐方法说明见 [EX / MAC / MAC-EX 单页索引](extended/README.md)：47 个业务入口、3 个连接管理页，附完整参数、分页规则、返回字段、枚举与位图。
 
@@ -36,19 +36,19 @@ eltdx 除 A 股 7709 主站外，还提供三个**独立协议栈**，用于期�
   的结论来自**未发送握手包**的连接状态，见 issue #28。
 
   > **旧结论的成因**：pytdx `TdxExHq_API` 在 TCP 连接后固定发送一个 92B 会话包，
-  > eltdx 的 `connect()` 此前只建 TCP、不发此包，于是 DATA 级主站不应答任何数据类
+  > etdx 的 `connect()` 此前只建 TCP、不发此包，于是 DATA 级主站不应答任何数据类
   > 命令（只回应 `0x23f0` 商品总数）。请求帧本身与 pytdx 逐字节相同，问题只在会话
   > 初始化。现在 `connect()` 自动发送并读走该包的应答，`get_markets()` 可作为首条调用。
 - **不要用批量探测去打这些主站**：短时间大量连接/请求会触发限流，
   之后连 `get_instrument_count` 都会被 RST，需冷却约 2 分钟。调试时请用
   「单连接 + 先做一次 sanity 调用」的方式。
 
-## 扩展行情 `eltdx.ex.ExTdxClient`
+## 扩展行情 `etdx.ex.ExTdxClient`
 
 [全部方法单页与参数](extended/README.md#ex7727) · [连接与主机](extended/ex-连接与主机.md)。全部 EX 业务方法是单次调用；港股自动分页属于 MAC-EX 的成交封装。
 
 ```python
-from eltdx.ex import ExTdxClient
+from etdx.ex import ExTdxClient
 
 with ExTdxClient.from_best_host() as client:
     total = client.get_instrument_count()              # 全市场标的总数（无参数）
@@ -77,8 +77,8 @@ with ExTdxClient.from_best_host() as client:
 
 `ExMarket` 枚举描述支持的市场编号（期权、外汇、外盘、港基金、基金、德股、美股等，共 53 项）。
 `KNOWN_EX_MARKETS` 只是其中一部分的**中文别名表**（11 项，不含 33/34/93 等基金市场），
-它不做任何校验，不要拿它当市场白名单。默认服务器见 `eltdx.ex.KNOWN_EX_HOSTS`、
-`eltdx.ex.MAC_EX_HOSTS`。
+它不做任何校验，不要拿它当市场白名单。默认服务器见 `etdx.ex.KNOWN_EX_HOSTS`、
+`etdx.ex.MAC_EX_HOSTS`。
 
 ### 主机选择：并发探活 + 失败自动负载均衡
 
@@ -103,7 +103,7 @@ with ExTdxClient.from_best_host() as client:
    失败后会**并发重探**剩余主机，所以一次失败不会退化成 `15 × timeout` 的串行盲试。
 
 ```python
-from eltdx.ex import ExTdxClient
+from etdx.ex import ExTdxClient
 
 with ExTdxClient() as c:             # 自动并发探活并选中可用主机
     print(c.host, c.healthy_hosts)   # 例：150.158.20.127 ['150.158.20.127']
@@ -142,7 +142,7 @@ client.refresh_hosts()                      # 手动并发重探并重排优先�
 
 ```bash
 # 方式 1：环境变量（逗号 / 分号 / 空白分隔）
-export ELTDX_EX_HOSTS="203.0.113.10,198.51.100.7"
+export ETDX_EX_HOSTS="203.0.113.10,198.51.100.7"
 ```
 
 ```json
@@ -154,7 +154,7 @@ export ELTDX_EX_HOSTS="203.0.113.10,198.51.100.7"
 ```
 
 ```python
-from eltdx.ex import ExTdxClient, ex_server_file_path, load_ex_hosts, save_ex_hosts
+from etdx.ex import ExTdxClient, ex_server_file_path, load_ex_hosts, save_ex_hosts
 
 print(ex_server_file_path())        # 用户配置文件位置
 print(load_ex_hosts())              # 当前生效的主机列表
@@ -163,7 +163,7 @@ save_ex_hosts(["203.0.113.10"])     # 原子写入用户配置（权限 0600）
 
 | 项 | 说明 |
 | --- | --- |
-| `<data_dir>` | 由 `eltdx._paths.data_dir()` 决定：`ELTDX_DATA_DIR` > 平台标准位置（Windows `%LOCALAPPDATA%\eltdx`、macOS `~/Library/Application Support/eltdx`、Linux `$XDG_DATA_HOME/eltdx`）。**与安装包分离，重装/升级不会覆盖** |
+| `<data_dir>` | 由 `etdx._paths.data_dir()` 决定：`ETDX_DATA_DIR` > 平台标准位置（Windows `%LOCALAPPDATA%\etdx`、macOS `~/Library/Application Support/etdx`、Linux `$XDG_DATA_HOME/etdx`）。**与安装包分离，重装/升级不会覆盖** |
 | 主机项写法 | **裸主机名/IP**，如 `203.0.113.10`、`tdx.example.com`、`[::1]`。端口由 `ExTdxClient(port=)` 统一指定（默认 7727）——写成 `host:port` 会**明确报错**而不是静默忽略端口 |
 | 配置写坏了 | 非法 JSON、缺 `hosts` 数组、条目无效都**立刻抛 `ValueError`**，不会静默回退到默认列表 —— 否则你会以为配置生效了，实际一直在用包内列表 |
 | 默认顺序 | `DEFAULT_EX_HOSTS` 把实测能应答枚举命令的主机（见 `PROBE_VERIFIED_EX_HOSTS`）排在官方顺序之前，这样即使某条路径没走并发探活，首选也是能取数的那台 |
@@ -215,7 +215,7 @@ save_ex_hosts(["203.0.113.10"])     # 原子写入用户配置（权限 0600）
     在本次采样中超时；**MAC 命令**（`MacExClient`）有数据。
 
 ```python
-from eltdx.ex import MacExClient
+from etdx.ex import MacExClient
 
 with MacExClient.from_best_host() as c:          # 走 MAC_EX_HOSTS，端口 7727
     # 净值快照
@@ -238,7 +238,7 @@ with MacExClient.from_best_host() as c:          # 走 MAC_EX_HOSTS，端口 772
 
 !!! note "MAC 商品列表命令 0x2562 多数主站不响应"
     `goods_list()` 优先用 0x2562；实测内置主站对**任何** market 都只回 2 字节
-    `0000`（`total=0`）。eltdx 会自动退回 EX 元数据（`GetExInstrumentInfoCmd`）
+    `0000`（`total=0`）。etdx 会自动退回 EX 元数据（`GetExInstrumentInfoCmd`）
     实现，元数据也不可用时仍可能返回空或抛出异常；`goods_count(market)` 同样会自动退回二分计数。
     需要「代码 + 名称」成对数据时请直接用 `instruments()`——`GoodsItem` 的
     `name` 字段存的是**代码**（与 0x2562 协议语义一致），不含中文名。
@@ -256,7 +256,7 @@ with MacExClient.from_best_host() as c:          # 走 MAC_EX_HOSTS，端口 772
 | `SG_STOCK` | 78 | 15 | 1392 | `1A0`（Katrina集团）、`1B1`（HC SURGICAL） |
 
 ```python
-from eltdx.ex import MacExClient
+from etdx.ex import MacExClient
 
 with MacExClient.from_best_host() as c:
     n = c.goods_count(74)                                # 13409
@@ -290,12 +290,12 @@ with MacExClient.from_best_host() as c:
   不要用 `ExTdxClient` 的 quote / bars 命令。
 
 
-## MAC 协议 `eltdx.mac.MacClient`
+## MAC 协议 `etdx.mac.MacClient`
 
 [全部 23 个业务方法与别名](extended/README.md#mac7709) · [连接与主机](extended/mac-连接与主机.md)。
 
 ```python
-from eltdx.mac import MacClient, Period, Adjust, Category, SortType
+from etdx.mac import MacClient, Period, Adjust, Category, SortType
 
 with MacClient() as client:
     quotes = client.get_stock_quotes([(0, "000001"), (1, "600000")])   # 此例市场编号 0=深、1=沪
@@ -324,16 +324,16 @@ with MacClient() as client:
 
 `mac/adjust.py` 提供本地前复权兜底：当服务端复权价格非正或非有限，且配置 xdxr_provider、重算结果有效时，用「不复权 K 线 + XDXR」重算前复权；未配置或重算无效时保留原结果（`apply_forward_adjust` / `compute_forward_factor` / `has_bad_prices`）。
 
-默认服务器见 `eltdx.mac.MAC_HOSTS`（端口 7709）。市场价格/涨跌停等规则由
-`eltdx.mac.price_rules` 提供（市场编号同样为 0=深 1=沪）。
+默认服务器见 `etdx.mac.MAC_HOSTS`（端口 7709）。市场价格/涨跌停等规则由
+`etdx.mac.price_rules` 提供（市场编号同样为 0=深 1=沪）。
 
-## MAC-EX `eltdx.ex.MacExClient`
+## MAC-EX `etdx.ex.MacExClient`
 
 [全部 13 个业务方法](extended/README.md#mac-ex7727) · [连接与主机](extended/macex-连接与主机.md)。
 
 ```python
-from eltdx.ex import MacExClient
-from eltdx.mac import Period, Adjust
+from etdx.ex import MacExClient
+from etdx.mac import Period, Adjust
 
 with MacExClient.from_best_host() as c:            # 走 MAC_EX_HOSTS，端口 7727
     # 代码 + 名称（推荐用它枚举标的）
@@ -393,8 +393,8 @@ with MacExClient.from_best_host() as c:            # 走 MAC_EX_HOSTS，端口 7
 每个品种三个连续代码（共 69 个）。
 
 ```python
-from eltdx.ex import MacExClient
-from eltdx.mac import Period
+from etdx.ex import MacExClient
+from etdx.mac import Period
 
 with MacExClient("116.205.135.205", 7727, 10.0) as c:
     # 沪金主连分时（555 个点：21:00 夜盘 → 14:59 日盘）
@@ -428,5 +428,5 @@ with MacExClient("116.205.135.205", 7727, 10.0) as c:
 
 - 三个子包均为**纯 Python 同步实现**，只依赖标准库；不提供 asyncio 版本。
 - 业务结果包括 dataclass、列表、字典、整数、bytes / bytearray 等，不是 DataFrame；具体类型以单页签名为准。
-- 连接可用 `with` 管理；`MacExClient` 的默认服务器见 `eltdx.ex.MAC_EX_HOSTS`。
+- 连接可用 `with` 管理；`MacExClient` 的默认服务器见 `etdx.ex.MAC_EX_HOSTS`。
 - `MacClient` 已提供 `from_best_host` / `ping_all` / `ensure_connected`；没有 `get_stock_kline_with_indicators`。分时和成交别名见各自单页。

@@ -9,8 +9,8 @@ import pytest
 
 
 ROOT = Path(__file__).parents[2]
-ABI = ROOT / "src" / "eltdx" / "_native_abi.py"
-ADAPTER = ROOT / "src" / "eltdx" / "transport" / "native.py"
+ABI = ROOT / "src" / "etdx" / "_native_abi.py"
+ADAPTER = ROOT / "src" / "etdx" / "transport" / "native.py"
 
 
 def _source(path: Path) -> str:
@@ -73,8 +73,8 @@ class NativeError(Exception):
 
 
 def test_controlled_raw_push_overflow_preserves_cumulative_count_and_projection() -> None:
-    from eltdx.exceptions import PushOverflowError
-    from eltdx.transport.native import call_native
+    from etdx.exceptions import PushOverflowError
+    from etdx.transport.native import call_native
 
     message = "7709 push buffer overflow; 17 frame(s) dropped"
     private = NativeError("PushOverflow", message, [("dropped_total", "17")])
@@ -90,8 +90,8 @@ def _raise_native(error: BaseException) -> None:
 
 
 def test_native_error_without_cause_does_not_expose_private_wrapper() -> None:
-    from eltdx.exceptions import ProtocolError
-    from eltdx.transport.native import call_native
+    from etdx.exceptions import ProtocolError
+    from etdx.transport.native import call_native
 
     private = NativeError(
         "Protocol",
@@ -106,8 +106,8 @@ def test_native_error_without_cause_does_not_expose_private_wrapper() -> None:
 
 
 def test_native_error_preserves_genuine_existing_cause() -> None:
-    from eltdx.exceptions import ProtocolError
-    from eltdx.transport.native import call_native
+    from etdx.exceptions import ProtocolError
+    from etdx.transport.native import call_native
 
     cleanup_error = RuntimeError("cleanup failed")
     private = NativeError(

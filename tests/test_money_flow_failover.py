@@ -13,11 +13,11 @@ from datetime import date
 
 import pytest
 
-from eltdx.api import money_flow as api_module
-from eltdx.api.money_flow import MoneyFlowApi
-from eltdx.exceptions import TransportError
-from eltdx.models import MoneyFlowBatch, MoneyFlowBlock, MoneyFlowDaily
-from eltdx.protocol.constants import TYPE_MONEY_FLOW
+from etdx.api import money_flow as api_module
+from etdx.api.money_flow import MoneyFlowApi
+from etdx.exceptions import TransportError
+from etdx.models import MoneyFlowBatch, MoneyFlowBlock, MoneyFlowDaily
+from etdx.protocol.constants import TYPE_MONEY_FLOW
 
 HOSTS = ("h1:7709", "h2:7709", "h3:7709")
 

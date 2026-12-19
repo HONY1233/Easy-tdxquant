@@ -4,28 +4,28 @@
 ae11c2a feat(protocol): add explicit precision contexts and raw record ranges
 ## Stat
  .../sdd/development-plan/task-09-report.md         | 144 ++++++
- crates/eltdx-protocol/src/commands/auctions.rs     |  33 +-
- crates/eltdx-protocol/src/commands/corporate.rs    |  68 ++-
- .../eltdx-protocol/src/commands/delisted_bars.rs   |  38 +-
+ crates/etdx-protocol/src/commands/auctions.rs     |  33 +-
+ crates/etdx-protocol/src/commands/corporate.rs    |  68 ++-
+ .../etdx-protocol/src/commands/delisted_bars.rs   |  38 +-
  .../src/commands/history_fund_flow.rs              |  48 +-
- crates/eltdx-protocol/src/commands/klines.rs       |  39 +-
- crates/eltdx-protocol/src/commands/limits.rs       |  33 +-
- crates/eltdx-protocol/src/commands/minutes.rs      | 152 +++++-
- crates/eltdx-protocol/src/commands/money_flow.rs   |  34 +-
- crates/eltdx-protocol/src/commands/quotes.rs       | 204 ++++++--
- crates/eltdx-protocol/src/commands/resources.rs    |  32 +-
- crates/eltdx-protocol/src/commands/security.rs     |  25 +-
- crates/eltdx-protocol/src/commands/session.rs      |  41 +-
- crates/eltdx-protocol/src/commands/trades.rs       |  68 ++-
- crates/eltdx-protocol/src/context.rs               | 193 +++++++
- crates/eltdx-protocol/src/context_tests.rs         | 555 +++++++++++++++++++++
- crates/eltdx-protocol/src/lib.rs                   |   2 +
- crates/eltdx-protocol/src/response.rs              | 112 +++++
- crates/eltdx-protocol/src/unit.rs                  |  18 +-
- crates/eltdx/Cargo.toml                            |   1 +
- crates/eltdx/src/hq/decode.rs                      | 152 ++++++
- crates/eltdx/src/hq/mod.rs                         |   1 +
- crates/eltdx/tests/precision_isolation.rs          |  96 ++++
+ crates/etdx-protocol/src/commands/klines.rs       |  39 +-
+ crates/etdx-protocol/src/commands/limits.rs       |  33 +-
+ crates/etdx-protocol/src/commands/minutes.rs      | 152 +++++-
+ crates/etdx-protocol/src/commands/money_flow.rs   |  34 +-
+ crates/etdx-protocol/src/commands/quotes.rs       | 204 ++++++--
+ crates/etdx-protocol/src/commands/resources.rs    |  32 +-
+ crates/etdx-protocol/src/commands/security.rs     |  25 +-
+ crates/etdx-protocol/src/commands/session.rs      |  41 +-
+ crates/etdx-protocol/src/commands/trades.rs       |  68 ++-
+ crates/etdx-protocol/src/context.rs               | 193 +++++++
+ crates/etdx-protocol/src/context_tests.rs         | 555 +++++++++++++++++++++
+ crates/etdx-protocol/src/lib.rs                   |   2 +
+ crates/etdx-protocol/src/response.rs              | 112 +++++
+ crates/etdx-protocol/src/unit.rs                  |  18 +-
+ crates/etdx/Cargo.toml                            |   1 +
+ crates/etdx/src/hq/decode.rs                      | 152 ++++++
+ crates/etdx/src/hq/mod.rs                         |   1 +
+ crates/etdx/tests/precision_isolation.rs          |  96 ++++
  23 files changed, 1931 insertions(+), 158 deletions(-)
 ## Diff (40 lines context)
 diff --git a/.superpowers/sdd/development-plan/task-09-report.md b/.superpowers/sdd/development-plan/task-09-report.md
@@ -101,13 +101,13 @@ index 0000000..90bc75f
 +
 +## Owned files
 +
-+- `crates/eltdx-protocol/src/context.rs`
-+- `crates/eltdx-protocol/src/context_tests.rs`
-+- `crates/eltdx-protocol/src/{lib,response,unit}.rs`
-+- `crates/eltdx-protocol/src/commands/{auctions,corporate,delisted_bars,history_fund_flow,klines,limits,minutes,money_flow,quotes,resources,security,session,trades}.rs`
-+- `crates/eltdx/Cargo.toml` (one authorized dependency line)
-+- `crates/eltdx/src/hq/{decode,mod}.rs`
-+- `crates/eltdx/tests/precision_isolation.rs`
++- `crates/etdx-protocol/src/context.rs`
++- `crates/etdx-protocol/src/context_tests.rs`
++- `crates/etdx-protocol/src/{lib,response,unit}.rs`
++- `crates/etdx-protocol/src/commands/{auctions,corporate,delisted_bars,history_fund_flow,klines,limits,minutes,money_flow,quotes,resources,security,session,trades}.rs`
++- `crates/etdx/Cargo.toml` (one authorized dependency line)
++- `crates/etdx/src/hq/{decode,mod}.rs`
++- `crates/etdx/tests/precision_isolation.rs`
 +- This report.
 +
 +No edits were made to SDK root lib/session/operation/executor or runtime files;
@@ -178,10 +178,10 @@ index 0000000..90bc75f
 +- Source inspection cannot establish compilation or runtime correctness. All
 +  authored cases and appropriate workspace checks remain for the controller's
 +  unified validation after all T01–T30 implementation code is complete.
-diff --git a/crates/eltdx-protocol/src/commands/auctions.rs b/crates/eltdx-protocol/src/commands/auctions.rs
+diff --git a/crates/etdx-protocol/src/commands/auctions.rs b/crates/etdx-protocol/src/commands/auctions.rs
 index c238f0e..3ef9d63 100644
---- a/crates/eltdx-protocol/src/commands/auctions.rs
-+++ b/crates/eltdx-protocol/src/commands/auctions.rs
+--- a/crates/etdx-protocol/src/commands/auctions.rs
++++ b/crates/etdx-protocol/src/commands/auctions.rs
 @@ -1,40 +1,41 @@
 +use crate::context::{ParseContext, ParseOptions, RecordRange};
  use bytes::Bytes;
@@ -453,10 +453,10 @@ index c238f0e..3ef9d63 100644
              500,
              false,
          )?;
-diff --git a/crates/eltdx-protocol/src/commands/corporate.rs b/crates/eltdx-protocol/src/commands/corporate.rs
+diff --git a/crates/etdx-protocol/src/commands/corporate.rs b/crates/etdx-protocol/src/commands/corporate.rs
 index 3748638..ce7d0ce 100644
---- a/crates/eltdx-protocol/src/commands/corporate.rs
-+++ b/crates/eltdx-protocol/src/commands/corporate.rs
+--- a/crates/etdx-protocol/src/commands/corporate.rs
++++ b/crates/etdx-protocol/src/commands/corporate.rs
 @@ -1,40 +1,41 @@
 +use crate::context::{ParseContext, ParseOptions, RecordRange};
  use bytes::Bytes;
@@ -1094,10 +1094,10 @@ index 3748638..ce7d0ce 100644
      }
  }
  
-diff --git a/crates/eltdx-protocol/src/commands/delisted_bars.rs b/crates/eltdx-protocol/src/commands/delisted_bars.rs
+diff --git a/crates/etdx-protocol/src/commands/delisted_bars.rs b/crates/etdx-protocol/src/commands/delisted_bars.rs
 index 9ae1f3a..1445de8 100644
---- a/crates/eltdx-protocol/src/commands/delisted_bars.rs
-+++ b/crates/eltdx-protocol/src/commands/delisted_bars.rs
+--- a/crates/etdx-protocol/src/commands/delisted_bars.rs
++++ b/crates/etdx-protocol/src/commands/delisted_bars.rs
 @@ -1,230 +1,244 @@
 +use crate::context::{ParseContext, ParseOptions, RecordRange};
  use bytes::Bytes;
@@ -1355,10 +1355,10 @@ index 9ae1f3a..1445de8 100644
          Ok(())
      }
  }
-diff --git a/crates/eltdx-protocol/src/commands/history_fund_flow.rs b/crates/eltdx-protocol/src/commands/history_fund_flow.rs
+diff --git a/crates/etdx-protocol/src/commands/history_fund_flow.rs b/crates/etdx-protocol/src/commands/history_fund_flow.rs
 index cdfdf1d..31c979f 100644
---- a/crates/eltdx-protocol/src/commands/history_fund_flow.rs
-+++ b/crates/eltdx-protocol/src/commands/history_fund_flow.rs
+--- a/crates/etdx-protocol/src/commands/history_fund_flow.rs
++++ b/crates/etdx-protocol/src/commands/history_fund_flow.rs
 @@ -1,212 +1,232 @@
 +use crate::context::{ParseContext, ParseOptions, RecordRange};
  use bytes::Bytes;
@@ -1606,10 +1606,10 @@ index cdfdf1d..31c979f 100644
          assert_eq!(frame.data.len(), 42);
          // The first 16 bytes stay byte-identical to the reference body
          // (market, code, category, parameter, start, count); the shared frame
-diff --git a/crates/eltdx-protocol/src/commands/klines.rs b/crates/eltdx-protocol/src/commands/klines.rs
+diff --git a/crates/etdx-protocol/src/commands/klines.rs b/crates/etdx-protocol/src/commands/klines.rs
 index f8432ec..c4411bb 100644
---- a/crates/eltdx-protocol/src/commands/klines.rs
-+++ b/crates/eltdx-protocol/src/commands/klines.rs
+--- a/crates/etdx-protocol/src/commands/klines.rs
++++ b/crates/etdx-protocol/src/commands/klines.rs
 @@ -1,40 +1,41 @@
 +use crate::context::{ParseContext, ParseOptions, RecordRange};
  use bytes::Bytes;
@@ -1950,10 +1950,10 @@ index f8432ec..c4411bb 100644
      }
  
      #[test]
-diff --git a/crates/eltdx-protocol/src/commands/limits.rs b/crates/eltdx-protocol/src/commands/limits.rs
+diff --git a/crates/etdx-protocol/src/commands/limits.rs b/crates/etdx-protocol/src/commands/limits.rs
 index 85e1bbb..3b9e86e 100644
---- a/crates/eltdx-protocol/src/commands/limits.rs
-+++ b/crates/eltdx-protocol/src/commands/limits.rs
+--- a/crates/etdx-protocol/src/commands/limits.rs
++++ b/crates/etdx-protocol/src/commands/limits.rs
 @@ -1,153 +1,164 @@
 +use crate::context::{ParseContext, ParseOptions, RecordRange};
  use bytes::Bytes;
@@ -2130,10 +2130,10 @@ index 85e1bbb..3b9e86e 100644
          Ok(())
      }
  }
-diff --git a/crates/eltdx-protocol/src/commands/minutes.rs b/crates/eltdx-protocol/src/commands/minutes.rs
+diff --git a/crates/etdx-protocol/src/commands/minutes.rs b/crates/etdx-protocol/src/commands/minutes.rs
 index 1b62209..e7cd1e0 100644
---- a/crates/eltdx-protocol/src/commands/minutes.rs
-+++ b/crates/eltdx-protocol/src/commands/minutes.rs
+--- a/crates/etdx-protocol/src/commands/minutes.rs
++++ b/crates/etdx-protocol/src/commands/minutes.rs
 @@ -1,48 +1,49 @@
 +use crate::context::{ParseContext, ParseOptions, RecordRange};
  use bytes::Bytes;
@@ -2948,10 +2948,10 @@ index 1b62209..e7cd1e0 100644
          assert_eq!(
              &today.data[..],
              &bytes_from_hex("000030303030303100000093")?
-diff --git a/crates/eltdx-protocol/src/commands/money_flow.rs b/crates/eltdx-protocol/src/commands/money_flow.rs
+diff --git a/crates/etdx-protocol/src/commands/money_flow.rs b/crates/etdx-protocol/src/commands/money_flow.rs
 index 73eb231..e698968 100644
---- a/crates/eltdx-protocol/src/commands/money_flow.rs
-+++ b/crates/eltdx-protocol/src/commands/money_flow.rs
+--- a/crates/etdx-protocol/src/commands/money_flow.rs
++++ b/crates/etdx-protocol/src/commands/money_flow.rs
 @@ -1,256 +1,278 @@
 +use crate::context::{ParseContext, ParseOptions, RecordRange};
  use bytes::Bytes;
@@ -3237,10 +3237,10 @@ index 73eb231..e698968 100644
              let offset = record + 4 + index * 4;
              payload[offset..offset + 4].copy_from_slice(&packed.to_le_bytes());
          }
-diff --git a/crates/eltdx-protocol/src/commands/quotes.rs b/crates/eltdx-protocol/src/commands/quotes.rs
+diff --git a/crates/etdx-protocol/src/commands/quotes.rs b/crates/etdx-protocol/src/commands/quotes.rs
 index 5b0eda3..6e43e78 100644
---- a/crates/eltdx-protocol/src/commands/quotes.rs
-+++ b/crates/eltdx-protocol/src/commands/quotes.rs
+--- a/crates/etdx-protocol/src/commands/quotes.rs
++++ b/crates/etdx-protocol/src/commands/quotes.rs
 @@ -1,48 +1,49 @@
 +use crate::context::{ParseContext, ParseOptions, RecordRange};
  use bytes::Bytes;
@@ -4408,10 +4408,10 @@ index 5b0eda3..6e43e78 100644
              Ok(frame) if frame.data.as_ref() == [1, 0, 0, b'0', b'0', b'0', b'0', b'0', b'1', 0, 0, 0, 0]
          ));
  
-diff --git a/crates/eltdx-protocol/src/commands/resources.rs b/crates/eltdx-protocol/src/commands/resources.rs
+diff --git a/crates/etdx-protocol/src/commands/resources.rs b/crates/etdx-protocol/src/commands/resources.rs
 index 90333e6..3977226 100644
---- a/crates/eltdx-protocol/src/commands/resources.rs
-+++ b/crates/eltdx-protocol/src/commands/resources.rs
+--- a/crates/etdx-protocol/src/commands/resources.rs
++++ b/crates/etdx-protocol/src/commands/resources.rs
 @@ -1,167 +1,193 @@
 +use crate::context::{ParseContext, ParseOptions, RecordRange};
  use bytes::Bytes;
@@ -4609,10 +4609,10 @@ index 90333e6..3977226 100644
  #[derive(Clone, Debug, Eq, PartialEq)]
  pub struct BlockMetaRequest {
      filename: String,
-diff --git a/crates/eltdx-protocol/src/commands/security.rs b/crates/eltdx-protocol/src/commands/security.rs
+diff --git a/crates/etdx-protocol/src/commands/security.rs b/crates/etdx-protocol/src/commands/security.rs
 index d3cb7ac..d4fdba6 100644
---- a/crates/eltdx-protocol/src/commands/security.rs
-+++ b/crates/eltdx-protocol/src/commands/security.rs
+--- a/crates/etdx-protocol/src/commands/security.rs
++++ b/crates/etdx-protocol/src/commands/security.rs
 @@ -1,40 +1,42 @@
 +use bytes::Bytes;
 +use crate::context::{ParseContext, ParseOptions, RecordRange};
@@ -4841,10 +4841,10 @@ index d3cb7ac..d4fdba6 100644
      }
      if market == Market::Shenzhen
          && (["000", "001", "002", "003", "004"]
-diff --git a/crates/eltdx-protocol/src/commands/session.rs b/crates/eltdx-protocol/src/commands/session.rs
+diff --git a/crates/etdx-protocol/src/commands/session.rs b/crates/etdx-protocol/src/commands/session.rs
 index 711a185..ac7d98c 100644
---- a/crates/eltdx-protocol/src/commands/session.rs
-+++ b/crates/eltdx-protocol/src/commands/session.rs
+--- a/crates/etdx-protocol/src/commands/session.rs
++++ b/crates/etdx-protocol/src/commands/session.rs
 @@ -1,134 +1,165 @@
 +use crate::context::{ParseContext, ParseOptions};
  use bytes::Bytes;
@@ -5016,10 +5016,10 @@ index 711a185..ac7d98c 100644
          let handshake = HandshakeRequest.frame(1).encode();
          let heartbeat = HeartbeatRequest.frame(2).encode();
  
-diff --git a/crates/eltdx-protocol/src/commands/trades.rs b/crates/eltdx-protocol/src/commands/trades.rs
+diff --git a/crates/etdx-protocol/src/commands/trades.rs b/crates/etdx-protocol/src/commands/trades.rs
 index 3aad959..505c866 100644
---- a/crates/eltdx-protocol/src/commands/trades.rs
-+++ b/crates/eltdx-protocol/src/commands/trades.rs
+--- a/crates/etdx-protocol/src/commands/trades.rs
++++ b/crates/etdx-protocol/src/commands/trades.rs
 @@ -1,40 +1,41 @@
 +use crate::context::{ParseContext, ParseOptions, RecordRange};
  use std::{borrow::Cow, sync::Arc};
@@ -5396,11 +5396,11 @@ index 3aad959..505c866 100644
      Ok(())
  }
  
-diff --git a/crates/eltdx-protocol/src/context.rs b/crates/eltdx-protocol/src/context.rs
+diff --git a/crates/etdx-protocol/src/context.rs b/crates/etdx-protocol/src/context.rs
 new file mode 100644
 index 0000000..88ef1cc
 --- /dev/null
-+++ b/crates/eltdx-protocol/src/context.rs
++++ b/crates/etdx-protocol/src/context.rs
 @@ -0,0 +1,193 @@
 +//! Explicit precision and diagnostic retention for one immutable decode context.
 +
@@ -5595,11 +5595,11 @@ index 0000000..88ef1cc
 +#[cfg(test)]
 +#[path = "context_tests.rs"]
 +mod tests;
-diff --git a/crates/eltdx-protocol/src/context_tests.rs b/crates/eltdx-protocol/src/context_tests.rs
+diff --git a/crates/etdx-protocol/src/context_tests.rs b/crates/etdx-protocol/src/context_tests.rs
 new file mode 100644
 index 0000000..2bafca4
 --- /dev/null
-+++ b/crates/eltdx-protocol/src/context_tests.rs
++++ b/crates/etdx-protocol/src/context_tests.rs
 @@ -0,0 +1,555 @@
 +//! Synthetic wire layouts: these are independent parser contract examples,
 +//! not captures or proof that an unverified command is deployed by a server.
@@ -6156,10 +6156,10 @@ index 0000000..2bafca4
 +    assert_eq!(retained.raw_payload.as_ptr(), payload.as_ptr());
 +    Ok(())
 +}
-diff --git a/crates/eltdx-protocol/src/lib.rs b/crates/eltdx-protocol/src/lib.rs
+diff --git a/crates/etdx-protocol/src/lib.rs b/crates/etdx-protocol/src/lib.rs
 index 1821c58..cfb617c 100644
---- a/crates/eltdx-protocol/src/lib.rs
-+++ b/crates/eltdx-protocol/src/lib.rs
+--- a/crates/etdx-protocol/src/lib.rs
++++ b/crates/etdx-protocol/src/lib.rs
 @@ -1,16 +1,18 @@
  #![forbid(unsafe_code)]
  
@@ -6179,10 +6179,10 @@ index 1821c58..cfb617c 100644
 +pub use context::{ParseOptions, ParseRawPolicy, PricePrecisionSource, RecordEncoding, RecordRange};
  pub use request::CommandRequest;
  pub use response::CommandResponse;
-diff --git a/crates/eltdx-protocol/src/response.rs b/crates/eltdx-protocol/src/response.rs
+diff --git a/crates/etdx-protocol/src/response.rs b/crates/etdx-protocol/src/response.rs
 index 4ea1f54..76150ef 100644
---- a/crates/eltdx-protocol/src/response.rs
-+++ b/crates/eltdx-protocol/src/response.rs
+--- a/crates/etdx-protocol/src/response.rs
++++ b/crates/etdx-protocol/src/response.rs
 @@ -1,40 +1,60 @@
 +use bytes::Bytes;
 +use crate::context::ParseOptions;
@@ -6398,10 +6398,10 @@ index 4ea1f54..76150ef 100644
          Ok(())
      }
  }
-diff --git a/crates/eltdx-protocol/src/unit.rs b/crates/eltdx-protocol/src/unit.rs
+diff --git a/crates/etdx-protocol/src/unit.rs b/crates/etdx-protocol/src/unit.rs
 index 1dac117..9546cca 100644
---- a/crates/eltdx-protocol/src/unit.rs
-+++ b/crates/eltdx-protocol/src/unit.rs
+--- a/crates/etdx-protocol/src/unit.rs
++++ b/crates/etdx-protocol/src/unit.rs
 @@ -522,98 +522,110 @@ pub fn consume_varint(payload: &[u8], offset: usize) -> Result<(i64, usize), Pro
              .checked_neg()
              .ok_or_else(|| ProtocolError::invalid_data("varint", "varint overflow"))?
@@ -6516,13 +6516,13 @@ index 1dac117..9546cca 100644
          let year = i32::from(date_packed >> 11) + 2004;
          let month = u8::try_from((date_packed % 2048) / 100)
              .map_err(|_| ProtocolError::invalid_data("kline time", "invalid month"))?;
-diff --git a/crates/eltdx/Cargo.toml b/crates/eltdx/Cargo.toml
+diff --git a/crates/etdx/Cargo.toml b/crates/etdx/Cargo.toml
 index 79da7c8..1741131 100644
---- a/crates/eltdx/Cargo.toml
-+++ b/crates/eltdx/Cargo.toml
+--- a/crates/etdx/Cargo.toml
++++ b/crates/etdx/Cargo.toml
 @@ -1,24 +1,25 @@
  [package]
- name = "eltdx"
+ name = "etdx"
  version.workspace = true
  edition.workspace = true
  rust-version.workspace = true
@@ -6540,28 +6540,28 @@ index 79da7c8..1741131 100644
  
  [dependencies]
 +bytes.workspace = true
- eltdx-protocol = { path = "../eltdx-protocol" }
- eltdx-runtime = { path = "../eltdx-runtime" }
+ etdx-protocol = { path = "../etdx-protocol" }
+ etdx-runtime = { path = "../etdx-runtime" }
  serde = { workspace = true, optional = true }
  
  [lints]
  workspace = true
-diff --git a/crates/eltdx/src/hq/decode.rs b/crates/eltdx/src/hq/decode.rs
+diff --git a/crates/etdx/src/hq/decode.rs b/crates/etdx/src/hq/decode.rs
 new file mode 100644
 index 0000000..ed3f9e4
 --- /dev/null
-+++ b/crates/eltdx/src/hq/decode.rs
++++ b/crates/etdx/src/hq/decode.rs
 @@ -0,0 +1,152 @@
 +//! The HQ boundary between owned runtime replies and context-aware protocol data.
 +
 +use bytes::Bytes;
-+use eltdx_protocol::frame::ResponseFrame;
-+use eltdx_protocol::{
++use etdx_protocol::frame::ResponseFrame;
++use etdx_protocol::{
 +    CommandRequest, CommandResponse, ParseOptions, ParseRawPolicy, PricePrecisionSource,
 +    ProtocolError, RecordRange,
 +};
-+use eltdx_runtime::slot::{EngineEpoch, GenerationId, RequestId, SlotId};
-+use eltdx_runtime::RawReply;
++use etdx_runtime::slot::{EngineEpoch, GenerationId, RequestId, SlotId};
++use etdx_runtime::RawReply;
 +
 +use crate::RawPolicy;
 +
@@ -6644,8 +6644,8 @@ index 0000000..ed3f9e4
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
-+    use eltdx_protocol::commands::session::{HeartbeatRequest, TYPE_HEARTBEAT};
-+    use eltdx_protocol::unit::NormalizedCode;
++    use etdx_protocol::commands::session::{HeartbeatRequest, TYPE_HEARTBEAT};
++    use etdx_protocol::unit::NormalizedCode;
 +
 +    struct NoPrecision;
 +    impl PricePrecisionSource for NoPrecision {
@@ -6653,7 +6653,7 @@ index 0000000..ed3f9e4
 +    }
 +
 +    // Synthetic framing: tests retention and identity, not live-server provenance.
-+    fn heartbeat() -> Result<RawReply, eltdx_runtime::RuntimeError> {
++    fn heartbeat() -> Result<RawReply, etdx_runtime::RuntimeError> {
 +        Ok(RawReply {
 +            request: CommandRequest::Heartbeat(HeartbeatRequest),
 +            response: ResponseFrame {
@@ -6704,18 +6704,18 @@ index 0000000..ed3f9e4
 +        Ok(())
 +    }
 +}
-diff --git a/crates/eltdx/src/hq/mod.rs b/crates/eltdx/src/hq/mod.rs
+diff --git a/crates/etdx/src/hq/mod.rs b/crates/etdx/src/hq/mod.rs
 index 2bb9f74..df08fa4 100644
---- a/crates/eltdx/src/hq/mod.rs
-+++ b/crates/eltdx/src/hq/mod.rs
+--- a/crates/etdx/src/hq/mod.rs
++++ b/crates/etdx/src/hq/mod.rs
 @@ -1 +1,2 @@
 +pub(crate) mod decode;
  pub(crate) mod executor;
-diff --git a/crates/eltdx/tests/precision_isolation.rs b/crates/eltdx/tests/precision_isolation.rs
+diff --git a/crates/etdx/tests/precision_isolation.rs b/crates/etdx/tests/precision_isolation.rs
 new file mode 100644
 index 0000000..fca83cf
 --- /dev/null
-+++ b/crates/eltdx/tests/precision_isolation.rs
++++ b/crates/etdx/tests/precision_isolation.rs
 @@ -0,0 +1,96 @@
 +//! Source-level integration cases for operation-captured immutable precision.
 +//! The payload is synthetic; metadata owner/store installation belongs to T10.
@@ -6723,10 +6723,10 @@ index 0000000..fca83cf
 +use std::sync::{Arc, Barrier};
 +
 +use bytes::Bytes;
-+use eltdx_protocol::commands::minutes::{TodayIntradayRequest, DEFAULT_TODAY_RESERVED_TAIL};
-+use eltdx_protocol::commands::security::{parse_security_list_payload_with_context, CODE_RECORD_SIZE};
-+use eltdx_protocol::unit::{Market, NormalizedCode};
-+use eltdx_protocol::{
++use etdx_protocol::commands::minutes::{TodayIntradayRequest, DEFAULT_TODAY_RESERVED_TAIL};
++use etdx_protocol::commands::security::{parse_security_list_payload_with_context, CODE_RECORD_SIZE};
++use etdx_protocol::unit::{Market, NormalizedCode};
++use etdx_protocol::{
 +    CommandRequest, CommandResponse, ParseOptions, ParseRawPolicy, PricePrecisionSource, ProtocolError,
 +};
 +
@@ -6772,7 +6772,7 @@ index 0000000..fca83cf
 +    let code = NormalizedCode::parse("sh600996")?;
 +    let a = CapturedPrecision { code: code.clone(), decimal: 2 };
 +    let b = CapturedPrecision { code: code.clone(), decimal: 3 };
-+    let before = eltdx_protocol::unit::security_decimal(&code);
++    let before = etdx_protocol::unit::security_decimal(&code);
 +    for _ in 0..8 {
 +        assert_eq!(decode_page(&a, ParseRawPolicy::Omit)?.0, 50);
 +        assert_eq!(decode_page(&b, ParseRawPolicy::RetainPayload)?.0, 5);
@@ -6784,7 +6784,7 @@ index 0000000..fca83cf
 +        let options = ParseOptions { price_precision: &a, raw: ParseRawPolicy::Omit };
 +        let rows = parse_security_list_payload_with_context(Bytes::from(payload), Market::Shanghai, &options)?;
 +        assert_eq!(rows[0].decimal, 4);
-+        assert_eq!(eltdx_protocol::unit::security_decimal(&code), before);
++        assert_eq!(etdx_protocol::unit::security_decimal(&code), before);
 +        assert_eq!(decode_page(&b, ParseRawPolicy::Omit)?.0, 5);
 +        assert_eq!(decode_page(&a, ParseRawPolicy::RetainPayload)?.0, 50);
 +    }

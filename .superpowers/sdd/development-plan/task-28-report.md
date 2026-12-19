@@ -3,7 +3,7 @@
 ## Stage 1 — external consumers and executable matrix sources (stage109)
 
 Base55814ea,2026-11-17. Authored standalone extension.rs using only std/public
-eltdx: EX independent92-byte setup plus markets/count/directory/quote and raw;
+etdx: EX independent92-byte setup plus markets/count/directory/quote and raw;
 MAC all3 setup packets/nonempty selected fields/unknown slot/raw; MAC-EX exact
 login/head rewrite/default7 fields with explicit synthetic-only reply rules.
 Fragmented responses, bounded peer accept/read/write, close on operation error,

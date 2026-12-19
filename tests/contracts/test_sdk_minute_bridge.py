@@ -5,10 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.api.minutes import MinuteApi
-from eltdx.client import TdxClient
-from eltdx.protocol.unit import normalize_code
-from eltdx.transport import SocketTransport
+from etdx.api.minutes import MinuteApi
+from etdx.client import TdxClient
+from etdx.protocol.unit import normalize_code
+from etdx.transport import SocketTransport
 
 
 class NativeMinutes:
@@ -92,7 +92,7 @@ def test_native_minute_batch_keeps_normalized_first_occurrence_order() -> None:
 
 
 def test_native_minute_explicit_batch_size_retains_original_worker_count(monkeypatch) -> None:
-    import eltdx.api.minutes as module
+    import etdx.api.minutes as module
 
     workers = []
 

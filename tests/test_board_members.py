@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 
-from eltdx import F10Client
-from eltdx.f10 import parse_tqlex_response
+from etdx import F10Client
+from etdx.f10 import parse_tqlex_response
 
 _COLUMNS = ["N001", "N002", "sc", "N003", "N004", "N005", "N006", "N007", "N008"]
 

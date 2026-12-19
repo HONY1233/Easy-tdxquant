@@ -5,11 +5,11 @@ from datetime import date, datetime
 
 import pytest
 
-from eltdx import _native_models
-from eltdx.api.trades import TradeApi
-from eltdx.client import TdxClient
-from eltdx.models import TradeBatch, TradePage, TradeTick
-from eltdx.transport import PooledSocketTransport, SocketTransport
+from etdx import _native_models
+from etdx.api.trades import TradeApi
+from etdx.client import TdxClient
+from etdx.models import TradeBatch, TradePage, TradeTick
+from etdx.transport import PooledSocketTransport, SocketTransport
 
 
 CODE = "sh600001"
@@ -192,7 +192,7 @@ def test_trade_history_none_keeps_row_today_and_bulk_history_distinction():
 
 
 def test_native_trade_many_retains_normalization_order_dedup_and_pool_cap(monkeypatch):
-    import eltdx.api.trades as module
+    import etdx.api.trades as module
 
     capacities = []
 

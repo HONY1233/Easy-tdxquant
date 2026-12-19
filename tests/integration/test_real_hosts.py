@@ -6,9 +6,9 @@ from typing import Any
 
 import pytest
 
-from eltdx import TdxClient
-from eltdx.exceptions import ConnectionClosedError, ResponseTimeoutError
-from eltdx.protocol.constants import TYPE_FILE_CONTENT
+from etdx import TdxClient
+from etdx.exceptions import ConnectionClosedError, ResponseTimeoutError
+from etdx.protocol.constants import TYPE_FILE_CONTENT
 
 
 DEFAULT_CODES = ("sz000001", "sh600000", "bj920001")
@@ -20,12 +20,12 @@ DEFAULT_RESOURCE_PATH = "T0002/hq_cache.dat"
 
 
 def _hosts() -> list[str] | None:
-    raw = os.environ.get("ELTDX_REAL_HOSTS")
+    raw = os.environ.get("ETDX_REAL_HOSTS")
     if raw is None:
         return None
     hosts = [value.strip() for value in raw.split(",") if value.strip()]
     if not hosts:
-        raise ValueError("ELTDX_REAL_HOSTS does not contain a host")
+        raise ValueError("ETDX_REAL_HOSTS does not contain a host")
     return hosts
 
 
@@ -53,16 +53,16 @@ def _size(value: Any) -> int | None:
 
 
 def test_all_native_commands_against_real_hosts() -> None:
-    codes = tuple(os.environ.get("ELTDX_REAL_CODES", ",".join(DEFAULT_CODES)).split(","))
+    codes = tuple(os.environ.get("ETDX_REAL_CODES", ",".join(DEFAULT_CODES)).split(","))
     codes = tuple(code.strip() for code in codes if code.strip())
     if len(codes) < 3:
-        raise ValueError("ELTDX_REAL_CODES must contain Shenzhen, Shanghai, and Beijing codes")
+        raise ValueError("ETDX_REAL_CODES must contain Shenzhen, Shanghai, and Beijing codes")
     stock = codes[0]
-    etf = os.environ.get("ELTDX_REAL_ETF", DEFAULT_ETF)
-    index = os.environ.get("ELTDX_REAL_INDEX", DEFAULT_INDEX)
-    delisted_code = os.environ.get("ELTDX_REAL_DELISTED_CODE", DEFAULT_DELISTED_CODE)
-    history_date = os.environ.get("ELTDX_REAL_HISTORY_DATE", DEFAULT_HISTORY_DATE)
-    resource_path = os.environ.get("ELTDX_REAL_RESOURCE_PATH", DEFAULT_RESOURCE_PATH)
+    etf = os.environ.get("ETDX_REAL_ETF", DEFAULT_ETF)
+    index = os.environ.get("ETDX_REAL_INDEX", DEFAULT_INDEX)
+    delisted_code = os.environ.get("ETDX_REAL_DELISTED_CODE", DEFAULT_DELISTED_CODE)
+    history_date = os.environ.get("ETDX_REAL_HISTORY_DATE", DEFAULT_HISTORY_DATE)
+    resource_path = os.environ.get("ETDX_REAL_RESOURCE_PATH", DEFAULT_RESOURCE_PATH)
     external_failures: list[str] = []
     client_failures: list[str] = []
     results: dict[str, tuple[str, int | None]] = {}

@@ -10,8 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.exceptions import ProtocolError
-from eltdx.mac import commands as mac
+from etdx.exceptions import ProtocolError
+from etdx.mac import commands as mac
 
 
 def _tail():

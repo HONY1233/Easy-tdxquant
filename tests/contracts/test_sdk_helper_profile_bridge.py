@@ -6,7 +6,7 @@ from datetime import date
 
 import pytest
 
-from eltdx.helpers import core
+from etdx.helpers import core
 
 CODE = "sh" + str(600_001)
 OTHER = "sh" + str(600_002)

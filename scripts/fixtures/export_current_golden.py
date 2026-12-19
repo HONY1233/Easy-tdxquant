@@ -28,7 +28,7 @@ def _json_bytes(value: Any) -> bytes:
 
 
 def _outputs(case: Path) -> dict[str, bytes]:
-    from eltdx.protocol import (
+    from etdx.protocol import (
         build_command_frame,
         decode_response,
         parse_command_response,

@@ -6,10 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.exceptions import TransportError
-from eltdx.ex import client as ex
-from eltdx.ex import mac_client as mac_ex
-from eltdx.mac import client as mac
+from etdx.exceptions import TransportError
+from etdx.ex import client as ex
+from etdx.ex import mac_client as mac_ex
+from etdx.mac import client as mac
 
 
 def stub_connection(monkeypatch, module, events):

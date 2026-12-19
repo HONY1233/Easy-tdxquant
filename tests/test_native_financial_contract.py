@@ -6,8 +6,8 @@ import math
 import struct
 from types import SimpleNamespace
 
-from eltdx.offline import history_financial as financial
-from eltdx import financial as financial_api
+from etdx.offline import history_financial as financial
+from etdx import financial as financial_api
 
 
 def test_file_list_keeps_unicode_signed_arbitrary_precision_and_raw_fields():
@@ -94,7 +94,7 @@ def test_dat_date_comparison_precedes_zero_size_and_field_limit(monkeypatch):
 
 
 def test_dat_short_header_does_not_compare_date_or_load_extension(monkeypatch):
-    from eltdx import _native_abi
+    from etdx import _native_abi
 
     def unexpected(*args):
         raise AssertionError("short input must return before native/date work")
@@ -380,7 +380,7 @@ def test_zip_inventory_keeps_interleaved_iteration_and_filename_access():
 
 
 def test_financial_projection_preserves_iterable_unpack_errors(monkeypatch):
-    from eltdx._native_abi import load_native
+    from etdx._native_abi import load_native
 
     native = load_native()
     with pytest.raises(ValueError, match="not enough values to unpack \\(expected 4, got 3\\)"):
@@ -398,7 +398,7 @@ def test_financial_projection_preserves_iterable_unpack_errors(monkeypatch):
 
 
 def test_financial_projection_fetches_constructor_before_fields_conversion(monkeypatch):
-    from eltdx._native_abi import load_native
+    from etdx._native_abi import load_native
 
     calls = []
 
@@ -422,7 +422,7 @@ def test_financial_projection_fetches_constructor_before_fields_conversion(monke
 
 
 def test_financial_filename_date_retains_first_match_and_runtime_integer(monkeypatch):
-    from eltdx._native_abi import load_native
+    from etdx._native_abi import load_native
 
     assert load_native().financial_filename_date("gpcw20269999_20260331.zip", financial_api) == 20269999
     marker = object()
@@ -481,10 +481,10 @@ def test_local_financial_missing_path_and_case_insensitive_zip(tmp_path, monkeyp
 
 
 def test_financial_calc_constructor_keeps_lazy_arguments(monkeypatch):
-    import eltdx.client
+    import etdx.client
 
     calls = []
-    monkeypatch.setattr(eltdx.client, "TdxClient", lambda **args: calls.append(args) or args)
+    monkeypatch.setattr(etdx.client, "TdxClient", lambda **args: calls.append(args) or args)
     assert financial_api.open_calc_client("", timeout=2.5) == {
         "host": financial_api.CALC_HOSTS[0], "timeout": 2.5, "probe_hosts": False,
     }

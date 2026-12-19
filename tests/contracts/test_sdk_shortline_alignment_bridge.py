@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.helpers import shortline
-from eltdx.exceptions import ResourceFormatError, TdxStatsDateError
+from etdx.helpers import shortline
+from etdx.exceptions import ResourceFormatError, TdxStatsDateError
 
 DAY = date(2024, 6, 3)
 PREVIOUS = date(2024, 5, 31)

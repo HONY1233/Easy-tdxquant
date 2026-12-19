@@ -15,7 +15,7 @@ New SDK `src/f10/{mod,http,request,response}.rs`, supporting focused value/confi
 
 ## Authored source evidence and handoff
 
-Author meaningful public-client fixtures for HTTP and HTTPS, hostname SNI and custom trust, invalid certificate, explicit CONNECT proxy and env-proxy isolation, IPv4 failure→IPv6, partial headers/body/EOF/chunked/compressed oversize, cancellation and bounded close during each transport phase, malformed/BOM/nonobject JSON, Unicode request, route overrides and nonzero business status. Do not actually start fixture servers or run them. Deferred command: `cargo test -p eltdx --features f10 --test f10_http --locked`.
+Author meaningful public-client fixtures for HTTP and HTTPS, hostname SNI and custom trust, invalid certificate, explicit CONNECT proxy and env-proxy isolation, IPv4 failure→IPv6, partial headers/body/EOF/chunked/compressed oversize, cancellation and bounded close during each transport phase, malformed/BOM/nonobject JSON, Unicode request, route overrides and nonzero business status. Do not actually start fixture servers or run them. Deferred command: `cargo test -p etdx --features f10 --test f10_http --locked`.
 
 T20 consumes transport through one context-sharing internal request method; expose narrow internal hook rather than calling a public method that resets timeout. Legacy profile must later preserve Python's no new byte/header caps, per-wire timing, custom `_post`, URL override quirks and exceptions. Any infeasible dependency contract gets a concrete controller ruling, not an undocumented runtime Unsupported placeholder.
 

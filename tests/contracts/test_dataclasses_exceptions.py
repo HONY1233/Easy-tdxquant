@@ -6,11 +6,11 @@ import json
 from dataclasses import is_dataclass
 from datetime import date, datetime
 from pathlib import Path
-from eltdx.serialization import to_json, to_jsonable
+from etdx.serialization import to_json, to_jsonable
 
 
 def test_current_client_is_a_slots_dataclass() -> None:
-    from eltdx import TdxClient
+    from etdx import TdxClient
 
     assert is_dataclass(TdxClient)
     assert "money_flow" in TdxClient.__annotations__
@@ -19,9 +19,9 @@ def test_current_client_is_a_slots_dataclass() -> None:
 
 
 def test_current_exception_hierarchy_is_stable() -> None:
-    from eltdx.exceptions import EltdxError, ResponseTimeoutError
+    from etdx.exceptions import EtdxError, ResponseTimeoutError
 
-    assert issubclass(ResponseTimeoutError, EltdxError)
+    assert issubclass(ResponseTimeoutError, EtdxError)
 
 
 def test_serialization_contract_preserves_current_shapes() -> None:

@@ -3,14 +3,14 @@ requires = ["maturin>=1.14,<2"]
 build-backend = "maturin"
 
 [project]
-name = "eltdx"
+name = "easy-tdxquant"
 dynamic = ["version"]
 description = "通达信 7709 行情与 7615 F10 资料 Python 客户端"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
 authors = [
-  { name = "ELTDX contributors" }
+  { name = "Easy-tdxquant contributors" }
 ]
 keywords = ["tongdaxin", "tdx", "market-data", "a-share", "protocol", "f10"]
 classifiers = [
@@ -28,9 +28,9 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Documentation = "https://electkismet.github.io/eltdx/"
-Source = "https://github.com/electkismet/eltdx"
-Issues = "https://github.com/electkismet/eltdx/issues"
+Documentation = "https://hony1233.github.io/Easy-tdxquant/"
+Source = "https://github.com/HONY1233/Easy-tdxquant"
+Issues = "https://github.com/HONY1233/Easy-tdxquant/issues"
 
 [project.optional-dependencies]
 dev = [
@@ -54,16 +54,16 @@ http = [
 ]
 
 [project.scripts]
-eltdx = "eltdx.cli:main"
-eltdx-smoke = "eltdx.cli:smoke"
-eltdx-f10-smoke = "eltdx.cli:f10_smoke"
-eltdx-mcp = "eltdx.mcp:main"
-eltdx-http = "eltdx.http_server:main"
+etdx = "etdx.cli:main"
+etdx-smoke = "etdx.cli:smoke"
+etdx-f10-smoke = "etdx.cli:f10_smoke"
+etdx-mcp = "etdx.mcp:main"
+etdx-http = "etdx.http_server:main"
 
 [tool.maturin]
-manifest-path = "crates/eltdx-python/Cargo.toml"
+manifest-path = "crates/etdx-python/Cargo.toml"
 python-source = "src"
-module-name = "eltdx._native"
+module-name = "etdx._native"
 bindings = "pyo3"
 # Release workflows pass --locked explicitly. An sdist prunes non-Python workspace
 # members, so consumers must be allowed to reconcile the packaged Cargo.lock.

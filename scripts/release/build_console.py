@@ -1,6 +1,6 @@
 """Build every binary the console ships, and prove none of them is stale.
 
-`eltdx-console` produces two binaries — `eltdx-console` and `eltdx-maintain` —
+`etdx-console` produces two binaries — `etdx-console` and `etdx-maintain` —
 and building only the one you happen to be working on leaves the other silently
 behind. That is not hypothetical: a maintain binary compiled before schema v12
 refused to open a v12 database, and the failure read as a schema problem rather
@@ -28,10 +28,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-WEB = ROOT / "crates" / "eltdx-console" / "web-src"
+WEB = ROOT / "crates" / "etdx-console" / "web-src"
 BINARIES = (
-    ROOT / "target" / "release" / "eltdx-console",
-    ROOT / "target" / "release" / "eltdx-maintain",
+    ROOT / "target" / "release" / "etdx-console",
+    ROOT / "target" / "release" / "etdx-maintain",
 )
 
 
@@ -68,7 +68,7 @@ def build_web() -> None:
 
 def build_rust() -> None:
     # `--bins` is the whole point: one invocation, one revision, both binaries.
-    run(["cargo", "build", "--release", "-p", "eltdx-console", "--bins"], ROOT)
+    run(["cargo", "build", "--release", "-p", "etdx-console", "--bins"], ROOT)
 
 
 def check_drift() -> None:

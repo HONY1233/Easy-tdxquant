@@ -7,7 +7,7 @@ to accepted/migrated status or prove that the extension compiles.
 ## Public export map
 
 The public Python package retains its functions, signatures, dataclasses and
-return containers. Rust callers use `eltdx::offline` with the `offline` feature;
+return containers. Rust callers use `etdx::offline` with the `offline` feature;
 they do not load Python. The Python distribution supplies its native extension
 through the existing wheel installation path.
 
@@ -75,7 +75,7 @@ with Rust object classes.
   independently written GBBQ inverse cipher, malformed codes, truncation,
   custom hooks and path containment ordering.
 - `tests/test_offline.py`: existing public offline regression suite, unchanged.
-- `crates/eltdx/tests/offline_bars.rs`, `offline_industry.rs`, `offline_blocks.rs`,
+- `crates/etdx/tests/offline_bars.rs`, `offline_industry.rs`, `offline_blocks.rs`,
   `gbbq.rs`, `financial.rs`: typed Rust behavior and shared policy/callback cases.
 
 T23 F10/cross-source migration, authored capability manifest evidence and

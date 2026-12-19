@@ -6,8 +6,8 @@ from datetime import date, datetime, timezone, timedelta
 
 import pytest
 
-from eltdx._native_models import response_from_dto
-from eltdx.models import (
+from etdx._native_models import response_from_dto
+from etdx.models import (
     HeartbeatAck,
     KlineSeries,
     QuoteSnapshot,

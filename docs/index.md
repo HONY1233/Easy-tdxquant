@@ -5,7 +5,7 @@ hide:
   - toc
 ---
 
-<section class="catalog-app" data-interface-catalog aria-label="eltdx 接口目录">
+<section class="catalog-app" data-interface-catalog aria-label="etdx 接口目录">
   <aside class="catalog-sidebar" aria-label="接口目录导航">
     <div class="catalog-sidebar-heading">
       <span class="catalog-sidebar-icon" aria-hidden="true">&lt;/&gt;</span>
@@ -52,7 +52,7 @@ hide:
 
     <p class="interface-result-meta"><strong data-interface-result-count aria-live="polite">0</strong><span> 项结果</span></p>
 
-    <div class="interface-table" role="table" aria-label="eltdx 接口目录">
+    <div class="interface-table" role="table" aria-label="etdx 接口目录">
       <div class="interface-table-head" role="row">
         <span role="columnheader">接口 / 调用</span>
         <span role="columnheader">来源 / 目录</span>
@@ -74,7 +74,7 @@ hide:
       <p><code>扩展行情 / MAC / MAC-EX</code> 提供独立客户端，覆盖扩展标的、基金净值、外盘、报价、K 线、分时和成交；服务端支持范围见各接口文档。</p>
       <p><code>MCP</code> 是面向 Agent 的工具服务，保留独立文档，但不计入接口目录分类。</p>
       <p>v3.3.2 新增市场资讯方法及批量缺失处理，详见 <a href="releases/v3.3.2/">发布说明</a>和 <a href="BATCH_MISSING/">批量缺失处理</a>。</p>
-      <p>目录数据随静态页面发布，打开后不会连接行情主站、F10 网关或任何 eltdx 后台服务。</p>
+      <p>目录数据随静态页面发布，打开后不会连接行情主站、F10 网关或任何 etdx 后台服务。</p>
     </section>
   </div>
 </section>

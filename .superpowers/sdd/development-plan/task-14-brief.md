@@ -11,7 +11,7 @@ New SDK `src/services/{trades,auctions,money_flow}.rs`, DTO/query modules and la
 - Auction keeps server sequence with no invented fixed time window;09:25 opening-match origin is traceable.
 - Money-flow empty-result policy permits at most3 probes per code, per batch min(n,8)*3 capped24, all also under tighter shared operation budget; one code's emptiness says nothing about another.
 - Historical interval money flow is enabled by F10 T20; experimental category22 is not a stable history substitute.
-- Deferred `cargo test -p eltdx --test trades --test auctions --test money_flow --locked`.
+- Deferred `cargo test -p etdx --test trades --test auctions --test money_flow --locked`.
 
 ## Complete domain behavior
 

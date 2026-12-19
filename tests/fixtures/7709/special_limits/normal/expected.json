@@ -1,6 +1,6 @@
 {
   "$type": "dataclass",
-  "module": "eltdx.models.limit",
+  "module": "etdx.models.limit",
   "qualname": "SpecialLimitPage",
   "fields": [
     [
@@ -17,7 +17,7 @@
         "items": [
           {
             "$type": "dataclass",
-            "module": "eltdx.models.limit",
+            "module": "etdx.models.limit",
             "qualname": "SpecialLimitRecord",
             "fields": [
               [

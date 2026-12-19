@@ -8,7 +8,7 @@
 - topology为protocol→runtime→SDK；所有生产内部依赖含path+version，不残留path-only。绑定兼容关系明确，SDK生产闭包无PyO3。每个包包含完整src/license/readme，无绝对路径或未打包兄弟目录依赖。源码归档/wheel绑定完整候选SHA、lock、feature、工具链和hash。
 - 内容验证/解包consumer只引用实际解包文件。下层版本尚未发布时使用本地registry或仅对解包包施加显式patch；以后读取真实consumer lock证明patch被选中，不冒充公共registry成功。下层真实版本可解析后才执行正式publish dry-run。最终registry consumer移除全部path/patch/replace，使用SDK自己的0.x版本，不能误用workspace3.x。
 - wheel构建可使用Rust/maturin；T28安装/运行job真实没有这些工具。候选wheel文件名、平台、ABI、hash、source/包版本关系被记录；无对应wheel失败，不回退源码。普通Python用户无需编译工具，源码构建要求单独列明。没有实跑的平台/MSRV不宣称支持通过。
-- 编写注册表名称/版本只读查询脚本，末尾执行后保存日期、URL、响应。若名称冲突，以明确包名/lib名或registry决定解决，并保护use eltdx契约；不能编造名称空闲。lock只在全部代码完成后解析，当前如实标待解析。不得把cargo metadata、resolver或脚本执行冒充源码阅读。
+- 编写注册表名称/版本只读查询脚本，末尾执行后保存日期、URL、响应。若名称冲突，以明确包名/lib名或registry决定解决，并保护use etdx契约；不能编造名称空闲。lock只在全部代码完成后解析，当前如实标待解析。不得把cargo metadata、resolver或脚本执行冒充源码阅读。
 - 编写必要的包内容、来源约束、证据解析源码用例，确保consumer不静默回退repo/git路径。后续执行package/list/publish--dry-run/registry lookup/解包consumer/wheel消费；缺工具/平台标未验证，不能填假成功。
 
 ## 工作约束与报告

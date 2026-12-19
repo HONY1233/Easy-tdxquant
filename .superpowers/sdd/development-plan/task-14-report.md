@@ -12,7 +12,7 @@ Baseline `2576dca`; trade checkpoint `992ba98`. The accompanying completion comm
 | M51 | `services/auctions.rs`: series, 056A selector3/start0/limit500, Current/date dispatch | `types/auctions.rs`, `tests/auctions.rs` |
 | M52/M100 | `services/money_flow.rs`: daily_many/daily, same private per-code algorithm, 0FFC only | `types/money_flow.rs`, `tests/money_flow.rs` |
 
-Paths above are under `crates/eltdx/src/` for implementation/types and `crates/eltdx/` for tests. Additional shared changes: `client.rs`, `config.rs`, `hosts.rs`, `services/mod.rs`, `types/{mod,provenance}.rs`, `hq/{mod,executor,domains}.rs`, `operation.rs`, `operation_tests.rs`, `policy/retries.rs`; runtime physical permit in `crates/eltdx-runtime/src/engine.rs`. Test server connection counters are in `crates/eltdx/tests/support/hq_server.rs`. Fixture clarification is in `tests/fixtures/sdk/policy/units.json` and corresponding contract source.
+Paths above are under `crates/etdx/src/` for implementation/types and `crates/etdx/` for tests. Additional shared changes: `client.rs`, `config.rs`, `hosts.rs`, `services/mod.rs`, `types/{mod,provenance}.rs`, `hq/{mod,executor,domains}.rs`, `operation.rs`, `operation_tests.rs`, `policy/retries.rs`; runtime physical permit in `crates/etdx-runtime/src/engine.rs`. Test server connection counters are in `crates/etdx/tests/support/hq_server.rs`. Fixture clarification is in `tests/fixtures/sdk/policy/units.json` and corresponding contract source.
 
 ## Trades and opening match
 
@@ -26,7 +26,7 @@ Today time remains TimeOfDay; history is source-local naive EventTime::local, wi
 
 Auction preserves source order, seconds, exact f32 bits, signed unmatched raw value/direction and reserved byte. Invalid time/nonfinite price/count beyond500 fail; no fixed morning window or hidden quote adjunct request is added. Quantity units remain Unknown.
 
-Ordinary, auction and money-flow connections remain distinct on the same address. New client clones/getters reuse domain pools. Dedicated numeric endpoints have separate optional builder overrides and a packaged default catalog from `src/eltdx/money_flow_servers.json`; ordinary endpoints do not override them. Build/getters create no network resources. Each actual execution registers the engine with SessionOwner before startup.
+Ordinary, auction and money-flow connections remain distinct on the same address. New client clones/getters reuse domain pools. Dedicated numeric endpoints have separate optional builder overrides and a packaged default catalog from `src/etdx/money_flow_servers.json`; ordinary endpoints do not override them. Build/getters create no network resources. Each actual execution registers the engine with SessionOwner before startup.
 
 The new Rust builder opts all engines, including source-bound endpoint engines, into one ConnectionLimit. Default checked4×pool_size; max_connections must be at least pool_size and within semaphore range. A physical TCP attempt holds a permit, its ManagedStream retains it through use, and failed connect/handshake/drop releases it. Exhaustion is LimitExceeded with owner_connections context. Legacy EngineConfig constructors do not opt in, so existing Python connection policy is unchanged.
 

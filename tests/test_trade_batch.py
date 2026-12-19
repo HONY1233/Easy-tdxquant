@@ -7,15 +7,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx import TradeBatch, to_jsonable
-from eltdx import _native_models as models
-from eltdx.api.trades import TradeApi
-from eltdx.exceptions import ConnectionClosedError, ResponseTimeoutError
-from eltdx.models import TradePage
-from eltdx.protocol import decode_response
-from eltdx.transport import PooledSocketTransport, SocketTransport
-from eltdx.transport.pool import PinnedTransportProxy, PoolState
-from eltdx.transport.native import native_module
+from etdx import TradeBatch, to_jsonable
+from etdx import _native_models as models
+from etdx.api.trades import TradeApi
+from etdx.exceptions import ConnectionClosedError, ResponseTimeoutError
+from etdx.models import TradePage
+from etdx.protocol import decode_response
+from etdx.transport import PooledSocketTransport, SocketTransport
+from etdx.transport.pool import PinnedTransportProxy, PoolState
+from etdx.transport.native import native_module
 from scripts.fixtures.canonical import to_canonical
 from scripts.fixtures.differential import assert_exact, discover_cases
 
@@ -219,7 +219,7 @@ def test_native_wire_fixture_has_identical_bulk_fields(case, include_raw):
 @pytest.mark.parametrize('bulk', [False, True])
 @pytest.mark.parametrize('historical', [False, True])
 def test_convertible_aggregated_trades_do_not_claim_single_page_raw(bulk, historical):
-    from eltdx.api.trades import TradeApi
+    from etdx.api.trades import TradeApi
     class Transport:
         def execute(self, command, payload):
             start = payload['start']

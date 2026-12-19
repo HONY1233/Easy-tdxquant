@@ -9,7 +9,7 @@
 Python 和 Rust 从同一个 workspace 版本发布。本次测试版 Cargo 版本为 `3.4.0-beta.1`，Python 按 PEP 440 记作 `3.4.0b1`。发布后，用户按所用语言安装对应包，见 [测试版说明](../releases/v3.4.0-beta.1.md)。
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 client = TdxClient()
 try:

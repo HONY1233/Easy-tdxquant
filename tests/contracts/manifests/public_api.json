@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "module_exports": {
-    "eltdx": [
+    "etdx": [
       "AuctionData",
       "DailyPriceLimit",
       "DailyPriceLimitTable",
@@ -42,7 +42,7 @@
       "to_jsonable",
       "TradeBatch"
     ],
-    "eltdx.api": [
+    "etdx.api": [
       "AuctionApi",
       "BarApi",
       "DelistedBarApi",
@@ -57,13 +57,13 @@
       "TradeApi",
       "ping"
     ],
-    "eltdx.transport": [
+    "etdx.transport": [
       "InMemoryTransport",
       "PooledSocketTransport",
       "SocketTransport",
       "Transport"
     ],
-    "eltdx.protocol": [
+    "etdx.protocol": [
       "COMMANDS",
       "CommandSpec",
       "RequestFrame",
@@ -76,7 +76,7 @@
       "parse_command_response",
       "required_commands"
     ],
-    "eltdx.protocol.commands": [
+    "etdx.protocol.commands": [
       "COMMANDS",
       "CommandSpec",
       "build_command_frame",
@@ -87,12 +87,12 @@
   },
   "aliases": [
     [
-      "eltdx:Client",
-      "eltdx:TdxClient"
+      "etdx:Client",
+      "etdx:TdxClient"
     ]
   ],
   "classes": {
-    "eltdx:TdxClient": {
+    "etdx:TdxClient": {
       "members": [
         "clear_cache",
         "close",
@@ -113,7 +113,7 @@
         "clear_cache": "(self)"
       }
     },
-    "eltdx.api.session:SessionApi": {
+    "etdx.api.session:SessionApi": {
       "members": [
         "handshake",
         "heartbeat",
@@ -125,7 +125,7 @@
         "heartbeat": "(self)"
       }
     },
-    "eltdx.api.codes:CodeApi": {
+    "etdx.api.codes:CodeApi": {
       "members": [
         "a_share_count",
         "a_shares",
@@ -171,7 +171,7 @@
         "suspended": "(self, market=None)"
       }
     },
-    "eltdx.api.quotes:QuoteApi": {
+    "etdx.api.quotes:QuoteApi": {
       "members": [
         "drain_pushes",
         "get_depth",
@@ -195,7 +195,7 @@
         "subscribe_hq": "(self, codes, callback, **kwargs)"
       }
     },
-    "eltdx.api.resources:ResourceApi": {
+    "etdx.api.resources:ResourceApi": {
       "members": [
         "block_meta",
         "download_file",
@@ -209,7 +209,7 @@
         "block_meta": "(self, filename)"
       }
     },
-    "eltdx.api.bars:BarApi": {
+    "etdx.api.bars:BarApi": {
       "members": [
         "get"
       ],
@@ -217,7 +217,7 @@
         "get": "(self, code, *, period='day', start=0, count=800, adjust=None, anchor_date=None, kind=None, include_raw=False, all_pages=False, page_size=800, max_pages=200, batch_size=None, bar_time='start')"
       }
     },
-    "eltdx.api.delisted_bars:DelistedBarApi": {
+    "etdx.api.delisted_bars:DelistedBarApi": {
       "members": [
         "get"
       ],
@@ -225,7 +225,7 @@
         "get": "(self, code, *, period='day', start=0, count=800, adjust=None, include_raw=False, all_pages=False, page_size=800, max_pages=200, batch_size=None)"
       }
     },
-    "eltdx.api.minutes:MinuteApi": {
+    "etdx.api.minutes:MinuteApi": {
       "members": [
         "aux",
         "buy_sell_strength",
@@ -245,7 +245,7 @@
         "volume_comparison": "(self, code, *, include_raw=False)"
       }
     },
-    "eltdx.api.trades:TradeApi": {
+    "etdx.api.trades:TradeApi": {
       "members": [
         "all_history",
         "all_history_batch",
@@ -271,7 +271,7 @@
         "opening_match_history": "(self, code, trading_date, *, page_size=1800, max_pages=100, include_raw=False, batch_size=None)"
       }
     },
-    "eltdx.api.auctions:AuctionApi": {
+    "etdx.api.auctions:AuctionApi": {
       "members": [
         "series"
       ],
@@ -279,7 +279,7 @@
         "series": "(self, code, date=None, *, include_raw=False)"
       }
     },
-    "eltdx.api.corporate:CorporateApi": {
+    "etdx.api.corporate:CorporateApi": {
       "members": [
         "adjustment_factors",
         "capital_changes",
@@ -291,7 +291,7 @@
         "finance_batch": "(self, codes, fields=None, *, include_raw=False, on_missing='raise')"
       }
     },
-    "eltdx.api.limits:LimitApi": {
+    "etdx.api.limits:LimitApi": {
       "members": [
         "scan_special",
         "special"
@@ -301,7 +301,7 @@
         "scan_special": "(self, *, start_index=0, max_rows=10000)"
       }
     },
-    "eltdx.transport.base:Transport": {
+    "etdx.transport.base:Transport": {
       "members": [
         "close",
         "connect",
@@ -317,7 +317,7 @@
         "poll_push": "(self, timeout=0.0, *, parse=False)"
       }
     },
-    "eltdx.transport.memory:InMemoryTransport": {
+    "etdx.transport.memory:InMemoryTransport": {
       "members": [
         "close",
         "connect",
@@ -340,31 +340,31 @@
     }
   },
   "callables": {
-    "eltdx.serialization:to_jsonable": "(value)",
-    "eltdx.serialization:to_json": "(value, *, ensure_ascii=False, indent=None)",
-    "eltdx.protocol.codec:encode": "(message)",
-    "eltdx.protocol.codec:decode": "(payload)",
-    "eltdx.protocol.frame:decode_response": "(raw, *, max_payload_size=65535)",
-    "eltdx.protocol.commands.codec:build_command_frame": "(command, payload, msg_id)",
-    "eltdx.protocol.commands.codec:parse_command_response": "(command, response, request_payload=None)",
-    "eltdx.protocol.commands.registry:command_code": "(name)",
-    "eltdx.protocol.commands.registry:required_commands": "()"
+    "etdx.serialization:to_jsonable": "(value)",
+    "etdx.serialization:to_json": "(value, *, ensure_ascii=False, indent=None)",
+    "etdx.protocol.codec:encode": "(message)",
+    "etdx.protocol.codec:decode": "(payload)",
+    "etdx.protocol.frame:decode_response": "(raw, *, max_payload_size=65535)",
+    "etdx.protocol.commands.codec:build_command_frame": "(command, payload, msg_id)",
+    "etdx.protocol.commands.codec:parse_command_response": "(command, response, request_payload=None)",
+    "etdx.protocol.commands.registry:command_code": "(name)",
+    "etdx.protocol.commands.registry:required_commands": "()"
   },
   "client_namespaces": {
-    "session": "eltdx.api.session:SessionApi",
-    "codes": "eltdx.api.codes:CodeApi",
-    "quotes": "eltdx.api.quotes:QuoteApi",
-    "resources": "eltdx.api.resources:ResourceApi",
-    "bars": "eltdx.api.bars:BarApi",
-    "delisted_bars": "eltdx.api.delisted_bars:DelistedBarApi",
-    "minutes": "eltdx.api.minutes:MinuteApi",
-    "trades": "eltdx.api.trades:TradeApi",
-    "auctions": "eltdx.api.auctions:AuctionApi",
-    "corporate": "eltdx.api.corporate:CorporateApi",
-    "limits": "eltdx.api.limits:LimitApi",
-    "workdays": "eltdx.workday:WorkdayService",
-    "f10": "eltdx.f10.client:F10Client",
-    "helpers": "eltdx.helpers.core:HelperApi"
+    "session": "etdx.api.session:SessionApi",
+    "codes": "etdx.api.codes:CodeApi",
+    "quotes": "etdx.api.quotes:QuoteApi",
+    "resources": "etdx.api.resources:ResourceApi",
+    "bars": "etdx.api.bars:BarApi",
+    "delisted_bars": "etdx.api.delisted_bars:DelistedBarApi",
+    "minutes": "etdx.api.minutes:MinuteApi",
+    "trades": "etdx.api.trades:TradeApi",
+    "auctions": "etdx.api.auctions:AuctionApi",
+    "corporate": "etdx.api.corporate:CorporateApi",
+    "limits": "etdx.api.limits:LimitApi",
+    "workdays": "etdx.workday:WorkdayService",
+    "f10": "etdx.f10.client:F10Client",
+    "helpers": "etdx.helpers.core:HelperApi"
   },
   "removed_client_attributes": [
     "get_quote",

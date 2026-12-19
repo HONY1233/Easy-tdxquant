@@ -16,11 +16,11 @@ from scripts.verification.verify_release_artifacts import (
 
 
 WHEELS = (
-    "eltdx-3.0.2-cp310-abi3-win_amd64.whl",
-    "eltdx-3.0.2-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-    "eltdx-3.0.2-cp310-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
-    "eltdx-3.0.2-cp310-abi3-macosx_10_12_x86_64.whl",
-    "eltdx-3.0.2-cp310-abi3-macosx_11_0_arm64.whl",
+    "easy_tdxquant-3.0.2-cp310-abi3-win_amd64.whl",
+    "easy_tdxquant-3.0.2-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+    "easy_tdxquant-3.0.2-cp310-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
+    "easy_tdxquant-3.0.2-cp310-abi3-macosx_10_12_x86_64.whl",
+    "easy_tdxquant-3.0.2-cp310-abi3-macosx_11_0_arm64.whl",
 )
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -28,8 +28,8 @@ ROOT = Path(__file__).resolve().parents[2]
 def _artifacts(root: Path) -> None:
     for name in WHEELS:
         with zipfile.ZipFile(root / name, "w") as archive:
-            archive.writestr("eltdx/__init__.py", b"")
-    (root / "eltdx-3.0.2.tar.gz").write_bytes(b"sdist")
+            archive.writestr("etdx/__init__.py", b"")
+    (root / "easy_tdxquant-3.0.2.tar.gz").write_bytes(b"sdist")
 
 
 def test_exact_release_artifact_inventory(tmp_path: Path) -> None:
@@ -84,7 +84,7 @@ def test_inventory_rejects_extra_or_missing_distributions(tmp_path: Path) -> Non
 def test_inventory_rejects_wheel_bytecode(tmp_path: Path) -> None:
     _artifacts(tmp_path)
     with zipfile.ZipFile(tmp_path / WHEELS[0], "a") as archive:
-        archive.writestr("eltdx/__pycache__/client.cpython-314.pyc", b"bytecode")
+        archive.writestr("etdx/__pycache__/client.cpython-314.pyc", b"bytecode")
     with pytest.raises(ValueError, match="wheel contains Python bytecode"):
         verify_artifacts(tmp_path, candidate=None)
 
@@ -165,7 +165,7 @@ def test_single_wheel_verifier_accepts_exact_matching_wheel(
 ) -> None:
     wheel = tmp_path / WHEELS[4]
     with zipfile.ZipFile(wheel, "w") as archive:
-        archive.writestr("eltdx/__init__.py", b"")
+        archive.writestr("etdx/__init__.py", b"")
     calls: list[tuple[Path, str, str, str]] = []
     monkeypatch.setattr(
         verify_wheel_matrix,
@@ -186,7 +186,7 @@ def test_single_wheel_verifier_accepts_exact_matching_wheel(
 
 def test_single_wheel_verifier_rejects_extra_files(tmp_path: Path) -> None:
     with zipfile.ZipFile(tmp_path / WHEELS[0], "w") as archive:
-        archive.writestr("eltdx/__init__.py", b"")
+        archive.writestr("etdx/__init__.py", b"")
     (tmp_path / "notes.txt").write_text("unexpected", encoding="utf-8")
 
     with pytest.raises(ValueError, match="exactly one wheel"):
@@ -199,7 +199,7 @@ def test_single_wheel_verifier_rejects_extra_files(tmp_path: Path) -> None:
 
 def test_single_wheel_verifier_rejects_platform_mismatch(tmp_path: Path) -> None:
     with zipfile.ZipFile(tmp_path / WHEELS[0], "w") as archive:
-        archive.writestr("eltdx/__init__.py", b"")
+        archive.writestr("etdx/__init__.py", b"")
 
     with pytest.raises(ValueError, match="does not match requested linux-x86_64"):
         verify_wheel_matrix.verify_single_built_wheel(

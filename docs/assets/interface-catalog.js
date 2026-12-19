@@ -47,7 +47,7 @@
     return;
   }
 
-  var catalog = window.ELTDX_CATALOG;
+  var catalog = window.ETDX_CATALOG;
   if (!catalog || !Array.isArray(catalog.items) || !catalog.taxonomy || !Array.isArray(catalog.taxonomy.layers)) {
     root.textContent = "接口目录数据加载失败。";
     return;

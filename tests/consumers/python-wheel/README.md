@@ -2,14 +2,14 @@
 
 This is an **unexecuted source fixture** for T18/T23/T27/T28/T29. Run it only after all
 T01–T30 implementation sources are complete. It uses Python's standard library
-and public installed `eltdx` imports; it has no repository/test helper imports and
+and public installed `etdx` imports; it has no repository/test helper imports and
 requires neither pytest nor a Rust compiler.
 
 Copy `consumer.py` to an external directory. In a clean virtual environment
 with no `rustc`, `cargo` or `maturin` on PATH, install the candidate wheels only:
 
 ```sh
-python -m pip install --only-binary=:all: --no-index --find-links /absolute/wheelhouse eltdx
+python -m pip install --only-binary=:all: --no-index --find-links /absolute/wheelhouse etdx
 python -I /absolute/external/consumer.py --forbidden-root /absolute/source-checkout --require-no-toolchain --evidence /absolute/evidence/python-wheel.json
 ```
 

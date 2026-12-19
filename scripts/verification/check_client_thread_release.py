@@ -26,7 +26,7 @@ if str(SRC) not in sys.path:
 
 import psutil  # noqa: E402
 
-from eltdx import TdxClient  # noqa: E402
+from etdx import TdxClient  # noqa: E402
 
 DEFAULT_HOST = "116.205.183.150:7709"
 

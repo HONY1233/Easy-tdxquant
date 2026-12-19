@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx import _bar_time as bt
-from eltdx.mac import client as mac
+from etdx import _bar_time as bt
+from etdx.mac import client as mac
 
 
 @dataclass(frozen=True)

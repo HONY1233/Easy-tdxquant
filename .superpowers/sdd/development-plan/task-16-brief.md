@@ -4,13 +4,13 @@ Read first. Authority: `docs/rust-sdk/development-plan.md` T16; `hq-api-spec.md`
 
 ## Exact scope
 
-New `src/services/{corporate,limits}.rs`, `adjustment/{mod,factors,apply}.rs`, `calendar/{mod,service}.rs`, `policy/limits.rs`; add types/query modules and client getters. New `tests/{adjustment,calendar,price_limits}.rs` and corporate/finance source cases as needed. Implement HQ M53–M66 including pure public `eltdx::equity::build_adjustment_factors` M57; reuse one existing batch/metadata/numeric/cursor set, not alternative DTOs.
+New `src/services/{corporate,limits}.rs`, `adjustment/{mod,factors,apply}.rs`, `calendar/{mod,service}.rs`, `policy/limits.rs`; add types/query modules and client getters. New `tests/{adjustment,calendar,price_limits}.rs` and corporate/finance source cases as needed. Implement HQ M53–M66 including pure public `etdx::equity::build_adjustment_factors` M57; reuse one existing batch/metadata/numeric/cursor set, not alternative DTOs.
 
 - Capital strict-prefix partial blocks continue remaining codes; zero/nonprefix/foreign block is Protocol, never positional misassociation.
 - Adjustment scale+offset, same-day event order, anchor/window, qfq/hfq direction, no extra rounding.
 - Calendar from specified benchmark source with coverage; lost bound client never silently weekday fallback.
 - Limits use T03-approved effective-date rules only; no evidence means UnknownRule; keep distinct old Python compatibility projections for T18.
-- Deferred `cargo test -p eltdx --test adjustment --test calendar --test price_limits --locked`.
+- Deferred `cargo test -p etdx --test adjustment --test calendar --test price_limits --locked`.
 
 ## Complete requirements
 

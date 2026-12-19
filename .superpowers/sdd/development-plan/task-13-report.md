@@ -7,7 +7,7 @@ Source implementation checkpoint: `338d99b`, based on `7037e643`.
 T13 adds the Rust HQ service surface for M25–M40 and M98–M99 while leaving the
 existing Python API and compatibility policy unchanged. `TdxClient` exposes
 owned lazy `klines()` and `minutes()` services. Query and DTO types live under
-`eltdx::types`; service implementations live under `eltdx::services`.
+`etdx::types`; service implementations live under `etdx::services`.
 
 ## Implementation
 
@@ -92,12 +92,12 @@ compile evidence remains deferred to the final T01–T30 validation phase.
 
 ## Files
 
-- `crates/eltdx/src/services/{klines,minutes}.rs`
-- `crates/eltdx/src/types/{klines,minutes}.rs`
-- `crates/eltdx/src/types/time.rs`
-- `crates/eltdx/src/operation.rs` (once-per-operation market date)
-- `crates/eltdx/src/types/provenance.rs` (raw row permutation)
-- `crates/eltdx/src/types/numeric.rs` (reuse existing finite-f32 serializer)
-- `crates/eltdx/src/{client.rs,services/mod.rs,types/mod.rs}`
-- `crates/eltdx/tests/{klines,minutes}.rs`
+- `crates/etdx/src/services/{klines,minutes}.rs`
+- `crates/etdx/src/types/{klines,minutes}.rs`
+- `crates/etdx/src/types/time.rs`
+- `crates/etdx/src/operation.rs` (once-per-operation market date)
+- `crates/etdx/src/types/provenance.rs` (raw row permutation)
+- `crates/etdx/src/types/numeric.rs` (reuse existing finite-f32 serializer)
+- `crates/etdx/src/{client.rs,services/mod.rs,types/mod.rs}`
+- `crates/etdx/tests/{klines,minutes}.rs`
 

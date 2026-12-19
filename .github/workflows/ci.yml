@@ -103,7 +103,7 @@ jobs:
     env:
       # Windows keeps actively closed client sockets in TIME_WAIT longer;
       # use a bounded cycle count that fits its ephemeral-port pool.
-      ELTDX_STRESS_CLOSE_CYCLES: ${{ startsWith(matrix.os, 'windows') && '2000' || '10000' }}
+      ETDX_STRESS_CLOSE_CYCLES: ${{ startsWith(matrix.os, 'windows') && '2000' || '10000' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -182,13 +182,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: crates/eltdx-console/web-src/package-lock.json
+          cache-dependency-path: crates/etdx-console/web-src/package-lock.json
       - run: npm ci --no-audit --no-fund
-        working-directory: crates/eltdx-console/web-src
+        working-directory: crates/etdx-console/web-src
       - run: npm run check
-        working-directory: crates/eltdx-console/web-src
+        working-directory: crates/etdx-console/web-src
       - run: npm test
-        working-directory: crates/eltdx-console/web-src
+        working-directory: crates/etdx-console/web-src
 
   native-dist:
     name: Five wheels, sdist, and install smoke

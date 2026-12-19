@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from eltdx.protocol.commands import COMMANDS
+from etdx.protocol.commands import COMMANDS
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "tests/contracts/manifests/rust_sdk_migration.json"
@@ -112,7 +112,7 @@ def _source_record(path: str, raw: bytes) -> dict:
     parts = list(relative.with_suffix("").parts)
     if parts[-1] == "__init__":
         parts.pop()
-    private = any(part.startswith("_") and part != "__init__.py" for part in Path(path).relative_to("src/eltdx").parts)
+    private = any(part.startswith("_") and part != "__init__.py" for part in Path(path).relative_to("src/etdx").parts)
     imports = []
     exports = None
     for node in tree.body:
@@ -130,7 +130,20 @@ def _source_record(path: str, raw: bytes) -> dict:
 
 
 def _git_source(revision: str, path: str) -> bytes:
-    return subprocess.check_output(("git", "show", f"{revision}:{path}"), cwd=ROOT)
+    candidates = [path]
+    if path.startswith("src/etdx/"):
+        candidates.append("src/eltdx/" + path[len("src/etdx/"):])
+    for index, candidate in enumerate(candidates):
+        try:
+            raw = subprocess.check_output(("git", "show", f"{revision}:{candidate}"), cwd=ROOT)
+        except subprocess.CalledProcessError:
+            continue
+        if index:
+            text = raw.decode("utf-8")
+            text = text.replace("eltdx", "etdx").replace("ELTDX", "ETDX").replace("Eltdx", "Etdx")
+            raw = text.encode("utf-8")
+        return raw
+    raise RuntimeError(f"cannot read {path!r} at revision {revision}")
 
 
 def _contract_target_exists(root: Path, reference: str) -> bool:
@@ -342,10 +355,10 @@ def _rust_root_exports(text: str) -> set[str]:
 def _rust_public_symbol_exists(root: Path, reference: str) -> bool:
     source, *symbols = reference.split("::")
     path = root / source
-    if len(symbols) != 1 or source != "crates/eltdx/src/lib.rs" or not path.is_file():
+    if len(symbols) != 1 or source != "crates/etdx/src/lib.rs" or not path.is_file():
         return False
     repository_root = root.resolve()
-    crate_src = (root / "crates/eltdx/src").resolve()
+    crate_src = (root / "crates/etdx/src").resolve()
     resolved_path = path.resolve()
     if not crate_src.is_relative_to(repository_root) or not resolved_path.is_relative_to(crate_src):
         return False
@@ -438,7 +451,7 @@ def test_manifest_matches_authoritative_catalog_records() -> None:
 def test_python_module_coverage_accounts_for_every_current_module() -> None:
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
-    current = {path.relative_to(ROOT).as_posix() for path in (ROOT / "src/eltdx").rglob("*.py") if "/docs/" not in path.as_posix()}
+    current = {path.relative_to(ROOT).as_posix() for path in (ROOT / "src/etdx").rglob("*.py") if "/docs/" not in path.as_posix()}
     frozen = {module["path"] for module in baseline["modules"]}
     coverage = {entry["path"]: entry for entry in manifest["python_module_coverage"]}
     assert frozen <= set(coverage)
@@ -467,7 +480,7 @@ def test_manifest_keeps_wire_registry_and_catalog_counts_distinct() -> None:
 def test_registry_and_wire_sets_document_only_allowed_difference() -> None:
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     registry_codes = {spec.code for spec in COMMANDS.values()}
-    source = "\n".join(path.read_text(encoding="utf-8") for path in (ROOT / "crates/eltdx-protocol/src/commands").rglob("*.rs"))
+    source = "\n".join(path.read_text(encoding="utf-8") for path in (ROOT / "crates/etdx-protocol/src/commands").rglob("*.rs"))
     codes = {int(value, 16) for value in re.findall(r"TYPE_[A-Z_]+\s*(?::\s*u16)?\s*=\s*0x([0-9A-Fa-f]+)", source)}
     assert len(registry_codes) == 25 and len(codes) == 26
     assert codes - registry_codes == {0x0FFC} and registry_codes - codes == set()
@@ -485,7 +498,7 @@ def test_migration_status_vocabulary_enforces_protocol_sdk_boundary() -> None:
 
 
 def test_migration_evidence_rejects_protocol_only_missing_or_unsafe_sources(tmp_path: Path) -> None:
-    source = tmp_path / "crates/eltdx/src/lib.rs"
+    source = tmp_path / "crates/etdx/src/lib.rs"
     source.parent.mkdir(parents=True)
     source.write_text(
         "pub struct TdxClient;\n"
@@ -503,23 +516,23 @@ def test_migration_evidence_rejects_protocol_only_missing_or_unsafe_sources(tmp_
         "\"#;\n",
         encoding="utf-8",
     )
-    nested_source = tmp_path / "crates/eltdx/src/client.rs"
+    nested_source = tmp_path / "crates/etdx/src/client.rs"
     nested_source.write_text("pub struct NestedOnly;\n", encoding="utf-8")
     test_file = tmp_path / "tests" / "test_contract.py"
     test_file.parent.mkdir(parents=True)
     test_file.write_text("def test_compatibility(): pass\n", encoding="utf-8")
-    status = {"status": "migrated", "rust_protocol_status": "wire_supported", "public_sdk_status": "implemented", "sdk_evidence": ["crates/eltdx/src/lib.rs::TdxClient"], "source_files": ["crates/eltdx/src/lib.rs"], "compatibility": "tests/test_contract.py::test_compatibility"}
+    status = {"status": "migrated", "rust_protocol_status": "wire_supported", "public_sdk_status": "implemented", "sdk_evidence": ["crates/etdx/src/lib.rs::TdxClient"], "source_files": ["crates/etdx/src/lib.rs"], "compatibility": "tests/test_contract.py::test_compatibility"}
     _validate_status_record(tmp_path, status, {"planned", "migrated"}, {"none", "wire_supported"}, {"unimplemented", "implemented"})
-    assert _rust_public_symbol_exists(tmp_path, "crates/eltdx/src/lib.rs::TdxClient")
-    assert _rust_public_symbol_exists(tmp_path, "crates/eltdx/src/lib.rs::Exported")
-    assert _rust_public_symbol_exists(tmp_path, "crates/eltdx/src/lib.rs::PublicAlias")
-    assert not _rust_public_symbol_exists(tmp_path, "crates/eltdx/src/lib.rs::internal")
-    assert not _rust_public_symbol_exists(tmp_path, "crates/eltdx/src/lib.rs::Hidden")
-    assert not _rust_public_symbol_exists(tmp_path, "crates/eltdx/src/lib.rs::CommentOnly")
-    assert not _rust_public_symbol_exists(tmp_path, "crates/eltdx/src/lib.rs::StringOnly")
-    assert not _rust_public_symbol_exists(tmp_path, "crates/eltdx/src/client.rs::NestedOnly")
-    assert not _rust_public_symbol_exists(tmp_path, "crates/eltdx/src/../src/lib.rs::TdxClient")
-    assert not _rust_public_symbol_exists(tmp_path, "crates/eltdx/src/lib.rs::Missing")
+    assert _rust_public_symbol_exists(tmp_path, "crates/etdx/src/lib.rs::TdxClient")
+    assert _rust_public_symbol_exists(tmp_path, "crates/etdx/src/lib.rs::Exported")
+    assert _rust_public_symbol_exists(tmp_path, "crates/etdx/src/lib.rs::PublicAlias")
+    assert not _rust_public_symbol_exists(tmp_path, "crates/etdx/src/lib.rs::internal")
+    assert not _rust_public_symbol_exists(tmp_path, "crates/etdx/src/lib.rs::Hidden")
+    assert not _rust_public_symbol_exists(tmp_path, "crates/etdx/src/lib.rs::CommentOnly")
+    assert not _rust_public_symbol_exists(tmp_path, "crates/etdx/src/lib.rs::StringOnly")
+    assert not _rust_public_symbol_exists(tmp_path, "crates/etdx/src/client.rs::NestedOnly")
+    assert not _rust_public_symbol_exists(tmp_path, "crates/etdx/src/../src/lib.rs::TdxClient")
+    assert not _rust_public_symbol_exists(tmp_path, "crates/etdx/src/lib.rs::Missing")
     status["source_files"] = []
     try:
         _validate_status_record(tmp_path, status, {"planned", "migrated"}, {"none", "wire_supported"}, {"unimplemented", "implemented"})
@@ -580,43 +593,43 @@ def test_python_module_evidence_requires_source_association(tmp_path: Path) -> N
     test_file.write_text(
         "def test_model():\n"
         "    def helper():\n"
-        "        import eltdx.offline.paths\n"
-        "    import eltdx.offline.models\n"
+        "        import etdx.offline.paths\n"
+        "    import etdx.offline.models\n"
         "\n"
         "def test_other():\n"
-        "    import eltdx.offline.paths\n",
+        "    import etdx.offline.paths\n",
         encoding="utf-8",
     )
-    assert _test_imports_module(tmp_path, "test_module_contract.py::test_model", "src/eltdx/offline/models.py")
-    assert not _test_imports_module(tmp_path, "test_module_contract.py::test_model", "src/eltdx/offline/paths.py")
+    assert _test_imports_module(tmp_path, "test_module_contract.py::test_model", "src/etdx/offline/models.py")
+    assert not _test_imports_module(tmp_path, "test_module_contract.py::test_model", "src/etdx/offline/paths.py")
     module_scope_file = tmp_path / "module_scope_test.py"
-    module_scope_file.write_text("import eltdx.offline.paths\n\ndef test_paths(): pass\n", encoding="utf-8")
-    assert _test_imports_module(tmp_path, "module_scope_test.py::test_paths", "src/eltdx/offline/paths.py")
+    module_scope_file.write_text("import etdx.offline.paths\n\ndef test_paths(): pass\n", encoding="utf-8")
+    assert _test_imports_module(tmp_path, "module_scope_test.py::test_paths", "src/etdx/offline/paths.py")
     reference = "test_module_contract.py::test_model"
-    records = {"sdk-models": {"id": "sdk-models", "status": "planned", "source_files": ["src/eltdx/offline/models.py"]}}
-    _validate_coverage_entry(tmp_path, "src/eltdx/offline/models.py", {"coverage_source": "migration_manifest", "record_id": "sdk-models", "test_reference": reference}, set(), records)
+    records = {"sdk-models": {"id": "sdk-models", "status": "planned", "source_files": ["src/etdx/offline/models.py"]}}
+    _validate_coverage_entry(tmp_path, "src/etdx/offline/models.py", {"coverage_source": "migration_manifest", "record_id": "sdk-models", "test_reference": reference}, set(), records)
     try:
-        _validate_coverage_entry(tmp_path, "src/eltdx/offline/paths.py", {"coverage_source": "migration_manifest", "record_id": "sdk-models", "test_reference": reference}, set(), records)
+        _validate_coverage_entry(tmp_path, "src/etdx/offline/paths.py", {"coverage_source": "migration_manifest", "record_id": "sdk-models", "test_reference": reference}, set(), records)
     except AssertionError:
         pass
     else:
         raise AssertionError("migration coverage must bind the Python path to record source_files")
     records["sdk-models"]["status"] = "invalid"
     try:
-        _validate_coverage_entry(tmp_path, "src/eltdx/offline/models.py", {"coverage_source": "migration_manifest", "record_id": "sdk-models", "test_reference": reference}, set(), records)
+        _validate_coverage_entry(tmp_path, "src/etdx/offline/models.py", {"coverage_source": "migration_manifest", "record_id": "sdk-models", "test_reference": reference}, set(), records)
     except AssertionError:
         pass
     else:
         raise AssertionError("migration coverage must reference a valid migration status")
     records["sdk-models"]["status"] = "planned"
-    _validate_coverage_entry(tmp_path, "src/eltdx/offline/models.py", {"coverage_source": "compatibility_contract", "test_reference": reference}, set(), records)
+    _validate_coverage_entry(tmp_path, "src/etdx/offline/models.py", {"coverage_source": "compatibility_contract", "test_reference": reference}, set(), records)
     try:
-        _validate_coverage_entry(tmp_path, "src/eltdx/offline/paths.py", {"coverage_source": "compatibility_contract", "test_reference": reference}, set(), records)
+        _validate_coverage_entry(tmp_path, "src/etdx/offline/paths.py", {"coverage_source": "compatibility_contract", "test_reference": reference}, set(), records)
     except AssertionError:
         pass
     else:
         raise AssertionError("compatibility coverage must import its Python module")
-    _validate_coverage_entry(tmp_path, "src/eltdx/offline/models.py", {"coverage_source": "frozen_static_baseline", "test_reference": reference}, {"src/eltdx/offline/models.py"}, records)
+    _validate_coverage_entry(tmp_path, "src/etdx/offline/models.py", {"coverage_source": "frozen_static_baseline", "test_reference": reference}, {"src/etdx/offline/models.py"}, records)
 
 
 def test_static_python_baseline_matches_authoritative_source_revision() -> None:
@@ -705,10 +718,10 @@ def test_ast_snapshot_comparison_ignores_unparser_only_parentheses() -> None:
 
 
 def test_runtime_enum_snapshot_ignores_python_enum_factory_details() -> None:
-    market = importlib.import_module("eltdx.models.enums").Market
+    market = importlib.import_module("etdx.models.enums").Market
     baseline = {
         "mro": [
-            "eltdx.models.enums.Market",
+            "etdx.models.enums.Market",
             "enum.IntEnum",
             "builtins.int",
             "enum.ReprEnum",
@@ -719,7 +732,7 @@ def test_runtime_enum_snapshot_ignores_python_enum_factory_details() -> None:
     }
 
     assert _runtime_class_matches(baseline, market)
-    baseline["mro"][0] = "eltdx.models.enums.OtherMarket"
+    baseline["mro"][0] = "etdx.models.enums.OtherMarket"
     assert not _runtime_class_matches(baseline, market)
 
 
@@ -740,7 +753,7 @@ def test_current_worktree_ast_contract_matches_frozen_snapshot() -> None:
 def test_sdk_ast_additions_do_not_allow_existing_api_drift() -> None:
     baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
     artifact = json.loads(SDK_ADDITIONS.read_text(encoding="utf-8"))
-    module = next(item for item in baseline["modules"] if item["path"] == "src/eltdx/api/base.py")
+    module = next(item for item in baseline["modules"] if item["path"] == "src/etdx/api/base.py")
     current = _source_record(module["path"], (ROOT / module["path"]).read_bytes())
     approved = artifact["modules"][module["path"]]
     changed = json.loads(json.dumps(current))

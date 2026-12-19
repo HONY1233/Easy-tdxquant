@@ -3,15 +3,15 @@ from __future__ import annotations
 
 import pytest
 
-from eltdx._native_models import response_from_dto
-from eltdx.api.company_info import CompanyInfoApi
-from eltdx.api.session import SessionApi
-from eltdx.client import TdxClient
-from eltdx.exceptions import ProtocolError
-from eltdx.protocol.commands import parse_command_response
-from eltdx.protocol.frame import ResponseFrame
-from eltdx.transport import PooledSocketTransport, SocketTransport
-from eltdx.transport.native import call_native
+from etdx._native_models import response_from_dto
+from etdx.api.company_info import CompanyInfoApi
+from etdx.api.session import SessionApi
+from etdx.client import TdxClient
+from etdx.exceptions import ProtocolError
+from etdx.protocol.commands import parse_command_response
+from etdx.protocol.frame import ResponseFrame
+from etdx.transport import PooledSocketTransport, SocketTransport
+from etdx.transport.native import call_native
 
 from loopback_support import (
     ScriptedServer, answer_handshake, handshake_payload, read_request,

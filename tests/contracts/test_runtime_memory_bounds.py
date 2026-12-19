@@ -6,22 +6,22 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).parents[2]
-ENGINE = (ROOT / "crates" / "eltdx-runtime" / "src" / "engine.rs").read_text(
+ENGINE = (ROOT / "crates" / "etdx-runtime" / "src" / "engine.rs").read_text(
     encoding="utf-8"
 )
-REQUEST = (ROOT / "crates" / "eltdx-runtime" / "src" / "request.rs").read_text(
+REQUEST = (ROOT / "crates" / "etdx-runtime" / "src" / "request.rs").read_text(
     encoding="utf-8"
 )
-SLOT = (ROOT / "crates" / "eltdx-runtime" / "src" / "slot.rs").read_text(
+SLOT = (ROOT / "crates" / "etdx-runtime" / "src" / "slot.rs").read_text(
     encoding="utf-8"
 )
-PUSH = (ROOT / "crates" / "eltdx-runtime" / "src" / "push.rs").read_text(
+PUSH = (ROOT / "crates" / "etdx-runtime" / "src" / "push.rs").read_text(
     encoding="utf-8"
 )
-LIMITS = (ROOT / "crates" / "eltdx-protocol" / "src" / "limits.rs").read_text(
+LIMITS = (ROOT / "crates" / "etdx-protocol" / "src" / "limits.rs").read_text(
     encoding="utf-8"
 )
-MEMORY = (ROOT / "crates" / "eltdx-runtime" / "src" / "memory.rs").read_text(
+MEMORY = (ROOT / "crates" / "etdx-runtime" / "src" / "memory.rs").read_text(
     encoding="utf-8"
 )
 

@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import pytest
 
-from eltdx.api.company_info import CompanyInfoApi
-from eltdx.api.session import SessionApi
-from eltdx.client import TdxClient
-from eltdx.transport import PooledSocketTransport, SocketTransport
+from etdx.api.company_info import CompanyInfoApi
+from etdx.api.session import SessionApi
+from etdx.client import TdxClient
+from etdx.transport import PooledSocketTransport, SocketTransport
 
 
 class NativeControl:

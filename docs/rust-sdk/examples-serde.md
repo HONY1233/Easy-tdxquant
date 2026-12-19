@@ -7,7 +7,7 @@
 以下函数可交给任意 Serde serializer；不要求 SDK 的生产依赖启用 `serde_json`。应用使用 JSON 时自行声明该库。
 
 ```rust
-use eltdx::types::{NumericValue, Price, ValueProvenance};
+use etdx::types::{NumericValue, Price, ValueProvenance};
 use serde::{Serialize, Serializer};
 
 fn write_price<S: Serializer>(serializer: S) -> Result<S::Ok, S::Error> {
@@ -45,17 +45,17 @@ fn write_price<S: Serializer>(serializer: S) -> Result<S::Ok, S::Error> {
 
 ```compile_fail
 fn requires_deserialize<T: serde::de::DeserializeOwned>() {}
-requires_deserialize::<eltdx::types::SecurityId>();
+requires_deserialize::<etdx::types::SecurityId>();
 ```
 
 ```compile_fail
 fn requires_deserialize<T: serde::de::DeserializeOwned>() {}
-requires_deserialize::<eltdx::types::TradingDate>();
+requires_deserialize::<etdx::types::TradingDate>();
 ```
 
 ```compile_fail
 fn requires_deserialize<T: serde::de::DeserializeOwned>() {}
-requires_deserialize::<eltdx::types::EventTime>();
+requires_deserialize::<etdx::types::EventTime>();
 ```
 
-实际运行合同位于 `crates/eltdx/tests/serde_contract.rs`：有限值/极端整数/scale/provenance、f32/f64 负零、各三种非有限值拒绝及原始位不变、显示与来源单位、raw byte/缺失/空数组、五类时间格式、checked constructor 拒绝及未知变体边界。测试的 `serde_json` 是 dev-dependency；`serde` 单独 feature 不因此增加 JSON 生产依赖。编写了合同不等于其已通过，最终须运行对应 feature 的 integration tests 与 doctests。
+实际运行合同位于 `crates/etdx/tests/serde_contract.rs`：有限值/极端整数/scale/provenance、f32/f64 负零、各三种非有限值拒绝及原始位不变、显示与来源单位、raw byte/缺失/空数组、五类时间格式、checked constructor 拒绝及未知变体边界。测试的 `serde_json` 是 dev-dependency；`serde` 单独 feature 不因此增加 JSON 生产依赖。编写了合同不等于其已通过，最终须运行对应 feature 的 integration tests 与 doctests。

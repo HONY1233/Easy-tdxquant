@@ -56,7 +56,7 @@ implementations, as do all23 named MAC methods. T26 remains partial;
 totals23 source-complete/3 partial/4 unstarted. None compiled or executed.
 
 Full handoff: docs/rust-sdk/catalog-implementation-index.md (also mirrored
-in src/eltdx/docs/rust-sdk). It specifies every entry, request/frame/owner
+in src/etdx/docs/rust-sdk). It specifies every entry, request/frame/owner
 reuse, scan/count/source guarantees and limits, cache retention/epochs,
 refresh scope, actual derived-source values, macro lookup/identity joins,
 raw provenance and explicit lack of server atomicity/production login proof.
@@ -293,7 +293,7 @@ scope; this source checkpoint is not a smaller replacement completion goal.
 
 ### Sources and public integration
 
-Added crates/eltdx/src/mac/services.rs. Both public MacClient::bars and
+Added crates/etdx/src/mac/services.rs. Both public MacClient::bars and
 MacExClient::bars call this same composition with their existing common query
 and owner. Configs/builders expose with_xdxr_provider/without_xdxr_provider;
 configuration remains lazy. Added reexports XdxrProvider, XdxrBatch,

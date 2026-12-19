@@ -1,34 +1,34 @@
-# 命令行 `eltdx`
+# 命令行 `etdx`
 
-eltdx 自带命令行入口，设计参考 `easy-tdx` CLI：子命令分组、**默认 JSON 输出**、
-`--output table` 给人类看。区别是 eltdx **不引入 click / pandas**，
-只用标准库 `argparse`，输出走后端无关的 `eltdx.to_jsonable`。
+etdx 自带命令行入口，设计参考 `easy-tdx` CLI：子命令分组、**默认 JSON 输出**、
+`--output table` 给人类看。区别是 etdx **不引入 click / pandas**，
+只用标准库 `argparse`，输出走后端无关的 `etdx.to_jsonable`。
 
 ## 入口
 
 安装（wheel/sdist）后：
 
 ```bash
-eltdx --help
-eltdx version
+etdx --help
+etdx version
 ```
 
 未安装、直接跑源码时：
 
 ```bash
-python -m eltdx --help
-PYTHONPATH=src python -m eltdx version
+python -m etdx --help
+PYTHONPATH=src python -m etdx version
 ```
 
 `pyproject.toml` 注册的入口点：
 
 | 入口 | 作用 |
 | --- | --- |
-| `eltdx` | 本文档介绍的主命令 |
-| `eltdx-smoke` | 7709 冒烟测试 |
-| `eltdx-f10-smoke` | 7615 F10 冒烟测试 |
-| `eltdx-mcp` | MCP 服务（见 [MCP.md](MCP.md)） |
-| `eltdx-http` | HTTP 网关（见 [HTTP_GATEWAY.md](HTTP_GATEWAY.md)） |
+| `etdx` | 本文档介绍的主命令 |
+| `etdx-smoke` | 7709 冒烟测试 |
+| `etdx-f10-smoke` | 7615 F10 冒烟测试 |
+| `etdx-mcp` | MCP 服务（见 [MCP.md](MCP.md)） |
+| `etdx-http` | HTTP 网关（见 [HTTP_GATEWAY.md](HTTP_GATEWAY.md)） |
 
 ## 全局选项
 
@@ -48,18 +48,18 @@ PYTHONPATH=src python -m eltdx version
 四种子命令都接受以下写法：
 
 ```bash
-eltdx quote sz000001 sh600519        # 前缀式（推荐）
-eltdx quote 000001 600519            # 裸代码，按首位推断市场
-eltdx quote "SZ 000001,SH 600519"    # easy-tdx 风格
-eltdx mac quote "SZ 000001"          # MAC 命令用市场编号 0=深 1=沪 2=北
+etdx quote sz000001 sh600519        # 前缀式（推荐）
+etdx quote 000001 600519            # 裸代码，按首位推断市场
+etdx quote "SZ 000001,SH 600519"    # easy-tdx 风格
+etdx mac quote "SZ 000001"          # MAC 命令用市场编号 0=深 1=沪 2=北
 ```
 
 !!! note "位置参数写在选项后面也可以"
     argparse 原生不支持「选项后跟位置参数」（如 `macex quote --market 33 016947`），
-    eltdx 在入口处补齐了这些裸 token，因此下面两种写法等价：
+    etdx 在入口处补齐了这些裸 token，因此下面两种写法等价：
     ```bash
-    eltdx fund nav 016947 --market 33
-    eltdx fund nav --market 33 016947
+    etdx fund nav 016947 --market 33
+    etdx fund nav --market 33 016947
     ```
     真正的未知选项（如 `--bogus`）仍然会报错。
 
@@ -83,14 +83,14 @@ eltdx mac quote "SZ 000001"          # MAC 命令用市场编号 0=深 1=沪 2=�
 `--period` 取值：`1m` `5m` `15m` `30m` `60m`/`1h`/`hour` `day` `week` `month` `quarter` `year`。
 
 ```bash
-eltdx ping
-eltdx kline sz000001 --period day --count 5 --output table
-eltdx quote "sz000001,sh600519" --depth
-eltdx codes --market sz --kind etfs --limit 20
-eltdx limits sz000001 --date 20261009
+etdx ping
+etdx kline sz000001 --period day --count 5 --output table
+etdx quote "sz000001,sh600519" --depth
+etdx codes --market sz --kind etfs --limit 20
+etdx limits sz000001 --date 20261009
 ```
 
-### 7615 F10 资料（`eltdx f10`）
+### 7615 F10 资料（`etdx f10`）
 
 F10 走 `7615/TQLEX` HTTP 网关，**不需要 7709 连接**；个股、ETF / 基金、板块 / 指数 / 大盘共用同一套 action，靠 `--section` 分派。
 
@@ -118,11 +118,11 @@ F10 走 `7615/TQLEX` HTTP 网关，**不需要 7709 连接**；个股、ETF / �
 | `market` | 板块 / 指数 / 大盘 26 个分区（`market_new_shares` / `market_capital` / `ipo_calendar` 可省略 CODE；指数两融用 `market_margin_summary` / `market_margin_investors`；指数估值用 `index_valuation`） |
 | `news-channels` | 资讯频道清单（84 个，含分组中文名），不请求网关 |
 | `market-news` | 首页要闻流（`--tab`：1 滚动 / 2 今日焦点 / 3 要闻速递 / 4 正面 / 5 负面 / 6 精华 / 7 最新提示 / 9 机构调研） |
-| `channel-news` | 按频道号取栏目资讯（`--channel`，取值见 `eltdx f10 news-channels`） |
+| `channel-news` | 按频道号取栏目资讯（`--channel`，取值见 `etdx f10 news-channels`） |
 
 | 选项 | 说明 |
 | --- | --- |
-| `--section S` | 分区，取值见 `eltdx f10 sections` |
+| `--section S` | 分区，取值见 `etdx f10 sections` |
 | `--arg S` | 分区附加参数（kind / 口径 / 表号 / 排序键） |
 | `--date D` / `--report-date D` | 日期 / 报告期（`YYYYMMDD` 或 `YYYY-MM-DD`） |
 | `--page N` / `--page-size N` | 分页，默认 `1` / `20` |
@@ -130,21 +130,21 @@ F10 走 `7615/TQLEX` HTTP 网关，**不需要 7709 连接**；个股、ETF / �
 | `--base-url URL` | 覆盖 TQLEX 网关地址（默认 `static.tdx.com.cn:7615`） |
 
 ```bash
-eltdx f10 sections --output table
-eltdx f10 shareholders 688004 --section count -o table
-eltdx f10 digest 688004 --section events --output table
-eltdx f10 trading 688004 --section limit_up --output jsonl
-eltdx f10 fund 510300 --section dividends
-eltdx f10 market 880472 --section board_flow --arg 001_1
-eltdx f10 board-members 880472 --page-size 100 -o table
-eltdx f10 market --section market_new_shares        # 无需 CODE
-eltdx f10 call --entry CWServ.tdxf10_gg_gdyj --params '["688004","gdrs","","","1","1","20"]'
+etdx f10 sections --output table
+etdx f10 shareholders 688004 --section count -o table
+etdx f10 digest 688004 --section events --output table
+etdx f10 trading 688004 --section limit_up --output jsonl
+etdx f10 fund 510300 --section dividends
+etdx f10 market 880472 --section board_flow --arg 001_1
+etdx f10 board-members 880472 --page-size 100 -o table
+etdx f10 market --section market_new_shares        # 无需 CODE
+etdx f10 call --entry CWServ.tdxf10_gg_gdyj --params '["688004","gdrs","","","1","1","20"]'
 ```
 
-`eltdx f10 sections` 输出 action / section / default / 说明 四列，是查合法分区的权威入口。
+`etdx f10 sections` 输出 action / section / default / 说明 四列，是查合法分区的权威入口。
 F10 不接受 `--host`（它是 HTTP 网关，不是 7709 主站），需要换网关时用 `--base-url`。
 `--output table / csv / jsonl` 会把 TQLEX 回包里的结果集**展开成数据行**（多结果集按顺序拼接）；
-默认的 `-o json` 保留完整回包（`entry` / `request_body` / `result_sets` / `raw`），便于排查；只要原始回包时用 `eltdx f10 call`。
+默认的 `-o json` 保留完整回包（`entry` / `request_body` / `result_sets` / `raw`），便于排查；只要原始回包时用 `etdx f10 call`。
 
 ### 指数与新股（7615 F10）
 
@@ -164,10 +164,10 @@ F10 不接受 `--host`（它是 HTTP 网关，不是 7709 主站），需要换�
 | `--base-url URL` | 覆盖 TQLEX 网关地址（默认 `static.tdx.com.cn:7615`） |
 
 ```bash
-eltdx index members 000905 -o table
-eltdx index etfs 000300 --etf-only --page-size 50
-eltdx index members 000001 --first-page --output jsonl
-eltdx ipo -o table
+etdx index members 000905 -o table
+etdx index etfs 000300 --etf-only --page-size 50
+etdx index members 000001 --first-page --output jsonl
+etdx ipo -o table
 ```
 
 实测样本量：`000300` 成份 300 只 / 跟踪产品 299 只，`000905` 成份 500 只，`399006` 100 只，
@@ -194,15 +194,15 @@ eltdx ipo -o table
 | `macex minute` / `macex txn` | 分时 / 逐笔 |
 
 ```bash
-eltdx ex markets --output table
-eltdx ex count --market 33
-eltdx ex info --start 40895 --count 5 --output table
-eltdx macex instruments --market 33 --count 10 --output table
+etdx ex markets --output table
+etdx ex count --market 33
+etdx ex info --start 40895 --count 5 --output table
+etdx macex instruments --market 33 --count 10 --output table
 ```
 
 参见 [EXTENDED_MARKET.md](EXTENDED_MARKET.md) 了解各主站的实际能力差异。
 
-### 场外基金（`eltdx fund`）
+### 场外基金（`etdx fund`）
 
 **场外基金不在 7709 行情里**，必须走扩展行情；这也是 `fund` 子命令存在的原因。
 
@@ -216,9 +216,9 @@ eltdx macex instruments --market 33 --count 10 --output table
 `--market` 默认 `33`（开放式基金），也可用 `34` 货币基金、`49` 香港基金等。
 
 ```bash
-eltdx fund list --market 33 --count 10 --output table
-eltdx fund nav 016947
-eltdx fund kline 016947 --count 5 --output table
+etdx fund list --market 33 --count 10 --output table
+etdx fund nav 016947
+etdx fund kline 016947 --count 5 --output table
 ```
 
 `fund nav 016947` 的实际输出：
@@ -237,10 +237,10 @@ eltdx fund kline 016947 --count 5 --output table
 `mac symbol-info` `mac minute` `mac txn` `mac auction` `mac unusual` `mac goods-list`
 
 ```bash
-eltdx mac quote "SZ 000001"
-eltdx mac board-list --count 5 --output table
-eltdx mac server-info
-eltdx mac kline --market 0 600000 --count 3
+etdx mac quote "SZ 000001"
+etdx mac board-list --count 5 --output table
+etdx mac server-info
+etdx mac kline --market 0 600000 --count 3
 ```
 
 !!! warning "`mac kline` 可能被服务端拒绝"
@@ -260,15 +260,15 @@ eltdx mac kline --market 0 600000 --count 3
 用 `--file PATH` 直接指定文件，或用 `--vipdoc DIR --market N --code CODE` 自动定位：
 
 ```bash
-eltdx offline day --file path/to/sz000001.day --count 5 --output table
-eltdx offline day --vipdoc D:/new_tdx/vipdoc --market 0 --code 000001 --last
-eltdx offline gbbq --file path/to/gbbq
+etdx offline day --file path/to/sz000001.day --count 5 --output table
+etdx offline day --vipdoc D:/new_tdx/vipdoc --market 0 --code 000001 --last
+etdx offline gbbq --file path/to/gbbq
 ```
 
 ## 输出示例
 
 ```console
-$ eltdx fund list --market 33 --count 3 --output table
+$ etdx fund list --market 33 --count 3 --output table
 +----------+--------+--------+----------+------+
 | category | market | code   | name     | desc |
 +----------+--------+--------+----------+------+
@@ -278,12 +278,12 @@ $ eltdx fund list --market 33 --count 3 --output table
 +----------+--------+--------+----------+------+
 (3 行)
 
-$ eltdx fund kline 016947 --count 2 --output csv
+$ etdx fund kline 016947 --count 2 --output csv
 datetime,open,high,low,close,vol,amount,float_shares
 2026-10-08T00:00:00,1.0924,1.0924,1.0924,1.0924,0,0,0
 2026-10-09T00:00:00,1.0924,1.0924,1.0924,1.0924,0,0,0
 
-$ eltdx macex instruments --market 33 --count 2 --output jsonl
+$ etdx macex instruments --market 33 --count 2 --output jsonl
 {"category": 8, "market": 33, "code": "000001", "name": "华夏成长", "desc": ""}
 {"category": 8, "market": 33, "code": "000003", "name": "中海可转债A", "desc": ""}
 ```
@@ -301,17 +301,17 @@ $ eltdx macex instruments --market 33 --count 2 --output jsonl
 
 | CLI | Python |
 | --- | --- |
-| `eltdx quote` | `client.quotes.get_snapshots` / `get_depth` |
-| `eltdx kline` | `client.bars.get` |
-| `eltdx codes` | `client.codes.*` |
-| `eltdx fund list` | `MacExClient.instruments` |
-| `eltdx fund nav` | `MacExClient.goods_quotes` |
-| `eltdx fund kline` | `MacExClient.goods_kline` |
-| `eltdx ex *` | `ExTdxClient.*` |
-| `eltdx mac *` | `MacClient.*` |
-| `eltdx macex *` | `MacExClient.*` |
-| `eltdx offline *` | `eltdx.offline.*` |
-| `eltdx f10 *` | `client.f10.*`（走 7615/TQLEX HTTP 网关） |
+| `etdx quote` | `client.quotes.get_snapshots` / `get_depth` |
+| `etdx kline` | `client.bars.get` |
+| `etdx codes` | `client.codes.*` |
+| `etdx fund list` | `MacExClient.instruments` |
+| `etdx fund nav` | `MacExClient.goods_quotes` |
+| `etdx fund kline` | `MacExClient.goods_kline` |
+| `etdx ex *` | `ExTdxClient.*` |
+| `etdx mac *` | `MacClient.*` |
+| `etdx macex *` | `MacExClient.*` |
+| `etdx offline *` | `etdx.offline.*` |
+| `etdx f10 *` | `client.f10.*`（走 7615/TQLEX HTTP 网关） |
 
 CLI 只做参数解析与输出渲染，不复制任何业务逻辑；需要更细的控制（并发、批量、
 原始字节）时请直接用 Python API。

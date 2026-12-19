@@ -2,11 +2,11 @@
 
 ## Changed files
 
-- Added `crates/eltdx/Cargo.toml` with the empty default feature set and the documented `serde`, `offline`, `f10`, `ex`, `mac`, and `full` feature names. The crate depends on the existing protocol and runtime crates and has no PyO3 or HTTP dependency.
-- Added `crates/eltdx/src/lib.rs`, `client.rs`, `config.rs`, and `error.rs` for the selected public facade, pure validated builder, shared lazy client owner, and language-neutral errors.
-- Added `crates/eltdx/src/types/{mod,security,time,numeric,raw,batch}.rs` for the foundational public types.
-- Added `crates/eltdx/tests/config.rs` with deterministic source tests for defaults, invalid config, endpoint ordering, clone/close, strict identity normalization, and date validation.
-- Added `crates/eltdx` to the root workspace in `Cargo.toml`.
+- Added `crates/etdx/Cargo.toml` with the empty default feature set and the documented `serde`, `offline`, `f10`, `ex`, `mac`, and `full` feature names. The crate depends on the existing protocol and runtime crates and has no PyO3 or HTTP dependency.
+- Added `crates/etdx/src/lib.rs`, `client.rs`, `config.rs`, and `error.rs` for the selected public facade, pure validated builder, shared lazy client owner, and language-neutral errors.
+- Added `crates/etdx/src/types/{mod,security,time,numeric,raw,batch}.rs` for the foundational public types.
+- Added `crates/etdx/tests/config.rs` with deterministic source tests for defaults, invalid config, endpoint ordering, clone/close, strict identity normalization, and date validation.
+- Added `crates/etdx` to the root workspace in `Cargo.toml`.
 
 ## Design notes
 

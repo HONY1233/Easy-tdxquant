@@ -1,6 +1,6 @@
-# eltdx 文档入口
+# etdx 文档入口
 
-这里放的是 `eltdx` 的产品和工程文档，默认面向使用者和后续开发者阅读。
+这里放的是 `etdx` 的产品和工程文档，默认面向使用者和后续开发者阅读。
 
 ## 推荐阅读顺序
 
@@ -39,16 +39,16 @@
 
 ## 文档说明
 
-`docs/` 目录说明 Python API 怎么用，以及 3.0 Rust native backend 怎么安装、排错、开发和发布。根 `docs/` 是唯一人工编辑源；构建前会生成 byte-identical 的包内 `eltdx/docs` 镜像。
+`docs/` 目录说明 Python API 怎么用，以及 3.0 Rust native backend 怎么安装、排错、开发和发布。根 `docs/` 是唯一人工编辑源；构建前会生成 byte-identical 的包内 `etdx/docs` 镜像。
 
 普通受支持平台通过 `cp310-abi3` wheel 安装，不需要 Rust；没有匹配 wheel 时从 sdist 构建需要 Rust 1.89。3.0 不提供纯 Python 7709 fallback，详见 [架构](ARCHITECTURE.md) 和 [排错指南](DEBUG_GUIDE.md)。
 
 底层协议字段、payload 结构、原始报文样本和字段中文对照，以仓库内协议文档为准。
 
-`7615` 的 F10 / HTTP 接口已经作为 `eltdx.f10` 接入；使用者可以从 `TdxClient.f10` 或 `F10Client` 调用。
+`7615` 的 F10 / HTTP 接口已经作为 `etdx.f10` 接入；使用者可以从 `TdxClient.f10` 或 `F10Client` 调用。
 
-MCP 工具服务通过 `eltdx-mcp` 启动，具体工具列表见 [MCP.md](MCP.md)。
+MCP 工具服务通过 `etdx-mcp` 启动，具体工具列表见 [MCP.md](MCP.md)。
 
-跨语言调用通过可选的 `eltdx-http` 网关提供，具体用法见 [HTTP_GATEWAY.md](HTTP_GATEWAY.md)。
+跨语言调用通过可选的 `etdx-http` 网关提供，具体用法见 [HTTP_GATEWAY.md](HTTP_GATEWAY.md)。
 
 常用问题入口见 [helpers/README.md](helpers/README.md)。

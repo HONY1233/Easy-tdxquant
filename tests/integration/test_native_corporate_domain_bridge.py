@@ -9,12 +9,12 @@ import time
 
 import pytest
 
-from eltdx.api.corporate import CorporateApi
-from eltdx.exceptions import MissingCodesWarning, ProtocolError
-from eltdx.models import CapitalChangeBatch
-from eltdx.protocol.commands import parse_command_response
-from eltdx.protocol.frame import ResponseFrame
-from eltdx.transport import PooledSocketTransport, SocketTransport
+from etdx.api.corporate import CorporateApi
+from etdx.exceptions import MissingCodesWarning, ProtocolError
+from etdx.models import CapitalChangeBatch
+from etdx.protocol.commands import parse_command_response
+from etdx.protocol.frame import ResponseFrame
+from etdx.transport import PooledSocketTransport, SocketTransport
 
 from loopback_support import ScriptedServer, answer_handshake, read_request, response_bytes, wait_for_peer_close
 
@@ -59,7 +59,7 @@ def test_native_corporate_capital_matches_original_dates_values_and_raw(transpor
     payload = dict(code=CODE, include_raw=raw) if single else dict(codes=[CODE], include_raw=raw)
     expected = _parse(0x000F, data, payload)
     if not single:
-        from eltdx.models import CapitalChangeBlock
+        from etdx.models import CapitalChangeBlock
         if isinstance(expected, CapitalChangeBlock):
             expected = CapitalChangeBatch((expected,), (expected.raw_payload,) if expected.raw_payload else ())
 

@@ -2,14 +2,14 @@ T21 fix round 1; base 9734db3; head b6e4beb; owned paths only.
 --- Commits ---
 b6e4beb fix(offline): reject empty customer block leaf names
 --- Stat ---
- crates/eltdx/src/offline/block.rs    |  4 ++--
- crates/eltdx/tests/offline_blocks.rs | 11 +++++++++--
+ crates/etdx/src/offline/block.rs    |  4 ++--
+ crates/etdx/tests/offline_blocks.rs | 11 +++++++++--
  2 files changed, 11 insertions(+), 4 deletions(-)
 --- Diff ---
-diff --git a/crates/eltdx/src/offline/block.rs b/crates/eltdx/src/offline/block.rs
+diff --git a/crates/etdx/src/offline/block.rs b/crates/etdx/src/offline/block.rs
 index ab2aeb7..9782042 100644
---- a/crates/eltdx/src/offline/block.rs
-+++ b/crates/eltdx/src/offline/block.rs
+--- a/crates/etdx/src/offline/block.rs
++++ b/crates/etdx/src/offline/block.rs
 @@ -109,22 +109,22 @@ pub fn read_custom(dir: &Path, options: &ReadOptions) -> Result<ReadResult<Custo
      let cfg = contained(&root, &root.join("blocknew.cfg"))?;
      let mut budget = bars::ByteBudget::new(options);
@@ -35,10 +35,10 @@ index ab2aeb7..9782042 100644
              Ok(metadata) => metadata.is_file(),
              Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
              Err(error) => return Err(io_error("metadata", &path, error)),
-diff --git a/crates/eltdx/tests/offline_blocks.rs b/crates/eltdx/tests/offline_blocks.rs
+diff --git a/crates/etdx/tests/offline_blocks.rs b/crates/etdx/tests/offline_blocks.rs
 index cbd3b18..b78b303 100644
---- a/crates/eltdx/tests/offline_blocks.rs
-+++ b/crates/eltdx/tests/offline_blocks.rs
+--- a/crates/etdx/tests/offline_blocks.rs
++++ b/crates/etdx/tests/offline_blocks.rs
 @@ -69,36 +69,43 @@ fn incomplete_header_and_declared_record_are_errors_with_index() -> TestResult {
      assert!(error.context().iter().any(|(key, value)| key == "record_index" && value == "1"));
      Ok(())

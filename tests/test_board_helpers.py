@@ -2,9 +2,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.helpers.core import HelperApi
+from etdx.helpers.core import HelperApi
 
-from eltdx.helpers.boards import BoardService
+from etdx.helpers.boards import BoardService
 
 
 def _fixture_files(tmp_path, count=81):

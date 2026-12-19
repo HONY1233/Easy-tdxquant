@@ -8,7 +8,7 @@
 
 | 文件 | 范围 |
 |---|---|
-| `crates/eltdx/src/mac/models.rs` | MAC22B代码/u16市场、独立70B远程文件名、wire float/slot/bar/transaction基础类型 |
+| `crates/etdx/src/mac/models.rs` | MAC22B代码/u16市场、独立70B远程文件名、wire float/slot/bar/transaction基础类型 |
 | `mac/bitmap.rs` | 全部具名field/preset、20B响应位图、合法未知位占槽、reserved151..159、16B请求拒高位 |
 | `mac/fields.rs` | 16B/20B具名字段视图、上下文别名及唯一bitmap编码；未知位不从wire消失 |
 | `mac/util.rs` | 纯本地逐事件f64前复权、逐事件证据/跳过原因、原始bits保留、parent边界；8个内部用例源码 |
@@ -32,21 +32,21 @@
 | `mac/quote.rs` | checked MAC身份、名称源字节、bit字段/未知位和逐响应meta的公开Quote |
 | `mac/market_data.rs` | 富Bar/Transaction、精确秒级/跨日/原始时间、七个float bits、独立f64有效OHLC/逐事件证据、HK原价/count presence/来源和共享meta |
 | `mac/collect.rs` | 80/700/1000/1800分页、整页前插、raw行排列、复用aggregate_meta/HK现有EX解码和all严格终止 |
-| `crates/eltdx/tests/mac_wire.rs` | 7个原Stage A函数源码，未执行 |
-| `crates/eltdx/tests/mac_responses.rs` | 14个简单响应/边界函数源码，未执行 |
-| `crates/eltdx/tests/mac_queries.rs` | 10个查询/默认/编码/身份边界函数源码；另pagination内部6个函数，全部未执行 |
-| `crates/eltdx/tests/mac_session.rs` | 19个公开入口/非空分页/秒级/raw/HK/lifecycle/取消/半包/换源/超量用例函数源码，全部未执行 |
-| `crates/eltdx/tests/mac_helpers.rs` | 6个字段视图/别名/unknown/debug/请求/头/有界zlib/板块转换函数源码，全部未执行 |
-| `crates/eltdx/tests/mac_simple_services.rs` | 9个实际简单接口函数源码：12方法的非空/坏响应/预取消、请求形状/位/日期/raw与MAC-EX共享来源，全部未执行 |
-| `crates/eltdx/tests/mac_routing.rs` | 5个完整FieldBit/preset/全部市场HK路由/AH_CODE/bar全部标志及head改写函数源码，全部未执行 |
-| `crates/eltdx/tests/extended_services.rs` | 13个QFQ修复/降级/strict/来源/字节/额外次数/原始行映射公开函数源码，全部未执行 |
-| `crates/eltdx/tests/extended_boards.rs` | 16个全成员/全候选/六指标/原始行/缺失/非有限/目标历史/重复日期/共享限额/取消关闭公开函数源码，全部未执行 |
-| `crates/eltdx/tests/extended_downloads.rs` | 17个size/EOF/cap/strict/续传/raw/初始failover与后续禁止换源/取消关闭/期限/字节公开函数源码，全部未执行 |
-| `crates/eltdx/tests/extended_loopback.rs` | 14个EX/MAC/MAC-EX真实owner入口、取消/关闭/期限/排队/阻塞回调门保留/换源/lease释放公开函数源码，全部未执行 |
-| `crates/eltdx/tests/support/extension_peer.rs` | std-only手写请求/响应及明确合成setup辅助，不作生产登录证据 |
+| `crates/etdx/tests/mac_wire.rs` | 7个原Stage A函数源码，未执行 |
+| `crates/etdx/tests/mac_responses.rs` | 14个简单响应/边界函数源码，未执行 |
+| `crates/etdx/tests/mac_queries.rs` | 10个查询/默认/编码/身份边界函数源码；另pagination内部6个函数，全部未执行 |
+| `crates/etdx/tests/mac_session.rs` | 19个公开入口/非空分页/秒级/raw/HK/lifecycle/取消/半包/换源/超量用例函数源码，全部未执行 |
+| `crates/etdx/tests/mac_helpers.rs` | 6个字段视图/别名/unknown/debug/请求/头/有界zlib/板块转换函数源码，全部未执行 |
+| `crates/etdx/tests/mac_simple_services.rs` | 9个实际简单接口函数源码：12方法的非空/坏响应/预取消、请求形状/位/日期/raw与MAC-EX共享来源，全部未执行 |
+| `crates/etdx/tests/mac_routing.rs` | 5个完整FieldBit/preset/全部市场HK路由/AH_CODE/bar全部标志及head改写函数源码，全部未执行 |
+| `crates/etdx/tests/extended_services.rs` | 13个QFQ修复/降级/strict/来源/字节/额外次数/原始行映射公开函数源码，全部未执行 |
+| `crates/etdx/tests/extended_boards.rs` | 16个全成员/全候选/六指标/原始行/缺失/非有限/目标历史/重复日期/共享限额/取消关闭公开函数源码，全部未执行 |
+| `crates/etdx/tests/extended_downloads.rs` | 17个size/EOF/cap/strict/续传/raw/初始failover与后续禁止换源/取消关闭/期限/字节公开函数源码，全部未执行 |
+| `crates/etdx/tests/extended_loopback.rs` | 14个EX/MAC/MAC-EX真实owner入口、取消/关闭/期限/排队/阻塞回调门保留/换源/lease释放公开函数源码，全部未执行 |
+| `crates/etdx/tests/support/extension_peer.rs` | std-only手写请求/响应及明确合成setup辅助，不作生产登录证据 |
 
 MAC模块已按feature mac在crate root登记；mac依赖ex，JSON使用现有optional
-serde_json，未引入第二网络/解压栈。三组原path包含用例已改为公开eltdx::mac
+serde_json，未引入第二网络/解压栈。三组原path包含用例已改为公开etdx::mac
 导入。登记和用例源码不等于编译/运行通过，不能据此宣称独立入口已可用。
 
 ## MAC全部23个方法的归属

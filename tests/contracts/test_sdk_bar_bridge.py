@@ -5,11 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.api.bars import BarApi
-from eltdx.api.delisted_bars import DelistedBarApi
-from eltdx.client import TdxClient
-from eltdx.protocol.unit import normalize_code
-from eltdx.transport import SocketTransport
+from etdx.api.bars import BarApi
+from etdx.api.delisted_bars import DelistedBarApi
+from etdx.client import TdxClient
+from etdx.protocol.unit import normalize_code
+from etdx.transport import SocketTransport
 
 
 class NativeBars:

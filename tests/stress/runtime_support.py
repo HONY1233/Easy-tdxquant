@@ -13,7 +13,7 @@ TYPE_HANDSHAKE = 0x000D
 TYPE_HEARTBEAT = 0x0004
 TYPE_FILE_CONTENT = 0x06B9
 CONTENT = struct.Struct("<IIII")
-PATH = "eltdx-native-stress.bin"
+PATH = "etdx-native-stress.bin"
 
 
 class NativeStressServer:
@@ -51,7 +51,7 @@ class NativeStressServer:
         self.host = f"{address}:{port}"
         self._acceptor = threading.Thread(
             target=self._accept,
-            name="eltdx-native-stress-acceptor",
+            name="etdx-native-stress-acceptor",
             daemon=True,
         )
         self._acceptor.start()
@@ -121,7 +121,7 @@ class NativeStressServer:
             worker = threading.Thread(
                 target=self._serve,
                 args=(connection, connection_id),
-                name=f"eltdx-native-stress-{connection_id}",
+                name=f"etdx-native-stress-{connection_id}",
                 daemon=True,
             )
             with self._condition:
@@ -257,5 +257,5 @@ def _handshake_payload() -> bytes:
     payload[42:46] = (20260815).to_bytes(4, "little")
     payload[50:54] = (20260815).to_bytes(4, "little")
     payload[68:152] = b"native-stress".ljust(84, b"\x00")
-    payload[160:189] = b"eltdx-3-stress".ljust(29, b"\x00")
+    payload[160:189] = b"etdx-3-stress".ljust(29, b"\x00")
     return bytes(payload)

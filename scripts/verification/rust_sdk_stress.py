@@ -27,7 +27,7 @@ CASES = {
     "financial": ("stress", "stress_financial_zip_limits_and_cancel_release", 1_000),
     "f10": ("stress", "stress_f10_connected_owner_worker_lifecycle", 1_000),
     "mac_cache": ("stress_mac", "stress_mac_ex_catalog_macro_cache_lifecycle", 500),
-    "budgets": ("eltdx", "client::stress_internal::stress_actual_sdk_budgets_with_slow_server_and_bounded_queue", 32_000),
+    "budgets": ("etdx", "client::stress_internal::stress_actual_sdk_budgets_with_slow_server_and_bounded_queue", 32_000),
 }
 CONFIGURATIONS = {
     "unique": dict(pool=4, max_pending=256, directory_payload_bytes=39, warmup_requests=128),
@@ -353,13 +353,13 @@ def run(output: Path, toolchain: str) -> None:
     if git("status", "--porcelain", "--untracked-files=normal"):
         raise RuntimeError("Commit the complete candidate first; dirty stress evidence is rejected")
     for suffix in OVERRIDES:
-        if "ELTDX_RUST_STRESS_" + suffix in os.environ:
+        if "ETDX_RUST_STRESS_" + suffix in os.environ:
             raise RuntimeError("Release evidence uses default counts; remove workload overrides")
     output.mkdir(parents=True, exist_ok=False)
     environment = os.environ.copy()
     environment["CARGO_TARGET_DIR"] = str(output / "target")
-    environment["ELTDX_IMPLEMENTATION_COMPLETE"] = "yes"
-    environment["ELTDX_RUST_STRESS_EVENTS"] = str(output / "events")
+    environment["ETDX_IMPLEMENTATION_COMPLETE"] = "yes"
+    environment["ETDX_RUST_STRESS_EVENTS"] = str(output / "events")
     report = dict(schema=1, kind="native-rust-sdk-stress", status="running", candidate_sha=git("rev-parse", "HEAD"),
                   source_tree=git("rev-parse", "HEAD^{tree}"), dirty=False, system=platform.system(),
                   platform=platform.platform(), cpu=platform.processor(), cpu_count=os.cpu_count(),
@@ -375,7 +375,7 @@ def run(output: Path, toolchain: str) -> None:
         save(output / "source-inputs.json", report["source_files"])
         report["rustc"] = command(["rustc", "+" + toolchain, "-Vv"], output, "rustc.log", environment)
         report["cargo"] = command(["cargo", "+" + toolchain, "-V"], output, "cargo.log", environment)
-        build = ["cargo", "+" + toolchain, "test", "-p", "eltdx", "--lib", "--test", "stress", "--test", "stress_mac",
+        build = ["cargo", "+" + toolchain, "test", "-p", "etdx", "--lib", "--test", "stress", "--test", "stress_mac",
                  "--release", "--no-default-features", "--features", "full", "--locked", "--no-run", "--message-format=json"]
         report["build_command"] = build
         built = command(build, output, "build.log", environment)

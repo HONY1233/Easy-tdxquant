@@ -4,7 +4,7 @@
 
 ## 1. 必须同时成立的三件事
 
-1. Rust 应用直接调用 `eltdx`，依赖闭包无 Python/PyO3。
+1. Rust 应用直接调用 `etdx`，依赖闭包无 Python/PyO3。
 2. Python wheel 仍提供原 Python 签名、对象、异常、默认值和行为，无须用户安装 Rust 工具链。
 3. 正常业务算法只有一份：分页、分组、关联、复权、字段投影等由 Rust 业务模块实现。旧 Python 宽松输入和历史策略通过适配/执行策略表达。
 
@@ -13,7 +13,7 @@
 ## 2. 依赖与可见性
 
 ```text
-Python facade -> PyO3 binding -> eltdx::__python_compat
+Python facade -> PyO3 binding -> etdx::__python_compat
                                     |
 Rust public API --------------------+-> services/domain
                                           |
@@ -213,7 +213,7 @@ T06 的行为测试必须分别验证：启动耗时不侵占旧请求期限、�
 | T15 | subscription owner/交接 | 创建成功但Python对象构造失败 | pin完整回收，无悬挂worker |
 | T18/T23/T27 | 各域兼容输入/输出表 | 原异常顺序、raw、超时、降级 | 对应case全部通过才切换默认路径 |
 
-最终必须创建一个真正独立的 Rust consumer 编译 `eltdx`，再在另一个任务构建 binding，证明桥接可见性不会迫使普通 Rust 依赖 PyO3。只看 `cargo metadata --no-deps` 不足以证明生产依赖闭包。
+最终必须创建一个真正独立的 Rust consumer 编译 `etdx`，再在另一个任务构建 binding，证明桥接可见性不会迫使普通 Rust 依赖 PyO3。只看 `cargo metadata --no-deps` 不足以证明生产依赖闭包。
 
 ## 9. 不允许通过临时补丁绕过的检查
 

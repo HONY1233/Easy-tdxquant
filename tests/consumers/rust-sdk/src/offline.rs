@@ -2,15 +2,15 @@
 use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
-use eltdx::offline::{daily, industry, AppendOptions, Coefficients, DailyBar,
+use etdx::offline::{daily, industry, AppendOptions, Coefficients, DailyBar,
     ReadOptions, TailPolicy, WireFloat};
-use eltdx::{ErrorKind, RawPolicy, TradingDate};
+use etdx::{ErrorKind, RawPolicy, TradingDate};
 
 struct TemporaryDirectory(PathBuf);
 impl TemporaryDirectory {
     fn create() -> std::io::Result<Self> {
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_err(std::io::Error::other)?.as_nanos();
-        let path = std::env::temp_dir().join(format!("eltdx-consumer-{}-{nonce}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("etdx-consumer-{}-{nonce}", std::process::id()));
         fs::create_dir(&path)?; Ok(Self(path))
     }
 }

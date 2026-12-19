@@ -7,8 +7,8 @@
 FinancialService 由 HQ client 提供，共用其 owner、原始操作期限和下载预算。先取得明确档案名，完整下载后才解码 ZIP/DAT；达到 byte cap、截断 ZIP 或不完整 DAT 不能返回完整 records 成功。服务端文件清单中的 hash 是原始元数据，不表示已验证整个文件完整性。
 
 ```no_run
-use eltdx::{OperationOptions, Result, TdxClient};
-use eltdx::financial::{FinancialArchiveName, FinancialRecordsQuery};
+use etdx::{OperationOptions, Result, TdxClient};
+use etdx::financial::{FinancialArchiveName, FinancialRecordsQuery};
 fn download(client: &TdxClient, options: &OperationOptions) -> Result<()> {
     let name = FinancialArchiveName::new("gpcw20240331.zip")?;
     let query = FinancialRecordsQuery::new(name);
@@ -26,8 +26,8 @@ fn download(client: &TdxClient, options: &OperationOptions) -> Result<()> {
 
 ```no_run
 use std::path::Path;
-use eltdx::Result;
-use eltdx::offline::financial::{read_detailed, FinancialReadOptions};
+use etdx::Result;
+use etdx::offline::financial::{read_detailed, FinancialReadOptions};
 fn read_report(path: &Path) -> Result<()> {
     let result = read_detailed(path, &FinancialReadOptions::new())?;
     println!("rows={} completion={:?}", result.rows().len(), result.completion());

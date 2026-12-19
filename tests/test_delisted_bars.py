@@ -6,12 +6,12 @@ from datetime import timedelta
 from pathlib import Path
 from threading import Barrier, Lock
 
-from eltdx import TdxClient
-from eltdx.api import DelistedBarApi
-from eltdx.exceptions import ProtocolError
-from eltdx.protocol.commands import build_command_frame, command_code, parse_command_response
-from eltdx.protocol.frame import ResponseFrame
-from eltdx.protocol import decode_response
+from etdx import TdxClient
+from etdx.api import DelistedBarApi
+from etdx.exceptions import ProtocolError
+from etdx.protocol.commands import build_command_frame, command_code, parse_command_response
+from etdx.protocol.frame import ResponseFrame
+from etdx.protocol import decode_response
 
 
 def test_delisted_bars_uses_the_verified_command_and_fixed_daily_contract() -> None:

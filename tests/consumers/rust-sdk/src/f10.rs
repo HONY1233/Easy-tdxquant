@@ -1,12 +1,12 @@
-//! Independent HTTP consumer. Synthetic requests/responses, std plus eltdx.
+//! Independent HTTP consumer. Synthetic requests/responses, std plus etdx.
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
-use eltdx::f10::{AshareCode, EntryName, F10Client, F10MarketCode, IndexMembersQuery,
+use etdx::f10::{AshareCode, EntryName, F10Client, F10MarketCode, IndexMembersQuery,
     JsonValue, ParamsQuery, StockInfoQuery};
-use eltdx::{ErrorKind, OperationOptions, RawPolicy, StockTopicsQuery, TdxClient, TopicStocksQuery};
+use etdx::{ErrorKind, OperationOptions, RawPolicy, StockTopicsQuery, TdxClient, TopicStocksQuery};
 
 struct Case { entry: &'static str, body: &'static [u8], reply: &'static str }
 struct HttpFixture { url: String, stop: Arc<AtomicBool>, worker: Option<JoinHandle<io::Result<usize>>> }

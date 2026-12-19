@@ -8,9 +8,9 @@
 
 每个有意义阶段保存：基础SHA、变更任务/文件、完成的源码范围、未执行验证、具体剩余工作/缺口、依赖或协议风险、恢复所需入口、下一步。用户工作与本轮改动分开，精确stage所需文件；不做全目录reset/clean，不删未识别文件。原工作分支使用 `codex/`；已有隔离worktree不重复创建或迁移。
 
-提交只作为可恢复源码快照，消息不能声称未执行的测试通过。源码阶段禁止测试/构建/check/collection/AST/格式/依赖解析/网络探测及等价验证；保存提交时禁用可能隐式触发这些操作的hooks。文档源在 `docs/`，包内镜像在 `src/eltdx/docs/`，同阶段同步。正式执行文档镜像校验仍需在全源码门槛后。
+提交只作为可恢复源码快照，消息不能声称未执行的测试通过。源码阶段禁止测试/构建/check/collection/AST/格式/依赖解析/网络探测及等价验证；保存提交时禁用可能隐式触发这些操作的hooks。文档源在 `docs/`，包内镜像在 `src/etdx/docs/`，同阶段同步。正式执行文档镜像校验仍需在全源码门槛后。
 
-逐服务与Serde示例的权威源码为`docs/rust-sdk/examples-{hq,f10,offline,ex,mac,serde}.md`；同时逐字复制到`crates/eltdx/src/guide/{hq,f10,offline,ex,mac,serde}.md`供rustdoc的include_str使用，并同步通常的包内docs mirror。既有metadata检查器只验证六对字节一致，不替代真实doctest、非空回环或归档编译；对应关系维护在`service-examples.md`。单独serde的运行合同与Serde/F10各自文档门禁须保留，不能仅依赖full feature。
+逐服务与Serde示例的权威源码为`docs/rust-sdk/examples-{hq,f10,offline,ex,mac,serde}.md`；同时逐字复制到`crates/etdx/src/guide/{hq,f10,offline,ex,mac,serde}.md`供rustdoc的include_str使用，并同步通常的包内docs mirror。既有metadata检查器只验证六对字节一致，不替代真实doctest、非空回环或归档编译；对应关系维护在`service-examples.md`。单独serde的运行合同与Serde/F10各自文档门禁须保留，不能仅依赖full feature。
 
 ## 网络波动与进程恢复
 

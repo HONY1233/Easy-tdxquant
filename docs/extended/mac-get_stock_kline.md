@@ -37,7 +37,7 @@ MacClient.get_stock_kline(market: int, code: str, period: Period=Period.DAILY, s
 示例代码用于展示调用方式。
 
 ```python
-from eltdx.mac import MacClient, Period, Adjust
+from etdx.mac import MacClient, Period, Adjust
 
 with MacClient() as client:
     result = client.get_stock_kline(1, "600519", period=Period.MIN_5, count=100, adjust=Adjust.NONE, bar_time="end")
@@ -66,7 +66,7 @@ start=0 为最新一段；每页最多 700 条，高层将更旧的页前插，�
 
 ## 来源与相关文档
 
-签名与行为依据当前仓库 `src/eltdx/mac/client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
+签名与行为依据当前仓库 `src/etdx/mac/client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
 
 - [完整接口索引](README.md)
 - [枚举与字段位图](枚举与字段位图.md)

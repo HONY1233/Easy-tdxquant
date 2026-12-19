@@ -91,14 +91,14 @@ def test_aliases_and_client_namespaces_match_v205() -> None:
     for left, right in manifest["aliases"]:
         assert _resolve(left) is _resolve(right)
 
-    client = _resolve("eltdx:TdxClient").in_memory()
+    client = _resolve("etdx:TdxClient").in_memory()
     for name, expected_type in manifest["client_namespaces"].items():
         assert type(getattr(client, name)) is _resolve(expected_type)
 
 
 def test_removed_flat_client_api_stays_removed() -> None:
     manifest = _load_manifest()
-    client = _resolve("eltdx:TdxClient").in_memory()
+    client = _resolve("etdx:TdxClient").in_memory()
     for name in manifest["removed_client_attributes"]:
         assert not hasattr(client, name)
     assert all(not name.startswith("get_") for name in vars(type(client.helpers)))

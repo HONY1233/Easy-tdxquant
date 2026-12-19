@@ -14,35 +14,35 @@
       "input": "510300",
       "python_compat": {"normalized_security_id": "sh510300", "decimal_prefetch_markets": ["bj", "sh", "sz"]},
       "rust": {"security_id": "sh510300", "metadata_market": "sh"},
-      "evidence": {"level": "source_and_regression_contract", "sources": ["src/eltdx/protocol/unit.py::normalize_code", "src/eltdx/client.py::_ensure_decimals", "tests/test_protocol_unit.py::test_five_prefix_is_shanghai_funds"]}
+      "evidence": {"level": "source_and_regression_contract", "sources": ["src/etdx/protocol/unit.py::normalize_code", "src/etdx/client.py::_ensure_decimals", "tests/test_protocol_unit.py::test_five_prefix_is_shanghai_funds"]}
     },
     {
       "case_id": "bare_beijing_code",
       "input": "430047",
       "python_compat": {"normalized_security_id": "bj430047", "decimal_prefetch_markets": ["bj", "sh", "sz"]},
       "rust": {"security_id": "bj430047", "metadata_market": "bj"},
-      "evidence": {"level": "source_and_regression_contract", "sources": ["src/eltdx/protocol/unit.py::normalize_code", "src/eltdx/client.py::_ensure_decimals", "tests/test_protocol_unit.py::test_normalize_code_infers_market_by_segment"]}
+      "evidence": {"level": "source_and_regression_contract", "sources": ["src/etdx/protocol/unit.py::normalize_code", "src/etdx/client.py::_ensure_decimals", "tests/test_protocol_unit.py::test_normalize_code_infers_market_by_segment"]}
     },
     {
       "case_id": "integer_alias",
       "input": 600000,
       "python_compat": {"normalized_security_id": "sh600000", "normalizer_coerces_input_to_string": true},
       "rust": {"security_id": "sh600000", "string_constructor_accepts_non_string": false, "typed_constructor": "SecurityId::new(HqMarket::Shanghai, \"600000\")"},
-      "evidence": {"level": "source_review_and_api_contract", "sources": ["src/eltdx/protocol/unit.py::normalize_code", "docs/rust-sdk/public-api.md#81-identity-and-date"]}
+      "evidence": {"level": "source_review_and_api_contract", "sources": ["src/etdx/protocol/unit.py::normalize_code", "docs/rust-sdk/public-api.md#81-identity-and-date"]}
     },
     {
       "case_id": "explicit_prefix_precedence",
       "input": ["sh120001", "sz120001", "SH600000"],
       "python_compat": {"normalized_security_ids": ["sh120001", "sz120001", "sh600000"]},
       "rust": {"normalized_security_ids": ["sh120001", "sz120001", "sh600000"], "invalid_or_unknown_prefix": "InvalidArgument"},
-      "evidence": {"level": "source_and_regression_contract", "sources": ["src/eltdx/protocol/unit.py::normalize_code", "tests/test_f10_extended.py::test_normalize_code_explicit_prefix_wins"]}
+      "evidence": {"level": "source_and_regression_contract", "sources": ["src/etdx/protocol/unit.py::normalize_code", "tests/test_f10_extended.py::test_normalize_code_explicit_prefix_wins"]}
     },
     {
       "case_id": "market_aliases_and_host_default",
       "input": {"markets": ["0", "sha", "北交所"], "hosts": ["example.com", "[::1]"]},
       "python_compat": {"market_aliases": ["sz", "sh", "bj"], "hosts": ["example.com:7709", "[::1]:7709"]},
       "rust": {"string_market_alias_constructor": false, "market_values": ["Shenzhen", "Shanghai", "Beijing"], "explicit_socket_address_has_port": true},
-      "evidence": {"level": "source_review_and_api_contract", "sources": ["src/eltdx/protocol/unit.py::normalize_market", "src/eltdx/hosts.py::normalize_host", "docs/rust-sdk/public-api.md#31-builder-and-defaults"]}
+      "evidence": {"level": "source_review_and_api_contract", "sources": ["src/etdx/protocol/unit.py::normalize_market", "src/etdx/hosts.py::normalize_host", "docs/rust-sdk/public-api.md#31-builder-and-defaults"]}
     },
     {
       "case_id": "extension_identity",

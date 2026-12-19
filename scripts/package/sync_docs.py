@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "docs"
-DESTINATION = ROOT / "src" / "eltdx" / "docs"
+DESTINATION = ROOT / "src" / "etdx" / "docs"
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +99,7 @@ def sync_docs(
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Synchronize packaged eltdx documentation")
+    parser = argparse.ArgumentParser(description="Synchronize packaged etdx documentation")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--max-changes", type=int)
     return parser

@@ -1,8 +1,8 @@
-//! A single-dependency consumer: hand-authored ZIP and DAT, std plus eltdx.
+//! A single-dependency consumer: hand-authored ZIP and DAT, std plus etdx.
 use std::io;
-use eltdx::financial::{open_calc_client, CalcClientConfig, DownloadOptions, FinancialArchiveName};
-use eltdx::offline::financial::{parse_zip_detailed, FinancialCompletion, FinancialReadOptions, FinancialRecordsQuery, ReportDateSource};
-use eltdx::{DownloadCompletion, ErrorKind, OperationOptions, RawPolicy, TdxClient, TradingDate};
+use etdx::financial::{open_calc_client, CalcClientConfig, DownloadOptions, FinancialArchiveName};
+use etdx::offline::financial::{parse_zip_detailed, FinancialCompletion, FinancialReadOptions, FinancialRecordsQuery, ReportDateSource};
+use etdx::{DownloadCompletion, ErrorKind, OperationOptions, RawPolicy, TdxClient, TradingDate};
 
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = u32::MAX;
@@ -53,7 +53,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     data.extend_from_slice(&0x80000000_u32.to_le_bytes());
     let archive = zip(&data);
     let options = FinancialReadOptions::new().with_parse(
-        eltdx::offline::financial::FinancialParseOptions::new().with_raw(RawPolicy::RetainPayload));
+        etdx::offline::financial::FinancialParseOptions::new().with_raw(RawPolicy::RetainPayload));
     let records = parse_zip_detailed(&archive, &options)?;
     require(records.rows().len() == 1, "financial row missing")?;
     require(records.rows()[0].fields()[0].bits() == 0x80000000, "negative zero bits changed")?;

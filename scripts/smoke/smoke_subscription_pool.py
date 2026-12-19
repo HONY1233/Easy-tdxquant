@@ -8,9 +8,9 @@ import json
 from pathlib import Path
 import time
 
-import eltdx
-from eltdx import TdxClient
-from eltdx.api.quotes import QuoteApi
+import etdx
+from etdx import TdxClient
+from etdx.api.quotes import QuoteApi
 
 
 def main() -> int:
@@ -66,7 +66,7 @@ def main() -> int:
                        "push_coverage": sum(pushes[c] > 0 for c in group),
                        "last_push_seconds": round(max(last_push.get(c, 0) for c in group), 3),
                        "request_times": [r["elapsed"] for r in requests]})
-    report = {"version": eltdx.__version__, "duration": args.duration, "groups": groups,
+    report = {"version": etdx.__version__, "duration": args.duration, "groups": groups,
               "push_frames": push_frames[0], "push_records": sum(pushes.values()),
               "callback_records": sum(callbacks.values()), "push_coverage": len(pushes),
               "refreshes": refreshes, "diagnostics_after_close": diagnostics}

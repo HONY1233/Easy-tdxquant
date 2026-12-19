@@ -32,7 +32,7 @@ MacExClient.goods_list(market: int, start: int=0, count: int=600) -> list[GoodsI
 示例代码用于展示调用方式。
 
 ```python
-from eltdx.ex import MacExClient
+from etdx.ex import MacExClient
 
 with MacExClient() as client:
     result = client.goods_list(33, start=0, count=20)
@@ -61,7 +61,7 @@ with MacExClient() as client:
 
 ## 来源与相关文档
 
-签名与行为依据当前仓库 `src/eltdx/ex/mac_client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
+签名与行为依据当前仓库 `src/etdx/ex/mac_client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
 
 - [完整接口索引](README.md)
 - [枚举与字段位图](枚举与字段位图.md)

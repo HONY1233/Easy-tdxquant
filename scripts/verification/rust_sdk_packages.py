@@ -22,9 +22,9 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
-CRATES = ("eltdx-protocol", "eltdx-runtime", "eltdx")
+CRATES = ("etdx-protocol", "etdx-runtime", "etdx")
 CRATES_IO_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
-CONSUMER = "eltdx-independent-consumer"
+CONSUMER = "etdx-independent-consumer"
 
 
 def sha256(path: Path) -> str:
@@ -170,7 +170,7 @@ def main() -> None:
     def registry_observation(names: tuple[str, ...] = CRATES) -> None:
         for name in names:
             url = "https://crates.io/api/v1/crates/" + name
-            request = urllib.request.Request(url, headers={"User-Agent": "eltdx-candidate-verifier/0.1 (https://github.com/electkismet/eltdx)"})
+            request = urllib.request.Request(url, headers={"User-Agent": "etdx-candidate-verifier/0.1 (https://github.com/HONY1233/Easy-tdxquant)"})
             try:
                 with urllib.request.urlopen(request, timeout=30) as response:
                     status, body = response.status, response.read(4 * 1024 * 1024 + 1)
@@ -203,7 +203,7 @@ def main() -> None:
                 raise RuntimeError("Candidate is not a unique unyanked registry version: " + name)
             request = urllib.request.Request(
                 "https://crates.io/api/v1/crates/" + name + "/" + versions[name] + "/download",
-                headers={"User-Agent": "eltdx-candidate-verifier/0.1 (https://github.com/electkismet/eltdx)"})
+                headers={"User-Agent": "etdx-candidate-verifier/0.1 (https://github.com/HONY1233/Easy-tdxquant)"})
             archive = identity / (name + "-" + versions[name] + ".crate")
             with urllib.request.urlopen(request, timeout=30) as response, archive.open("xb") as stream:
                 total = 0
@@ -236,10 +236,10 @@ def main() -> None:
         consumer.mkdir()
         shutil.copytree(ROOT / "tests/consumers/rust-sdk/src", consumer / "src")
         text = (ROOT / "tests/consumers/rust-sdk/Cargo.toml").read_text(encoding="utf-8")
-        local = 'path = "../../../crates/eltdx"'
+        local = 'path = "../../../crates/etdx"'
         if text.count(local) != 1:
             raise RuntimeError("Independent consumer no longer has the expected SDK dependency")
-        return text.replace(local, 'version = "=' + versions["eltdx"] + '"')
+        return text.replace(local, 'version = "=' + versions["etdx"] + '"')
 
     def consume(consumer: Path) -> None:
         cargo(["run", "--locked", "--no-default-features", "--", "lazy"], consumer)
@@ -248,12 +248,12 @@ def main() -> None:
         for mode in ("lazy", "loopback", "f10", "offline", "financial", "ex", "mac", "mac-ex"):
             cargo(["run", "--locked", "--no-default-features", "--features", "sdk-full", "--", mode], consumer)
         tree = cargo(["tree", "--locked", "--no-default-features", "--features", "sdk-full", "--edges", "normal,build"], consumer)
-        if any(name in tree for name in ("pyo3", "eltdx-python", "maturin")):
+        if any(name in tree for name in ("pyo3", "etdx-python", "maturin")):
             raise RuntimeError("Consumer contains Python discovery/bindings")
         report["consumer_lock_sha256"] = sha256(consumer / "Cargo.lock")
 
     def consume_registry(checksums: dict[str, str]) -> None:
-        with tempfile.TemporaryDirectory(prefix="eltdx-public-registry-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="etdx-public-registry-") as temporary:
             isolated = Path(temporary).resolve()
             if isolated.is_relative_to(ROOT.resolve()):
                 raise RuntimeError("Public registry consumer must run outside the candidate checkout")
@@ -264,7 +264,7 @@ def main() -> None:
             text = prepare_consumer(consumer)
             config = tomllib.loads(text)
             if (set(config) != {"package", "workspace", "features", "dependencies"} or config["workspace"]
-                    or config["dependencies"] != {"eltdx": {"version": "=" + versions["eltdx"], "default-features": False}}):
+                    or config["dependencies"] != {"etdx": {"version": "=" + versions["etdx"], "default-features": False}}):
                 raise RuntimeError("Public consumer must only depend on the exact SDK registry version")
             (consumer / "Cargo.toml").write_text(text, encoding="utf-8")
             for key in tuple(environment):

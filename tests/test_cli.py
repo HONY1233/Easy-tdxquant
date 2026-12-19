@@ -1,4 +1,4 @@
-"""eltdx.cli 命令行测试（全部离线，不依赖网络与 native 扩展）。"""
+"""etdx.cli 命令行测试（全部离线，不依赖网络与 native 扩展）。"""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx import cli
-from eltdx.mac import Adjust, Period
-from eltdx.offline import DailyBar, write_daily_bar
+from etdx import cli
+from etdx.mac import Adjust, Period
+from etdx.offline import DailyBar, write_daily_bar
 
 
 # ── 参数解析辅助函数 ────────────────────────────────────────────────────
@@ -353,7 +353,7 @@ def _record_bars(monkeypatch: pytest.MonkeyPatch) -> _RecordingBars:
 def test_kline_single_positional_code_is_not_split_into_characters(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """回归：`eltdx kline sh000016 --period day` 曾把代码按字符拆成 8 个。"""
+    """回归：`etdx kline sh000016 --period day` 曾把代码按字符拆成 8 个。"""
     bars = _record_bars(monkeypatch)
     assert cli.main(["kline", "sh000016", "--period", "day", "--count", "5"]) == 0
     (code, kwargs), = bars.calls
@@ -398,7 +398,7 @@ class _RecordingEx:
 
 
 def test_ex_passes_code_as_single_string(monkeypatch: pytest.MonkeyPatch) -> None:
-    """回归：`eltdx ex quote --market 33 IFL0` 曾把 ``['IFL0']`` 裸传给只收 str 的接口。"""
+    """回归：`etdx ex quote --market 33 IFL0` 曾把 ``['IFL0']`` 裸传给只收 str 的接口。"""
     fake = _RecordingEx()
     monkeypatch.setattr(cli, "_ex", lambda args: fake)
     assert cli.main(["ex", "quote", "--market", "33", "IFL0"]) == 0
@@ -417,7 +417,7 @@ def test_ex_rejects_multiple_codes(
     assert fake.calls == []
 
 
-# ── 7615 F10（eltdx f10）───────────────────────────────────────────────
+# ── 7615 F10（etdx f10）───────────────────────────────────────────────
 
 
 class _RecordingF10:

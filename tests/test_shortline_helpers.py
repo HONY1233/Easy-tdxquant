@@ -5,13 +5,13 @@ from datetime import date, datetime
 
 import pytest
 
-from eltdx import HelperApi, ShortlineIndicator
-from eltdx.exceptions import (
+from etdx import HelperApi, ShortlineIndicator
+from etdx.exceptions import (
     ResourceFormatError,
     ShortlineIndicatorsNotReadyError,
     TdxStatsDateError,
 )
-from eltdx.models import (
+from etdx.models import (
     HandshakeInfo,
     QuoteLevel,
     QuoteSnapshot,

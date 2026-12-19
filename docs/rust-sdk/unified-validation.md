@@ -27,13 +27,13 @@ T01–T30源码实现完成。记录范围内的Rust、Linux、Windows Python 3.
 | 实际命令/记录 | 结果与含义 |
 | --- | --- |
 | `cargo +1.89.0 generate-lockfile` attempt01 | exit0，选出214包，但generator0.8.12及Windows0.100传递依赖要求Rust1.95；不能据exit0称MSRV兼容 |
-| `cargo +1.89.0 check -p eltdx-runtime --features loom --locked` attempt01 | exit101，实际复现上述MSRV冲突 |
+| `cargo +1.89.0 check -p etdx-runtime --features loom --locked` attempt01 | exit101，实际复现上述MSRV冲突 |
 | 同一lock命令 attempt02，新增resolver fallback | exit0，选出208个符合Rust1.89的包，generator0.8.11；直接精确版本不变 |
 | 同一Loom check attempt02 | exit0，仍有警告；仅编译，不是Loom行为通过 |
-| `cargo +1.89.0 check -p eltdx --all-targets --no-default-features --features full --locked` attempt01–03 | exit101，保留Hyper客户端API/私有runtime启动及测试类型推断/导入/结果访问的实际错误 |
+| `cargo +1.89.0 check -p etdx --all-targets --no-default-features --features full --locked` attempt01–03 | exit101，保留Hyper客户端API/私有runtime启动及测试类型推断/导入/结果访问的实际错误 |
 | 同一full check attempt04 | exit0，仍有警告；不是clippy或全部行为通过 |
 | `f10_http::encoded_chunked_body_and_response_header_caps_apply_while_reading` | 移除不可用Hyper方法后实际出现Protocol≠LimitExceeded失败；补有界原始头观察后最终诊断attempt通过1项，26项过滤，旧失败保留 |
-| `cargo +1.89.0 test -p eltdx --lib --no-default-features --features full --locked header_budget_tests` | exit0，3通过、230过滤；exact/逐边界拆包、未终结/超一字节、informational与body分界 |
+| `cargo +1.89.0 test -p etdx --lib --no-default-features --features full --locked header_budget_tests` | exit0，3通过、230过滤；exact/逐边界拆包、未终结/超一字节、informational与body分界 |
 
 根因与修正：Cargo resolver2默认接受更新的高MSRV传递版本，仓库增加 `.cargo/config.toml` 的 `incompatible-rust-versions="fallback"` 并重建lock，独立staging复制该配置，压力来源清单也包含它。Hyper1.12的 `is_parse_too_large` 受server feature限制，client-only不可用；不引入server功能，改在既有HTTP明文字节观察器用固定状态跟踪头边界、每头byte cap、informational响应和最终body分界，保留typed LimitExceeded及原错误链。Hyper仍负责完整语法与framing校验。
 
@@ -43,7 +43,7 @@ T01–T30源码实现完成。记录范围内的Rust、Linux、Windows Python 3.
 
 ## stage117：首轮完整SDK行为失败与文档修正
 
-候选为 `7ab55ba298c677df8936329999504cf1ac9c955b`。实际命令 `cargo +1.89.0 test -p eltdx --no-default-features --features full --locked --no-fail-fast` 最终exit101；原始日志与JSON在 `artifacts/unified/stage117-correctness/sdk-full-attempt01.*`。失败target为lib、ex_session、extended_boards、extended_catalogs、extended_loopback、f10_http、f10_named_methods、f10_results、helpers、hq_helpers、lifecycle、mac_session、quotes_batch、resources，共14个。其余target有通过，full doctest为30通过，Serde合同为7通过；本节不提供尚未独立汇总的总用例通过率。
+候选为 `7ab55ba298c677df8936329999504cf1ac9c955b`。实际命令 `cargo +1.89.0 test -p etdx --no-default-features --features full --locked --no-fail-fast` 最终exit101；原始日志与JSON在 `artifacts/unified/stage117-correctness/sdk-full-attempt01.*`。失败target为lib、ex_session、extended_boards、extended_catalogs、extended_loopback、f10_http、f10_named_methods、f10_results、helpers、hq_helpers、lifecycle、mac_session、quotes_batch、resources，共14个。其余target有通过，full doctest为30通过，Serde合同为7通过；本节不提供尚未独立汇总的总用例通过率。
 
 lifecycle的 `concurrent_client_clones_close_the_same_owner` 超过60秒仍未结束，精确进程身份、持续时间及停止原因保存在 `lifecycle-timeout-attempt01.json`；仅停止该workspace测试二进制，cargo随后继续并完成其他target。这不是已证实的SDK close死锁：源码明确把spawn写入惰性map，在消费前主线程先进入barrier，因此工作线程尚未创建。后续改为屏障前eager collect，再实际重跑并发关闭。
 
@@ -73,15 +73,15 @@ lifecycle的 `concurrent_client_clones_close_the_same_owner` 超过60秒仍未�
 
 HQ Rust RequestPermit的pinned提交使用一次物理尝试，沿用原authorization和绝对deadline；普通Rust及PythonLegacy的原重试策略不变。lost-pin公开用例第一次新结果已通过业务断言但fixture主动shutdown后仍写回复，修正fixture显式disconnected状态后attempt02 exit0：primary恰好2请求、fallback0请求，连接丢失不能继续拼文件。扩展transport将未收齐声明帧前的实际EOF归Connection，保留received_bytes及UnexpectedEof source；完整帧的结构/声明行不足仍Protocol。公开MAC partial failover及EX/EX wire/catalog/download五target共107项通过。
 
-合并命令为 `cargo +1.89.0 test -p eltdx -p eltdx-runtime -p eltdx-protocol --no-default-features --features eltdx/full --locked --no-fail-fast`。attempt01暴露两个runtime integration用例的IO错误未转换和SubmissionOptions移动后复用；修正后attempt02完成：SDK所有常规target和30 doctest通过、protocol98通过、runtime lib129与deadline5通过；整条命令仍exit101，唯一失败pin_handoff fixture只accept未回复HQ握手。补完整握手后又实测即时broker缓存断言返回旧0；pool_diagnostics源码明确读取25ms周期缓存。用实时source_identity检查已交付pin取消后仍有效、下一pin排队、原pin关闭失效和下一pin交付/释放替代不可靠的缓存断言，pin-handoff-attempt03 exit0（1项）。这不是放弃独占/释放合同，验证改为运行时实时身份与排队行为。完整合并命令尚需检查点后获得同候选exit0，警告及ignored压力仍待。
+合并命令为 `cargo +1.89.0 test -p etdx -p etdx-runtime -p etdx-protocol --no-default-features --features etdx/full --locked --no-fail-fast`。attempt01暴露两个runtime integration用例的IO错误未转换和SubmissionOptions移动后复用；修正后attempt02完成：SDK所有常规target和30 doctest通过、protocol98通过、runtime lib129与deadline5通过；整条命令仍exit101，唯一失败pin_handoff fixture只accept未回复HQ握手。补完整握手后又实测即时broker缓存断言返回旧0；pool_diagnostics源码明确读取25ms周期缓存。用实时source_identity检查已交付pin取消后仍有效、下一pin排队、原pin关闭失效和下一pin交付/释放替代不可靠的缓存断言，pin-handoff-attempt03 exit0（1项）。这不是放弃独占/释放合同，验证改为运行时实时身份与排队行为。完整合并命令尚需检查点后获得同候选exit0，警告及ignored压力仍待。
 
-WSL实际Ubuntu22.04，任务专用 `/root/.cache/eltdx-sdk-validation/` 下安装Rust/Cargo1.89，install attempt03 exit0，先前Windows到WSL参数转义与CRLF脚本失败保留；没有更改默认用户toolchain或PATH。工具安装不是Linux行为验证。后续继续Windows完整/feature/Loom、Linux真实执行、PyO3/Python、独立消费者/包/文档/压力/性能与生产协议证据，整体目标仍未验收。
+WSL实际Ubuntu22.04，任务专用 `/root/.cache/etdx-sdk-validation/` 下安装Rust/Cargo1.89，install attempt03 exit0，先前Windows到WSL参数转义与CRLF脚本失败保留；没有更改默认用户toolchain或PATH。工具安装不是Linux行为验证。后续继续Windows完整/feature/Loom、Linux真实执行、PyO3/Python、独立消费者/包/文档/压力/性能与生产协议证据，整体目标仍未验收。
 
 ## stage120：Windows full合并通过与Python绑定编译修复
 
-干净来源 `1d616698971172621eca9f64bb41adf4ebb1f6c8`，Windows/MSVC Rust1.89的 `cargo +1.89.0 test -p eltdx -p eltdx-runtime -p eltdx-protocol --no-default-features --features eltdx/full --locked --no-fail-fast` 实际exit0。记录 `artifacts/unified/stage120-matrix/windows-full-attempt01.*`：SDK lib232通过/1 ignored，30 doctest、7 serde合同，以及protocol98、runtime129、deadline5、pin_handoff1通过，其他普通integration target同样没有失败。这里不把未独立汇总的全目标用例计数相加；ignored压力没有执行。仍有warning，没有据此声明clippy/fmt或minimal/default/feature矩阵通过。
+干净来源 `1d616698971172621eca9f64bb41adf4ebb1f6c8`，Windows/MSVC Rust1.89的 `cargo +1.89.0 test -p etdx -p etdx-runtime -p etdx-protocol --no-default-features --features etdx/full --locked --no-fail-fast` 实际exit0。记录 `artifacts/unified/stage120-matrix/windows-full-attempt01.*`：SDK lib232通过/1 ignored，30 doctest、7 serde合同，以及protocol98、runtime129、deadline5、pin_handoff1通过，其他普通integration target同样没有失败。这里不把未独立汇总的全目标用例计数相加；ignored压力没有执行。仍有warning，没有据此声明clippy/fmt或minimal/default/feature矩阵通过。
 
-同一干净来源的Python绑定 `cargo +1.89.0 check -p eltdx-python --locked` attempt01实际exit101，共52个编译错误。根因包括PyO3泛型转换前未确定的数值类型、matches返回Result、Bound/未绑定对象不同签名、list切片和Python比较落到Rust trait、移除的downcast、闭包错误类型推断及跨层错误转换。补明确小整数i32/浮点f64、闭包PyResult、当前PyO3接口；不改变Python小常量的值。attempt02剩3个同类变量推断错误，补width/ratio/value类型后attempt03实际exit0。所有失败、源码diff/hash与新结果都独立保留，未覆盖。当前只是编译通过，实际wheel和兼容行为还待验证。
+同一干净来源的Python绑定 `cargo +1.89.0 check -p etdx-python --locked` attempt01实际exit101，共52个编译错误。根因包括PyO3泛型转换前未确定的数值类型、matches返回Result、Bound/未绑定对象不同签名、list切片和Python比较落到Rust trait、移除的downcast、闭包错误类型推断及跨层错误转换。补明确小整数i32/浮点f64、闭包PyResult、当前PyO3接口；不改变Python小常量的值。attempt02剩3个同类变量推断错误，补width/ratio/value类型后attempt03实际exit0。所有失败、源码diff/hash与新结果都独立保留，未覆盖。当前只是编译通过，实际wheel和兼容行为还待验证。
 
 `run_legacy` 原取消分支把外层mpsc RecvError当作SDK错误，且内层CancelUnconfirmed被忽略。现在分别保留：确认取消/已返回正常结果不增加KeyboardInterrupt cause；SDK CancelUnconfirmed附原SDK错误，通道断开/锁失效附RuntimeError并报告无法确认。真实中断与资源回收仍须由安装候选的Python回环用例验证，不由check推定。
 
@@ -114,7 +114,7 @@ stage122完整集合复验补充：任务专用venv装入本轮3.3.5 wheel后，
 
 2026年11月17日，基础为取消竞态修复0b4bd48，Rust1.89的全工作区格式化独立保存于c62716e428be4190cfee3181a3ea52d3db26fe20。后续语义lint修正没有混入该格式化提交。运行证据位于 `artifacts/unified/stage125-lints/`，每轮原始失败、dirty diff/hash、命令和退出码保留。
 
-`all-targets-attempt11` 的完整命令为 `cargo +1.89.0 clippy -p eltdx -p eltdx-runtime -p eltdx-protocol --all-targets --locked --no-default-features --features eltdx/full -- -D warnings`，实际exit0，来源c62716e加记录的dirty diff，SHA256为516bb299f2a73c9d27a4229d4bcad0314e51adc4fd83cf4715e53b73275ce773。前轮attempt10仅剩测试helper类型复杂度，使用PinReservationRuntime别名后通过。`--fix`成功不算严格lint成功；本结论仅引用未使用fix的attempt11。`format-apply-attempt02` 与独立 `format-check-attempt01` 均实际exit0；后者完整执行 `cargo +1.89.0 fmt --all -- --check`。
+`all-targets-attempt11` 的完整命令为 `cargo +1.89.0 clippy -p etdx -p etdx-runtime -p etdx-protocol --all-targets --locked --no-default-features --features etdx/full -- -D warnings`，实际exit0，来源c62716e加记录的dirty diff，SHA256为516bb299f2a73c9d27a4229d4bcad0314e51adc4fd83cf4715e53b73275ce773。前轮attempt10仅剩测试helper类型复杂度，使用PinReservationRuntime别名后通过。`--fix`成功不算严格lint成功；本结论仅引用未使用fix的attempt11。`format-apply-attempt02` 与独立 `format-check-attempt01` 均实际exit0；后者完整执行 `cargo +1.89.0 fmt --all -- --check`。
 
 修正边界：移除未使用的私有包装/字段/事件分支，实际unstarted取消仍由UnstartedRejected负责；仅单元测试使用的helper限定cfg(test)，集成支持文件的dead_code例外仅限测试共享fixture。测试unwrap/expect许可限定测试目标。生产动态不变量改为typed Internal，固定常量/内建表与高参数数/大枚举仅在具体声明处注明例外；没有全局生产warning豁免。RawResultSender私有send不再返回无人消费的大型SendError payload，而返回送达bool，终态发布顺序不变；对应测试验证真实接收者和终态。私有metadata sponsor helper消耗Self，保持原授权/期限路径；订阅cursor保留先完整校验再修改。
 
@@ -166,7 +166,7 @@ pagination-green-attempt01首次已完成扫描，但新增显式cursor测试误
 
 同候选的Rust-only PATH隔离消费者 attempt01 在 `cargo generate-lockfile` 请求crates.io `config.json` 时连续超时，未进入consumer构建；原始日志和失败状态保留在 `rust-only-path-isolated-attempt01/`。离线attempt02现已exit0：最小及full依赖树均无Python/PyO3/maturin；外部Rust consumer的lazy、loopback、offline、financial、F10、EX、MAC、MAC-EX模式，以及offline/F10/EX/MAC禁用模块的负向检查和启用检查均通过。该检查仅证明PATH不暴露Python可执行文件，不能替代物理隔离的无Python容器。stage130文档metadata/MkDocs/site links attempt01在旧检查点通过；加入本次日志后将重跑正式文档门禁。
 
-Windows MSRV1.89 platform attempt01执行于 `2f35261`，协议/runtime、minimal/default/full、Serde、五组strict rustdoc、SDK全目标strict Clippy及所有运行测试/doctest均通过；最后 `fmt --check` 因Rustfmt1.89与1.100对 `eltdx::__python_compat` 和 `eltdx::RawPolicy` 的排序相反而失败。现在测试改为crate-qualified路径，Rustfmt1.89和1.100独立的全仓fmt命令均exit0；完整MSRV平台矩阵待新提交后复跑。旧失败记录保留在 `windows-msrv-platform-attempt01/`。
+Windows MSRV1.89 platform attempt01执行于 `2f35261`，协议/runtime、minimal/default/full、Serde、五组strict rustdoc、SDK全目标strict Clippy及所有运行测试/doctest均通过；最后 `fmt --check` 因Rustfmt1.89与1.100对 `etdx::__python_compat` 和 `etdx::RawPolicy` 的排序相反而失败。现在测试改为crate-qualified路径，Rustfmt1.89和1.100独立的全仓fmt命令均exit0；完整MSRV平台矩阵待新提交后复跑。旧失败记录保留在 `windows-msrv-platform-attempt01/`。
 
 ## Stage131：Rust 1.89 / 1.100 最终平台矩阵
 
@@ -178,7 +178,7 @@ Windows MSRV1.89 platform attempt01执行于 `2f35261`，协议/runtime、minima
 
 Windows feature matrices 在 `af0e9cf5adcabed49928f6d1523325eb9539364f` 上以离线模式分别使用Rust1.89及任务局部Rust1.100执行，各37条cargo命令全部exit0。矩阵包含五个feature的32种显式子集、default/full、最小/full normal+build依赖树及对Python/PyO3/maturin的排除断言。非full feature组合可能显示dead-code warning；这里通过的是编译检查，不把它描述成各组合的strict lint。报告见 `artifacts/unified/stage131-clean-candidate/windows-msrv-features-attempt01/matrix.json` 和 `windows-current-stable-features-attempt01/matrix.json`。
 
-同一候选的Windows Loom运行 `cargo +1.89.0 test -p eltdx-runtime --features loom --locked` 与任务局部 `cargo +current-stable ...` 均exit0；每个工具链都实际运行132个runtime单测，其中两项Loom并发模型成功，另有deadline5和pin handoff1成功。命令日志及SHA见 `artifacts/unified/stage132-checks/loom-results.json`。这不是socket或跨平台压力证据。
+同一候选的Windows Loom运行 `cargo +1.89.0 test -p etdx-runtime --features loom --locked` 与任务局部 `cargo +current-stable ...` 均exit0；每个工具链都实际运行132个runtime单测，其中两项Loom并发模型成功，另有deadline5和pin handoff1成功。命令日志及SHA见 `artifacts/unified/stage132-checks/loom-results.json`。这不是socket或跨平台压力证据。
 
 正式 `rust_sdk_packages.py archives` 在干净候选 `af0e9cf5adcabed49928f6d1523325eb9539364f` / Rust1.89上exit0：协议、runtime和SDK三个实际 `.crate` 均已生成并检查，基于归档逐文件checksum登记staging directory source，再仅从实际解包内容构建外部消费者。24条工具命令全部通过，其中11次consumer运行覆盖最小、loopback、default、full及F10/offline/financial/EX/MAC/MAC-EX；报告为 `artifacts/unified/stage132-checks/windows-archives-attempt01/packages.json`。这是本地归档和patch模拟消费，不是发布、注册表解析、无patch消费者或注册表身份验证。
 
@@ -186,21 +186,21 @@ Windows feature matrices 在 `af0e9cf5adcabed49928f6d1523325eb9539364f` 上以�
 
 ## Stage133：最终 Python wheel 与兼容回归
 
-干净提交 `ef6b243bfc67a9f0d4dde8538967b911a42218ed` 在Windows x64/MSVC、Rust1.89、Python3.12.6下执行 `maturin build --release --locked`，离线构建exit0，生成 `eltdx-3.3.5-cp310-abi3-win_amd64.whl`。wheel SHA256为 `e4b47923031756f514e34171d55aefc1bcbea08c93db17348a1eb4c55adb36fa`；封装及checkout测试路径的 `_native.pyd` SHA256均为 `465e28d1dc950a97ce36bb3ee82766c6aebe52448d3486fad5203b67c030de66`。之前被忽略的checkout native已在构建前备份到 `artifacts/unified/stage133-final-python/prior-checkout-native.pyd`，测试后续都使用候选wheel同字节native。
+干净提交 `ef6b243bfc67a9f0d4dde8538967b911a42218ed` 在Windows x64/MSVC、Rust1.89、Python3.12.6下执行 `maturin build --release --locked`，离线构建exit0，生成 `etdx-3.3.5-cp310-abi3-win_amd64.whl`。wheel SHA256为 `e4b47923031756f514e34171d55aefc1bcbea08c93db17348a1eb4c55adb36fa`；封装及checkout测试路径的 `_native.pyd` SHA256均为 `465e28d1dc950a97ce36bb3ee82766c6aebe52448d3486fad5203b67c030de66`。之前被忽略的checkout native已在构建前备份到 `artifacts/unified/stage133-final-python/prior-checkout-native.pyd`，测试后续都使用候选wheel同字节native。
 
-`round4-local-attempt01` 有3045通过/1失败，唯一失败为全局系统安装ELTDX metadata 3.3.2而源码候选3.3.5；失败原始日志保留。task venv从候选wheel本地安装3.3.5、保留host pytest后，完整round4-local attempt02为3046通过/0失败。相同候选与task venv上的round5-loopback为276通过，round3-golden为103通过；各组日志、计数、source SHA、安装version及native hash记录在 `artifacts/unified/stage133-final-python/{round4-local-attempt01,round4-local-attempt02,round5-loopback-attempt01,round3-golden-attempt01}/result.json`。
+`round4-local-attempt01` 有3045通过/1失败，唯一失败为全局系统安装ETDX metadata 3.3.2而源码候选3.3.5；失败原始日志保留。task venv从候选wheel本地安装3.3.5、保留host pytest后，完整round4-local attempt02为3046通过/0失败。相同候选与task venv上的round5-loopback为276通过，round3-golden为103通过；各组日志、计数、source SHA、安装version及native hash记录在 `artifacts/unified/stage133-final-python/{round4-local-attempt01,round4-local-attempt02,round5-loopback-attempt01,round3-golden-attempt01}/result.json`。
 
 独立checkout外wheel消费位于 `wheel-consumer-attempt01/installed-wheel.json`：只用本地 `--only-binary` wheel安装，`pip check`、public API consumer及wheel/installed native字节hash比对全通过。外部临时venv经PATH隔离后找不到rustc/cargo/maturin，证据明确标为 `process-path-only`，不代表物理无工具链镜像。最终wheel、local/loopback/golden和独立消费的整体候选门禁通过。Linux行为、Windows/Linux默认原生压力、84-trial性能仍待；macOS、多Python版本、生产协议抓包与物理无Python镜像仍是外部环境证据缺口。
 
 ## Stage134：Linux 最终行为与两平台默认原生压力
 
-2026年11月18日，干净候选 `588d5e439bffe5a61e8ff21c2d7e7f1e658686d4`。Linux Ubuntu22.04/Rust1.89在任务专用工具链及离线registry cache中运行full合并命令（SDK、runtime、protocol；`--no-default-features --features eltdx/full --locked --offline --no-fail-fast`），attempt02实际exit0，65个target汇总1111项通过，含SDK 30 doctest；明确ignored压力由独立负载执行，不记作普通测试通过。Linux Loom命令 `cargo +1.89.0 test -p eltdx-runtime --features loom --locked --offline` 实际exit0：132单测（含2模型）、deadline5、pin_handoff1。完整日志、逐target计数、lock/source/log hash见 `artifacts/unified/stage134-linux-final/results.json`。
+2026年11月18日，干净候选 `588d5e439bffe5a61e8ff21c2d7e7f1e658686d4`。Linux Ubuntu22.04/Rust1.89在任务专用工具链及离线registry cache中运行full合并命令（SDK、runtime、protocol；`--no-default-features --features etdx/full --locked --offline --no-fail-fast`），attempt02实际exit0，65个target汇总1111项通过，含SDK 30 doctest；明确ignored压力由独立负载执行，不记作普通测试通过。Linux Loom命令 `cargo +1.89.0 test -p etdx-runtime --features loom --locked --offline` 实际exit0：132单测（含2模型）、deadline5、pin_handoff1。完整日志、逐target计数、lock/source/log hash见 `artifacts/unified/stage134-linux-final/results.json`。
 
-原Windows worktree的Git指针不能由Linux原样解析，先用Git archive导出干净候选到Linux本地文件系统，Windows/WSL核对源档SHA256同为 `1dc997c2f2fe498b02c0122ae9a8f54b6db2ed87bcae79e0595205be594684f2`。full attempt01在启动时找不到cargo而exit127，没有进入编译；attempt02使用显式CARGO_HOME/RUSTUP_HOME/RUSTC/RUSTDOC后完成，原失败未覆盖。压力需要Git commit/tree/blob证据，另建 `/root/.cache/eltdx-sdk-validation/stage134-linux-checkout` 的共享clone，HEAD与候选一致且clean；没有把解包源档冒充Git checkout。
+原Windows worktree的Git指针不能由Linux原样解析，先用Git archive导出干净候选到Linux本地文件系统，Windows/WSL核对源档SHA256同为 `1dc997c2f2fe498b02c0122ae9a8f54b6db2ed87bcae79e0595205be594684f2`。full attempt01在启动时找不到cargo而exit127，没有进入编译；attempt02使用显式CARGO_HOME/RUSTUP_HOME/RUSTC/RUSTDOC后完成，原失败未覆盖。压力需要Git commit/tree/blob证据，另建 `/root/.cache/etdx-sdk-validation/stage134-linux-checkout` 的共享clone，HEAD与候选一致且clean；没有把解包源档冒充Git checkout。
 
 同一候选在Windows x64/MSVC及Linux WSL2分别执行 `rust_sdk_stress.py run --implementation-complete`，均使用Rust1.89/full/release/default counts，十个case全部exit0，runner原始事件与资源日志复算均为passed，随后各自独立 `verify` 实际exit0。Linux close为10000次、Windows为2000次，按事前平台政策执行；unique125000、inflight2000、subscription/limits/retry/financial/f10各1000、mac_cache500、budgets32000的终态数不减少。每个负载有独立预热，预热不计业务终态；物理请求、业务identity、取消确认、关闭、raw/decoded预算、线程/socket/FD或handles与RSS阈值均从原始记录重算。
 
-Linux本地原始证据保留于 `/root/.cache/eltdx-sdk-validation/stage134-linux-stress-attempt01`，副本归档为 `artifacts/unified/stage134-linux-final/linux-stress-attempt01.tar.gz`（SHA256 `7b7aa9c1270df191530eb27a83f6d88229126cece663e9b58aca4b0303e00b16`），归档包含原始日志、资源、事件及二进制hash，排除target目录，实际二进制保留在原Linux目录的target中。Windows原始证据为 `artifacts/unified/stage134-windows-stress-attempt01`；两边副本位于 `stage134-stress-inputs`，聚合器核对相同候选tree/源码blob/lock/fixture/script并再读两边全部原始数据，最终结论以 `stage134-linux-final/native-stress-aggregate.json` 与退出码为准。
+Linux本地原始证据保留于 `/root/.cache/etdx-sdk-validation/stage134-linux-stress-attempt01`，副本归档为 `artifacts/unified/stage134-linux-final/linux-stress-attempt01.tar.gz`（SHA256 `7b7aa9c1270df191530eb27a83f6d88229126cece663e9b58aca4b0303e00b16`），归档包含原始日志、资源、事件及二进制hash，排除target目录，实际二进制保留在原Linux目录的target中。Windows原始证据为 `artifacts/unified/stage134-windows-stress-attempt01`；两边副本位于 `stage134-stress-inputs`，聚合器核对相同候选tree/源码blob/lock/fixture/script并再读两边全部原始数据，最终结论以 `stage134-linux-final/native-stress-aggregate.json` 与退出码为准。
 
 跨平台aggregate实际exit0，报告status=passed、两平台各10场景。Linux全部case最高RSS 16695296B、线程46、FD20、冷却RSS增量8060928B；Windows对应19496960B、线程50、handles169、冷却RSS增量2314240B，均满足事前政策。两边budgets峰值raw220B、decoded12582912B、queue28、live_actors/configured_workers4；结束后预算和活动actor/queue归零。这里是采样和合成负载证据，不推定生产服务器长期资源行为。
 
@@ -238,9 +238,9 @@ stage136文档 attempt01 针对本节与验收索引的更新执行了`check_rel
 
 ## Stage137–138：Registry观察与当前归档
 
-提交`aa4255a2e9baeb547ae70f30a67b671bef5cef99`上的只读crates.io观察于`2026-11-17T17:55:41Z`完成：`eltdx-protocol@3.3.5`、`eltdx-runtime@3.3.5`和`eltdx@0.1.0`均HTTP404。原始响应、Rust1.89版本、候选lock SHA和退出码见`artifacts/unified/stage137-registry-observation-attempt01/packages.json`（SHA256 `4cb9969e56817b5149ffeb9f5e1dbf9229d6dc9f068c0e2c4fa073692c360f91`）。这只表示所记录时点查无该名称，不证明名称可发布或账号拥有权限；没有执行发布dry-run或上传。
+提交`aa4255a2e9baeb547ae70f30a67b671bef5cef99`上的只读crates.io观察于`2026-11-17T17:55:41Z`完成：`etdx-protocol@3.3.5`、`etdx-runtime@3.3.5`和`etdx@0.1.0`均HTTP404。原始响应、Rust1.89版本、候选lock SHA和退出码见`artifacts/unified/stage137-registry-observation-attempt01/packages.json`（SHA256 `4cb9969e56817b5149ffeb9f5e1dbf9229d6dc9f068c0e2c4fa073692c360f91`）。这只表示所记录时点查无该名称，不证明名称可发布或账号拥有权限；没有执行发布dry-run或上传。
 
-同一源码树的`rust_sdk_packages.py archives` Windows/Rust1.89 attempt成功：24条命令exit0，生成并检查`eltdx-protocol 3.3.5`、`eltdx-runtime 3.3.5`、`eltdx 0.1.0`三个crate归档；外部Rust consumer从实际解包内容运行11种lazy/loopback/default/full/F10/offline/financial/EX/MAC/MAC-EX模式，均通过。归档SHA256依次为`f12daac55b851830782f8bfed834775ca9acadb37898156f0dc5c633a0150910`、`3d012ac9698de03dc49409f20cfa992fb2b056a834230e80eb0c4354cf6b0c37`、`568ec8eb422337fcd123db3d4cbae50672c1f72456f9173e37722cecb3312cbe`；报告为`artifacts/unified/stage138-archives-attempt01/packages.json`（SHA256 `1519ace848c8809e5a8ad8c337c9a043955f9c26a444c2683471a47f38e1530f`）。这是directory-source与unpacked-patch本地模拟消费，不是registry消费。
+同一源码树的`rust_sdk_packages.py archives` Windows/Rust1.89 attempt成功：24条命令exit0，生成并检查`etdx-protocol 3.3.5`、`etdx-runtime 3.3.5`、`etdx 0.1.0`三个crate归档；外部Rust consumer从实际解包内容运行11种lazy/loopback/default/full/F10/offline/financial/EX/MAC/MAC-EX模式，均通过。归档SHA256依次为`f12daac55b851830782f8bfed834775ca9acadb37898156f0dc5c633a0150910`、`3d012ac9698de03dc49409f20cfa992fb2b056a834230e80eb0c4354cf6b0c37`、`568ec8eb422337fcd123db3d4cbae50672c1f72456f9173e37722cecb3312cbe`；报告为`artifacts/unified/stage138-archives-attempt01/packages.json`（SHA256 `1519ace848c8809e5a8ad8c337c9a043955f9c26a444c2683471a47f38e1530f`）。这是directory-source与unpacked-patch本地模拟消费，不是registry消费。
 
 发布后无patch注册表消费仍不可执行：当前下层候选名称未出现在registry，实际发布也不在本次授权范围。stage138不提供macOS、物理隔离或生产协议证据；统一验收继续active。
 
@@ -254,7 +254,7 @@ stage139 attempt02在干净候选`a000eaabc7b8e479b9dd288d8a12a548dd090acc`上�
 | --- | --- |
 | Registry 观察 | `stage140-registry-observation-attempt01/packages.json`，SHA256 `5e3283e1c22965b225cc43bbc4a36b96542ad6c849599fcf948717a2e3953722`。UTC 2026-11-17 18:56:33–34，三个crate名称均404，无实际发布。 |
 | Windows 归档 | `stage140-archives-attempt03/packages.json`，SHA256 `a5e82fa292f7c95207d742b6ffe706bff420320c72c5666706aae21eb9bb84b5`。24条命令exit 0，3个归档hash均与stage138一致，11种解包消费通过，仍使用局部目录源及patch。attempt01、02被暂停中断，保留原始日志且无完成报告。 |
-| 首包发布 dry-run | `stage140-protocol-dry-run-attempt02/result.json`，SHA256 `83ef9df1882e9b04cc70a427b2d976ed5f799def5895eacd19bfb87497358b81`。`cargo +1.89.0 publish -p eltdx-protocol --dry-run --locked` exit 0，标准归档编译通过且Cargo明确跳过上传。attempt01指定offline而exit 101。 |
+| 首包发布 dry-run | `stage140-protocol-dry-run-attempt02/result.json`，SHA256 `83ef9df1882e9b04cc70a427b2d976ed5f799def5895eacd19bfb87497358b81`。`cargo +1.89.0 publish -p etdx-protocol --dry-run --locked` exit 0，标准归档编译通过且Cargo明确跳过上传。attempt01指定offline而exit 101。 |
 | Linux x64 wheel | `stage140-linux-wheel-attempt02/result.json`，SHA256 `fc474a5910dc43575bed10add767d12dda97e0dcff1aa1be46ccf1a3f969c2dc`。WSL2 Ubuntu 22.04，Rust1.89/maturin1.15、CPython3.10构建abi3 wheel，exit 0，wheel SHA256 `6303163f21ff7143013ba27a6d1ad44418e8dede07c8f787c5dae237fd8f195e`。attempt01在PowerShell传递shell脚本时失败，未进入构建。 |
 | 无 Rust 的 Python 消费 | `stage140-isolated-wheel-attempt02/installed-wheel.json`，SHA256 `2372c2eb531dcbb716f1f2bbf91fba443d01ab1c851ac9725509d93b4cb0b97f`。完整镜像中没有rustc/cargo/maturin及C编译器；CPython 3.12.16二进制离线安装、pip check和回环非空查询/关闭三项exit 0。镜像摘要、原始日志及过程记录见同目录。attempt01的内部消费成功，但外层包装器把末尾CR传给shell而返回2；修正后新attempt的外层exit 0。 |
 
@@ -281,9 +281,9 @@ macOS runner入口已在本地准备：向公开仓库的 `codex/rust-sdk-implem
 
 ## Stage142：从源码分发包重建 Linux x64 发布 wheel
 
-干净候选 `b9d50758d3b711786c0802fc8e6458fa9ab06bd4` 在 Windows 上以 maturin 1.15.0 生成 `eltdx-3.3.5.tar.gz`，归档检查通过，包含1438个文件、261份镜像一致的文档。sdist SHA256 `7b1cc8733fb78e5b36088c57ba9821c57093a791c46163a97a8e863d57ce2f1d`。记录位于 `artifacts/unified/stage142-sdist-attempt01/`。
+干净候选 `b9d50758d3b711786c0802fc8e6458fa9ab06bd4` 在 Windows 上以 maturin 1.15.0 生成 `etdx-3.3.5.tar.gz`，归档检查通过，包含1438个文件、261份镜像一致的文档。sdist SHA256 `7b1cc8733fb78e5b36088c57ba9821c57093a791c46163a97a8e863d57ce2f1d`。记录位于 `artifacts/unified/stage142-sdist-attempt01/`。
 
-从该归档解包，在 WSL2 隔离的 `quay.io/pypa/manylinux2014_x86_64` 文件系统内以 Rust 1.89.0、CPython 3.10.22、glibc 2.17 和 GCC 10.2.1 离线运行 `maturin build --release --locked --compatibility manylinux2014`。镜像摘要 `sha256:e6a785657009c612fe2a85fa933051d03a50ba62b1c5e47d62abcab546a2e423`，锁文件 SHA256 `214eecd8f24fd6c3a2bafc519087e608e0cb2df4fa9c409db33bfba19c475143`。生成的 `eltdx-3.3.5-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl` SHA256 `49ecdcce3427ab67cd534b20942c42f9c13137be0f12b84612018fea5ef4452d`。构建成功后的首次离线 MCP 冒烟因无法下载可选依赖返回1，保留 `stage142-manylinux-rebuild-attempt01/result.json`（SHA256 `0e70b62227f3e9fcd8f542f112fbda77bb2014080e5377c9aa256048924b78ff`）。
+从该归档解包，在 WSL2 隔离的 `quay.io/pypa/manylinux2014_x86_64` 文件系统内以 Rust 1.89.0、CPython 3.10.22、glibc 2.17 和 GCC 10.2.1 离线运行 `maturin build --release --locked --compatibility manylinux2014`。镜像摘要 `sha256:e6a785657009c612fe2a85fa933051d03a50ba62b1c5e47d62abcab546a2e423`，锁文件 SHA256 `214eecd8f24fd6c3a2bafc519087e608e0cb2df4fa9c409db33bfba19c475143`。生成的 `etdx-3.3.5-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl` SHA256 `49ecdcce3427ab67cd534b20942c42f9c13137be0f12b84612018fea5ef4452d`。构建成功后的首次离线 MCP 冒烟因无法下载可选依赖返回1，保留 `stage142-manylinux-rebuild-attempt01/result.json`（SHA256 `0e70b62227f3e9fcd8f542f112fbda77bb2014080e5377c9aa256048924b78ff`）。
 
 对同一 wheel，CPython 3.10.22、3.14.10 均通过无索引二进制安装、`pip check`、本地非空公开 API 查询与关闭。两版本也各自通过带 MCP 的 `verify_wheel_matrix.py --single-wheel`，仅依赖安装阶段使用 PyPI。四个验证进程均 exit 0，见 `stage142-manylinux-consumer-attempt01/exits.txt` 与 `result.json`（SHA256 `d71d581ea2b3ca39233e2818dcd360592f20f67b0dad6fd47d90bb715f9cde8a`）。这一证据覆盖 Linux x64 发布标签及 sdist 重建；无编译器镜像证据仍由 stage140 提供。Linux arm64、macOS、公开 crates.io 发布及生产协议证据仍待取得。
 
@@ -291,7 +291,7 @@ macOS runner入口已在本地准备：向公开仓库的 `codex/rust-sdk-implem
 
 使用 Stage142 的 sdist（源码 `b9d50758d3b711786c0802fc8e6458fa9ab06bd4`，归档 SHA256 `7b1cc8733fb78e5b36088c57ba9821c57093a791c46163a97a8e863d57ce2f1d`），在 WSL2 x64 上用 QEMU AArch64 6.2 模拟 ARM。官方 manylinux2014 aarch64 镜像 digest `sha256:c2995cae5e2d433fbe757d1466486727b3edd68ba644cd60df253365f35fda9e`，使用 glibc 2.17、ARM Rust 1.89.0、maturin 1.15.0 离线编译，整个进程 exit 0。命令、镜像与日志散列见 `artifacts/unified/stage143-arm64-build-attempt01/result.json`（SHA256 `12c24d22bb58ee9eb16d56b59256d7663a6bc23faabcdc24e31c8f13cd503839`）。
 
-`eltdx-3.3.5-cp310-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl` SHA256 `dd0ea192e344e53922555ce8b5187813932b497fd7e89f984423670854665077`。原生扩展 ELF 机器号为 183（AArch64），SHA256 `39d3f3adebec11f35aeed6e9d48baf1a3f7f888bd595c9411e0c10f7a19f4af3`。CPython 3.10.22、3.14.10 同一 wheel 的无索引二进制安装、`pip check`、公开 API 非空回环查询与关闭均通过，各三条命令 exit 0；报告分别在 `cp310/installed-wheel.json` 和 `cp314/installed-wheel.json`。未在这一模拟环境执行 MCP 验证；该结果早于 Stage145 的商品总数修复，也不替代最终候选在原生 ARM 机器上的构建和运行。
+`etdx-3.3.5-cp310-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl` SHA256 `dd0ea192e344e53922555ce8b5187813932b497fd7e89f984423670854665077`。原生扩展 ELF 机器号为 183（AArch64），SHA256 `39d3f3adebec11f35aeed6e9d48baf1a3f7f888bd595c9411e0c10f7a19f4af3`。CPython 3.10.22、3.14.10 同一 wheel 的无索引二进制安装、`pip check`、公开 API 非空回环查询与关闭均通过，各三条命令 exit 0；报告分别在 `cp310/installed-wheel.json` 和 `cp314/installed-wheel.json`。未在这一模拟环境执行 MCP 验证；该结果早于 Stage145 的商品总数修复，也不替代最终候选在原生 ARM 机器上的构建和运行。
 
 ## Stage144：带证券状态与日期的交易规则证据
 
@@ -303,7 +303,7 @@ macOS runner入口已在本地准备：向公开仓库的 `codex/rust-sdk-implem
 
 ## Stage145：MAC-EX 公开主站与商品总数兼容修复
 
-Windows CPython 3.12 安装了 Stage136 的 wheel（SHA256 `82b0bf70a847ea7775079cb4d958130cfca850e9ca515ebf1e38b686de65fd3e`）。对项目内置的两台公开 MAC-EX 行情主站，Python 标准登录、全市场商品总数和关闭通过，两个主站均返回110651。与[上游历史实测](https://github.com/electkismet/eltdx/pull/32#issuecomment-6676380445)的调用路径一致。原始帧、解压数据、时间、脚本及散列均留在 `artifacts/unified/stage145-mac-ex-public-attempt01/` 与 `stage145-mac-ex-wire-attempt01/`、`stage145-mac-ex-wire-attempt02/`。
+Windows CPython 3.12 安装了 Stage136 的 wheel（SHA256 `82b0bf70a847ea7775079cb4d958130cfca850e9ca515ebf1e38b686de65fd3e`）。对项目内置的两台公开 MAC-EX 行情主站，Python 标准登录、全市场商品总数和关闭通过，两个主站均返回110651。与[上游历史实测](https://github.com/HONY1233/Easy-tdxquant/pull/32#issuecomment-6676380445)的调用路径一致。原始帧、解压数据、时间、脚本及散列均留在 `artifacts/unified/stage145-mac-ex-public-attempt01/` 与 `stage145-mac-ex-wire-attempt01/`、`stage145-mac-ex-wire-attempt02/`。
 
 旧登录样本在独立Rust客户端上失败：记录 `stage145-rust-public-attempt01/result.json` 与 `stage145-rust-wire-attempt01/result.json`。两条路径发出的92字节请求散列相同，透明本地转发确认主站帧头和299字节解压长度相同，但分钟和秒的字节随时间变化；换成即时采到的完整回复后，严格匹配可以通过。即使严格登录成功，修复前的生产商品总数仍失败：`stage145-rust-fresh-attempt01` 实见主站返回31字节，而解析只接受23字节。该结果单列，不以登录阶段通过代替全流程通过。
 
@@ -321,7 +321,7 @@ Windows CPython 3.12 安装了 Stage136 的 wheel（SHA256 `82b0bf70a847ea777507
 
 ## Stage147：修复后 Windows wheel 与 registry 复核
 
-基于运行时代码 `45f658d6842765483420942667b37ab9866fda0c`（打包时有尚未提交的 Stage145–146 文档更新），离线执行 Windows `maturin build --release --locked`，exit 0。生成 `eltdx-3.3.5-cp310-abi3-win_amd64.whl`，SHA256 `a6dc247b031b27cff823b9fada04c29b3065c482d543b57561e673d3e5d0eb1d`。CPython 3.10.22 和 3.14.10 分别独立安装同一 wheel，通过 `pip check` 和非空公开 API 回环查询/关闭，两个消费命令均 exit 0。数据与命令见 `stage147-win-wheel-attempt01/result.json`（SHA256 `96b0bc2807c05a3dbeb24cc1284bda537c365b34c7a04d67e37861add69610b9`）。只验证改动后的 Windows 端点版本安装，与 Stage136 全解释器矩阵分开记录。
+基于运行时代码 `45f658d6842765483420942667b37ab9866fda0c`（打包时有尚未提交的 Stage145–146 文档更新），离线执行 Windows `maturin build --release --locked`，exit 0。生成 `etdx-3.3.5-cp310-abi3-win_amd64.whl`，SHA256 `a6dc247b031b27cff823b9fada04c29b3065c482d543b57561e673d3e5d0eb1d`。CPython 3.10.22 和 3.14.10 分别独立安装同一 wheel，通过 `pip check` 和非空公开 API 回环查询/关闭，两个消费命令均 exit 0。数据与命令见 `stage147-win-wheel-attempt01/result.json`（SHA256 `96b0bc2807c05a3dbeb24cc1284bda537c365b34c7a04d67e37861add69610b9`）。只验证改动后的 Windows 端点版本安装，与 Stage136 全解释器矩阵分开记录。
 
 registry 查询 attempt01 因未提交文档被干净候选门槛拒绝，没有访问公开 registry。文档提交 `b405057470c7c58ea5b9962330639c2cd3927066` 后 attempt02 实际查询，2026-11-17 21:09:59–21:10:00 UTC 三个包名均404。记录 `stage147-registry-observation-attempt02/packages.json`（SHA256 `19999c91fa3f28219283f8cb8f137a35c62d4413a7d0cffaf08d94008c4a8bfd`）。同一干净候选的 GitHub 分支推送 dry-run 成功，未实际公开候选、未上传 crate。发布权限和发布后消费未验证。
 
@@ -335,7 +335,7 @@ registry 查询 attempt01 因未提交文档被干净候选门槛拒绝，没有
 | --- | --- |
 | 实盘复验 | `stage148-ex-attempt02/result.json`（SHA256 `37225d4ed8186cdb2003029b904381c5a7377d1fca37d8ae65ec1abcbea00bf4`）。独立 Rust 1.89 consumer 仅启用 `ex`，同一主站一次正常会话查询得到52个市场、111218个商品，和 `stage148-ex-wire-attempt01` 的 Python 实测一致，关闭成功，exit 0。修复前失败见 `stage148-ex-attempt01`。 |
 | Windows x64 和 Linux x64 | 同一干净提交以 Rust 1.89.0 运行 `ex_wire`、`ex_session`、`extended_catalogs`、`extended_loopback`、`mac_wire`、`mac_session`，两平台各113项通过、0失败。Windows `stage148-windows-clean-attempt01/result.json`（SHA256 `b39ef798838932b9f0e0c05aeb24a1a427e7a7091b6a786296a2504483759988`）；Linux WSL2 使用干净 Git 归档，`stage148-linux-candidate-attempt04/result.json`（SHA256 `8460123549321a25b0eb142e3455d597faa1e6258d4d7197a2dd8b373b048530`）。Linux attempts 01–02 未进入测试，attempt03 的112项绑定原候选 `2903071`。 |
-| 独立 Rust 归档 consumer | `stage148-archives-attempt01/packages.json`（SHA256 `10d1f874e2b40d77e29471368c399f03d941de580a6e6e05228c55f98a8478cb`）。Windows/Rust 1.89 同一干净候选三包打包、解包检查及11种消费者场景，24条命令均 exit 0。`eltdx-0.1.0.crate` SHA256 `114022e2edc98e201bf352c0670cbd971ef12eb18b9f371b97a7254ac018e6fd`；下层包散列未变。消费使用本地目录源及解包 patch。 |
+| 独立 Rust 归档 consumer | `stage148-archives-attempt01/packages.json`（SHA256 `10d1f874e2b40d77e29471368c399f03d941de580a6e6e05228c55f98a8478cb`）。Windows/Rust 1.89 同一干净候选三包打包、解包检查及11种消费者场景，24条命令均 exit 0。`etdx-0.1.0.crate` SHA256 `114022e2edc98e201bf352c0670cbd971ef12eb18b9f371b97a7254ac018e6fd`；下层包散列未变。消费使用本地目录源及解包 patch。 |
 | Windows abi3 wheel | `stage148-win-wheel-attempt01/result.json`（SHA256 `6b8baecc2e0a324843dfd555b55f22102f4295f073b337170d94dc39ddbc8d01`）。从同一干净候选在 Rust 1.89 离线构建，wheel SHA256 `974e9ae5a45a988bee6f51fe964fdc5730041d7c280a14fff71d9066e5a1023e`。CPython 3.10.22 和 3.14.10 各自独立安装，`pip check`、公开 API 非空查询与关闭均通过。这个端点版本验证不替代 Stage136 的五版本完整矩阵或 Stage140 无编译工具镜像。 |
 | 公开注册表 | `stage148-registry-observation-attempt01/packages.json`（SHA256 `33a924bc83cd74ecbe4d8b6ddc34153cf681ca881e665340f53983932ff23f9a`）。2026-11-17 21:20:30–31 UTC，三个名称仍为404。本机没有 Cargo 发布凭据，未发布；404不证明命名权或发布权限。 |
 
@@ -389,21 +389,21 @@ registry 查询 attempt01 因未提交文档被干净候选门槛拒绝，没有
 
 ## Stage155–158：公开候选、原生 ARM 与 macOS 复验
 
-- **Stage155**：从 `103b19a6efff471a93bea2dbdbb9c160c3e20d61` 生成公开候选 `4b31a562150970b351cf385e2acbbfb8a47aabad`。相同产品、测试和工作流文件，未包含本地 `.superpowers` 记录或 `artifacts`。push 触发 [macOS Rust 与归档验证](https://github.com/electkismet/eltdx/actions/runs/44187902677)，同 SHA 手动分发 [wheel/sdist 验证](https://github.com/electkismet/eltdx/actions/runs/44187905757)。没有合并 `main`、创建标签、发布 PyPI 或 GitHub Release。
-- **Stage156**：在固定为 `core.autocrlf=false` 的干净公开候选检出上，2026-11-17 22:14:41–43 UTC 三个 crates.io 名称均返回 404；`cargo +1.89.0 publish -p eltdx-protocol --dry-run --locked` 验证归档编译，退出 0，按 dry-run 模式取消实际上传。`artifacts/unified/stage156-registry-preflight-attempt01/result.json` SHA256 `643723382c21bd6c7b6d33e4d6036af7f3fd121d79d4d5756e102c1bc25a3263`。未拿到 crates.io 发布凭据，也未证实包名注册权。
+- **Stage155**：从 `103b19a6efff471a93bea2dbdbb9c160c3e20d61` 生成公开候选 `4b31a562150970b351cf385e2acbbfb8a47aabad`。相同产品、测试和工作流文件，未包含本地 `.superpowers` 记录或 `artifacts`。push 触发 [macOS Rust 与归档验证](https://github.com/HONY1233/Easy-tdxquant/actions/runs/44187902677)，同 SHA 手动分发 [wheel/sdist 验证](https://github.com/HONY1233/Easy-tdxquant/actions/runs/44187905757)。没有合并 `main`、创建标签、发布 PyPI 或 GitHub Release。
+- **Stage156**：在固定为 `core.autocrlf=false` 的干净公开候选检出上，2026-11-17 22:14:41–43 UTC 三个 crates.io 名称均返回 404；`cargo +1.89.0 publish -p etdx-protocol --dry-run --locked` 验证归档编译，退出 0，按 dry-run 模式取消实际上传。`artifacts/unified/stage156-registry-preflight-attempt01/result.json` SHA256 `643723382c21bd6c7b6d33e4d6036af7f3fd121d79d4d5756e102c1bc25a3263`。未拿到 crates.io 发布凭据，也未证实包名注册权。
 - **Stage157**：在 GitHub `ubuntu-24.04-arm` 原生 ARM64 和 Linux x64 上，分别构建 manylinux2014 `cp310-abi3`，CPython 3.10.22 与 3.14.10 各自通过无编译工具镜像中的独立二进制安装、`pip check` 与公开 API 非空查询及关闭，共 12 条命令 exit 0。下载的 ARM64 wheel SHA256 `758fe7703240852b7d30a1ed1928f0a83af3b16c2f2eec15a53788d4c5eb5c50`，报告和命令日志摘要见 `artifacts/unified/stage157-actions-evidence-attempt01/verified-partial.json`（SHA256 `78b41a2331be2d288cc4bbfb051c670d7e60a5b080ac14b6793f46b948ccdf6b`）。同 SHA macOS 15.8.2 ARM64 上 Rust 1.89.0 与 stable 1.100.0 均在 `f10_http` 的取消/超时/关闭测试中因 fixture 收到 TCP `ConnectionReset`、只接受 EOF 而退出 101。两份原始矩阵和日志保留在同批证据目录。
-- **Stage158**：`24fa65d` 仅修正上述测试的连接释放断言，继续核对业务退回的 Cancelled/Timeout/Closed 类型，并保留数据或超时视为失败的行为。Windows Rust 1.89 上 `f10_http` 27 项通过，fmt 和 diff 检查通过。修正的公开候选 `6a6cd8bb57d03a03d554a9aee885baf91ef5e50e` 只新增此测试和工作流触发范围变更；[macOS Rust 与归档复验](https://github.com/electkismet/eltdx/actions/runs/44188994800)和[同 SHA wheel/sdist 验证](https://github.com/electkismet/eltdx/actions/runs/44189071921)已启动。源码包包含该测试文件，故同候选验证须等第二次结果；本记录暂不判 macOS 或全平台发布通过。
+- **Stage158**：`24fa65d` 仅修正上述测试的连接释放断言，继续核对业务退回的 Cancelled/Timeout/Closed 类型，并保留数据或超时视为失败的行为。Windows Rust 1.89 上 `f10_http` 27 项通过，fmt 和 diff 检查通过。修正的公开候选 `6a6cd8bb57d03a03d554a9aee885baf91ef5e50e` 只新增此测试和工作流触发范围变更；[macOS Rust 与归档复验](https://github.com/HONY1233/Easy-tdxquant/actions/runs/44188994800)和[同 SHA wheel/sdist 验证](https://github.com/HONY1233/Easy-tdxquant/actions/runs/44189071921)已启动。源码包包含该测试文件，故同候选验证须等第二次结果；本记录暂不判 macOS 或全平台发布通过。
 
 ## Stage159–160：macOS Rust 和最终候选发布预检
 
-`6a6cd8bb57d03a03d554a9aee885baf91ef5e50e` 在 [macOS Rust 与归档复验](https://github.com/electkismet/eltdx/actions/runs/44188994800)的三个任务全部通过。macOS 15.8.2 ARM64 上 Rust 1.89.0 与 stable 1.100.0 各 31 条命令退出 0；首轮曾失败的 F10 用例两边均通过。归档任务的三包、24 条命令及 11 种独立解包消费均通过，依然使用目录源和显式 patch。下载的归档、安装报告与日志经过核对，摘要 `artifacts/unified/stage159-actions-confirmation-attempt01/verified-linux-and-rust.json` SHA256 `50ee43d6b1751d8e3386fb1b284013b7a59ecc18e45a8ddb76f53d7fc7dfb5d0`，包含同候选原生 Linux x64/ARM64 的 CPython 3.10/3.14 无编译工具镜像安装结果。前一候选 `4b31a56` 的 [wheel/sdist 工作流](https://github.com/electkismet/eltdx/actions/runs/44187905757)已通过全部 10 组独立安装、五份 wheel 和一份 sdist 核验；`stage157-actions-evidence-attempt01/release-dist/artifacts.json` SHA256 `03e79ae8a835f8b87d096d3053a432ceb17ff0e9055411224277be5d5f4f804c`。这是前一 SHA 的完整打包报告，不能当作修正候选的工作流结论。
+`6a6cd8bb57d03a03d554a9aee885baf91ef5e50e` 在 [macOS Rust 与归档复验](https://github.com/HONY1233/Easy-tdxquant/actions/runs/44188994800)的三个任务全部通过。macOS 15.8.2 ARM64 上 Rust 1.89.0 与 stable 1.100.0 各 31 条命令退出 0；首轮曾失败的 F10 用例两边均通过。归档任务的三包、24 条命令及 11 种独立解包消费均通过，依然使用目录源和显式 patch。下载的归档、安装报告与日志经过核对，摘要 `artifacts/unified/stage159-actions-confirmation-attempt01/verified-linux-and-rust.json` SHA256 `50ee43d6b1751d8e3386fb1b284013b7a59ecc18e45a8ddb76f53d7fc7dfb5d0`，包含同候选原生 Linux x64/ARM64 的 CPython 3.10/3.14 无编译工具镜像安装结果。前一候选 `4b31a56` 的 [wheel/sdist 工作流](https://github.com/HONY1233/Easy-tdxquant/actions/runs/44187905757)已通过全部 10 组独立安装、五份 wheel 和一份 sdist 核验；`stage157-actions-evidence-attempt01/release-dist/artifacts.json` SHA256 `03e79ae8a835f8b87d096d3053a432ceb17ff0e9055411224277be5d5f4f804c`。这是前一 SHA 的完整打包报告，不能当作修正候选的工作流结论。
 
-最终候选的干净发布检出位于 `artifacts/unified/stage158-macos-retest-attempt01/registry-source`（`core.autocrlf=false`）。2026-11-17 22:34:47–48 UTC 三个包名仍均返回 404；`cargo +1.89.0 publish -p eltdx-protocol --dry-run --locked` 再次退出 0。`stage160-registry-preflight-attempt01/result.json` SHA256 `ddd40cea6de59d8897b08753e0ff3a05cbf86b313e725ae79d7c9808fcc849cc`。没有本机发布凭据，尚未上传 crate 或运行正式 registry consumer。
+最终候选的干净发布检出位于 `artifacts/unified/stage158-macos-retest-attempt01/registry-source`（`core.autocrlf=false`）。2026-11-17 22:34:47–48 UTC 三个包名仍均返回 404；`cargo +1.89.0 publish -p etdx-protocol --dry-run --locked` 再次退出 0。`stage160-registry-preflight-attempt01/result.json` SHA256 `ddd40cea6de59d8897b08753e0ff3a05cbf86b313e725ae79d7c9808fcc849cc`。没有本机发布凭据，尚未上传 crate 或运行正式 registry consumer。
 
 ## Stage161–163：限价取证渠道、产物上传重试与 F10 实盘
 
 - **Stage161**：公开的 [LDDS 接入测试方案](https://www.ciis.com.hk/hongkong/tc/uploadfiles/202303/29/2023032914245965374292.pdf) 第 2 页确认参与单位须接收、加载 `cpxx0201`、`cpxx0202`，第 6 页明确测试数据不得外发。保存的 PDF SHA256 `f64c5fdccb0eb618a33d21ddba0e589f87d459c2edc234bb5f772ea5482740a1`。它只确认取证渠道；验收仍需获得有授权的实际交易日记录，不以测试数据替代。
-- **Stage162**：[最终候选的 wheel/sdist 工作流](https://github.com/electkismet/eltdx/actions/runs/44189071921)首轮的 macOS Intel wheel 构建及 CPython 3.10/3.14 冒烟均成功，随后产物服务报 `Failed to CreateArtifact: Unable to make request: ENOTFOUND`。原 job `134413314117` 的日志 SHA256 `433866ba5c9007c6277c4fe063ddfc9d9ca57dac550d8a82cec0d163b5c9376e` 保存在 `stage162-macos-upload-retry-attempt01/`。运行中单 job 重试被 GitHub 拒绝；首轮结束后 `gh run rerun 44189071921 --failed` exit 0。重跑绑定原 SHA，原始任务状态和提交命令保存在 `stage162-macos-upload-retry-attempt02/`；待重新生成的 wheel、安装报告和聚合产物核对通过后才关闭本项。
+- **Stage162**：[最终候选的 wheel/sdist 工作流](https://github.com/HONY1233/Easy-tdxquant/actions/runs/44189071921)首轮的 macOS Intel wheel 构建及 CPython 3.10/3.14 冒烟均成功，随后产物服务报 `Failed to CreateArtifact: Unable to make request: ENOTFOUND`。原 job `134413314117` 的日志 SHA256 `433866ba5c9007c6277c4fe063ddfc9d9ca57dac550d8a82cec0d163b5c9376e` 保存在 `stage162-macos-upload-retry-attempt01/`。运行中单 job 重试被 GitHub 拒绝；首轮结束后 `gh run rerun 44189071921 --failed` exit 0。重跑绑定原 SHA，原始任务状态和提交命令保存在 `stage162-macos-upload-retry-attempt02/`；待重新生成的 wheel、安装报告和聚合产物核对通过后才关闭本项。
 - **Stage163**：从 `6a6cd8bb57d03a03d554a9aee885baf91ef5e50e` 的干净发布检出构建仅启用 `f10` 的独立 Rust consumer，使用 1.89，依赖解析与构建离线。向正常 `static.tdx.com.cn:7615` 入口发起一次 `CWServ.tdxf10_gg_sj` 五日历史资金流查询，上海 `600000` 返回 5 条记录，业务状态成功，日期为 2026-11-17/16/13/12/11，每条带匹配的证券代码和非空主力净额，关闭成功，exit 0。命令、独立 lock、源码与结果保存在 `stage163-f10-production-attempt01/`；`result.json` SHA256 `e92f86f000ed66764f460cdbd4299814bac30ac440aa1f2a70c9440e0323cd68`。只验证该次稳定 F10 入口，未调用 category 22，也不证明所有 F10 入口、交易所实际限价或字段的独立数据一致性。
 
 ## Stage164：两家行情源的同日参考与双侧限价
@@ -427,7 +427,7 @@ registry 查询 attempt01 因未提交文档被干净候选门槛拒绝，没有
 
 ## Stage166：同一候选五平台发行产物验证完成
 
-[GitHub Actions 44189071921 attempt 2](https://github.com/electkismet/eltdx/actions/runs/44189071921) 在 `6a6cd8bb57d03a03d554a9aee885baf91ef5e50e` 成功结束。最后一组 macOS ARM64 / Python 3.14 安装通过后，五个 wheel 与一个 sdist 聚合成功，分支候选的 release metadata 验证也成功。此运行未上传 PyPI 或创建 GitHub Release。
+[GitHub Actions 44189071921 attempt 2](https://github.com/HONY1233/Easy-tdxquant/actions/runs/44189071921) 在 `6a6cd8bb57d03a03d554a9aee885baf91ef5e50e` 成功结束。最后一组 macOS ARM64 / Python 3.14 安装通过后，五个 wheel 与一个 sdist 聚合成功，分支候选的 release metadata 验证也成功。此运行未上传 PyPI 或创建 GitHub Release。
 
 从 Actions 下载 `installed-*`、`release-dist` 和 `release-verification`。`artifacts/unified/stage159-actions-confirmation-attempt01/verify.ps1` 全量模式核对十组安装、30 条命令日志、每个平台的 wheel/native 散列、非空公开 API 结果、定位不到编译工具，以及 macOS 两套 Rust 与归档日志。`verified-platforms.json` SHA256 `4a9647dfba9aa43ce53733ea43ea01a66c506c0a07574f90eb1d3162da7b4431`。两个原生 Linux 架构运行于无编译工具镜像；Windows、macOS 是独立虚拟环境和受限 PATH。
 
@@ -469,7 +469,7 @@ registry 查询 attempt01 因未提交文档被干净候选门槛拒绝，没有
 
 ## Stage172：冻结候选测试追溯与生产网络限制 { #stage172-local-evidence-and-network }
 
-使用 Stage167 已保留的 `full.log` 核实 `6a6cd8bb57d03a03d554a9aee885baf91ef5e50e` 和原运行退出码、日志 SHA256，然后按 R03–R10 提取各目标的外层测试汇总与具名结果。去重后 40 个测试目标、411 条通过、0 条忽略。`artifacts/unified/stage172-target-audit-attempt02/verified.json`（SHA256 `ba2378f1607923c6b85d2ac3afb488aac740068bbaf02e669ac37208b81295ab`）保留对应关系和节点。首轮提取遇到 F10 子进程输出与父测试交错，未找到 `f10_http`；第二轮按目标边界和外层汇总核对。此项读取既有 Linux stable / `eltdx/full` 日志，未重跑矩阵，也不推定每一种单独 feature 命令或生产协议已验证。
+使用 Stage167 已保留的 `full.log` 核实 `6a6cd8bb57d03a03d554a9aee885baf91ef5e50e` 和原运行退出码、日志 SHA256，然后按 R03–R10 提取各目标的外层测试汇总与具名结果。去重后 40 个测试目标、411 条通过、0 条忽略。`artifacts/unified/stage172-target-audit-attempt02/verified.json`（SHA256 `ba2378f1607923c6b85d2ac3afb488aac740068bbaf02e669ac37208b81295ab`）保留对应关系和节点。首轮提取遇到 F10 子进程输出与父测试交错，未找到 `f10_http`；第二轮按目标边界和外层汇总核对。此项读取既有 Linux stable / `etdx/full` 日志，未重跑矩阵，也不推定每一种单独 feature 命令或生产协议已验证。
 
 2026-11-18 00:01 UTC，Linux 云端 Box 对既有两台 MAC-EX 主站各尝试一次标准连接，两次均立即返回 `Errno 101`（网络不可达），未发送登录请求、未接收协议帧。`artifacts/unified/stage172-cloud-mac-ex-attempt01/capture.json` 原件 SHA256 `0202771d75659a60a2dde87a412e0ed36601bbac0bf9e022227add12c8084e8f`，已与云端逐字节核对。这次结果不计作登录拒绝或跨网成功样本。后续使用可直连主站的国内网络，在 UTC+8 服务端日期换日后补采一次；独立线路样本也要求实际可直连。
 
@@ -498,7 +498,7 @@ R02 的迁移目录和样本库存自 Python 五版本矩阵候选至冻结发�
 
 ## Stage175：最终候选源码包的离线重建与消费 { #stage175-final-sdist }
 
-直接取 Stage166 汇总的 `eltdx-3.3.5.tar.gz`，核对 SHA256 `6532d70b286b87e083213863fa6cc95a343d7cdb01a565d153a685477d12d862`，绑定冻结候选 `6a6cd8bb57d03a03d554a9aee885baf91ef5e50e`。Windows x64 上使用 CPython 3.12.6、Rust 1.89.0、maturin 1.15.0，以本机已有的构建后端和缓存依赖执行 `pip wheel --no-deps --no-index --no-cache-dir --no-build-isolation`；Cargo 禁用联网，maturin 从源码包读取 locked 构建设置。实际从 pip 的解包目录编译通过，生成 `eltdx-3.3.5-cp310-abi3-win_amd64.whl`，SHA256 `650e3fbf1e32b824df2d07c4f570c3f3f9c55194c9e82694dcfe5d495c09dded`。该 wheel 是单独重建的验证产物。
+直接取 Stage166 汇总的 `etdx-3.3.5.tar.gz`，核对 SHA256 `6532d70b286b87e083213863fa6cc95a343d7cdb01a565d153a685477d12d862`，绑定冻结候选 `6a6cd8bb57d03a03d554a9aee885baf91ef5e50e`。Windows x64 上使用 CPython 3.12.6、Rust 1.89.0、maturin 1.15.0，以本机已有的构建后端和缓存依赖执行 `pip wheel --no-deps --no-index --no-cache-dir --no-build-isolation`；Cargo 禁用联网，maturin 从源码包读取 locked 构建设置。实际从 pip 的解包目录编译通过，生成 `etdx-3.3.5-cp310-abi3-win_amd64.whl`，SHA256 `650e3fbf1e32b824df2d07c4f570c3f3f9c55194c9e82694dcfe5d495c09dded`。该 wheel 是单独重建的验证产物。
 
 重建 wheel 在候选检出外的新虚拟环境中通过无索引二进制安装、`pip check`、公开 API 非空回环查询和关闭。消费环境使用受限 PATH；原生扩展的安装字节与重建 wheel 一致，SHA256 `f4bcdd47fc526270f739af608f270f4f1ae5a3b0bbc0319ae9cdab299469ca00`。过程、命令、原始日志和消费报告见 `artifacts/unified/stage175-final-sdist-attempt01/`，`result.json` SHA256 `7c5d1a6e6300cd2773730fffadb17b5966dedb19d67b1f58cf19cb4811470de5`。这是最终候选的源码包实际构建证据；不重复 Stage166 的五平台 wheel 安装审计。
 
@@ -518,13 +518,13 @@ R02 的迁移目录和样本库存自 Python 五版本矩阵候选至冻结发�
 
 ## Stage177：从公开索引重新解析第三方依赖 { #stage177-fresh-resolution }
 
-从 macOS CI 归档报告确认 `6a6cd8bb57d03a03d554a9aee885baf91ef5e50e` 的三个 `.crate` 并核对散列。在仓库外创建空 Cargo home 和独立消费者，不继承 Cargo 配置、缓存或工作区锁；仅把三个尚未发布的 ELTDX crate patch 到上述归档解包目录。Windows x64 上用 Cargo 1.89.0 从 crates.io 重新 `generate-lockfile`，确认 164 个第三方包均带 crates.io 来源和 checksum，随后 `cargo +1.89.0 check --locked --all-features` exit 0。新消费者锁 SHA256 `2738db59de7442f1199ede8e7d9bb70cd613faead4ff92915148e9b78e2d1b8f`。
+从 macOS CI 归档报告确认 `6a6cd8bb57d03a03d554a9aee885baf91ef5e50e` 的三个 `.crate` 并核对散列。在仓库外创建空 Cargo home 和独立消费者，不继承 Cargo 配置、缓存或工作区锁；仅把三个尚未发布的 ETDX crate patch 到上述归档解包目录。Windows x64 上用 Cargo 1.89.0 从 crates.io 重新 `generate-lockfile`，确认 164 个第三方包均带 crates.io 来源和 checksum，随后 `cargo +1.89.0 check --locked --all-features` exit 0。新消费者锁 SHA256 `2738db59de7442f1199ede8e7d9bb70cd613faead4ff92915148e9b78e2d1b8f`。
 
 这验证了当时公开索引的第三方依赖选择在 Windows 上没有阻断 Rust 1.89 全功能编译。三个候选 crate 仍来自本地归档，真实发布、无 patch 锁文件身份和业务场景仍按发布政策单独验收。脚本、消费者 manifest/lock 和日志见 `artifacts/unified/stage177-fresh-resolution-attempt01/`，`result.json` SHA256 `9b16a99c1fa6c7427b2c2ea015920287482c9a74b24df749722d2b2075917818`。
 
 ## Stage178：T17 ZIP 依赖选型验收 { #stage178-zip-decision }
 
-在冻结候选 `6a6cd8bb57d03a03d554a9aee885baf91ef5e50e` 上，将 Stage177 从 crates.io 下载的 `zip 0.6.6`、`crc32fast 1.5.0` 归档 SHA256 与锁定值核对，检查归档内许可证与 manifest 的 MSRV 声明。Rust 1.89 的 `cargo tree --locked -p eltdx --no-default-features -e normal,build,features` 复核了 ZIP `deflate` 和 flate2 `rust_backend` 路径。两份原始归档、许可证文本和依赖树保存在 `artifacts/unified/stage178-t17-zip-attempt01/`。
+在冻结候选 `6a6cd8bb57d03a03d554a9aee885baf91ef5e50e` 上，将 Stage177 从 crates.io 下载的 `zip 0.6.6`、`crc32fast 1.5.0` 归档 SHA256 与锁定值核对，检查归档内许可证与 manifest 的 MSRV 声明。Rust 1.89 的 `cargo tree --locked -p etdx --no-default-features -e normal,build,features` 复核了 ZIP `deflate` 和 flate2 `rust_backend` 路径。两份原始归档、许可证文本和依赖树保存在 `artifacts/unified/stage178-t17-zip-attempt01/`。
 
 Stage167 的同候选 Linux stable 原始日志和退出码已核对。`stats` 和 `financial` 的七条具名用例覆盖重复条目、加密、CRC、截断、压缩大小、伪报尺寸后的实际展开限制、精确边界及公开统计入口的非空解码。日志行号和 SHA256 见 `verified.json`（SHA256 `ec11414d332c383225de470b8189122070d53879fe6f688611ed4457a99238b3`）。据此完成 T17 的 ZIP 选型条目；没有重跑整套测试，也未扩大为全依赖审计或生产协议证明。
 
@@ -563,7 +563,7 @@ Stage167 的同候选 Linux stable 原始日志和退出码已核对。`stats` �
 
 独立消费者仅启用 `f10`，直接依赖 `6a6cd8bb57d03a03d554a9aee885baf91ef5e50e` 的源码，复用 Stage163 消费者锁进行 `--locked --offline` 构建。探针显式断言默认 `ResolverPolicy::Bounded` 和 `TlsPolicy::SystemRoots`，用 `F10Client::connect` 对 `https://index.crates.io/` 只做 DNS、TCP 和 TLS 握手，再关闭客户端。Windows x64/Rust 1.89 成功。Linux WSL2 x64/Rust 1.100 首次构建成功，但 Cargo 启动的进程检测到证书路径环境覆盖，在连接前退出 1；仅在复验子进程中去掉相应变量，直接运行同一次构建的二进制，握手与关闭成功。未修改操作系统证书或 DNS 设置。
 
-原始命令、输入和两次 Linux 日志保存在 `artifacts/unified/stage182-system-tls-attempt01/`，`verified.json` SHA256 `42ab699515fd6b78620fbf61ab60d0607aaa6911996068d2238e84ac008e2d51`。本次为两种系统默认路径的实测，未发送 HTTP 业务请求，未验证 macOS、国内行情连通性、ELTDX 公开包消费或其他生产路由。
+原始命令、输入和两次 Linux 日志保存在 `artifacts/unified/stage182-system-tls-attempt01/`，`verified.json` SHA256 `42ab699515fd6b78620fbf61ab60d0607aaa6911996068d2238e84ac008e2d51`。本次为两种系统默认路径的实测，未发送 HTTP 业务请求，未验证 macOS、国内行情连通性、ETDX 公开包消费或其他生产路由。
 
 ## Stage183：T21 离线读写和 T22 专业财报证据 { #stage183-offline-financial-evidence }
 

@@ -1,0 +1,2316 @@
+"""MCP SDK 2 server entry for etdx."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import sqlite3
+import threading
+from collections import OrderedDict
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from threading import Condition, RLock
+from typing import Any, TypeVar
+
+from . import __version__
+from .client import TdxClient
+from .f10 import F10Client, F10Response
+from .f10.fields import describe_field_notes, describe_fields
+from .hosts import normalize_host
+from .protocol.constants import (
+    DEFAULT_CAPITAL_CHANGE_BATCH_SIZE,
+    MAX_CAPITAL_CHANGE_CODES,
+    MAX_KLINE_PAGE_SIZE,
+    MAX_TRADE_PAGE_SIZE,
+)
+from .protocol.unit import normalize_code
+from .serialization import to_jsonable
+
+_MAX_CODES = 200
+_MAX_DEPTH_CODES = 100
+_MAX_KLINE_COUNT = MAX_KLINE_PAGE_SIZE
+_MAX_TRADE_COUNT = MAX_TRADE_PAGE_SIZE
+_MAX_CLIENTS = 16
+_MCP_POOL_SIZE = 4
+
+_DOC_PATHS = {
+    "overview": "index.md",
+    "api": "API_REFERENCE.md",
+    "methods": "METHOD_REFERENCE.md",
+    "fields": "FIELD_REFERENCE.md",
+    "commands": "COMMANDS_7709.md",
+    "f10": "F10_7615.md",
+    "helpers": "helpers/README.md",
+    "mcp": "MCP.md",
+}
+
+_T = TypeVar("_T")
+
+
+def quote(
+    codes: str | Sequence[str], *, timeout: float = 8.0, host: str | None = None
+) -> Any:
+    """Query quote snapshots."""
+
+    code_list = _validate_codes(codes)
+    return _call_once(
+        lambda client: client.quotes.get_snapshots(code_list),
+        timeout=timeout,
+        host=host,
+    )
+
+
+def quote_depth(
+    codes: str | Sequence[str], *, timeout: float = 8.0, host: str | None = None
+) -> Any:
+    """Query five-level quote depth."""
+
+    code_list = _validate_codes(codes, maximum=_MAX_DEPTH_CODES)
+    return _call_once(
+        lambda client: client.quotes.get_depth(code_list), timeout=timeout, host=host
+    )
+
+
+def kline(
+    code: str | Sequence[str],
+    *,
+    period: str = "day",
+    count: int = 120,
+    start: int = 0,
+    adjust: str | None = None,
+    anchor_date: str | int | None = None,
+    include_raw: bool = False,
+    batch_size: int | None = None,
+    timeout: float = 8.0,
+    host: str | None = None,
+) -> Any:
+    """Query one bounded K-line page for one or more securities."""
+
+    count = _bounded_int("count", count, minimum=1, maximum=_MAX_KLINE_COUNT)
+    start = _bounded_int("start", start, minimum=0, maximum=0xFFFF)
+    batch_size = _optional_bounded_int(
+        "batch_size", batch_size, minimum=1, maximum=_MAX_CODES
+    )
+    code_value = code if isinstance(code, str) else _validate_codes(code)
+    return _call_once(
+        lambda client: client.bars.get(
+            code_value,
+            period=period,
+            start=start,
+            count=count,
+            adjust=adjust,
+            anchor_date=anchor_date,
+            include_raw=include_raw,
+            batch_size=batch_size,
+        ),
+        timeout=timeout,
+        host=host,
+    )
+
+
+def capital_changes(
+    codes: str | Sequence[str],
+    *,
+    include_raw: bool = False,
+    batch_size: int = DEFAULT_CAPITAL_CHANGE_BATCH_SIZE,
+    timeout: float = 8.0,
+    host: str | None = None,
+) -> Any:
+    """Query broad capital-change and corporate-action records."""
+
+    code_list = _validate_codes(codes)
+    batch_size = _bounded_int(
+        "batch_size", batch_size, minimum=1, maximum=MAX_CAPITAL_CHANGE_CODES
+    )
+    return _call_once(
+        lambda client: client.corporate.capital_changes(
+            code_list,
+            include_raw=include_raw,
+            batch_size=batch_size,
+        ),
+        timeout=timeout,
+        host=host,
+    )
+
+
+def adjustment_factors(
+    codes: str | Sequence[str],
+    *,
+    anchor_date: str | int | None = None,
+    start_date: str | int | None = None,
+    batch_size: int = DEFAULT_CAPITAL_CHANGE_BATCH_SIZE,
+    timeout: float = 8.0,
+    host: str | None = None,
+) -> Any:
+    """Calculate local adjustment coefficients from capital-change records."""
+
+    code_list = _validate_codes(codes)
+    batch_size = _bounded_int(
+        "batch_size", batch_size, minimum=1, maximum=MAX_CAPITAL_CHANGE_CODES
+    )
+    return _call_once(
+        lambda client: client.corporate.adjustment_factors(
+            code_list,
+            anchor_date=anchor_date,
+            start_date=start_date,
+            batch_size=batch_size,
+        ),
+        timeout=timeout,
+        host=host,
+    )
+
+
+def money_flow(
+    codes: str | Sequence[str],
+    *,
+    include_raw: bool = False,
+    batch_size: int = DEFAULT_CAPITAL_CHANGE_BATCH_SIZE,
+    timeout: float = 8.0,
+    host: str | None = None,
+) -> Any:
+    """Query recent daily money-flow records for one or more securities."""
+
+    code_list = _validate_codes(codes)
+    batch_size = _bounded_int(
+        "batch_size", batch_size, minimum=1, maximum=MAX_CAPITAL_CHANGE_CODES
+    )
+    return _call_once(
+        lambda client: client.money_flow.daily(
+            code_list,
+            include_raw=include_raw,
+            batch_size=batch_size,
+        ),
+        timeout=timeout,
+        host=host,
+    )
+
+
+def daily_price_limits(
+    codes: str | Sequence[str] | None = None,
+    *,
+    trade_date: str | int,
+    timeout: float = 8.0,
+    host: str | None = None,
+) -> Any:
+    """Calculate T-day price limits from bars, corporate actions and rules."""
+
+    code_list = None if codes is None else _validate_codes(codes)
+    return _call_once(
+        lambda client: client.helpers.daily_price_limits(
+            code_list, trade_date=trade_date
+        ),
+        timeout=timeout,
+        host=host,
+    )
+
+
+def minute(
+    code: str | Sequence[str],
+    *,
+    trading_date: str | int | None = None,
+    include_raw: bool = False,
+    batch_size: int | None = None,
+    timeout: float = 8.0,
+    host: str | None = None,
+) -> Any:
+    """Query today's hosted data or one historical day's minute series."""
+
+    code_value = code if isinstance(code, str) else _validate_codes(code)
+    batch_size = _optional_bounded_int(
+        "batch_size", batch_size, minimum=1, maximum=_MAX_CODES
+    )
+    return _call_once(
+        lambda client: (
+            client.minutes.today(
+                code_value, include_raw=include_raw, batch_size=batch_size
+            )
+            if trading_date is None
+            else client.minutes.history(
+                code_value,
+                trading_date,
+                include_raw=include_raw,
+                batch_size=batch_size,
+            )
+        ),
+        timeout=timeout,
+        host=host,
+    )
+
+
+def trades(
+    code: str | Sequence[str],
+    *,
+    trading_date: str | int | None = None,
+    start: int = 0,
+    count: int = 500,
+    include_raw: bool = False,
+    batch_size: int | None = None,
+    timeout: float = 8.0,
+    host: str | None = None,
+) -> Any:
+    """Query one bounded page of today's hosted data or historical trades."""
+
+    start = _bounded_int("start", start, minimum=0, maximum=0xFFFF)
+    count = _bounded_int("count", count, minimum=1, maximum=_MAX_TRADE_COUNT)
+    code_value = code if isinstance(code, str) else _validate_codes(code)
+    batch_size = _optional_bounded_int(
+        "batch_size", batch_size, minimum=1, maximum=_MAX_CODES
+    )
+    return _call_once(
+        lambda client: (
+            client.trades.today(
+                code_value,
+                start=start,
+                count=count,
+                include_raw=include_raw,
+                batch_size=batch_size,
+            )
+            if trading_date is None
+            else client.trades.history(
+                code_value,
+                trading_date,
+                start=start,
+                count=count,
+                include_raw=include_raw,
+                batch_size=batch_size,
+            )
+        ),
+        timeout=timeout,
+        host=host,
+    )
+
+
+def call_auction(
+    code: str,
+    *,
+    trading_date: str | int | None = None,
+    include_raw: bool = False,
+    timeout: float = 8.0,
+    host: str | None = None,
+) -> Any:
+    """Query current or historical call-auction process snapshots."""
+
+    return _call_once(
+        lambda client: client.auctions.series(
+            code, trading_date, include_raw=include_raw
+        ),
+        timeout=timeout,
+        host=host,
+    )
+
+
+def opening_match_today(
+    code: str, *, timeout: float = 8.0, host: str | None = None
+) -> Any:
+    return _call_once(
+        lambda client: client.trades.opening_match_today(code),
+        timeout=timeout,
+        host=host,
+    )
+
+
+def opening_match_history(
+    code: str, trading_date: str | int, *, timeout: float = 8.0, host: str | None = None
+) -> Any:
+    return _call_once(
+        lambda client: client.trades.opening_match_history(code, trading_date),
+        timeout=timeout,
+        host=host,
+    )
+
+
+def auction_data(
+    code: str,
+    *,
+    trading_date: str | int | None = None,
+    include_series: bool = True,
+    include_snapshot: bool = True,
+    include_quote: bool = True,
+    pre_close_price: float | None = None,
+    timeout: float = 8.0,
+    host: str | None = None,
+) -> Any:
+    """Return a combined today or historical auction view."""
+
+    return _call_once(
+        lambda client: client.helpers.auction_data(
+            code,
+            trading_date,
+            include_series=include_series,
+            include_snapshot=include_snapshot,
+            include_quote=include_quote,
+            pre_close_price=pre_close_price,
+        ),
+        timeout=timeout,
+        host=host,
+    )
+
+
+def stock_profile(
+    codes: str | Sequence[str],
+    *,
+    include_security: bool = True,
+    include_finance: bool = True,
+    timeout: float = 8.0,
+    host: str | None = None,
+) -> Any:
+    """Return quote, code-table and finance fields in one table."""
+
+    code_list = _validate_codes(codes)
+    return _call_once(
+        lambda client: client.helpers.stock_profile_table(
+            code_list,
+            include_security=include_security,
+            include_finance=include_finance,
+        ),
+        timeout=timeout,
+        host=host,
+    )
+
+
+def shortline_indicators(
+    codes: str | Sequence[str],
+    *,
+    stats_path: str = "zhb.zip",
+    refresh_stats: bool = False,
+    timeout: float = 8.0,
+    host: str | None = None,
+) -> Any:
+    """Return the 21 trading-date-safe shortline indicator fields."""
+
+    code_list = _validate_codes(codes)
+    return _call_once(
+        lambda client: client.helpers.shortline_indicators(
+            code_list,
+            stats_path=stats_path,
+            refresh_stats=refresh_stats,
+        ),
+        timeout=timeout,
+        host=host,
+    )
+
+
+def stock_topics(code: str, *, timeout: float = 8.0) -> Any:
+    """Query all known topics for one stock."""
+
+    return _call_once(
+        lambda client: client.helpers.stock_topics(code),
+        timeout=timeout,
+        host=None,
+        connect=False,
+    )
+
+
+def topic_stocks(
+    seed_code: str,
+    *,
+    topic_id: str | int | None = None,
+    topic_name: str | None = None,
+    sort_by: str = "zdf",
+    section: str = "gndbzfsj",
+    timeout: float = 8.0,
+) -> Any:
+    """Query stocks inside one topic."""
+
+    return _call_once(
+        lambda client: client.helpers.topic_stocks(
+            seed_code,
+            topic_id=topic_id,
+            topic_name=topic_name,
+            sort_by=sort_by,
+            section=section,
+        ),
+        timeout=timeout,
+        host=None,
+        connect=False,
+    )
+
+
+def company_profile(code: str, *, section: str = "8", timeout: float = 8.0) -> Any:
+    """Query an F10 company-profile section."""
+
+    return _call_once(
+        lambda client: client.f10.company_profile(code, section=section),
+        timeout=timeout,
+        host=None,
+        connect=False,
+    )
+
+
+def f10_digest(code: str, *, section: str = "tips", page: int = 1, page_size: int = 20, timeout: float = 8.0) -> dict[str, Any]:
+    """Query the F10 "latest tips" page (8 sections)."""
+
+    return _call_f10(
+        lambda client: client.digest(code, section=section, page=page, page_size=page_size),
+        timeout=timeout,
+    )
+
+
+def us_stock_f10(code: str, *, section: str = "profile", timeout: float = 8.0) -> dict[str, Any]:
+    """Query US-stock (mgf10) F10: profile / finance / business / rating."""
+
+    sections = {
+        "profile": lambda c: c.mg_profile(code),
+        "finance": lambda c: c.mg_finance(code),
+        "business": lambda c: c.mg_business(code),
+        "rating": lambda c: c.mg_rating(code),
+        "announcements": lambda c: c.mg_announcements(code),
+    }
+    if section not in sections:
+        raise ValueError(f"unknown section: {section!r}; expected one of: {', '.join(sorted(sections))}")
+    return _call_f10(sections[section], timeout=timeout)
+
+
+def hk_stock_f10(code: str, *, section: str = "profile", timeout: float = 8.0) -> dict[str, Any]:
+    """Query HK-stock (hkf10) F10: profile / finance / capital / news."""
+
+    sections = {
+        "profile": lambda c: c.hk_profile(code),
+        "finance": lambda c: c.hk_finance(code),
+        "capital": lambda c: c.hk_capital(code),
+        "news": lambda c: c.hk_news(code),
+        "capital_flow": lambda c: c.hk_capital_flow(code),
+    }
+    if section not in sections:
+        raise ValueError(f"unknown section: {section!r}; expected one of: {', '.join(sorted(sections))}")
+    return _call_f10(sections[section], timeout=timeout)
+
+
+def bond_f10(code: str, *, kind: str = "convertible", section: str = "profile", timeout: float = 8.0) -> dict[str, Any]:
+    """Query bond (zqf10) F10 by bond kind.
+
+    ``kind``: ``convertible`` 可转债 / ``treasury`` 国债 / ``corporate`` 企业债、公司债 /
+    ``repo`` 国债回购 / ``exchange`` 可交换债 / ``abs`` ABS。
+    ``section``: ``profile`` / ``finance`` / ``rating`` / ``interest`` / ``terms`` / ``announcements``。
+    """
+
+    profiles = {
+        "convertible": lambda c: c.bond_profile(code),
+        "treasury": lambda c: c.gz_profile(code),
+        "corporate": lambda c: c.qyz_profile(code),
+        "repo": lambda c: c.gzhg_info(code),
+        "exchange": lambda c: c.kjhz_profile(code),
+        "abs": lambda c: c.zczq_profile(code),
+    }
+    if kind not in profiles:
+        raise ValueError(f"unknown kind: {kind!r}; expected one of: {', '.join(sorted(profiles))}")
+    call = profiles[kind]
+    if section == "profile":
+        pass
+    elif section == "finance":
+        finance = {
+            "convertible": lambda c: c.bond_finance(code),
+            "treasury": lambda c: c.gz_finance(code),
+            "corporate": lambda c: c.qyz_review(code),
+            "exchange": lambda c: c.kjhz_finance(code),
+            "abs": lambda c: c.zczq_finance(code),
+        }
+        call = finance[kind]
+    elif section == "rating":
+        rating = {
+            "convertible": lambda c: c.bond_rating(code),
+            "treasury": lambda c: c.gz_rating(code),
+            "corporate": lambda c: c.qyz_rating(code),
+            "exchange": lambda c: c.kjhz_rating(code),
+            "abs": lambda c: c.zczq_rating(code),
+        }
+        call = rating[kind]
+    elif section == "interest":
+        interest = {
+            "treasury": lambda c: c.gz_interest(code),
+            "corporate": lambda c: c.qyz_interest(code),
+            "exchange": lambda c: c.kjhz_interest(code),
+        }
+        call = interest[kind]
+    elif section == "terms":
+        call = lambda c: c.bond_terms(code)  # noqa: E731
+    elif section == "announcements":
+        call = lambda c: c.bond_bulletin(code)  # noqa: E731
+    else:
+        raise ValueError(f"unknown section: {section!r}")
+    return _call_f10(call, timeout=timeout)
+
+
+def industry_f10(industry_code: str, *, section: str = "summary", timeout: float = 8.0) -> dict[str, Any]:
+    """Query industry (hyf10) F10 by board code (e.g. 881319 半导体)."""
+
+    sections = {
+        "summary": lambda c: c.hy_summary(industry_code, "hqtj"),
+        "profile": lambda c: c.hy_profile(industry_code),
+        "news": lambda c: c.hy_news(industry_code),
+        "members": lambda c: c.hy_members_rank(industry_code, "cwzkpm"),
+        "capital_flow": lambda c: c.hy_capital_flow(industry_code),
+        "index": lambda c: c.hy_index(industry_code),
+    }
+    if section not in sections:
+        raise ValueError(f"unknown section: {section!r}; expected one of: {', '.join(sorted(sections))}")
+    return _call_f10(sections[section], timeout=timeout)
+
+
+def stock_analysis(code: str, *, section: str = "industry_rank", timeout: float = 8.0) -> dict[str, Any]:
+    """Query stock-analysis (ggzp/sdfx) data: industry rank / stage gain / valuation."""
+
+    sections = {
+        "industry_rank": lambda c: c.stock_industry_rank(code),
+        "stage_gain": lambda c: c.stock_stage_gain(code),
+        "main_funds": lambda c: c.stock_main_funds(code),
+        "pepb_percentile": lambda c: c.stock_pepb_percentile(code),
+        "valuation_percentile": lambda c: c.stock_valuation_percentile(code),
+        "history_trend": lambda c: c.stock_history_trend(code),
+    }
+    if section not in sections:
+        raise ValueError(f"unknown section: {section!r}; expected one of: {', '.join(sorted(sections))}")
+    return _call_f10(sections[section], timeout=timeout)
+
+
+def macro_indicators(timeout: float = 10.0) -> dict[str, Any]:
+    """List all macro indicators (market 38, 217 items, 9 categories)."""
+
+    result: dict[str, Any] = {}
+
+    def work() -> None:
+        from etdx.ex.mac_client import MAC_EX_HOSTS, MacExClient
+
+        client = MacExClient(MAC_EX_HOSTS[0], 7727, timeout)
+        client.connect()
+        try:
+            items = client.macro_indicators()
+            result["count"] = len(items)
+            result["indicators"] = [
+                {"code": item.name, "category": item.name.partition("_")[0]}
+                for item in items
+            ]
+        finally:
+            client.close()
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(timeout + 10)
+    if thread.is_alive() or "count" not in result:
+        raise TimeoutError("macro_indicators timed out")
+    return result
+
+
+def macro_data(
+    codes: str,
+    *,
+    period: str = "monthly",
+    history: bool = False,
+    timeout: float = 10.0,
+) -> dict[str, Any]:
+    """Query macro indicator values (e.g. "GDP,CPI,PMI,M2").
+
+    ``period``: ``daily`` / ``weekly`` / ``monthly`` / ``quarterly`` / ``yearly``
+    (only used when ``history=True``).
+    """
+
+    from etdx.mac.enums import Period
+
+    period_map = {
+        "daily": Period.DAILY,
+        "weekly": Period.WEEKLY,
+        "monthly": Period.MONTHLY,
+        "quarterly": Period.QUARTERLY,
+        "yearly": Period.YEARLY,
+    }
+    if period not in period_map:
+        raise ValueError(f"unknown period: {period!r}; expected one of: {', '.join(sorted(period_map))}")
+    code_list = [c.strip() for c in codes.split(",") if c.strip()]
+    if not code_list:
+        raise ValueError("codes 不能为空")
+    result: dict[str, Any] = {"quotes": []}
+
+    def work() -> None:
+        from etdx.ex.mac_client import MAC_EX_HOSTS, MacExClient
+
+        client = MacExClient(MAC_EX_HOSTS[0], 7727, timeout)
+        client.connect()
+        try:
+            for quote in client.macro_quotes(code_list):
+                result["quotes"].append(
+                    {
+                        "code": quote.code,
+                        "name": quote.name,
+                        "latest": quote.fields.get("close"),
+                        "previous": quote.fields.get("pre_close"),
+                    }
+                )
+            if history:
+                result["history"] = {}
+                for code in code_list:
+                    try:
+                        bars = client.macro_kline(code, period_map[period])
+                        result["history"][code] = [
+                            {"date": bar.datetime.date().isoformat(), "value": bar.close}
+                            for bar in bars
+                        ]
+                    except Exception:  # noqa: BLE001
+                        result["history"][code] = []
+        finally:
+            client.close()
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(timeout * (len(code_list) + 2))
+    if thread.is_alive():
+        raise TimeoutError("macro_data timed out")
+    if not result["quotes"]:
+        raise ValueError(f"未取到任何宏观指标: {codes!r}")
+    return result
+
+
+def limit_up_down_list(
+    start_date: str | int | None = None,
+    end_date: str | int | None = None,
+    *,
+    include_summary: bool = False,
+    timeout: float = 8.0,
+) -> Any:
+    """Query 7615 stock-level limit-up, broken-board and limit-down rows."""
+
+    return _call_f10(
+        lambda client: client.limit_up_down_list(
+            start_date,
+            end_date,
+            include_summary=include_summary,
+        ),
+        timeout=timeout,
+    )
+
+
+def limit_board_ladder(
+    start_date: str | int | None = None,
+    end_date: str | int | None = None,
+    *,
+    include_summary: bool = False,
+    timeout: float = 8.0,
+) -> Any:
+    """Compatibility alias for :func:`limit_up_down_list`."""
+
+    return limit_up_down_list(
+        start_date,
+        end_date,
+        include_summary=include_summary,
+        timeout=timeout,
+    )
+
+
+def hot_topics(code: str, *, section: str = "zttzbkz", timeout: float = 8.0) -> Any:
+    """Query F10 hot-topic detail rows."""
+
+    return _call_once(
+        lambda client: client.f10.hot_topics(code, section=section),
+        timeout=timeout,
+        host=None,
+        connect=False,
+    )
+
+
+def finance_report(
+    code: str, *, report_type: str = "zcfzb", timeout: float = 8.0
+) -> Any:
+    """Query an F10 finance report."""
+
+    return _call_once(
+        lambda client: client.f10.finance_report(code, report_type=report_type),
+        timeout=timeout,
+        host=None,
+        connect=False,
+    )
+
+
+def company_news(
+    code: str,
+    *,
+    section: str = "gsyj",
+    keyword: str = "",
+    rating: str | int = "0",
+    page: int = 1,
+    page_size: int = 20,
+    timeout: float = 8.0,
+) -> Any:
+    """Query a bounded page of F10 company news or research."""
+
+    page = _bounded_int("page", page, minimum=1, maximum=10_000)
+    page_size = _bounded_int("page_size", page_size, minimum=1, maximum=100)
+    return _call_once(
+        lambda client: client.f10.company_news(
+            code,
+            section=section,
+            keyword=keyword,
+            rating=rating,
+            page=page,
+            page_size=page_size,
+        ),
+        timeout=timeout,
+        host=None,
+        connect=False,
+    )
+
+
+def docs_index() -> dict[str, str]:
+    """Return documentation resource URIs available through MCP."""
+
+    return {
+        "overview": "etdx://docs/overview",
+        "API": "etdx://docs/api",
+        "methods": "etdx://docs/methods",
+        "fields": "etdx://docs/fields",
+        "7709_commands": "etdx://docs/commands",
+        "F10": "etdx://docs/f10",
+        "helpers": "etdx://docs/helpers",
+        "MCP": "etdx://docs/mcp",
+    }
+
+
+@dataclass(slots=True)
+class _ClientEntry:
+    client: TdxClient
+    active_calls: int = 0
+    connecting: bool = False
+    retiring: bool = False
+    failed: bool = False
+
+
+class _ClientRegistry:
+    """Own and reuse TdxClient instances for one MCP server lifespan."""
+
+    def __init__(self) -> None:
+        self._clients: OrderedDict[tuple[str | None, float], _ClientEntry] = (
+            OrderedDict()
+        )
+        self._pending_keys: set[tuple[str | None, float]] = set()
+        self._constructing_keys: set[tuple[str | None, float]] = set()
+        self._lock = RLock()
+        self._condition = Condition(self._lock)
+        self._closing = False
+        self._close_in_progress = False
+        self._closed = False
+
+    @contextmanager
+    def use(self, *, timeout: float, host: str | None) -> Iterator[TdxClient]:
+        key, entry = self._acquire(timeout=timeout, host=host)
+        try:
+            yield entry.client
+        finally:
+            self._release(key, entry)
+
+    def _acquire(
+        self, *, timeout: float, host: str | None
+    ) -> tuple[tuple[str | None, float], _ClientEntry]:
+        timeout = _validate_timeout(timeout)
+        host = _normalize_host(host)
+        key = (host, timeout)
+        owns_key = False
+
+        while True:
+            victim: tuple[tuple[str | None, float], _ClientEntry] | None = None
+            constructing = False
+
+            with self._condition:
+                if self._closing or self._closed:
+                    if owns_key:
+                        self._pending_keys.discard(key)
+                        self._condition.notify_all()
+                    raise RuntimeError("the etdx MCP client registry is closing")
+
+                entry = self._clients.get(key)
+                if entry is not None:
+                    if entry.connecting or entry.retiring:
+                        self._condition.wait()
+                        continue
+                    if entry.failed:
+                        entry.retiring = True
+                        victim = (key, entry)
+                    else:
+                        entry.active_calls += 1
+                        self._clients.move_to_end(key)
+                        return key, entry
+                elif key in self._pending_keys and not owns_key:
+                    self._condition.wait()
+                    continue
+                else:
+                    if not owns_key:
+                        self._pending_keys.add(key)
+                        owns_key = True
+
+                if entry is None and len(self._clients) + len(self._constructing_keys) < _MAX_CLIENTS:
+                    self._constructing_keys.add(key)
+                    constructing = True
+                elif entry is None:
+                    for victim_key, candidate in self._clients.items():
+                        if (
+                            candidate.active_calls == 0
+                            and not candidate.connecting
+                            and not candidate.retiring
+                        ):
+                            candidate.retiring = True
+                            victim = (victim_key, candidate)
+                            break
+                    if victim is None:
+                        self._pending_keys.discard(key)
+                        owns_key = False
+                        self._condition.notify_all()
+                        raise RuntimeError(
+                            f"all {_MAX_CLIENTS} etdx MCP market-data clients are currently in use"
+                        )
+
+            if victim is not None:
+                victim_key, victim_entry = victim
+                try:
+                    victim_entry.client.close()
+                except BaseException:
+                    with self._condition:
+                        victim_entry.retiring = False
+                        if owns_key:
+                            self._pending_keys.discard(key)
+                            owns_key = False
+                        self._condition.notify_all()
+                    raise
+                with self._condition:
+                    if self._clients.get(victim_key) is victim_entry:
+                        self._clients.pop(victim_key)
+                    self._condition.notify_all()
+                continue
+
+            assert constructing
+            # Construction probes hosts; keep that I/O outside the registry lock.
+            try:
+                client = TdxClient(
+                    host=host,
+                    timeout=timeout,
+                    pool_size=_MCP_POOL_SIZE,
+                    heartbeat_interval=None,
+                )
+            except BaseException:
+                with self._condition:
+                    self._constructing_keys.discard(key)
+                    self._pending_keys.discard(key)
+                    owns_key = False
+                    self._condition.notify_all()
+                raise
+            with self._condition:
+                self._constructing_keys.discard(key)
+                owner = _ClientEntry(client=client, active_calls=1, connecting=True)
+                self._clients[key] = owner
+
+            try:
+                owner.client.connect()
+            except BaseException as connect_error:
+                try:
+                    owner.client.close()
+                except BaseException as close_error:
+                    with self._condition:
+                        owner.active_calls = 0
+                        owner.connecting = False
+                        owner.failed = True
+                        self._pending_keys.discard(key)
+                        owns_key = False
+                        self._condition.notify_all()
+                    raise RuntimeError(
+                        "etdx MCP market-data client connection and cleanup both failed"
+                    ) from close_error
+                with self._condition:
+                    if self._clients.get(key) is owner:
+                        self._clients.pop(key)
+                    owner.active_calls = 0
+                    owner.connecting = False
+                    self._pending_keys.discard(key)
+                    owns_key = False
+                    self._condition.notify_all()
+                raise connect_error
+
+            with self._condition:
+                owner.connecting = False
+                self._pending_keys.discard(key)
+                owns_key = False
+                if self._closing:
+                    owner.active_calls = 0
+                    self._condition.notify_all()
+                    raise RuntimeError("the etdx MCP client registry is closing")
+                self._condition.notify_all()
+                return key, owner
+
+    def _release(self, key: tuple[str | None, float], entry: _ClientEntry) -> None:
+        with self._condition:
+            if self._clients.get(key) is entry:
+                entry.active_calls -= 1
+                if entry.active_calls < 0:  # pragma: no cover - internal invariant
+                    raise RuntimeError("etdx MCP client lease count became negative")
+                self._clients.move_to_end(key)
+            self._condition.notify_all()
+
+    def close(self) -> None:
+        with self._condition:
+            self._closing = True
+            while True:
+                if self._closed:
+                    return
+                if self._close_in_progress or self._constructing_keys or any(
+                    entry.active_calls or entry.connecting or entry.retiring
+                    for entry in self._clients.values()
+                ):
+                    self._condition.wait()
+                    continue
+                self._close_in_progress = True
+                clients = list(self._clients.items())
+                break
+
+        failures: list[BaseException] = []
+        closed: list[tuple[tuple[str | None, float], _ClientEntry]] = []
+        for item in clients:
+            _, entry = item
+            try:
+                entry.client.close()
+            except BaseException as exc:  # pragma: no cover - defensive shutdown path
+                failures.append(exc)
+            else:
+                closed.append(item)
+
+        with self._condition:
+            for key, entry in closed:
+                if self._clients.get(key) is entry:
+                    self._clients.pop(key)
+            self._close_in_progress = False
+            self._closed = not self._clients
+            self._condition.notify_all()
+
+        if failures:
+            raise RuntimeError(
+                f"failed to close {len(failures)} etdx MCP client(s)"
+            ) from failures[0]
+
+
+class _McpTools:
+    """MCP-facing tools backed by a shared client registry."""
+
+    def __init__(self, clients: _ClientRegistry) -> None:
+        self._clients = clients
+
+    def quote(
+        self,
+        codes: str | list[str],
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Query quote snapshots for up to 200 securities."""
+
+        code_list = _validate_codes(codes)
+        with self._clients.use(timeout=timeout, host=host) as client:
+            return _json(client.quotes.get_snapshots(code_list))
+
+    def quote_depth(
+        self,
+        codes: str | list[str],
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Query native five-level quotes for up to 100 securities."""
+
+        code_list = _validate_codes(codes, maximum=_MAX_DEPTH_CODES)
+        with self._clients.use(timeout=timeout, host=host) as client:
+            return _json(client.quotes.get_depth(code_list))
+
+    def kline(
+        self,
+        code: str | Sequence[str],
+        period: str = "day",
+        count: int = 120,
+        start: int = 0,
+        adjust: str | None = None,
+        anchor_date: str | int | None = None,
+        include_raw: bool = False,
+        batch_size: int | None = None,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Query one K-line page for one or more securities."""
+
+        count = _bounded_int("count", count, minimum=1, maximum=_MAX_KLINE_COUNT)
+        start = _bounded_int("start", start, minimum=0, maximum=0xFFFF)
+        batch_size = _optional_bounded_int(
+            "batch_size", batch_size, minimum=1, maximum=_MAX_CODES
+        )
+        code_value = code if isinstance(code, str) else _validate_codes(code)
+        with self._clients.use(timeout=timeout, host=host) as client:
+            return _json(
+                client.bars.get(
+                    code_value,
+                    period=period,
+                    start=start,
+                    count=count,
+                    adjust=adjust,
+                    anchor_date=anchor_date,
+                    include_raw=include_raw,
+                    batch_size=batch_size,
+                )
+            )
+
+    def capital_changes(
+        self,
+        codes: str | list[str],
+        include_raw: bool = False,
+        batch_size: int = DEFAULT_CAPITAL_CHANGE_BATCH_SIZE,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Query broad capital-change records for up to 200 securities."""
+
+        code_list = _validate_codes(codes)
+        batch_size = _bounded_int(
+            "batch_size", batch_size, minimum=1, maximum=MAX_CAPITAL_CHANGE_CODES
+        )
+        with self._clients.use(timeout=timeout, host=host) as client:
+            return _json(
+                client.corporate.capital_changes(
+                    code_list,
+                    include_raw=include_raw,
+                    batch_size=batch_size,
+                )
+            )
+
+    def adjustment_factors(
+        self,
+        codes: str | list[str],
+        anchor_date: str | int | None = None,
+        start_date: str | int | None = None,
+        batch_size: int = DEFAULT_CAPITAL_CHANGE_BATCH_SIZE,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Calculate local adjustment coefficients for up to 200 securities."""
+
+        code_list = _validate_codes(codes)
+        batch_size = _bounded_int(
+            "batch_size", batch_size, minimum=1, maximum=MAX_CAPITAL_CHANGE_CODES
+        )
+        with self._clients.use(timeout=timeout, host=host) as client:
+            return _json(
+                client.corporate.adjustment_factors(
+                    code_list,
+                    anchor_date=anchor_date,
+                    start_date=start_date,
+                    batch_size=batch_size,
+                )
+            )
+
+    def money_flow(
+        self,
+        codes: str | list[str],
+        include_raw: bool = False,
+        batch_size: int = DEFAULT_CAPITAL_CHANGE_BATCH_SIZE,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Query recent daily money-flow records for one or more securities."""
+
+        code_list = _validate_codes(codes)
+        batch_size = _bounded_int(
+            "batch_size", batch_size, minimum=1, maximum=MAX_CAPITAL_CHANGE_CODES
+        )
+        with self._clients.use(timeout=timeout, host=host) as client:
+            return _json(
+                client.money_flow.daily(
+                    code_list,
+                    include_raw=include_raw,
+                    batch_size=batch_size,
+                )
+            )
+
+    def daily_price_limits(
+        self,
+        codes: str | list[str] | None = None,
+        *,
+        trade_date: str | int,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Calculate T-day price limits; trade_date is required."""
+
+        code_list = None if codes is None else _validate_codes(codes)
+        with self._clients.use(timeout=timeout, host=host) as client:
+            return _json(
+                client.helpers.daily_price_limits(
+                    code_list, trade_date=trade_date
+                )
+            )
+
+    def minute(
+        self,
+        code: str | Sequence[str],
+        trading_date: str | int | None = None,
+        include_raw: bool = False,
+        batch_size: int | None = None,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Query today's hosted data or one historical day's minute series."""
+
+        code_value = code if isinstance(code, str) else _validate_codes(code)
+        batch_size = _optional_bounded_int(
+            "batch_size", batch_size, minimum=1, maximum=_MAX_CODES
+        )
+        with self._clients.use(timeout=timeout, host=host) as client:
+            return _json(
+                client.minutes.today(
+                    code_value, include_raw=include_raw, batch_size=batch_size
+                )
+                if trading_date is None
+                else client.minutes.history(
+                    code_value,
+                    trading_date,
+                    include_raw=include_raw,
+                    batch_size=batch_size,
+                )
+            )
+
+    def trades(
+        self,
+        code: str | Sequence[str],
+        trading_date: str | int | None = None,
+        start: int = 0,
+        count: int = 500,
+        include_raw: bool = False,
+        batch_size: int | None = None,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Query one trade page; count is limited to 1800 ticks."""
+
+        start = _bounded_int("start", start, minimum=0, maximum=0xFFFF)
+        count = _bounded_int("count", count, minimum=1, maximum=_MAX_TRADE_COUNT)
+        code_value = code if isinstance(code, str) else _validate_codes(code)
+        batch_size = _optional_bounded_int(
+            "batch_size", batch_size, minimum=1, maximum=_MAX_CODES
+        )
+        with self._clients.use(timeout=timeout, host=host) as client:
+            return _json(
+                client.trades.today(
+                    code_value,
+                    start=start,
+                    count=count,
+                    include_raw=include_raw,
+                    batch_size=batch_size,
+                )
+                if trading_date is None
+                else client.trades.history(
+                    code_value,
+                    trading_date,
+                    start=start,
+                    count=count,
+                    include_raw=include_raw,
+                    batch_size=batch_size,
+                )
+            )
+
+    def call_auction(
+        self,
+        code: str,
+        trading_date: str | int | None = None,
+        include_raw: bool = False,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Query current or historical call-auction process snapshots."""
+
+        with self._clients.use(timeout=timeout, host=host) as client:
+            return _json(
+                client.auctions.series(code, trading_date, include_raw=include_raw)
+            )
+
+    def opening_match_today(
+        self, code: str, timeout: float = 8.0, host: str | None = None
+    ) -> dict[str, Any]:
+        with self._clients.use(timeout=timeout, host=host) as client:
+            return _json(client.trades.opening_match_today(code))
+
+    def opening_match_history(
+        self,
+        code: str,
+        trading_date: str | int,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        with self._clients.use(timeout=timeout, host=host) as client:
+            return _json(client.trades.opening_match_history(code, trading_date))
+
+    def auction_data(
+        self,
+        code: str,
+        trading_date: str | int | None = None,
+        include_series: bool = True,
+        include_snapshot: bool = True,
+        include_quote: bool = True,
+        pre_close_price: float | None = None,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Return a combined today or historical auction view."""
+
+        with self._clients.use(timeout=timeout, host=host) as client:
+            return _json(
+                client.helpers.auction_data(
+                    code,
+                    trading_date,
+                    include_series=include_series,
+                    include_snapshot=include_snapshot,
+                    include_quote=include_quote,
+                    pre_close_price=pre_close_price,
+                )
+            )
+
+    def stock_profile(
+        self,
+        codes: str | list[str],
+        include_security: bool = True,
+        include_finance: bool = True,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Return quote, code-table and finance fields in one table."""
+
+        code_list = _validate_codes(codes)
+        with self._clients.use(timeout=timeout, host=host) as client:
+            return _json(
+                client.helpers.stock_profile_table(
+                    code_list,
+                    include_security=include_security,
+                    include_finance=include_finance,
+                )
+            )
+
+    def shortline_indicators(
+        self,
+        codes: str | list[str],
+        stats_path: str = "zhb.zip",
+        refresh_stats: bool = False,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Return the 21 trading-date-safe shortline indicator fields."""
+
+        code_list = _validate_codes(codes)
+        with self._clients.use(timeout=timeout, host=host) as client:
+            return _json(
+                client.helpers.shortline_indicators(
+                    code_list,
+                    stats_path=stats_path,
+                    refresh_stats=refresh_stats,
+                )
+            )
+
+    def stock_topics(self, code: str, timeout: float = 8.0) -> dict[str, Any]:
+        """Query all known topics for one stock."""
+
+        return _call_without_market(
+            lambda client: client.helpers.stock_topics(code), timeout=timeout
+        )
+
+    def topic_stocks(
+        self,
+        seed_code: str,
+        topic_id: str | int | None = None,
+        topic_name: str | None = None,
+        sort_by: str = "zdf",
+        section: str = "gndbzfsj",
+        timeout: float = 8.0,
+    ) -> dict[str, Any]:
+        """Query stocks inside one topic."""
+
+        return _call_without_market(
+            lambda client: client.helpers.topic_stocks(
+                seed_code,
+                topic_id=topic_id,
+                topic_name=topic_name,
+                sort_by=sort_by,
+                section=section,
+            ),
+            timeout=timeout,
+        )
+
+    def company_profile(
+        self, code: str, section: str = "8", timeout: float = 8.0
+    ) -> dict[str, Any]:
+        """Query an F10 company-profile section."""
+
+        return _call_f10(
+            lambda client: client.company_profile(code, section=section),
+            timeout=timeout,
+        )
+
+    def limit_up_down_list(
+        self,
+        start_date: str | int | None = None,
+        end_date: str | int | None = None,
+        include_summary: bool = False,
+        timeout: float = 8.0,
+    ) -> dict[str, Any]:
+        """Query 7615 stock-level limit-up, broken-board and limit-down rows."""
+
+        return _call_f10(
+            lambda client: client.limit_up_down_list(
+                start_date,
+                end_date,
+                include_summary=include_summary,
+            ),
+            timeout=timeout,
+        )
+
+    def limit_board_ladder(
+        self,
+        start_date: str | int | None = None,
+        end_date: str | int | None = None,
+        include_summary: bool = False,
+        timeout: float = 8.0,
+    ) -> dict[str, Any]:
+        """Compatibility alias for :meth:`limit_up_down_list`."""
+
+        return self.limit_up_down_list(
+            start_date,
+            end_date,
+            include_summary=include_summary,
+            timeout=timeout,
+        )
+
+    def hot_topics(
+        self, code: str, section: str = "zttzbkz", timeout: float = 8.0
+    ) -> dict[str, Any]:
+        """Query F10 hot-topic detail rows."""
+
+        return _call_f10(
+            lambda client: client.hot_topics(code, section=section), timeout=timeout
+        )
+
+    def finance_report(
+        self, code: str, report_type: str = "zcfzb", timeout: float = 8.0
+    ) -> dict[str, Any]:
+        """Query an F10 finance report."""
+
+        return _call_f10(
+            lambda client: client.finance_report(code, report_type=report_type),
+            timeout=timeout,
+        )
+
+    def company_news(
+        self,
+        code: str,
+        section: str = "gsyj",
+        keyword: str = "",
+        rating: str | int = "0",
+        page: int = 1,
+        page_size: int = 20,
+        timeout: float = 8.0,
+    ) -> dict[str, Any]:
+        """Query a bounded page of F10 company news or research."""
+
+        page = _bounded_int("page", page, minimum=1, maximum=10_000)
+        page_size = _bounded_int("page_size", page_size, minimum=1, maximum=100)
+        return _call_f10(
+            lambda client: client.company_news(
+                code,
+                section=section,
+                keyword=keyword,
+                rating=rating,
+                page=page,
+                page_size=page_size,
+            ),
+            timeout=timeout,
+        )
+
+    def market_news(
+        self, tab: int = 3, page: int = 1, page_size: int = 50, timeout: float = 8.0
+    ) -> dict[str, Any]:
+        """Query 资讯首页要闻流（tdxi_zxxwsy）。
+
+        tab：1 滚动资讯 / 2 今日焦点 / 3 要闻速递 / 4 正面消息 / 5 负面消息 /
+        6 精华集锦 / 7 最新提示 / 9 机构调研。
+        """
+        page = _bounded_int("page", page, minimum=1, maximum=10_000)
+        page_size = _bounded_int("page_size", page_size, minimum=1, maximum=100)
+        return _call_f10(
+            lambda client: client.market_news(tab, page=page, page_size=page_size),
+            timeout=timeout,
+        )
+
+    def channel_news(
+        self, channel: int, page: int = 1, page_size: int = 50, timeout: float = 8.0
+    ) -> dict[str, Any]:
+        """按频道号查询资讯栏目新闻（tdxi_zxxwnews），频道号见 ``news_channels``。"""
+        page = _bounded_int("page", page, minimum=1, maximum=10_000)
+        page_size = _bounded_int("page_size", page_size, minimum=1, maximum=100)
+        return _call_f10(
+            lambda client: client.channel_news(channel, page=page, page_size=page_size),
+            timeout=timeout,
+        )
+
+    def news_channels(self) -> list[dict[str, Any]]:
+        """返回全部资讯频道（频道号 + 中文名），用于 ``channel_news``。"""
+        from .f10.news import NEWS_CHANNEL_LABELS
+
+        return [{"channel": cid, "name": name} for cid, name in sorted(NEWS_CHANNEL_LABELS.items())]
+    def docs_index(self) -> dict[str, str]:
+        """Return MCP resource URIs for the main etdx documents."""
+
+        return docs_index()
+
+    # ------------------------------------------------------------------
+    # v3.4.7 新增：F10 扩展家族 / 个股分析 / 宏观指标
+    #
+    # 契约测试（tests/contracts/test_runtime_surfaces_contract.py）按
+    # ``_McpTools`` 的方法签名推导 input_schema，因此这里必须提供同名
+    # 方法；实现委托给模块级函数，保持单一构造点。
+    # ------------------------------------------------------------------
+
+    def f10_digest(
+        self,
+        code: str,
+        section: str = "tips",
+        page: int = 1,
+        page_size: int = 20,
+        timeout: float = 8.0,
+    ) -> dict[str, Any]:
+        """Query the F10 "latest tips" page (8 sections)."""
+
+        return f10_digest(
+            code, section=section, page=page, page_size=page_size, timeout=timeout
+        )
+
+    def us_stock_f10(
+        self, code: str, section: str = "profile", timeout: float = 8.0
+    ) -> dict[str, Any]:
+        """Query US-stock (mgf10) F10."""
+
+        return us_stock_f10(code, section=section, timeout=timeout)
+
+    def hk_stock_f10(
+        self, code: str, section: str = "profile", timeout: float = 8.0
+    ) -> dict[str, Any]:
+        """Query HK-stock (hkf10) F10."""
+
+        return hk_stock_f10(code, section=section, timeout=timeout)
+
+    def bond_f10(
+        self,
+        code: str,
+        kind: str = "convertible",
+        section: str = "profile",
+        timeout: float = 8.0,
+    ) -> dict[str, Any]:
+        """Query bond (zqf10) F10 by bond kind."""
+
+        return bond_f10(code, kind=kind, section=section, timeout=timeout)
+
+    def industry_f10(
+        self, industry_code: str, section: str = "summary", timeout: float = 8.0
+    ) -> dict[str, Any]:
+        """Query industry (hyf10) F10 by board code."""
+
+        return industry_f10(industry_code, section=section, timeout=timeout)
+
+    def stock_analysis(
+        self, code: str, section: str = "industry_rank", timeout: float = 8.0
+    ) -> dict[str, Any]:
+        """Query stock-analysis (ggzp/sdfx) data."""
+
+        return stock_analysis(code, section=section, timeout=timeout)
+
+    def macro_indicators(self, timeout: float = 10.0) -> dict[str, Any]:
+        """List all macro indicators (market 38)."""
+
+        return macro_indicators(timeout=timeout)
+
+    def macro_data(
+        self,
+        codes: str,
+        period: str = "monthly",
+        history: bool = False,
+        timeout: float = 10.0,
+    ) -> dict[str, Any]:
+        """Query macro indicator values."""
+
+        return macro_data(codes, period=period, history=history, timeout=timeout)
+
+    def index_close(
+        self,
+        code: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        count: int = 250,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Query an index daily close series (7709 K-line, kind=index)."""
+
+        return index_close(
+            code,
+            start_date=start_date,
+            end_date=end_date,
+            count=count,
+            timeout=timeout,
+            host=host,
+        )
+
+    def delisted_kline(
+        self,
+        code: str,
+        start: int = 0,
+        count: int = 250,
+        all_pages: bool = False,
+        page_size: int = 800,
+        max_pages: int = 200,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Query delisted-security daily bars (0x052B)."""
+
+        return delisted_kline(
+            code,
+            start=start,
+            count=count,
+            all_pages=all_pages,
+            page_size=page_size,
+            max_pages=max_pages,
+            timeout=timeout,
+            host=host,
+        )
+
+    def company_info(
+        self,
+        code: str,
+        section: str | None = None,
+        filename: str | None = None,
+        offset: int = 0,
+        length: int = 8192,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """List company-info sections or read one section (0x02CF/0x02D0)."""
+
+        return company_info(
+            code,
+            section=section,
+            filename=filename,
+            offset=offset,
+            length=length,
+            timeout=timeout,
+            host=host,
+        )
+
+    def etf_basket(self, code: str, timeout: float = 8.0) -> dict[str, Any]:
+        """Query the ETF subscription basket."""
+
+        return etf_basket(code, timeout=timeout)
+
+    def data_query(
+        self,
+        dataset: str,
+        filters: Mapping[str, Any] | None = None,
+        limit: int = 100,
+        cursor: str | None = None,
+        fields: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        """Read one whitelisted page from the local console database."""
+
+        return data_query(
+            dataset, filters=filters, limit=limit, cursor=cursor, fields=fields
+        )
+
+    def data_status(self, dataset: str | None = None) -> dict[str, Any]:
+        """Dataset watermarks from the local console database."""
+
+        return data_status(dataset=dataset)
+
+    def data_changes(
+        self, since_seq: int = 0, limit: int = 100, dataset: str | None = None
+    ) -> dict[str, Any]:
+        """Read the local change log since a sequence number."""
+
+        return data_changes(since_seq=since_seq, limit=limit, dataset=dataset)
+
+
+def _date_bound(value: str | None, name: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string")
+    compact = value.strip().replace("-", "")
+    if len(compact) != 8 or not compact.isdigit():
+        raise ValueError(f"{name} must be YYYY-MM-DD or YYYYMMDD")
+    return f"{compact[:4]}-{compact[4:6]}-{compact[6:]}"
+
+
+def _filter_bars(payload: Any, start: str | None, end: str | None) -> Any:
+    """Keep only bars inside the requested date range.
+
+    The 7709 channel pages by offset from the latest bar, not by date, so the
+    range is applied after the bounded fetch.
+    """
+
+    if not isinstance(payload, dict) or not isinstance(payload.get("bars"), list):
+        return payload
+    if start is None and end is None:
+        return payload
+
+    def day(bar: Mapping[str, Any]) -> str:
+        stamp = bar.get("time")
+        return stamp[:10] if isinstance(stamp, str) else ""
+
+    bars = [
+        bar
+        for bar in payload["bars"]
+        if (start is None or day(bar) >= start) and (end is None or day(bar) <= end)
+    ]
+    filtered = dict(payload)
+    filtered["bars"] = bars
+    return filtered
+
+
+def index_close(
+    code: str,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    count: int = 250,
+    timeout: float = 8.0,
+    host: str | None = None,
+) -> Any:
+    """Index daily closes through the 7709 index K-line (kind=index)."""
+
+    count = _bounded_int("count", count, minimum=1, maximum=_MAX_KLINE_COUNT)
+    start = _date_bound(start_date, "start_date")
+    end = _date_bound(end_date, "end_date")
+    if start and end and start > end:
+        raise ValueError("start_date must not be after end_date")
+    payload = _call_once(
+        lambda client: client.bars.get(
+            code, period="day", count=count, kind="index"
+        ),
+        timeout=timeout,
+        host=host,
+    )
+    return _filter_bars(payload, start, end)
+
+
+def delisted_kline(
+    code: str,
+    start: int = 0,
+    count: int = 250,
+    all_pages: bool = False,
+    page_size: int = 800,
+    max_pages: int = 200,
+    timeout: float = 8.0,
+    host: str | None = None,
+) -> dict[str, Any]:
+    """Delisted daily bars (0x052B), unadjusted; same paging as Rust MCP."""
+
+    start = _bounded_int("start", start, minimum=0, maximum=0xFFFF)
+    count = _bounded_int("count", count, minimum=1, maximum=_MAX_KLINE_COUNT)
+    page_size = _bounded_int("page_size", page_size, minimum=1, maximum=_MAX_KLINE_COUNT)
+    max_pages = _bounded_int("max_pages", max_pages, minimum=1, maximum=200)
+    return _call_once(
+        lambda client: client.delisted_bars.get(
+            code,
+            period="day",
+            start=start,
+            count=count,
+            adjust=None,
+            all_pages=all_pages,
+            page_size=page_size,
+            max_pages=max_pages,
+        ),
+        timeout=timeout,
+        host=host,
+    )
+
+
+def company_info(
+    code: str,
+    section: str | None = None,
+    filename: str | None = None,
+    offset: int = 0,
+    length: int = 8192,
+    timeout: float = 8.0,
+    host: str | None = None,
+) -> dict[str, Any]:
+    """Company-info catalog (0x02CF) or one GBK-decoded section (0x02D0)."""
+
+    normalized = normalize_code(code)
+    market, digits = normalized[:2], normalized[2:]
+
+    def operation(client: TdxClient) -> dict[str, Any]:
+        if filename is not None:
+            content = client.company_info.content(
+                digits, market, filename, int(offset), int(length)
+            )
+            return {
+                "code": normalized,
+                "filename": filename,
+                "offset": int(offset),
+                "length": int(length),
+                "content": content,
+            }
+        sections = client.company_info.category(digits, market)
+        listing = [
+            {
+                "name": item.name,
+                "filename": item.filename,
+                "offset": item.start,
+                "length": item.length,
+            }
+            for item in sections
+        ]
+        if section is None:
+            return {"code": normalized, "sections": listing}
+        target = next(
+            (item for item in sections if item.name.lower() == section.strip().lower()),
+            None,
+        )
+        if target is None:
+            names = ", ".join(item.name for item in sections)
+            raise ValueError(f"unknown section {section!r}; available: {names}")
+        content = client.company_info.content(
+            digits, market, target.filename, target.start, target.length
+        )
+        return {
+            "code": normalized,
+            "section": target.name,
+            "filename": target.filename,
+            "offset": target.start,
+            "length": target.length,
+            "content": content,
+        }
+
+    return _call_once(operation, timeout=timeout, host=host)
+
+
+def etf_basket(code: str, timeout: float = 8.0) -> Any:
+    """ETF subscription basket through CWServ.skef10_jj_fxsy."""
+
+    return _call_once(
+        lambda client: client.f10.call(
+            "CWServ.skef10_jj_fxsy", params=["etfsscfzq", code, ""]
+        ),
+        timeout=timeout,
+        host=None,
+        connect=False,
+    )
+
+
+def _console_db_path() -> Path | None:
+    explicit = os.environ.get("ETDX_CONSOLE_DB")
+    if explicit:
+        return Path(explicit)
+    data_dir = os.environ.get("ETDX_DATA_DIR")
+    if data_dir:
+        return Path(data_dir) / "console.db"
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA")
+        return Path(appdata) / "etdx" / "console.db" if appdata else None
+    xdg = os.environ.get("XDG_DATA_HOME")
+    if xdg:
+        return Path(xdg) / "etdx" / "console.db"
+    home = os.environ.get("HOME")
+    return Path(home) / ".local/share/etdx/console.db" if home else None
+
+
+@contextmanager
+def _console_connection() -> Iterator[sqlite3.Connection]:
+    path = _console_db_path()
+    if path is None or not path.is_file():
+        raise RuntimeError(
+            "local database is not configured; pass ETDX_CONSOLE_DB or set ETDX_DATA_DIR"
+        )
+    uri = f"file:{path.as_posix()}?mode=ro"
+    connection = sqlite3.connect(uri, uri=True, timeout=10.0)
+    connection.row_factory = sqlite3.Row
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+#: Dataset → (table, columns, allowed filters, ORDER BY). Identifiers are
+#: constants here; only filter values are bound, so no SQL text is taken from
+#: the caller.
+_DATA_QUERIES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...], str]] = {
+    "klines": (
+        "kline_bars",
+        (
+            "code", "source", "period", "adjust", "trade_date",
+            "open", "high", "low", "close", "volume", "amount",
+        ),
+        ("code", "period"),
+        "trade_date DESC, code",
+    ),
+    "quotes": (
+        "quote_snapshots",
+        ("code", "ts", "price", "pre_close", "open", "high", "low", "volume", "amount"),
+        ("code",),
+        "ts DESC",
+    ),
+    "minutes": (
+        "minute_bars",
+        ("code", "trade_date", "minute", "price", "volume", "amount", "avg_price"),
+        ("code", "trade_date"),
+        "trade_date DESC, minute DESC",
+    ),
+    "ticks": (
+        "trade_ticks",
+        ("code", "trade_date", "seq", "time", "price", "volume", "side"),
+        ("code", "trade_date"),
+        "trade_date DESC, seq DESC",
+    ),
+    "f10": (
+        "f10_documents",
+        ("code", "entry", "section", "payload_json", "fetched_at"),
+        ("code", "entry"),
+        "fetched_at DESC",
+    ),
+    "financials": (
+        "financial_snapshots",
+        (
+            "code", "updated_date", "ipo_date", "eps", "bvps", "total_assets",
+            "net_assets", "revenue", "net_profit", "operating_profit",
+            "total_shares", "float_shares", "shareholders",
+        ),
+        ("code",),
+        "updated_date DESC",
+    ),
+    "capital_changes": (
+        "capital_changes",
+        ("code", "change_date", "category", "category_name", "c1", "c2", "c3", "c4"),
+        ("code",),
+        "change_date DESC",
+    ),
+    "news": (
+        "news_articles",
+        (
+            "id", "dataset", "source", "scope_type", "scope_key", "code",
+            "channel_id", "kind", "rec_id", "title", "published_at",
+            "summary", "is_research", "category",
+        ),
+        ("code", "dataset"),
+        "published_at DESC",
+    ),
+    "payloads": (
+        "collected_payloads",
+        ("id", "run_id", "port", "dataset", "code", "trade_date", "fetched_at"),
+        ("code", "dataset"),
+        "fetched_at DESC",
+    ),
+}
+
+_DATA_ALIASES = {
+    "kline_bars": "klines",
+    "quote_snapshots": "quotes",
+    "minute_bars": "minutes",
+    "trade_ticks": "ticks",
+    "f10_documents": "f10",
+    "financial_snapshots": "financials",
+    "news_articles": "news",
+    "collected_payloads": "payloads",
+}
+
+
+def data_query(
+    dataset: str,
+    filters: Mapping[str, Any] | None = None,
+    limit: int = 100,
+    cursor: str | None = None,
+    fields: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Read one whitelisted page from the local console database."""
+
+    if not isinstance(dataset, str):
+        raise TypeError("dataset must be a string")
+    key = _DATA_ALIASES.get(dataset, dataset)
+    if key not in _DATA_QUERIES:
+        available = ", ".join(sorted(_DATA_QUERIES))
+        raise ValueError(f"unknown dataset {dataset!r}; available: {available}")
+    table, columns, allowed, order = _DATA_QUERIES[key]
+    limit = _bounded_int("limit", limit, minimum=1, maximum=1000)
+    offset = 0
+    if cursor is not None:
+        try:
+            offset = max(int(cursor), 0)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("cursor must be a non-negative integer") from exc
+    values = dict(filters or {})
+    unknown = set(values) - set(allowed)
+    if unknown:
+        raise ValueError(
+            f"unknown filter(s) {sorted(unknown)}; available: {list(allowed)}"
+        )
+    clauses: list[str] = []
+    params: list[Any] = []
+    for name in allowed:
+        value = values.get(name)
+        if value is None:
+            continue
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"filter {name} must be a non-empty string")
+        clauses.append(f"{name} = ?")
+        params.append(value.strip())
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    projected = list(columns)
+    if fields is not None:
+        wanted = list(fields)
+        bad = [field for field in wanted if field not in columns]
+        if bad:
+            raise ValueError(
+                f"unknown field(s) {bad}; available: {list(columns)}"
+            )
+        projected = wanted
+    sql = (
+        f"SELECT {', '.join(projected)} FROM {table}{where} "
+        f"ORDER BY {order} LIMIT ? OFFSET ?"
+    )
+    with _console_connection() as connection:
+        cursor_obj = connection.execute(sql, [*params, limit, offset])
+        rows = [dict(row) for row in cursor_obj.fetchall()]
+    next_cursor = str(offset + limit) if len(rows) == limit else None
+    return {
+        "dataset": key,
+        "columns": projected,
+        "rows": rows,
+        "next_cursor": next_cursor,
+    }
+
+
+def data_status(dataset: str | None = None) -> dict[str, Any]:
+    """Dataset watermarks and the latest local change sequence."""
+
+    sql = (
+        "SELECT dataset, scope_key, watermark, last_full_at, last_incremental_at, "
+        "last_run_id, status, rows, last_attempt_at, last_error, "
+        "consecutive_failures, updated_at FROM dataset_state"
+    )
+    params: list[Any] = []
+    if dataset:
+        sql += " WHERE dataset = ?"
+        params.append(dataset)
+    sql += " ORDER BY dataset, scope_key"
+    with _console_connection() as connection:
+        states = [dict(row) for row in connection.execute(sql, params).fetchall()]
+        latest = connection.execute(
+            "SELECT COALESCE(MAX(seq), 0) FROM change_log"
+        ).fetchone()[0]
+    return {"datasets": states, "latest_change_seq": latest}
+
+
+def data_changes(
+    since_seq: int = 0,
+    limit: int = 100,
+    dataset: str | None = None,
+) -> dict[str, Any]:
+    """Local change log since a sequence number."""
+
+    since_seq = _bounded_int("since_seq", since_seq, minimum=0, maximum=2**53 - 1)
+    limit = _bounded_int("limit", limit, minimum=1, maximum=1000)
+    sql = (
+        "SELECT seq, dataset, scope_key, op, row_key, payload_json, created_at "
+        "FROM change_log WHERE seq > ?"
+    )
+    params: list[Any] = [since_seq]
+    if dataset:
+        sql += " AND dataset = ?"
+        params.append(dataset)
+    sql += " ORDER BY seq LIMIT ?"
+    params.append(limit)
+    with _console_connection() as connection:
+        raw_rows = connection.execute(sql, params).fetchall()
+    changes = []
+    for row in raw_rows:
+        item = dict(row)
+        payload = item.get("payload_json")
+        if isinstance(payload, str):
+            try:
+                item["payload_json"] = json.loads(payload)
+            except ValueError:
+                pass
+        changes.append(item)
+    next_seq = changes[-1]["seq"] if changes else since_seq
+    return {
+        "changes": changes,
+        "since_seq": since_seq,
+        "next_seq": next_seq,
+        "limit": limit,
+    }
+
+
+def create_mcp_server():
+    """Create the MCP SDK 2 server."""
+
+    try:
+        from mcp.server import MCPServer
+    except ImportError as exc:  # pragma: no cover - depends on optional package install
+        raise RuntimeError(
+            "MCP support requires MCP Python SDK 2. Install with: pip install 'easy-tdxquant[mcp]'"
+        ) from exc
+
+    clients = _ClientRegistry()
+    tools = _McpTools(clients)
+
+    @asynccontextmanager
+    async def lifespan(_server):
+        try:
+            yield clients
+        finally:
+            clients.close()
+
+    server = MCPServer(
+        "etdx",
+        title="etdx A-share data",
+        description="TongdaXin 7709 market data and 7615 F10 tools.",
+        instructions=(
+            "Use full stock codes such as sz000001 or sh600000. "
+            "Prefer bounded page tools and request only the data needed."
+        ),
+        version=__version__,
+        lifespan=lifespan,
+    )
+
+    registrations = (
+        ("etdx_quote", tools.quote),
+        ("etdx_quote_depth", tools.quote_depth),
+        ("etdx_kline", tools.kline),
+        ("etdx_capital_changes", tools.capital_changes),
+        ("etdx_adjustment_factors", tools.adjustment_factors),
+        ("etdx_money_flow", tools.money_flow),
+        ("etdx_daily_price_limits", tools.daily_price_limits),
+        ("etdx_minute", tools.minute),
+        ("etdx_trades", tools.trades),
+        ("etdx_call_auction", tools.call_auction),
+        ("etdx_opening_match_today", tools.opening_match_today),
+        ("etdx_opening_match_history", tools.opening_match_history),
+        ("etdx_auction_data", tools.auction_data),
+        ("etdx_stock_profile", tools.stock_profile),
+        ("etdx_shortline_indicators", tools.shortline_indicators),
+        ("etdx_stock_topics", tools.stock_topics),
+        ("etdx_topic_stocks", tools.topic_stocks),
+        ("etdx_limit_up_down_list", tools.limit_up_down_list),
+        ("etdx_limit_board_ladder", tools.limit_board_ladder),
+        ("etdx_company_profile", tools.company_profile),
+        ("etdx_f10_digest", tools.f10_digest),
+        ("etdx_us_stock_f10", tools.us_stock_f10),
+        ("etdx_hk_stock_f10", tools.hk_stock_f10),
+        ("etdx_bond_f10", tools.bond_f10),
+        ("etdx_industry_f10", tools.industry_f10),
+        ("etdx_stock_analysis", tools.stock_analysis),
+        ("etdx_macro_indicators", tools.macro_indicators),
+        ("etdx_macro_data", tools.macro_data),
+        ("etdx_index_close", tools.index_close),
+        ("etdx_delisted_kline", tools.delisted_kline),
+        ("etdx_company_info", tools.company_info),
+        ("etdx_etf_basket", tools.etf_basket),
+        ("etdx_data_query", tools.data_query),
+        ("etdx_data_status", tools.data_status),
+        ("etdx_data_changes", tools.data_changes),
+        ("etdx_hot_topics", tools.hot_topics),
+        ("etdx_finance_report", tools.finance_report),
+        ("etdx_company_news", tools.company_news),
+        ("etdx_market_news", tools.market_news),
+        ("etdx_channel_news", tools.channel_news),
+        ("etdx_news_channels", tools.news_channels),
+        ("etdx_docs_index", tools.docs_index),
+    )
+    for name, function in registrations:
+        server.tool(name=name)(function)
+
+    for name, relative_path in _DOC_PATHS.items():
+        server.resource(
+            f"etdx://docs/{name}",
+            name=f"etdx_docs_{name}",
+            title=f"etdx {name} documentation",
+            description=f"Bundled etdx {name} documentation.",
+            mime_type="text/markdown",
+        )(_doc_reader(relative_path))
+
+    return server
+
+
+def main() -> int:
+    """Run the MCP server over stdio."""
+
+    create_mcp_server().run("stdio")
+    return 0
+
+
+def _call_once(
+    operation: Callable[[TdxClient], _T],
+    *,
+    timeout: float,
+    host: str | None,
+    connect: bool = True,
+) -> Any:
+    client = _client(timeout=timeout, host=host)
+    try:
+        if connect:
+            client.connect()
+        return _json(operation(client))
+    finally:
+        client.close()
+
+
+def _call_without_market(
+    operation: Callable[[TdxClient], _T], *, timeout: float
+) -> Any:
+    client = _client(timeout=timeout, host=None)
+    try:
+        return _json(operation(client))
+    finally:
+        client.close()
+
+
+def _call_f10(operation: Callable[[F10Client], _T], *, timeout: float) -> Any:
+    return _json(operation(F10Client(timeout=_validate_timeout(timeout))))
+
+
+def _client(*, timeout: float, host: str | None) -> TdxClient:
+    return TdxClient(
+        host=_normalize_host(host),
+        timeout=_validate_timeout(timeout),
+        heartbeat_interval=None,
+    )
+
+
+def _validate_codes(
+    codes: str | Sequence[str], *, maximum: int = _MAX_CODES
+) -> list[str]:
+    if isinstance(codes, str):
+        code_list = [codes]
+    elif isinstance(codes, Sequence):
+        code_list = list(codes)
+    else:
+        raise TypeError("codes must be a string or a sequence of strings")
+
+    if not code_list:
+        raise ValueError("codes must not be empty")
+    if len(code_list) > maximum:
+        raise ValueError(f"codes accepts at most {maximum} securities per call")
+    if any(not isinstance(code, str) or not code.strip() for code in code_list):
+        raise ValueError("each security code must be a non-empty string")
+    return [code.strip() for code in code_list]
+
+
+def _validate_timeout(timeout: float) -> float:
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+        raise TypeError("timeout must be a number")
+    timeout = float(timeout)
+    if not math.isfinite(timeout) or timeout <= 0 or timeout > 120:
+        raise ValueError("timeout must be greater than 0 and no more than 120 seconds")
+    return timeout
+
+
+def _normalize_host(host: str | None) -> str | None:
+    if host is None:
+        return None
+    if not isinstance(host, str):
+        raise TypeError("host must be a string or None")
+    host = host.strip()
+    if not host:
+        raise ValueError("host must not be empty")
+    normalized = normalize_host(host)
+    if normalized is None:
+        raise ValueError(
+            "host must be a hostname or IP address, optionally with a port "
+            "(for example '116.205.183.150' or '116.205.183.150:7709'); "
+            "the port defaults to 7709"
+        )
+    return normalized
+
+
+def _bounded_int(name: str, value: int, *, minimum: int, maximum: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be an integer")
+    if value < minimum or value > maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return value
+
+
+def _optional_bounded_int(
+    name: str,
+    value: int | None,
+    *,
+    minimum: int,
+    maximum: int,
+) -> int | None:
+    if value is None:
+        return None
+    return _bounded_int(name, value, minimum=minimum, maximum=maximum)
+
+
+def _doc_reader(relative_path: str) -> Callable[[], str]:
+    def read_document() -> str:
+        return (_docs_root() / relative_path).read_text(encoding="utf-8")
+
+    read_document.__name__ = f"read_{relative_path.replace('/', '_').replace('.', '_')}"
+    return read_document
+
+
+def _docs_root() -> Path:
+    bundled = Path(__file__).resolve().with_name("docs")
+    if bundled.is_dir():
+        return bundled
+    source = Path(__file__).resolve().parents[2] / "docs"
+    if source.is_dir():
+        return source
+    raise FileNotFoundError("the bundled etdx documentation directory is missing")
+
+
+def _json(value: Any) -> Any:
+    payload = to_jsonable(value)
+    if not isinstance(value, F10Response):
+        return payload
+
+    metadata = _f10_response_metadata(value)
+    for table, table_payload in zip(
+        value.result_sets, payload.get("result_sets", []), strict=False
+    ):
+        fields = _result_set_field_keys(table.columns, table.rows)
+        labels, unmapped = describe_fields(
+            value.entry, value.request_body, fields, metadata=metadata
+        )
+        table_payload["field_labels"] = labels
+        table_payload["unmapped_fields"] = unmapped
+        table_payload["field_notes"] = describe_field_notes(
+            value.entry, value.request_body, fields, metadata=metadata
+        )
+    return payload
+
+
+def _f10_response_metadata(response: F10Response) -> dict[str, Any]:
+    metadata: dict[str, Any] = {}
+    for table in response.result_sets:
+        for row in table.rows:
+            for field in ("rtype", "nhytype", "zqname"):
+                if field in row and field not in metadata:
+                    metadata[field] = row[field]
+    return metadata
+
+
+def _result_set_field_keys(
+    columns: Sequence[str], rows: Sequence[Mapping[str, Any]]
+) -> list[str]:
+    fields: list[str] = []
+    seen: set[str] = set()
+    counts: dict[str, int] = {}
+    for column in columns:
+        count = counts.get(column, 0) + 1
+        counts[column] = count
+        field = column if count == 1 else f"{column}__{count}"
+        if field not in seen:
+            fields.append(field)
+            seen.add(field)
+    for row in rows:
+        for field in row:
+            if field not in seen:
+                fields.append(field)
+                seen.add(field)
+    return fields
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,6 +1,6 @@
 {
   "$type": "dataclass",
-  "module": "eltdx.models.corporate",
+  "module": "etdx.models.corporate",
   "qualname": "FinanceBatch",
   "fields": [
     [
@@ -10,7 +10,7 @@
         "items": [
           {
             "$type": "dataclass",
-            "module": "eltdx.models.corporate",
+            "module": "etdx.models.corporate",
             "qualname": "FinanceRecord",
             "fields": [
               [

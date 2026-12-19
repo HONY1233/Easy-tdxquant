@@ -23,13 +23,13 @@ from typing import Any
 
 import pytest
 
-from eltdx._native_models import response_from_dto
-from eltdx.api.bars import BarApi
-from eltdx.protocol.unit import NON_OHLC_PERIOD_ALIASES
-from eltdx.api.money_flow import F10_HISTORY_ENTRY, MoneyFlowApi
-from eltdx.exceptions import TransportError
-from eltdx.models import FundFlowHistoryRecord, FundFlowHistorySeries
-from eltdx.models.money_flow import FundFlowRangeSeries
+from etdx._native_models import response_from_dto
+from etdx.api.bars import BarApi
+from etdx.protocol.unit import NON_OHLC_PERIOD_ALIASES
+from etdx.api.money_flow import F10_HISTORY_ENTRY, MoneyFlowApi
+from etdx.exceptions import TransportError
+from etdx.models import FundFlowHistoryRecord, FundFlowHistorySeries
+from etdx.models.money_flow import FundFlowRangeSeries
 
 
 def _raw_row(index: int = 0) -> dict[str, Any]:
@@ -396,7 +396,7 @@ def test_non_ohlc_alias_set_matches_the_protocol_table() -> None:
     source = (
         Path(__file__).resolve().parents[1]
         / "crates"
-        / "eltdx-protocol"
+        / "etdx-protocol"
         / "src"
         / "unit.rs"
     ).read_text(encoding="utf-8")

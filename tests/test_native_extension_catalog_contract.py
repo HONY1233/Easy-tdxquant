@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.ex import mac_client as mx
+from etdx.ex import mac_client as mx
 
 
 def client_with(execute=lambda command: None):

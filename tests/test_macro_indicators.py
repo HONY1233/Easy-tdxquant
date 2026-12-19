@@ -13,10 +13,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from eltdx.ex.enums import ExMarket
-from eltdx.ex.mac_client import MacExClient
-from eltdx.exceptions import ProtocolError
-from eltdx.mac.enums import Period
+from etdx.ex.enums import ExMarket
+from etdx.ex.mac_client import MacExClient
+from etdx.exceptions import ProtocolError
+from etdx.mac.enums import Period
 
 
 def _make_client(cache: dict[str, object] | None = None) -> MacExClient:

@@ -14,7 +14,7 @@ Authoritative plan: `docs/rust-sdk/development-plan.md`, T08. Linked specificati
 - 将 close 与业务 token 分开；已经取消的 token 不能阻止释放。
 - 通过 `#[doc(hidden)] pub mod __python_compat` 暴露窄绑定桥接（跨 crate 不能用 `pub(crate)`），内部创建 legacy policy；无 PyO3 依赖、不新增 feature，普通 Rust API 不提供 legacy 切换，此桥接不承诺 SDK 公开稳定性。
 - 增加双 profile 对照：两页分别低于单请求上限、合计超过总上限时，Rust 超时，旧/新 Python 成功；预取、补查、空值 fallback 次数及无限页选项按各自契约验证。不得给 Python 暗加累计尝试上限。
-- 最终统一验证时运行 `cargo test -p eltdx --test operation --locked`。
+- 最终统一验证时运行 `cargo test -p etdx --test operation --locked`。
 
 T04–T12 的跨 crate 类型与执行顺序按内部实施规格实现；`RequestPermit` 将旧启动后计时与新绝对期限交给共同 runtime 执行，业务循环不自行重置 timeout。
 

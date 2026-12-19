@@ -102,7 +102,7 @@ MacClient.ensure_connected() -> None
 ## 使用示例
 
 ```python
-from eltdx.mac import MacClient
+from etdx.mac import MacClient
 
 with MacClient() as client:
     result = client.get_server_info()

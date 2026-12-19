@@ -17,7 +17,7 @@
 
 | ID | 决策 | 适用与验证 |
 | --- | --- | --- |
-| D01 | 新增一个 `eltdx` crate，同时提供公开 API 与共享业务实现；复用 protocol/runtime | T04；生产依赖闭包不包含 PyO3 |
+| D01 | 新增一个 `etdx` crate，同时提供公开 API 与共享业务实现；复用 protocol/runtime | T04；生产依赖闭包不包含 PyO3 |
 | D02 | 第一版只公开同步 API | 不发布空 async feature；P6另做awaitable completion |
 | D03 | 默认 feature 空集；HQ及其必要内部ZIP/资源解析可用 | 公开offline/F10/EX/MAC分别feature，mac带ex |
 | D04 | Rust和Python独立安装，二者不调用对方入口 | 双向干净consumer，Python只装wheel |

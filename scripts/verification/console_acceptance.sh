@@ -2,9 +2,9 @@
 # 控制台验收脚本：把设计文档 15.3 里能脱离浏览器跑的条目自动化。
 #
 # 用法：
-#   ELTDX_BIN=./target/debug/eltdx scripts/verification/console_acceptance.sh
-#   ELTDX_ACCEPTANCE_PORT=8890 ...（默认 8890）
-#   ELTDX_ACCEPTANCE_SKIP_NETWORK=1 ...（无外网时跳过板块检查）
+#   ETDX_BIN=./target/debug/etdx scripts/verification/console_acceptance.sh
+#   ETDX_ACCEPTANCE_PORT=8890 ...（默认 8890）
+#   ETDX_ACCEPTANCE_SKIP_NETWORK=1 ...（无外网时跳过板块检查）
 #
 # 覆盖：冷启动健康检查、首页快照、CSV 导出、接出闸门 404、备份/恢复、
 # 真实板块、自检、WS 一次性票据。浏览器专属项（改端口重启、局域网令牌、
@@ -12,8 +12,8 @@
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-BIN="${ELTDX_BIN:-$ROOT/target/debug/eltdx}"
-PORT="${ELTDX_ACCEPTANCE_PORT:-8890}"
+BIN="${ETDX_BIN:-$ROOT/target/debug/etdx}"
+PORT="${ETDX_ACCEPTANCE_PORT:-8890}"
 BASE="http://127.0.0.1:$PORT"
 DIR="$(mktemp -d)"
 PASS=0
@@ -29,7 +29,7 @@ cleanup() {
 trap cleanup EXIT
 
 if [ ! -x "$BIN" ]; then
-  echo "找不到可执行文件：$BIN（先运行 cargo build -p eltdx-app）" >&2
+  echo "找不到可执行文件：$BIN（先运行 cargo build -p etdx-app）" >&2
   exit 2
 fi
 
@@ -43,7 +43,7 @@ record() { # name expected actual
   fi
 }
 
-ELTDX_DATA_DIR="$DIR" "$BIN" console --no-open --port "$PORT" >"$DIR/log" 2>&1 &
+ETDX_DATA_DIR="$DIR" "$BIN" console --no-open --port "$PORT" >"$DIR/log" 2>&1 &
 PID=$!
 for _ in $(seq 1 40); do
   if [ "$(curl -s -m 1 -o /dev/null -w '%{http_code}' "$BASE/api/health" || true)" = "200" ]; then
@@ -91,7 +91,7 @@ record "restore" "200" "$(code POST /api/restore "{\"file\":\"$NAME\"}")"
 record "selfcheck" "3" "$(get /api/selfcheck | python3 -c 'import json,sys;print(len(json.load(sys.stdin).get("items",[])))' 2>/dev/null)"
 record "ws ticket" "200" "$(code POST /api/ws-ticket '{}')"
 
-if [ "${ELTDX_ACCEPTANCE_SKIP_NETWORK:-0}" = "1" ]; then
+if [ "${ETDX_ACCEPTANCE_SKIP_NETWORK:-0}" = "1" ]; then
   printf 'SKIP  %-28s 按环境变量跳过\n' "boards concept"
 else
   BOARDS="$(get '/api/boards?category=概念&limit=3' | python3 -c 'import json,sys;print(len(json.load(sys.stdin).get("items",[])))' 2>/dev/null)"

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "protocol": {
     "module_exports": {
-      "eltdx.protocol": [
+      "etdx.protocol": [
         "COMMANDS",
         "CommandSpec",
         "DecompressLimitError",
@@ -18,7 +18,7 @@
         "parse_command_response",
         "required_commands"
       ],
-      "eltdx.protocol.commands": [
+      "etdx.protocol.commands": [
         "COMMANDS",
         "CommandSpec",
         "build_command_frame",
@@ -28,35 +28,35 @@
       ]
     },
     "callables": {
-      "eltdx.protocol.codec:encode": "(message)",
-      "eltdx.protocol.codec:decode": "(payload)",
-      "eltdx.protocol.frame:decode_response": "(raw, *, max_payload_size=65535)",
-      "eltdx.protocol.commands.codec:build_command_frame": "(command, payload, msg_id)",
-      "eltdx.protocol.commands.codec:parse_command_response": "(command, response, request_payload=None)",
-      "eltdx.protocol.commands.registry:command_code": "(name)",
-      "eltdx.protocol.commands.registry:required_commands": "()"
+      "etdx.protocol.codec:encode": "(message)",
+      "etdx.protocol.codec:decode": "(payload)",
+      "etdx.protocol.frame:decode_response": "(raw, *, max_payload_size=65535)",
+      "etdx.protocol.commands.codec:build_command_frame": "(command, payload, msg_id)",
+      "etdx.protocol.commands.codec:parse_command_response": "(command, response, request_payload=None)",
+      "etdx.protocol.commands.registry:command_code": "(name)",
+      "etdx.protocol.commands.registry:required_commands": "()"
     },
     "native_wire_entrypoints": [
-      "eltdx.protocol.frame:decode_response",
-      "eltdx.protocol.commands.codec:build_command_frame",
-      "eltdx.protocol.commands.codec:parse_command_response"
+      "etdx.protocol.frame:decode_response",
+      "etdx.protocol.commands.codec:build_command_frame",
+      "etdx.protocol.commands.codec:parse_command_response"
     ],
     "forbidden_runtime_modules": [
-      "eltdx.protocol.commands.auctions",
-      "eltdx.protocol.commands.corporate",
-      "eltdx.protocol.commands.klines",
-      "eltdx.protocol.commands.limits",
-      "eltdx.protocol.commands.minutes",
-      "eltdx.protocol.commands.quotes",
-      "eltdx.protocol.commands.resources",
-      "eltdx.protocol.commands.security",
-      "eltdx.protocol.commands.session",
-      "eltdx.protocol.commands.trades"
+      "etdx.protocol.commands.auctions",
+      "etdx.protocol.commands.corporate",
+      "etdx.protocol.commands.klines",
+      "etdx.protocol.commands.limits",
+      "etdx.protocol.commands.minutes",
+      "etdx.protocol.commands.quotes",
+      "etdx.protocol.commands.resources",
+      "etdx.protocol.commands.security",
+      "etdx.protocol.commands.session",
+      "etdx.protocol.commands.trades"
     ]
   },
   "diagnostics": {
     "enums": {
-      "eltdx.transport.actor:RuntimeState": [
+      "etdx.transport.actor:RuntimeState": [
         "STARTING",
         "RUNNING",
         "CLOSING",
@@ -65,7 +65,7 @@
         "FAILED_CLOSING",
         "FAILED_CLOSED"
       ],
-      "eltdx.transport.actor:TcpState": [
+      "etdx.transport.actor:TcpState": [
         "DOWN",
         "CONNECTING",
         "CONNECTED_UNHANDSHAKEN",
@@ -73,7 +73,7 @@
         "READY",
         "RETIRING"
       ],
-      "eltdx.transport.pool:PoolState": [
+      "etdx.transport.pool:PoolState": [
         "STOPPED",
         "STARTING",
         "RUNNING",
@@ -84,7 +84,7 @@
       ]
     },
     "dataclasses": {
-      "eltdx.transport.actor:ActorSnapshot": [
+      "etdx.transport.actor:ActorSnapshot": [
         "runtime_epoch",
         "state",
         "tcp_state",
@@ -96,7 +96,7 @@
         "stale_event_count",
         "last_error"
       ],
-      "eltdx.transport.pool:BrokerSnapshot": [
+      "etdx.transport.pool:BrokerSnapshot": [
         "pool_epoch",
         "idle_slots",
         "waiter_count",
@@ -104,7 +104,7 @@
         "active_leases",
         "closed"
       ],
-      "eltdx.transport.pool:PoolDiagnostics": [
+      "etdx.transport.pool:PoolDiagnostics": [
         "epoch",
         "state",
         "broker",
@@ -126,7 +126,7 @@
         "decoded_peak_bytes",
         "push_max_bytes"
       ],
-      "eltdx.transport.socket:TransportDiagnostics": [
+      "etdx.transport.socket:TransportDiagnostics": [
         "epoch",
         "actor",
         "push_frames",
@@ -145,7 +145,7 @@
     }
   },
   "transports": {
-    "eltdx.transport.socket:SocketTransport": {
+    "etdx.transport.socket:SocketTransport": {
       "constructor": "(hosts=None, *, timeout=8.0, heartbeat_interval=30.0, push_queue_size=1024, push_queue_bytes=8388608)",
       "methods": {
         "connect": "(self)",
@@ -163,7 +163,7 @@
         "pending_push_count"
       ]
     },
-    "eltdx.transport.pool:PooledSocketTransport": {
+    "etdx.transport.pool:PooledSocketTransport": {
       "constructor": "(hosts=None, *, timeout=8.0, pool_size=None, server_count=1, connections_per_server=None, runtime_workers=None, max_connections_per_host=None, connect_concurrency=None, connect_concurrency_per_host=None, global_raw_bytes=None, global_decoded_bytes=None, probe_hosts=False, probe_timeout=1.2, probe_workers=32, heartbeat_interval=30.0, max_pending_requests=256, push_queue_size=1024, push_queue_bytes=67108864)",
       "methods": {
         "connect": "(self)",
@@ -189,7 +189,7 @@
         "server_count"
       ]
     },
-    "eltdx.transport.pool:PinnedTransportProxy": {
+    "etdx.transport.pool:PinnedTransportProxy": {
       "methods": {
         "connect": "(self)",
         "close": "(self)",
@@ -204,277 +204,277 @@
         "last_heartbeat",
         "pending_push_count"
       ],
-      "context_manager_owner": "eltdx.transport.pool:PooledSocketTransport.pin",
+      "context_manager_owner": "etdx.transport.pool:PooledSocketTransport.pin",
       "close_shared_pool": false,
       "old_epoch_invalid": true
     }
   },
   "mcp": {
     "server": {
-      "name": "eltdx",
-      "title": "eltdx A-share data",
+      "name": "etdx",
+      "title": "etdx A-share data",
       "description": "TongdaXin 7709 market data and 7615 F10 tools."
     },
     "pool_size": 4,
     "max_clients": 16,
     "tools": {
-      "eltdx_quote": {
+      "etdx_quote": {
         "method": "quote",
         "signature": "(codes, timeout=8.0, host=None)",
         "output": "array"
       },
-      "eltdx_quote_depth": {
+      "etdx_quote_depth": {
         "method": "quote_depth",
         "signature": "(codes, timeout=8.0, host=None)",
         "output": "object"
       },
-      "eltdx_kline": {
+      "etdx_kline": {
         "method": "kline",
         "signature": "(code, period='day', count=120, start=0, adjust=None, anchor_date=None, include_raw=False, batch_size=None, timeout=8.0, host=None)",
         "output": "object"
       },
-      "eltdx_capital_changes": {
+      "etdx_capital_changes": {
         "method": "capital_changes",
         "signature": "(codes, include_raw=False, batch_size=75, timeout=8.0, host=None)",
         "output": "object"
       },
-      "eltdx_adjustment_factors": {
+      "etdx_adjustment_factors": {
         "method": "adjustment_factors",
         "signature": "(codes, anchor_date=None, start_date=None, batch_size=75, timeout=8.0, host=None)",
         "output": "object"
       },
-      "eltdx_money_flow": {
+      "etdx_money_flow": {
         "method": "money_flow",
         "signature": "(codes, include_raw=False, batch_size=75, timeout=8.0, host=None)",
         "output": "object"
       },
-      "eltdx_daily_price_limits": {
+      "etdx_daily_price_limits": {
         "method": "daily_price_limits",
         "signature": "(codes=None, *, trade_date, timeout=8.0, host=None)",
         "output": "object"
       },
-      "eltdx_minute": {
+      "etdx_minute": {
         "method": "minute",
         "signature": "(code, trading_date=None, include_raw=False, batch_size=None, timeout=8.0, host=None)",
         "output": "object"
       },
-      "eltdx_trades": {
+      "etdx_trades": {
         "method": "trades",
         "signature": "(code, trading_date=None, start=0, count=500, include_raw=False, batch_size=None, timeout=8.0, host=None)",
         "output": "object"
       },
-      "eltdx_call_auction": {
+      "etdx_call_auction": {
         "method": "call_auction",
         "signature": "(code, trading_date=None, include_raw=False, timeout=8.0, host=None)",
         "output": "object"
       },
-      "eltdx_opening_match_today": {
+      "etdx_opening_match_today": {
         "method": "opening_match_today",
         "signature": "(code, timeout=8.0, host=None)",
         "output": "object"
       },
-      "eltdx_opening_match_history": {
+      "etdx_opening_match_history": {
         "method": "opening_match_history",
         "signature": "(code, trading_date, timeout=8.0, host=None)",
         "output": "object"
       },
-      "eltdx_auction_data": {
+      "etdx_auction_data": {
         "method": "auction_data",
         "signature": "(code, trading_date=None, include_series=True, include_snapshot=True, include_quote=True, pre_close_price=None, timeout=8.0, host=None)",
         "output": "object"
       },
-      "eltdx_stock_profile": {
+      "etdx_stock_profile": {
         "method": "stock_profile",
         "signature": "(codes, include_security=True, include_finance=True, timeout=8.0, host=None)",
         "output": "object"
       },
-      "eltdx_shortline_indicators": {
+      "etdx_shortline_indicators": {
         "method": "shortline_indicators",
         "signature": "(codes, stats_path='zhb.zip', refresh_stats=False, timeout=8.0, host=None)",
         "output": "object"
       },
-      "eltdx_stock_topics": {
+      "etdx_stock_topics": {
         "method": "stock_topics",
         "signature": "(code, timeout=8.0)",
         "output": "object"
       },
-      "eltdx_topic_stocks": {
+      "etdx_topic_stocks": {
         "method": "topic_stocks",
         "signature": "(seed_code, topic_id=None, topic_name=None, sort_by='zdf', section='gndbzfsj', timeout=8.0)",
         "output": "object"
       },
-      "eltdx_limit_up_down_list": {
+      "etdx_limit_up_down_list": {
         "method": "limit_up_down_list",
         "signature": "(start_date=None, end_date=None, include_summary=False, timeout=8.0)",
         "output": "object"
       },
-      "eltdx_limit_board_ladder": {
+      "etdx_limit_board_ladder": {
         "method": "limit_board_ladder",
         "signature": "(start_date=None, end_date=None, include_summary=False, timeout=8.0)",
         "output": "object"
       },
-      "eltdx_company_profile": {
+      "etdx_company_profile": {
         "method": "company_profile",
         "signature": "(code, section='8', timeout=8.0)",
         "output": "object"
       },
-      "eltdx_hot_topics": {
+      "etdx_hot_topics": {
         "method": "hot_topics",
         "signature": "(code, section='zttzbkz', timeout=8.0)",
         "output": "object"
       },
-      "eltdx_finance_report": {
+      "etdx_finance_report": {
         "method": "finance_report",
         "signature": "(code, report_type='zcfzb', timeout=8.0)",
         "output": "object"
       },
-      "eltdx_company_news": {
+      "etdx_company_news": {
         "method": "company_news",
         "signature": "(code, section='gsyj', keyword='', rating='0', page=1, page_size=20, timeout=8.0)",
         "output": "object"
       },
-      "eltdx_docs_index": {
+      "etdx_docs_index": {
         "method": "docs_index",
         "signature": "()",
         "output": "object"
       },
-      "eltdx_market_news": {
+      "etdx_market_news": {
         "method": "market_news",
         "signature": "(tab=3, page=1, page_size=50, timeout=8.0)",
         "output": "object"
       },
-      "eltdx_channel_news": {
+      "etdx_channel_news": {
         "method": "channel_news",
         "signature": "(channel, page=1, page_size=50, timeout=8.0)",
         "output": "object"
       },
-      "eltdx_news_channels": {
+      "etdx_news_channels": {
         "method": "news_channels",
         "signature": "()",
         "output": "array"
       },
-      "eltdx_f10_digest": {
+      "etdx_f10_digest": {
         "method": "f10_digest",
         "signature": "(code, section='tips', page=1, page_size=20, timeout=8.0)",
         "output": "object"
       },
-      "eltdx_us_stock_f10": {
+      "etdx_us_stock_f10": {
         "method": "us_stock_f10",
         "signature": "(code, section='profile', timeout=8.0)",
         "output": "object"
       },
-      "eltdx_hk_stock_f10": {
+      "etdx_hk_stock_f10": {
         "method": "hk_stock_f10",
         "signature": "(code, section='profile', timeout=8.0)",
         "output": "object"
       },
-      "eltdx_bond_f10": {
+      "etdx_bond_f10": {
         "method": "bond_f10",
         "signature": "(code, kind='convertible', section='profile', timeout=8.0)",
         "output": "object"
       },
-      "eltdx_industry_f10": {
+      "etdx_industry_f10": {
         "method": "industry_f10",
         "signature": "(industry_code, section='summary', timeout=8.0)",
         "output": "object"
       },
-      "eltdx_stock_analysis": {
+      "etdx_stock_analysis": {
         "method": "stock_analysis",
         "signature": "(code, section='industry_rank', timeout=8.0)",
         "output": "object"
       },
-      "eltdx_macro_indicators": {
+      "etdx_macro_indicators": {
         "method": "macro_indicators",
         "signature": "(timeout=10.0)",
         "output": "object"
       },
-      "eltdx_macro_data": {
+      "etdx_macro_data": {
         "method": "macro_data",
         "signature": "(codes, period='monthly', history=False, timeout=10.0)",
         "output": "object"
       },
-      "eltdx_index_close": {
+      "etdx_index_close": {
         "method": "index_close",
         "signature": "(code, start_date=None, end_date=None, count=250, timeout=8.0, host=None)",
         "output": "object"
       },
-      "eltdx_delisted_kline": {
+      "etdx_delisted_kline": {
         "method": "delisted_kline",
         "signature": "(code, start=0, count=250, all_pages=False, page_size=800, max_pages=200, timeout=8.0, host=None)",
         "output": "object"
       },
-      "eltdx_company_info": {
+      "etdx_company_info": {
         "method": "company_info",
         "signature": "(code, section=None, filename=None, offset=0, length=8192, timeout=8.0, host=None)",
         "output": "object"
       },
-      "eltdx_etf_basket": {
+      "etdx_etf_basket": {
         "method": "etf_basket",
         "signature": "(code, timeout=8.0)",
         "output": "object"
       },
-      "eltdx_data_query": {
+      "etdx_data_query": {
         "method": "data_query",
         "signature": "(dataset, filters=None, limit=100, cursor=None, fields=None)",
         "output": "object"
       },
-      "eltdx_data_status": {
+      "etdx_data_status": {
         "method": "data_status",
         "signature": "(dataset=None)",
         "output": "object"
       },
-      "eltdx_data_changes": {
+      "etdx_data_changes": {
         "method": "data_changes",
         "signature": "(since_seq=0, limit=100, dataset=None)",
         "output": "object"
       }
     },
     "resources": {
-      "eltdx://docs/overview": {
-        "name": "eltdx_docs_overview",
-        "title": "eltdx overview documentation",
+      "etdx://docs/overview": {
+        "name": "etdx_docs_overview",
+        "title": "etdx overview documentation",
         "mime_type": "text/markdown",
         "path": "index.md"
       },
-      "eltdx://docs/api": {
-        "name": "eltdx_docs_api",
-        "title": "eltdx api documentation",
+      "etdx://docs/api": {
+        "name": "etdx_docs_api",
+        "title": "etdx api documentation",
         "mime_type": "text/markdown",
         "path": "API_REFERENCE.md"
       },
-      "eltdx://docs/methods": {
-        "name": "eltdx_docs_methods",
-        "title": "eltdx methods documentation",
+      "etdx://docs/methods": {
+        "name": "etdx_docs_methods",
+        "title": "etdx methods documentation",
         "mime_type": "text/markdown",
         "path": "METHOD_REFERENCE.md"
       },
-      "eltdx://docs/fields": {
-        "name": "eltdx_docs_fields",
-        "title": "eltdx fields documentation",
+      "etdx://docs/fields": {
+        "name": "etdx_docs_fields",
+        "title": "etdx fields documentation",
         "mime_type": "text/markdown",
         "path": "FIELD_REFERENCE.md"
       },
-      "eltdx://docs/commands": {
-        "name": "eltdx_docs_commands",
-        "title": "eltdx commands documentation",
+      "etdx://docs/commands": {
+        "name": "etdx_docs_commands",
+        "title": "etdx commands documentation",
         "mime_type": "text/markdown",
         "path": "COMMANDS_7709.md"
       },
-      "eltdx://docs/f10": {
-        "name": "eltdx_docs_f10",
-        "title": "eltdx f10 documentation",
+      "etdx://docs/f10": {
+        "name": "etdx_docs_f10",
+        "title": "etdx f10 documentation",
         "mime_type": "text/markdown",
         "path": "F10_7615.md"
       },
-      "eltdx://docs/helpers": {
-        "name": "eltdx_docs_helpers",
-        "title": "eltdx helpers documentation",
+      "etdx://docs/helpers": {
+        "name": "etdx_docs_helpers",
+        "title": "etdx helpers documentation",
         "mime_type": "text/markdown",
         "path": "helpers/README.md"
       },
-      "eltdx://docs/mcp": {
-        "name": "eltdx_docs_mcp",
-        "title": "eltdx mcp documentation",
+      "etdx://docs/mcp": {
+        "name": "etdx_docs_mcp",
+        "title": "etdx mcp documentation",
         "mime_type": "text/markdown",
         "path": "MCP.md"
       }
@@ -482,12 +482,12 @@
   },
   "cli": {
     "entry_points": {
-      "eltdx-smoke": "eltdx.cli:smoke",
-      "eltdx-f10-smoke": "eltdx.cli:f10_smoke",
-      "eltdx-mcp": "eltdx.mcp:main"
+      "etdx-smoke": "etdx.cli:smoke",
+      "etdx-f10-smoke": "etdx.cli:f10_smoke",
+      "etdx-mcp": "etdx.mcp:main"
     },
-    "eltdx-smoke": {
-      "main": "eltdx.smoke:main",
+    "etdx-smoke": {
+      "main": "etdx.smoke:main",
       "options": {
         "--host": {
           "default": null,
@@ -581,8 +581,8 @@
         "invalid_counts": 1
       }
     },
-    "eltdx-f10-smoke": {
-      "main": "eltdx.f10_smoke:main",
+    "etdx-f10-smoke": {
+      "main": "etdx.f10_smoke:main",
       "options": {
         "--code": {
           "default": "000034",
@@ -608,8 +608,8 @@
         "parse_error": 2
       }
     },
-    "eltdx-mcp": {
-      "main": "eltdx.mcp:main",
+    "etdx-mcp": {
+      "main": "etdx.mcp:main",
       "transport": "stdio",
       "exit_codes": {
         "success": 0

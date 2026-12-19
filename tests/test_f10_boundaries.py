@@ -16,8 +16,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from eltdx.exceptions import ProtocolError
-from eltdx.f10.client import F10Client, _bond_code, _bond_sc, _hk_code, _us_code
+from etdx.exceptions import ProtocolError
+from etdx.f10.client import F10Client, _bond_code, _bond_sc, _hk_code, _us_code
 
 # ---------------------------------------------------------------------------
 # 代码规范化边界
@@ -140,7 +140,7 @@ def test_hk_analyst_forecast_invalid_date_passthrough(monkeypatch) -> None:
 def test_macro_quotes_none_like_empty(monkeypatch) -> None:
     """macro_quotes 空序列不触网。"""
 
-    from eltdx.ex.mac_client import MacExClient
+    from etdx.ex.mac_client import MacExClient
 
     client = MacExClient.__new__(MacExClient)
     client._macro_cache = {}
@@ -191,7 +191,7 @@ def test_stock_finance_weights_empty_section(monkeypatch) -> None:
 def test_macro_code_whitespace(monkeypatch) -> None:
     """宏观代码带空格：strip 后按裸代码处理。"""
 
-    from eltdx.ex.mac_client import MacExClient
+    from etdx.ex.mac_client import MacExClient
 
     client = MacExClient.__new__(MacExClient)
     client._macro_cache = {"1_GDP": MagicMock()}
@@ -202,7 +202,7 @@ def test_macro_code_whitespace(monkeypatch) -> None:
 def test_macro_code_case_sensitivity(monkeypatch) -> None:
     """宏观代码区分大小写（gdp ≠ GDP）。"""
 
-    from eltdx.ex.mac_client import MacExClient
+    from etdx.ex.mac_client import MacExClient
 
     client = MacExClient.__new__(MacExClient)
     client._macro_cache = {"1_GDP": MagicMock()}

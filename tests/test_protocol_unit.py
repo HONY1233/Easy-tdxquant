@@ -1,4 +1,4 @@
-"""``eltdx.protocol.unit`` 的代码/市场规范化测试（纯离线）。
+"""``etdx.protocol.unit`` 的代码/市场规范化测试（纯离线）。
 
 重点覆盖 5xxxxx 号段：缺失时沪市 ETF/LOF/货币基金会被判为
 ``unable to infer market``，7709 查询直接失败。
@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from eltdx.exceptions import ProtocolError
-from eltdx.protocol.unit import (
+from etdx.exceptions import ProtocolError
+from etdx.protocol.unit import (
     MARKET_TO_ID,
     market_to_id,
     normalize_code,
@@ -19,7 +19,7 @@ from eltdx.protocol.unit import (
 
 
 def _parse_batch_payload(command, payload, codes):
-    from eltdx.protocol import ResponseFrame, parse_command_response
+    from etdx.protocol import ResponseFrame, parse_command_response
 
     frame = ResponseFrame(1, 1, command, len(payload), len(payload), payload, b"")
     return parse_command_response(command, frame, {"codes": codes, "include_raw": True})
@@ -47,7 +47,7 @@ def test_finance_rejects_missing_garbage_foreign_and_duplicate_records(market, c
 
 def test_snapshot_partial_reply_must_not_silently_drop_requested_tail():
     from pathlib import Path
-    from eltdx.protocol import decode_response
+    from etdx.protocol import decode_response
 
     raw = Path(__file__).parent / "fixtures/7709/snapshots/normal/response.bin"
     payload = decode_response(raw.read_bytes()).data
@@ -57,7 +57,7 @@ def test_snapshot_partial_reply_must_not_silently_drop_requested_tail():
 
 def test_snapshot_valid_foreign_single_is_distinguished_from_garbage():
     from pathlib import Path
-    from eltdx.protocol import decode_response
+    from etdx.protocol import decode_response
 
     raw = Path(__file__).parent / "fixtures/7709/snapshots/normal/response.bin"
     payload = decode_response(raw.read_bytes()).data
@@ -167,7 +167,7 @@ def test_market_rejects_unknown(value: object) -> None:
 def test_market_enum_matches_string_mapping() -> None:
     """``Market`` 枚举（easy_tdx 兼容）必须与 ``MARKET_TO_ID`` 一致，防止漂移。"""
 
-    from eltdx.models import Market
+    from etdx.models import Market
 
     assert {m.code for m in Market} == set(MARKET_TO_ID)
     for member in Market:
@@ -180,7 +180,7 @@ def test_market_enum_matches_string_mapping() -> None:
 
 @pytest.mark.parametrize('number', ['110076', '113692', '118075'])
 def test_convertible_bond_bare_codes_use_shanghai_in_python_and_native(number):
-    from eltdx.protocol.commands.codec import build_command_frame
+    from etdx.protocol.commands.codec import build_command_frame
     assert normalize_code(number) == 'sh' + number
     native = build_command_frame(0x0FC5, {'code': number, 'count': 1}, 1)
     assert native.data[0] == 1
@@ -188,7 +188,7 @@ def test_convertible_bond_bare_codes_use_shanghai_in_python_and_native(number):
 
 @pytest.mark.parametrize('number', ['123288', '127089', '128136'])
 def test_convertible_bond_bare_codes_keep_shenzhen(number):
-    from eltdx.protocol.commands.codec import build_command_frame
+    from etdx.protocol.commands.codec import build_command_frame
     assert normalize_code(number) == 'sz' + number
     assert build_command_frame(0x0FC5, {'code': number, 'count': 1}, 1).data[0] == 0
 
@@ -210,8 +210,8 @@ def _signed_wire_integer(value):
 @pytest.mark.parametrize('command', [0x0FC5, 0x0FC6])
 def test_convertible_ticks_keep_milli_precision_wire_volume_and_status(code, command):
     import struct
-    from eltdx.protocol.commands.codec import parse_command_response
-    from eltdx.protocol.frame import ResponseFrame
+    from etdx.protocol.commands.codec import parse_command_response
+    from etdx.protocol.frame import ResponseFrame
     # Hand-built protocol input: a price followed by a negative one-milli delta.
     # Same-minute records must remain distinct; auction quantities stay uninterpreted.
     records = b''.join(
@@ -238,8 +238,8 @@ def test_convertible_trade_price_delta_property():
     """Adversarial wire deltas: no rounding away a one-milli movement."""
     import struct
     from hypothesis import given, settings, strategies as st
-    from eltdx.protocol.commands.codec import parse_command_response
-    from eltdx.protocol.frame import ResponseFrame
+    from etdx.protocol.commands.codec import parse_command_response
+    from etdx.protocol.frame import ResponseFrame
 
     @settings(max_examples=80, deadline=None, derandomize=True)
     @given(st.sampled_from(['sh110076', 'sh113692', 'sh118075', 'sz123288', 'sz127089', 'sz128136']),
@@ -263,8 +263,8 @@ def test_convertible_trade_price_delta_property():
 @pytest.mark.parametrize('period', ['day', '1m', '5m'])
 def test_convertible_kline_volume_lots_are_bond_lots_not_stock_hundreds(code, period):
     import struct
-    from eltdx.protocol.commands.codec import parse_command_response
-    from eltdx.protocol.frame import ResponseFrame
+    from etdx.protocol.commands.codec import parse_command_response
+    from etdx.protocol.frame import ResponseFrame
     time_bytes = (struct.pack('<I', 20261027) if period == 'day' else
                   struct.pack('<HH', ((2026-2004) << 11) + 1027, 571))
     payload = (struct.pack('<H', 1) + time_bytes +

@@ -1,8 +1,8 @@
-# 专业财报下载 `eltdx.financial`
+# 专业财报下载 `etdx.financial`
 
-`eltdx.financial` 从通达信**计算服务器**下载专业财报文件并解析为结构化记录：先取 `tdxfin/gpcw.txt` 得到可用财报文件列表，再下载对应的 `gpcwYYYYMMDD.zip` 并解出每只股票的财务记录。
+`etdx.financial` 从通达信**计算服务器**下载专业财报文件并解析为结构化记录：先取 `tdxfin/gpcw.txt` 得到可用财报文件列表，再下载对应的 `gpcwYYYYMMDD.zip` 并解出每只股票的财务记录。
 
-底层**复用** eltdx 既有的 `0x06b9` 文件下载能力（`ResourceApi.download_file`），不重复实现 socket / 帧逻辑。
+底层**复用** etdx 既有的 `0x06b9` 文件下载能力（`ResourceApi.download_file`），不重复实现 socket / 帧逻辑。
 
 ## 入口
 
@@ -17,7 +17,7 @@
 ## 示例
 
 ```python
-from eltdx.financial import (
+from etdx.financial import (
     CALC_HOSTS,
     download_records,
     list_archive_files,
@@ -36,6 +36,6 @@ with open_calc_client() as client:              # 指向计算服务器
 
 ## 说明
 
-- zip 损坏或缺少 `.dat` 时抛 `eltdx.exceptions.ResourceFormatError`。
-- 解析器与模型同时被 `eltdx.offline.read_history_financial` 复用，保持单一事实来源。
+- zip 损坏或缺少 `.dat` 时抛 `etdx.exceptions.ResourceFormatError`。
+- 解析器与模型同时被 `etdx.offline.read_history_financial` 复用，保持单一事实来源。
 - 计算服务器与行情主站是不同服务器，`open_calc_client()` 默认使用 `CALC_HOSTS`。

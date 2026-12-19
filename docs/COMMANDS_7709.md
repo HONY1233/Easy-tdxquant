@@ -47,7 +47,7 @@
 
 ## 命名原则
 
-对外 API 不使用 `0x054c` 这种命令号命名，命令号只保留在 `eltdx.protocol.commands` 中。
+对外 API 不使用 `0x054c` 这种命令号命名，命令号只保留在 `etdx.protocol.commands` 中。
 
 这样做的好处：
 

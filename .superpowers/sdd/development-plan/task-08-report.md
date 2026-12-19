@@ -30,10 +30,10 @@ Added owner-free `OperationSponsor` retaining only shared budget/profile, with b
 
 ## Files
 
-- SDK operation/public wiring: `crates/eltdx/src/lib.rs`, `operation.rs`, `__python_compat.rs`.
-- SDK policy/error/owner execution: `crates/eltdx/src/policy/mod.rs`, `policy/retries.rs`, `error.rs`, `session.rs`, `hq/executor.rs`.
-- Shared runtime: `crates/eltdx-runtime/src/execution.rs`, `request.rs`, `supervisor.rs`, `engine.rs`, `pin.rs`.
-- Test sources: `crates/eltdx/src/operation_tests.rs`, `crates/eltdx/tests/operation.rs`, plus inline runtime cases in `execution.rs`, `engine.rs`, and `pin.rs`.
+- SDK operation/public wiring: `crates/etdx/src/lib.rs`, `operation.rs`, `__python_compat.rs`.
+- SDK policy/error/owner execution: `crates/etdx/src/policy/mod.rs`, `policy/retries.rs`, `error.rs`, `session.rs`, `hq/executor.rs`.
+- Shared runtime: `crates/etdx-runtime/src/execution.rs`, `request.rs`, `supervisor.rs`, `engine.rs`, `pin.rs`.
+- Test sources: `crates/etdx/src/operation_tests.rs`, `crates/etdx/tests/operation.rs`, plus inline runtime cases in `execution.rs`, `engine.rs`, and `pin.rs`.
 - Report: `.superpowers/sdd/development-plan/task-08-report.md`.
 
 No T09-owned protocol files, SDK `hq/mod.rs`, SDK `hq/decode.rs`, or Cargo manifest were edited by T08. Concurrent controller/T09 changes were excluded from T08 staging.
@@ -51,7 +51,7 @@ No T09-owned protocol files, SDK `hq/mod.rs`, SDK `hq/decode.rs`, or Cargo manif
 
 ## Deferred validation and remaining integration concerns
 
-Run the required `cargo test -p eltdx --test operation --locked` only after all T01–T30 implementation is complete. That integration target does not execute the private budget/runtime cases. Final validation must additionally include the SDK library operation unit cases (for example `cargo test -p eltdx --lib operation --locked`) and runtime library cases (`cargo test -p eltdx-runtime --lib --locked`), followed by the plan's workspace checks.
+Run the required `cargo test -p etdx --test operation --locked` only after all T01–T30 implementation is complete. That integration target does not execute the private budget/runtime cases. Final validation must additionally include the SDK library operation unit cases (for example `cargo test -p etdx --lib operation --locked`) and runtime library cases (`cargo test -p etdx-runtime --lib --locked`), followed by the plan's workspace checks.
 
 The synthetic comparison uses the original typed runtime transport, not executed old/new Python wheels. COMP-009/010/013 recovery ordering, domain close behavior, and actual Python differential fixtures still require the planned binding/compatibility phase. The legacy bridge exposes the necessary separate owner/domain mechanism but does not implement Python facade exception projection or domain orchestration.
 
@@ -74,4 +74,4 @@ No verification was run for this scoped fix round: tests, collection, build, che
 
 Corrected the injected-clock regression case identified against `fc90734`: it now obtains a concrete mutable `Reservation` directly from `OperationBudget::reserve(true, authorization.recovery, None)`, then invokes the existing concrete `commit_with_clock` method. The prior test called that method on `Box<dyn ReservedAttempt>`, whose trait API does not expose it. The test retains both local/global reservation and refund assertions; production admission gates and runtime trait semantics are unchanged.
 
-Only `crates/eltdx/src/operation_tests.rs` and this report changed for round 2. No tests, collection, build, check, clippy, doctest, network, compile/AST, format/diff checks, or equivalent verification were executed. This is a source correction, not a compilation or runtime-success claim.
+Only `crates/etdx/src/operation_tests.rs` and this report changed for round 2. No tests, collection, build, check, clippy, doctest, network, compile/AST, format/diff checks, or equivalent verification were executed. This is a source correction, not a compilation or runtime-success claim.

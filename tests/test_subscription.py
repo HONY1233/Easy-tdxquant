@@ -4,17 +4,17 @@ from __future__ import annotations
 
 import pytest
 
-from eltdx import TdxClient
-from eltdx import hosts as hosts_module
-from eltdx.api import QuoteSubscription
-from eltdx.hosts import HostProbeResult
-from eltdx.models import QuoteRefreshPage, QuoteRefreshRecord
-from eltdx.protocol.constants import TYPE_REFRESH_STREAM
+from etdx import TdxClient
+from etdx import hosts as hosts_module
+from etdx.api import QuoteSubscription
+from etdx.hosts import HostProbeResult
+from etdx.models import QuoteRefreshPage, QuoteRefreshRecord
+from etdx.protocol.constants import TYPE_REFRESH_STREAM
 
 
 @pytest.fixture(autouse=True)
 def local_probe_results(tmp_path, monkeypatch):
-    monkeypatch.setenv("ELTDX_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ETDX_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(
         hosts_module,
         "probe_host",
@@ -288,7 +288,7 @@ def test_timeout_is_forwarded_to_poll_push() -> None:
 @pytest.mark.parametrize("interval", ["default", None, 1.0])
 def test_run_dispatches_periodic_refresh_without_server_push(monkeypatch, interval) -> None:
     from dataclasses import replace
-    from eltdx.api import subscription
+    from etdx.api import subscription
 
     clock = [0.0]
     monkeypatch.setattr(subscription.time, "monotonic", lambda: clock[0])
@@ -313,7 +313,7 @@ def test_run_dispatches_periodic_refresh_without_server_push(monkeypatch, interv
 
 def test_renewal_uses_most_recently_received_server_time(monkeypatch) -> None:
     from dataclasses import replace
-    from eltdx.api import subscription
+    from etdx.api import subscription
     clock = [0.0]
     monkeypatch.setattr(subscription.time, "monotonic", lambda: clock[0])
 
@@ -347,7 +347,7 @@ def test_renewal_uses_most_recently_received_server_time(monkeypatch) -> None:
 
 def test_multislot_subscription_keeps_groups_on_their_original_connections(monkeypatch) -> None:
     from contextlib import contextmanager
-    from eltdx.api import subscription
+    from etdx.api import subscription
     clock = [0.0]
     monkeypatch.setattr(subscription.time, "monotonic", lambda: clock[0])
 

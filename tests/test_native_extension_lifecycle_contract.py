@@ -9,12 +9,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx._native_abi import load_native
-from eltdx.exceptions import TransportError
-from eltdx.ex import client as ex_client
-from eltdx.ex.transport import sync as ex
-from eltdx.mac import client as mac_client
-from eltdx.mac import transport as mac
+from etdx._native_abi import load_native
+from etdx.exceptions import TransportError
+from etdx.ex import client as ex_client
+from etdx.ex.transport import sync as ex
+from etdx.mac import client as mac_client
+from etdx.mac import transport as mac
 
 
 class Socket:

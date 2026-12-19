@@ -1,0 +1,814 @@
+# ruff: noqa: F811 - native helper resolves the ``date`` import through globals()
+"""User-facing scenario helpers.
+
+The helpers in this module intentionally compose existing APIs instead of
+parsing protocol frames directly. Low-level command ownership stays in
+``client.codes``, ``client.quotes``, ``client.bars`` and ``client.f10``.
+"""
+
+from __future__ import annotations
+
+import weakref
+from collections.abc import Iterable, Mapping, Sequence  # noqa: F401 - resolved by native helper through globals()
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
+from datetime import date  # noqa: F401 - resolved by native helper through globals()
+from typing import TYPE_CHECKING, Any
+
+from etdx.models import QuoteRefreshRecord, QuoteSnapshot
+from etdx.protocol.unit import ID_TO_MARKET, normalize_code  # noqa: F401 - native helper resolves ID_TO_MARKET through globals()
+
+from .shortline import (
+    ShortlineIndicator as ShortlineIndicator,
+    ShortlineIndicatorService,
+    ShortlineIndicatorTable,
+    _resolve_market_date_context,
+    _validate_stats_resource_dates,
+)
+from .boards import BoardMemberQuoteTable, BoardQuoteTable, BoardService
+from .market import FundFlow, MarketStat, fetch_market_stat, fetch_today_fund_flow
+
+if TYPE_CHECKING:
+    from etdx.client import TdxClient
+    from etdx.f10.models import (
+        BoardMemberTable,
+        IndexMemberTable,
+        IndexTrackingTable,
+        IpoCalendar,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class StockProfile:
+    full_code: str
+    exchange: str
+    market_id: int | None
+    code: str
+    name: str | None
+    category: str | None
+    board: str | None
+    last_price: float | None
+    pre_close_price: float | None
+    open_price: float | None
+    high_price: float | None
+    low_price: float | None
+    change: float | None
+    change_pct: float | None
+    volume_hand: int | None
+    amount: float | None
+    open_amount_yuan: float | None
+    circulating_shares: float | None
+    total_shares: float | None
+    turnover_rate: float | None
+    circulating_market_value: float | None
+    total_market_value: float | None
+    eps: float | None
+    ipo_date: Any | None
+    updated_date: Any | None
+    security: Any | None = None
+    quote: Any | None = None
+    finance: Any | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class StockProfileTable:
+    codes: tuple[str, ...]
+    rows: tuple[StockProfile, ...]
+
+    @property
+    def count(self) -> int:
+        return len(self.rows)
+
+
+@dataclass(frozen=True, slots=True)
+class StockTopic:
+    topic_id: str | None
+    topic_name: str | None
+    relation_level: float | None
+    selected_date: Any | None
+    topic_date: Any | None
+    reason: str | None
+    detail_id: str | None
+    category_raw: Any | None
+    source: str
+    raw: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class StockTopics:
+    code: str
+    topics: tuple[StockTopic, ...]
+
+    @property
+    def count(self) -> int:
+        return len(self.topics)
+
+
+@dataclass(frozen=True, slots=True)
+class TopicStock:
+    rank: int | None
+    full_code: str | None
+    exchange: str | None
+    market_id: int | None
+    code: str | None
+    name: str | None
+    change_pct: float | None
+    change_pct_3d: float | None
+    change_pct_5d: float | None
+    change_pct_20d: float | None
+    change_pct_60d: float | None
+    change_pct_ytd: float | None
+    trading_date: Any | None
+    raw: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class TopicStockTable:
+    seed_code: str
+    topic_id: str | None
+    topic_name: str | None
+    sort_by: str
+    rows: tuple[TopicStock, ...]
+
+    @property
+    def count(self) -> int:
+        return len(self.rows)
+
+
+@dataclass(frozen=True, slots=True)
+class DailyShareCapital:
+    full_code: str
+    trade_date: Any | None
+    total_shares: float | None
+    circulating_shares: float | None
+    free_float_shares: float | None
+    finance_updated_date: Any | None
+    share_source: str
+
+
+@dataclass(frozen=True, slots=True)
+class DailyShareCapitalTable:
+    codes: tuple[str, ...]
+    rows: tuple[DailyShareCapital, ...]
+
+    @property
+    def count(self) -> int:
+        return len(self.rows)
+
+
+@dataclass(frozen=True, slots=True)
+class DailyPriceLimit:
+    full_code: str
+    trade_date: Any | None
+    name: str | None
+    pre_close_trade_date: Any | None
+    pre_close: float | None
+    limit_up_price: float | None
+    limit_down_price: float | None
+    limit_ratio_pct: float | None
+    limit_rule: str
+    limit_status: str
+    pre_close_source: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class DailyPriceLimitTable:
+    codes: tuple[str, ...]
+    rows: tuple[DailyPriceLimit, ...]
+
+    @property
+    def count(self) -> int:
+        return len(self.rows)
+
+
+@dataclass(frozen=True, slots=True)
+class RealtimeRankRow:
+    rank: int
+    full_code: str
+    name: str | None
+    last_price: float | None
+    pre_close: float | None
+    change_pct: float | None
+    amount: float | None
+    volume_hand: int | None
+    opening_rush: float | None
+    seal_amount: float | None
+    raw: Any
+
+
+@dataclass(frozen=True, slots=True)
+class RealtimeRankTable:
+    category: str | int
+    sort_by: str | int | None
+    rows: tuple[RealtimeRankRow, ...]
+
+    @property
+    def count(self) -> int:
+        return len(self.rows)
+
+
+@dataclass(frozen=True, slots=True)
+class LimitLadderTable:
+    trade_date: Any | None
+    rows: tuple[ShortlineIndicator, ...]
+
+    @property
+    def count(self) -> int:
+        return len(self.rows)
+
+
+@dataclass(frozen=True, slots=True)
+class ThemeStrengthRow:
+    rank: int
+    topic_id: str | None
+    topic_name: str
+    limit_up_count: int
+    highest_ladder_level: int
+    lianban_count: int
+    total_seal_amount: float
+    leader_code: str | None
+    leader_ladder_level: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class ThemeStrengthTable:
+    trade_date: Any | None
+    rows: tuple[ThemeStrengthRow, ...]
+
+    @property
+    def count(self) -> int:
+        return len(self.rows)
+
+
+@dataclass(frozen=True, slots=True)
+class AuctionData:
+    code: str
+    trading_date: Any
+    series: Any | None
+    snapshot_0925: Any | None
+    pre_close_price: float | None
+    open_price: float | None
+    open_volume: int | None
+    open_amount: float | None
+    open_change_pct: float | None
+
+
+class HelperApi:
+    """Practical helpers for common user questions."""
+
+    def __init__(
+        self,
+        client: TdxClient,
+        *,
+        board_data_dir: str | None = None,
+        board_definitions_dir: str | None = None,
+    ) -> None:
+        # 只存弱引用：HelperApi 由 client 持有，若这里再强引用 client 就构成
+        # 引用环，client 只能等分代 GC 才能回收（底层 worker 线程同理）。
+        # 子服务（ShortlineIndicatorService / BoardService）传真实 client，
+        # 由它们各自的 __init__ 转成弱引用。
+        self._client_ref = weakref.ref(client)
+        self._shortline = ShortlineIndicatorService(client)
+        self._finance_cache: dict[tuple[str, ...], Any] = {}
+        self._security_cache: dict[str, tuple[Any, ...]] = {}
+        self._index_cache: dict[tuple[str, str], Any] = {}
+        self._boards = BoardService(
+            client,
+            data_dir=board_data_dir,
+            definitions_dir=board_definitions_dir,
+        )
+
+    @property
+    def _client(self) -> TdxClient:
+        """解析 TdxClient 弱引用；client 已回收时明确报错而不是静默降级。"""
+
+        client = self._client_ref()
+        if client is None:
+            raise ReferenceError("TdxClient 已被回收")
+        return client
+
+    def clear_cache(self) -> None:
+        self._shortline.clear_cache()
+        self._finance_cache.clear()
+        self._security_cache.clear()
+        self._index_cache.clear()
+        self._boards.clear_cache()
+
+    def index_members(self, code: str, *, refresh: bool = False) -> IndexMemberTable:
+        """指数成份股清单（中证 / 国证 / 上证 / 深证系列均可用）。
+
+        走 7615 F10 通道，不需要 7709 连接。等价于 TQ ``get_index_stocks`` +
+        ``get_zzgz_stocklist``。实测 ``000300`` 返回 300 只、``000905`` 返回 500 只、
+        ``399006`` 返回 100 只、``000001`` 返回 2229 只。
+
+        **服务端不返回成份权重**，需要权重请用通达信客户端。
+        """
+
+        from etdx.transport.native import native_module
+
+        return native_module().helper_f10_cached(self, "index_members", code, refresh, globals())
+
+    def index_etfs(self, code: str, *, refresh: bool = False) -> IndexTrackingTable:
+        """跟踪某个指数的全部产品（ETF / LOF / 场外基金）。
+
+        等价于 TQ ``get_trackzs_etf_info`` 的反向查询：给定指数代码找产品。
+        实测 ``000300`` 返回 299 只，其中 44 只是场内 ETF（见 ``.etfs``）。
+        """
+
+        from etdx.transport.native import native_module
+
+        return native_module().helper_f10_cached(self, "index_etfs", code, refresh, globals())
+
+    def ipo_calendar(self, *, refresh: bool = False) -> IpoCalendar:
+        """近期新股列表（申购日、发行价、募资额），等价于 TQ ``get_ipo_info``。
+
+        实测约 50 行，覆盖沪深北三市，按日期倒序。
+        """
+
+        from etdx.transport.native import native_module
+
+        return native_module().helper_f10_cached(self, "ipo_calendar", None, refresh, globals())
+
+    def board_members(self, code: str, *, refresh: bool = False) -> BoardMemberTable:
+        """板块成份股的分红记录清单（含分红方案与关键日期），按记录去重自动翻页。
+
+        走 7615 F10 通道，不需要 7709 连接。与 :meth:`board_member_quotes`
+        （7709 实时行情）互补：本方法给分红 / 报告期信息，那条给实时行情。
+
+        **一行 = 一条分红记录，不是一只股票**：同一证券的中报 / 年报分红各占一行，
+        ``total`` 是记录总数；只要证券清单用 ``.stocks`` / ``.full_codes``。
+
+        !!! warning "服务端翻页对同日记录不稳定"
+            同日记录的服务端次序在两次请求间会变，底层
+            ``F10Client.board_members`` 按**记录身份**去重（不是按代码去重）；
+            想完全绕开翻页，传 ``page_size=100``（默认）单页取全。
+        """
+
+        from etdx.transport.native import native_module
+
+        return native_module().helper_f10_cached(self, "board_members", code, refresh, globals())
+
+    def _index_cached(self, kind: str, code: str, refresh: bool, getter: Any) -> Any:
+        from etdx.transport.native import native_module
+
+        return native_module().helper_index_cached(self, kind, code, refresh, getter, globals())
+
+    def board_quotes(self, *, category: str = "概念", refresh: bool = False) -> BoardQuoteTable:
+        """Return board quotes for one category (concepts by default)."""
+        return self._boards.board_quotes(category=category, refresh=refresh)
+
+    def board_member_quotes(
+        self, board_code: str, *, refresh: bool = False
+    ) -> BoardMemberQuoteTable:
+        """Return quotes for one board's currently valid constituents."""
+        return self._boards.board_member_quotes(board_code, refresh=refresh)
+
+    def full_quotes(self, codes: str | Sequence[str]):
+        """Return complete quotes by combining ``0x054c`` snapshots with ``0x0547`` depth."""
+        full_codes = _code_list(codes)
+        if not full_codes:
+            return []
+        from etdx.transport.native import native_module
+
+        return native_module().helper_full_quotes(self, full_codes)
+
+    def latest_stock_list(self, market: str | None = None):
+        """Return the latest structured A-share code-table rows."""
+        return self._client.codes.latest_stock_list(market)
+
+    def latest_st(self, market: str | None = None):
+        """Return the latest ST/*ST code-table rows."""
+        return self._client.codes.latest_st(market)
+
+    def latest_suspended(self, market: str | None = None):
+        """Return current suspended A-share code-table rows reported by 0x053e."""
+        from etdx.transport.native import native_module
+
+        return native_module().helper_latest_suspended(self, market)
+
+    def buy_sell_strength(self, code: str, *, include_raw: bool = False):
+        """Return the normalized native buy/sell-strength minute series."""
+        return self._client.minutes.aux(
+            normalize_code(code), kind="buy_sell_strength", include_raw=include_raw
+        )
+
+    def volume_comparison(self, code: str, *, include_raw: bool = False):
+        """Return the normalized current/previous-day volume comparison series."""
+        return self._client.minutes.aux(
+            normalize_code(code), kind="volume_comparison", include_raw=include_raw
+        )
+
+    def realtime_rank(
+        self,
+        *,
+        category: str | int = "沪深A股",
+        sort_by: str | int | None = "涨幅",
+        count: int | None = 80,
+        ascending: bool = False,
+    ) -> RealtimeRankTable:
+        """Return a standardized realtime ranking built from native 0x054b pages."""
+        if count is not None and count <= 0:
+            raise ValueError("count must be positive or None")
+        if count is None or (type(count) is int and count <= 2**63 - 1):
+            from etdx.transport.native import native_module
+
+            native_rows = native_module().helper_rank(
+                self, category, sort_by, count, ascending, RealtimeRankRow, _float, _int,
+            )
+            return RealtimeRankTable(category=category, sort_by=sort_by, rows=native_rows)
+        # Retain custom count arithmetic and arbitrary-width integer behavior.
+        rows: list[RealtimeRankRow] = []
+        start = 0
+        while count is None or len(rows) < count:
+            page_size = 80 if count is None else min(80, count - len(rows))
+            page = self._client.quotes.list_by_category(
+                category,
+                sort_by=sort_by,
+                start=start,
+                count=page_size,
+                ascending=ascending,
+            )
+            records = tuple(getattr(page, "records", ()) or ())
+            if not records:
+                break
+            security_map = self._security_map(
+                [str(getattr(item, "full_code")) for item in records]
+            )
+            for item in records:
+                full_code = str(item.full_code)
+                rows.append(
+                    RealtimeRankRow(
+                        rank=len(rows) + 1,
+                        full_code=full_code,
+                        name=getattr(security_map.get(full_code), "name", None),
+                        last_price=_float(getattr(item, "last_price", None)),
+                        pre_close=_float(getattr(item, "pre_close_price", None)),
+                        change_pct=_float(getattr(item, "change_pct", None)),
+                        amount=_float(getattr(item, "amount", None)),
+                        volume_hand=_int(getattr(item, "total_hand", None)),
+                        opening_rush=_float(getattr(item, "opening_rush", None)),
+                        seal_amount=_float(getattr(item, "locked_amount", None)),
+                        raw=item,
+                    )
+                )
+            start += len(records)
+            if len(records) < page_size:
+                break
+        return RealtimeRankTable(category=category, sort_by=sort_by, rows=tuple(rows))
+
+    def stock_realtime_rank(self, **kwargs: Any) -> RealtimeRankTable:
+        """Alias matching the data-catalog name for A-share realtime ranking."""
+        return self.realtime_rank(**kwargs)
+
+    def daily_share_capital(
+        self,
+        codes: str | Sequence[str] | None = None,
+        *,
+        stats_path: str = "zhb.zip",
+        refresh_stats: bool = False,
+    ) -> DailyShareCapitalTable:
+        """Return daily total, circulating and free-float share capital."""
+        full_codes = (
+            list(self._client.codes.all_a_shares())
+            if codes is None
+            else _code_list(codes)
+        )
+        from etdx.transport.native import native_module
+
+        rows = native_module().helper_daily_shares(
+            self, full_codes, stats_path, refresh_stats,
+            _resolve_market_date_context, _validate_stats_resource_dates, _float, DailyShareCapital,
+        )
+        return DailyShareCapitalTable(codes=tuple(full_codes), rows=rows)
+
+    def daily_shares(self, codes: str | Sequence[str] | None = None, **kwargs: Any) -> DailyShareCapitalTable:
+        """Alias for :meth:`daily_share_capital`."""
+        return self.daily_share_capital(codes, **kwargs)
+
+    def daily_price_limits(
+        self,
+        codes: str | Sequence[str] | None = None,
+        *,
+        trade_date,
+    ) -> DailyPriceLimitTable:
+        """Calculate price limits for an explicitly selected trading date."""
+        full_codes = (
+            list(self._client.codes.all_a_shares())
+            if codes is None
+            else _code_list(codes)
+        )
+        from etdx.transport.native import native_module
+
+        rows = native_module().helper_daily_limits(self, full_codes, trade_date, globals())
+        return DailyPriceLimitTable(codes=tuple(full_codes), rows=rows)
+
+    def stock_daily_price_limits(
+        self, codes: str | Sequence[str] | None = None, *, trade_date
+    ) -> DailyPriceLimitTable:
+        """Alias matching the data-catalog name for daily price limits."""
+        return self.daily_price_limits(codes, trade_date=trade_date)
+
+    def limit_ladder(
+        self,
+        codes: str | Sequence[str] | None = None,
+        *,
+        include_touched: bool = False,
+        count: int | None = None,
+    ) -> LimitLadderTable:
+        """Return the current sealed (and optionally touched) limit-up ladder."""
+        full_codes = (
+            list(self._client.codes.all_a_shares())
+            if codes is None
+            else _code_list(codes)
+        )
+        table = self.shortline_indicators(full_codes)
+        from etdx.transport.native import native_module
+
+        rows = native_module().helper_ladder(table, include_touched, count)
+        return LimitLadderTable(trade_date=table.target_trade_date, rows=rows)
+
+    def stock_limit_ladder(self, codes: str | Sequence[str] | None = None, **kwargs: Any) -> LimitLadderTable:
+        """Alias matching the data-catalog name for the limit-up ladder."""
+        return self.limit_ladder(codes, **kwargs)
+
+    def theme_strength_rank(
+        self,
+        codes: str | Sequence[str] | None = None,
+        *,
+        count: int | None = None,
+    ) -> ThemeStrengthTable:
+        """Aggregate current ladder stocks by their known F10 topics."""
+        from etdx.transport.native import native_module
+
+        return native_module().helper_theme_strength(self, codes, count, globals())
+
+    def stock_theme_strength_rank(self, codes: str | Sequence[str] | None = None, **kwargs: Any) -> ThemeStrengthTable:
+        """Alias matching the data-catalog name for topic strength ranking."""
+        return self.theme_strength_rank(codes, **kwargs)
+
+    def _merge_quote_depths(self, snapshots: list[Any], codes: Sequence[str]) -> list[Any]:
+        """Merge a 0x0547 refresh page into 0x054c snapshots when five levels exist."""
+        from etdx.transport.native import native_module
+
+        return native_module().helper_merge_depths(
+            self, snapshots, codes, QuoteSnapshot, QuoteRefreshRecord, replace,
+        )
+
+    def shortline_indicators(
+        self,
+        codes: str | Sequence[str],
+        *,
+        stats_path: str = "zhb.zip",
+        refresh_stats: bool = False,
+    ) -> ShortlineIndicatorTable:
+        """Return 21 shortline fields with trading-date-safe stats alignment."""
+
+        return self._shortline.get(
+            codes,
+            stats_path=stats_path,
+            refresh_stats=refresh_stats,
+        )
+
+    def stock_profile_table(
+        self,
+        codes: str | Sequence[str],
+        *,
+        include_security: bool = True,
+        include_finance: bool = True,
+    ) -> StockProfileTable:
+        """Return quote, code-table and finance fields as one table."""
+
+        full_codes = _code_list(codes)
+        from etdx.transport.native import native_module
+
+        rows = native_module().helper_profile(
+            self, full_codes, include_security, include_finance, _by_full_code, _build_stock_profile,
+        )
+        return StockProfileTable(codes=tuple(full_codes), rows=rows)
+
+    def stock_topics(self, code: str) -> StockTopics:
+        """Return all topics for one stock, merging topic IDs and details."""
+        from etdx.transport.native import native_module
+
+        return native_module().helper_stock_topics(self, code, globals())
+
+    def topic_stocks(
+        self,
+        seed_code: str,
+        *,
+        topic_id: str | int | None = None,
+        topic_name: str | None = None,
+        sort_by: str = "zdf",
+        section: str = "gndbzfsj",
+    ) -> TopicStockTable:
+        """Return stocks inside a topic using a seed stock and topic ID/name."""
+        from etdx.transport.native import native_module
+
+        return native_module().helper_topic_stocks(
+            self, seed_code, topic_id, topic_name, sort_by, section, globals(),
+        )
+
+    def auction_data(
+        self,
+        code: str,
+        date=None,
+        *,
+        include_series: bool = True,
+        include_snapshot: bool = True,
+        include_quote: bool = True,
+        pre_close_price: float | None = None,
+    ) -> AuctionData:
+        """Aggregate current or historical auction process and opening match data."""
+
+        from etdx.transport.native import native_module
+
+        return native_module().helper_auction(
+            self, code, date, include_series, include_snapshot, include_quote,
+            pre_close_price, globals(),
+        )
+    def market_stat(self) -> MarketStat:
+        """全市场涨跌统计概览（880005/880001/880006 统计指数）。"""
+
+        return fetch_market_stat(self._client)
+
+    def today_fund_flow(self, code: str) -> FundFlow:
+        """个股当日资金流向分布（基于 L1 逐笔成交统计）。"""
+
+        return fetch_today_fund_flow(self._client, code)
+
+    def _security_map(self, full_codes: Sequence[str]) -> dict[str, Any]:
+        from etdx.transport.native import native_module
+
+        return native_module().helper_security_map(self, full_codes)
+
+    def _finance_map(self, full_codes: Sequence[str]) -> dict[str, Any]:
+        from etdx.transport.native import native_module
+
+        return native_module().helper_finance_map(self, full_codes, _by_full_code)
+
+    def _snapshot_batches(self, full_codes: Sequence[str]) -> list[Any]:
+        from etdx.transport.native import native_module
+
+        return native_module().helper_snapshot_batches(self, full_codes)
+
+    def _first_quote(self, full_code: str) -> Any | None:
+        from etdx.transport.native import native_module
+
+        return native_module().helper_first_quote(self, full_code, Sequence)
+
+    def _current_market_date(self):
+        from etdx.transport.native import native_module
+
+        return native_module().helper_market_date(self)
+
+    def _kline_previous_close_map(
+        self, full_codes: Sequence[str], trade_date
+    ) -> dict[str, tuple[Any, float]]:
+        getter = getattr(getattr(self._client, "bars", None), "get", None)
+        if getter is None:
+            return {}
+
+        from etdx.transport.native import native_module
+
+        def fetch(full_code: str) -> tuple[str, tuple[Any, float] | None]:
+            return native_module().daily_prior_close(getter, trade_date, full_code)
+
+        workers = getattr(getattr(self._client, "transport", None), "pool_size", 1)
+        workers = workers if isinstance(workers, int) and workers > 1 else 1
+        if workers == 1:
+            pairs = [fetch(code) for code in full_codes]
+        else:
+            with ThreadPoolExecutor(max_workers=min(workers, len(full_codes) or 1)) as executor:
+                pairs = list(executor.map(fetch, full_codes))
+        return native_module().daily_reference_map(pairs)
+
+    def _today_capital_change_map(
+        self, full_codes: Sequence[str], trade_date: Any
+    ) -> dict[str, tuple[Any, ...]]:
+        from etdx.transport.native import native_module
+
+        return native_module().helper_capital_events(self, full_codes, trade_date)
+
+    def _resolve_topic(self, full_seed: str, topic_id: str | None, topic_name: str | None) -> StockTopic:
+        from etdx.transport.native import native_module
+
+        return native_module().helper_resolve_topic(self, full_seed, topic_id, topic_name, globals())
+
+
+def _code_list(codes: str | Sequence[str]) -> list[str]:
+    if isinstance(codes, str):
+        return [normalize_code(codes)]
+    return [normalize_code(code) for code in codes]
+
+
+def _by_full_code(items: Any) -> dict[str, Any]:
+    from etdx.transport.native import native_module
+
+    return native_module().helper_by_code(items, Mapping)
+
+
+def _build_stock_profile(full_code: str, quote: Any | None, security: Any | None, finance: Any | None) -> StockProfile:
+    from etdx.transport.native import native_module
+
+    return native_module().build_profile(
+        full_code, quote, security, finance, StockProfile, _turnover_rate, _market_value,
+    )
+
+
+def _turnover_rate(volume_hand: int | None, circulating_shares: float | None) -> float | None:
+    from etdx.transport.native import native_module
+
+    return native_module().helper_turnover(volume_hand, circulating_shares)
+
+
+def _market_value(price: float | None, shares: float | None) -> float | None:
+    from etdx.transport.native import native_module
+
+    return native_module().helper_market_value(price, shares)
+
+
+def _build_stock_topic(data: dict[str, Any]) -> StockTopic:
+    from etdx.transport.native import native_module
+
+    return native_module().helper_build_stock_topic(data, globals())
+
+
+def _build_topic_stock(row: Mapping[str, Any]) -> TopicStock:
+    from etdx.transport.native import native_module
+
+    return native_module().helper_build_topic_stock(row, globals())
+
+
+def _topic_key(topic_id: str | None, topic_name: str | None) -> str:
+    from etdx.transport.native import native_module
+
+    return native_module().helper_topic_key(topic_id, topic_name)
+
+
+def _pick(row: Mapping[str, Any], *names: str) -> Any | None:
+    from etdx.transport.native import native_module
+
+    return native_module().helper_topic_pick(row, names)
+
+
+def _text(value: Any | None) -> str | None:
+    from etdx.transport.native import native_module
+
+    return native_module().helper_topic_scalar(value, "text", globals())
+
+
+def _int(value: Any | None) -> int | None:
+    from etdx.transport.native import native_module
+
+    return native_module().helper_topic_scalar(value, "int", globals())
+
+
+def _float(value: Any | None) -> float | None:
+    from etdx.transport.native import native_module
+
+    return native_module().helper_topic_scalar(value, "float", globals())
+
+
+def _pct(price: float | None, base: float | None) -> float | None:
+    from etdx.transport.native import native_module
+
+    return native_module().helper_percentage(price, base)
+
+
+def _build_daily_price_limit(
+    full_code: str,
+    trade_date: Any,
+    pre_close_trade_date: Any,
+    security: Any | None,
+    kline_pre_close: float | None = None,
+    events: Sequence[Any] = (),
+    new_stock_phase: bool = False,
+) -> DailyPriceLimit:
+    from etdx.transport.native import native_module
+
+    return native_module().daily_limit_row(
+        full_code, trade_date, pre_close_trade_date, security,
+        kline_pre_close, events, new_stock_phase, globals(),
+    )
+
+
+def _new_stock_phase(ipo_date: Any | None, trade_date: Any, workdays: Any) -> bool:
+    """Return whether the instrument is within its first five listing days.
+
+    A missing IPO date never causes a normal stock to be treated as a new stock.
+    """
+    from etdx.transport.native import native_module
+
+    return native_module().daily_new_stock(ipo_date, trade_date, workdays)
+
+
+def _price_limit_ratio(full_code: str, name: str | None) -> float | None:
+    from etdx.transport.native import native_module
+
+    return native_module().daily_limit_ratio(full_code)
+
+
+def _price_limit_rule(full_code: str, name: str | None) -> str:
+    from etdx.transport.native import native_module
+
+    return native_module().daily_limit_rule(full_code, name)

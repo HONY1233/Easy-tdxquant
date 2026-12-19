@@ -23,7 +23,7 @@
       "replacements": [
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-protocol/src/frame.rs",
+          "path": "crates/etdx-protocol/src/frame.rs",
           "anchors": [
             "request_frame_matches_the_frozen_python_header",
             "incremental_decoder_accepts_every_single_byte_fragment"
@@ -31,7 +31,7 @@
         },
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-protocol/src/request.rs",
+          "path": "crates/etdx-protocol/src/request.rs",
           "anchors": [
             "exact_twenty_three_command_codes_are_registered",
             "every_request_variant_builds_its_registered_type"
@@ -66,7 +66,7 @@
       "replacements": [
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/slot.rs",
+          "path": "crates/etdx-runtime/src/slot.rs",
           "anchors": [
             "full_handshake_and_business_lifecycle_is_explicit",
             "decoded_queue_overflow_retires_only_the_current_generation"
@@ -96,7 +96,7 @@
       "replacements": [
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/slot.rs",
+          "path": "crates/etdx-runtime/src/slot.rs",
           "anchors": [
             "retirement_is_the_only_path_back_to_disconnected",
             "stale_generation_cannot_advance_the_slot"
@@ -104,7 +104,7 @@
         },
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/engine.rs",
+          "path": "crates/etdx-runtime/src/engine.rs",
           "anchors": ["internal_request_identities_are_even_and_disjoint_from_public_ids"]
         },
         {
@@ -131,7 +131,7 @@
       "replacements": [
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/slot.rs",
+          "path": "crates/etdx-runtime/src/slot.rs",
           "anchors": [
             "decode_and_route_turns_stop_at_sixty_four_frames",
             "retry_cannot_start_before_exact_retirement_ack"
@@ -139,7 +139,7 @@
         },
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/supervisor.rs",
+          "path": "crates/etdx-runtime/src/supervisor.rs",
           "anchors": [
             "wire_terminal_requires_exact_identity_and_is_accepted_once",
             "first_failure_retries_on_next_generation_and_old_terminal_is_stale"
@@ -147,7 +147,7 @@
         },
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/push.rs",
+          "path": "crates/etdx-runtime/src/push.rs",
           "anchors": ["fatal_has_priority_over_gap_and_frame"]
         },
         {
@@ -169,12 +169,12 @@
       "replacements": [
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/endpoint.rs",
+          "path": "crates/etdx-runtime/src/endpoint.rs",
           "anchors": ["retry_starts_after_the_last_selected_endpoint"]
         },
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/supervisor.rs",
+          "path": "crates/etdx-runtime/src/supervisor.rs",
           "anchors": ["first_failure_retries_on_next_generation_and_old_terminal_is_stale"]
         },
         {
@@ -196,7 +196,7 @@
       "replacements": [
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/supervisor.rs",
+          "path": "crates/etdx-runtime/src/supervisor.rs",
           "anchors": [
             "normal_close_reopens_with_a_fresh_candidate_epoch",
             "close_timeout_creates_permanent_failed_lineage"
@@ -226,7 +226,7 @@
       "replacements": [
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/supervisor.rs",
+          "path": "crates/etdx-runtime/src/supervisor.rs",
           "anchors": [
             "close_seal_and_admission_share_one_supervisor_transition",
             "first_fatal_wins_and_successful_cleanup_ends_failed_closed"
@@ -234,7 +234,7 @@
         },
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/engine.rs",
+          "path": "crates/etdx-runtime/src/engine.rs",
           "anchors": [
             "idempotent_connect_success_cannot_survive_close_publication",
             "concurrent_close_callers_share_one_host_attempt_and_deadline"
@@ -259,12 +259,12 @@
       "replacements": [
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/request.rs",
+          "path": "crates/etdx-runtime/src/request.rs",
           "anchors": ["release_atomically_promotes_fifo_and_returns_waiting_permit"]
         },
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/pin.rs",
+          "path": "crates/etdx-runtime/src/pin.rs",
           "anchors": ["local_fifo_reuses_pin_lease_and_skips_expired_head"]
         },
         {
@@ -286,7 +286,7 @@
       "replacements": [
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/request.rs",
+          "path": "crates/etdx-runtime/src/request.rs",
           "anchors": [
             "waiting_capacity_is_exact_and_does_not_double_for_ingress",
             "expired_fifo_head_is_removed_before_live_promotion"
@@ -294,7 +294,7 @@
         },
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/supervisor.rs",
+          "path": "crates/etdx-runtime/src/supervisor.rs",
           "anchors": [
             "pin_local_waiter_timeout_returns_exact_shared_permit",
             "pin_close_waits_for_exact_started_wire_terminal_before_releasing_slot"
@@ -322,12 +322,12 @@
       "replacements": [
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/supervisor.rs",
+          "path": "crates/etdx-runtime/src/supervisor.rs",
           "anchors": ["close_retains_started_owner_until_exact_generation_retirement"]
         },
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/push.rs",
+          "path": "crates/etdx-runtime/src/push.rs",
           "anchors": ["wrong_epoch_and_close_never_republish_frames"]
         },
         {
@@ -349,7 +349,7 @@
       "replacements": [
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/supervisor.rs",
+          "path": "crates/etdx-runtime/src/supervisor.rs",
           "anchors": [
             "heartbeat_yields_to_business_pressure_but_not_other_heartbeats",
             "exact_heartbeat_terminal_updates_ack_and_promotes_business_fifo"
@@ -379,7 +379,7 @@
       "replacements": [
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-runtime/src/push.rs",
+          "path": "crates/etdx-runtime/src/push.rs",
           "anchors": [
             "frame_and_byte_limits_drop_oldest_and_report_one_gap",
             "fatal_has_priority_over_gap_and_frame",
@@ -405,7 +405,7 @@
       "replacements": [
         {
           "kind": "rust_unit_property",
-          "path": "crates/eltdx-protocol/src/frame.rs",
+          "path": "crates/etdx-protocol/src/frame.rs",
           "anchors": [
             "response_decoder_handles_zlib_and_rejects_trailing_data",
             "incremental_decoder_accepts_every_single_byte_fragment",

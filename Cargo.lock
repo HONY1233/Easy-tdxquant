@@ -707,137 +707,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
-name = "eltdx"
-version = "3.6.0"
-dependencies = [
- "bytes",
- "chrono",
- "crc32fast",
- "eltdx-protocol",
- "eltdx-runtime",
- "encoding_rs",
- "flate2",
- "hickory-resolver",
- "http-body-util",
- "hyper",
- "hyper-util",
- "rcgen",
- "rustls",
- "rustls-native-certs",
- "serde",
- "serde_json",
- "tokio",
- "tokio-rustls",
- "url",
- "zip 0.6.6",
-]
-
-[[package]]
-name = "eltdx-app"
-version = "3.6.0"
-dependencies = [
- "axum",
- "clap",
- "consolex",
- "eltdx",
- "eltdx-console",
- "eltdx-store",
- "eltdx-tools",
- "serde",
- "serde_json",
- "sha2",
- "tao",
- "tokio",
- "wry",
- "zip 2.4.2",
-]
-
-[[package]]
-name = "eltdx-console"
-version = "3.6.0"
-dependencies = [
- "axum",
- "eltdx",
- "eltdx-store",
- "eltdx-tools",
- "nix",
- "rand 0.9.2",
- "regex",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.20",
- "tokio",
- "tower",
- "zip 0.6.6",
-]
-
-[[package]]
-name = "eltdx-protocol"
-version = "3.6.0"
-dependencies = [
- "bytes",
- "encoding_rs",
- "flate2",
- "proptest",
- "rand 0.9.2",
- "serde",
- "serde_json",
- "thiserror 2.0.20",
-]
-
-[[package]]
-name = "eltdx-python"
-version = "3.6.0"
-dependencies = [
- "eltdx",
- "eltdx-protocol",
- "eltdx-runtime",
- "pyo3",
- "thiserror 2.0.20",
-]
-
-[[package]]
-name = "eltdx-runtime"
-version = "3.6.0"
-dependencies = [
- "bytes",
- "eltdx-protocol",
- "loom",
- "proptest",
- "rand 0.9.2",
- "socket2",
- "thiserror 2.0.20",
- "tokio",
-]
-
-[[package]]
-name = "eltdx-store"
-version = "3.6.0"
-dependencies = [
- "flate2",
- "rusqlite",
- "serde",
- "serde_json",
- "thiserror 2.0.20",
-]
-
-[[package]]
-name = "eltdx-tools"
-version = "3.6.0"
-dependencies = [
- "axum",
- "clap",
- "eltdx",
- "futures-util",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
-]
-
-[[package]]
 name = "encoding_rs"
 version = "0.8.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -872,6 +741,137 @@ checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "etdx"
+version = "3.3.8"
+dependencies = [
+ "bytes",
+ "chrono",
+ "crc32fast",
+ "encoding_rs",
+ "etdx-protocol",
+ "etdx-runtime",
+ "flate2",
+ "hickory-resolver",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rcgen",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "zip 0.6.6",
+]
+
+[[package]]
+name = "etdx-app"
+version = "3.3.8"
+dependencies = [
+ "axum",
+ "clap",
+ "consolex",
+ "etdx",
+ "etdx-console",
+ "etdx-store",
+ "etdx-tools",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tao",
+ "tokio",
+ "wry",
+ "zip 2.4.2",
+]
+
+[[package]]
+name = "etdx-console"
+version = "3.3.8"
+dependencies = [
+ "axum",
+ "etdx",
+ "etdx-store",
+ "etdx-tools",
+ "nix",
+ "rand 0.9.2",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.20",
+ "tokio",
+ "tower",
+ "zip 0.6.6",
+]
+
+[[package]]
+name = "etdx-protocol"
+version = "3.3.8"
+dependencies = [
+ "bytes",
+ "encoding_rs",
+ "flate2",
+ "proptest",
+ "rand 0.9.2",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "etdx-python"
+version = "3.3.8"
+dependencies = [
+ "etdx",
+ "etdx-protocol",
+ "etdx-runtime",
+ "pyo3",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "etdx-runtime"
+version = "3.3.8"
+dependencies = [
+ "bytes",
+ "etdx-protocol",
+ "loom",
+ "proptest",
+ "rand 0.9.2",
+ "socket2",
+ "thiserror 2.0.20",
+ "tokio",
+]
+
+[[package]]
+name = "etdx-store"
+version = "3.3.8"
+dependencies = [
+ "flate2",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "etdx-tools"
+version = "3.3.8"
+dependencies = [
+ "axum",
+ "clap",
+ "etdx",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
 ]
 
 [[package]]

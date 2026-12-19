@@ -59,15 +59,15 @@ jobs:
 
       - name: Clippy
         shell: pwsh
-        run: cargo clippy --locked --target x86_64-pc-windows-msvc -p eltdx-app --bins --no-deps -- -D warnings -A clippy::needless_question_mark
+        run: cargo clippy --locked --target x86_64-pc-windows-msvc -p etdx-app --bins --no-deps -- -D warnings -A clippy::needless_question_mark
 
       - name: Unit tests
         shell: pwsh
-        run: cargo test --locked --target x86_64-pc-windows-msvc -p eltdx-tools -p eltdx-app
+        run: cargo test --locked --target x86_64-pc-windows-msvc -p etdx-tools -p etdx-app
 
       - name: Build the console UI
         shell: pwsh
-        working-directory: crates/eltdx-console/web-src
+        working-directory: crates/etdx-console/web-src
         run: |
           node --version
           npm ci --no-audit --no-fund
@@ -76,15 +76,15 @@ jobs:
 
       - name: Build single static EXE
         shell: pwsh
-        run: cargo build --locked --release --target x86_64-pc-windows-msvc -p eltdx-app --bin eltdx
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc -p etdx-app --bin etdx
 
       - name: Smoke test embedded console, WebView2 and media support
         shell: pwsh
         run: |
-          $exe = Join-Path $PWD "target\x86_64-pc-windows-msvc\release\eltdx.exe"
-          $env:ELTDX_GUI_SMOKE = '1'
+          $exe = Join-Path $PWD "target\x86_64-pc-windows-msvc\release\etdx.exe"
+          $env:ETDX_GUI_SMOKE = '1'
           $out = (& $exe 2>&1 | Out-String)
-          Remove-Item Env:\ELTDX_GUI_SMOKE
+          Remove-Item Env:\ETDX_GUI_SMOKE
           if ($LASTEXITCODE -ne 0 -or $out -notmatch 'GUI_SMOKE_OK target=http://') {
             throw "GUI smoke failed: $out"
           }
@@ -99,10 +99,10 @@ jobs:
       - name: Portable data directory, backup and restore
         shell: pwsh
         run: |
-          $exe = Join-Path $PWD "target\x86_64-pc-windows-msvc\release\eltdx.exe"
-          $portable = Join-Path $env:RUNNER_TEMP 'eltdx-portable'
+          $exe = Join-Path $PWD "target\x86_64-pc-windows-msvc\release\etdx.exe"
+          $portable = Join-Path $env:RUNNER_TEMP 'etdx-portable'
           New-Item -ItemType Directory -Path $portable -Force | Out-Null
-          $env:ELTDX_DATA_DIR = $portable
+          $env:ETDX_DATA_DIR = $portable
           $log = Join-Path $env:RUNNER_TEMP 'portable-console.log'
           $err = Join-Path $env:RUNNER_TEMP 'portable-console.err.log'
           Remove-Item $log, $err -ErrorAction SilentlyContinue
@@ -169,7 +169,7 @@ jobs:
           } finally {
             if (-not $console.HasExited) { Stop-Process -Id $console.Id -Force }
             $console.WaitForExit()
-            Remove-Item Env:\ELTDX_DATA_DIR
+            Remove-Item Env:\ETDX_DATA_DIR
           }
 
       - name: Smoke test CLI, MCP, HTTP and GUI startup
@@ -177,8 +177,8 @@ jobs:
         run: |
           [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
           $OutputEncoding = [Console]::OutputEncoding
-          $exe = Join-Path $PWD "target\x86_64-pc-windows-msvc\release\eltdx.exe"
-          if (-not (Test-Path $exe)) { throw "eltdx.exe was not produced" }
+          $exe = Join-Path $PWD "target\x86_64-pc-windows-msvc\release\etdx.exe"
+          if (-not (Test-Path $exe)) { throw "etdx.exe was not produced" }
           & $exe --version
           if ($LASTEXITCODE -ne 0) { throw "--version failed" }
           $doctor = ((& $exe doctor) -join [Environment]::NewLine) | ConvertFrom-Json
@@ -189,7 +189,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "upgrade status failed" }
           $request = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}'
           $response = $request | & $exe mcp
-          if ($LASTEXITCODE -ne 0 -or $response -notmatch 'eltdx') { throw "MCP initialize failed: $response" }
+          if ($LASTEXITCODE -ne 0 -or $response -notmatch 'etdx') { throw "MCP initialize failed: $response" }
 
           $http = Start-Process -FilePath $exe -ArgumentList @('http','--host','127.0.0.1','--port','18080') -PassThru -WindowStyle Hidden
           try {
@@ -221,9 +221,9 @@ jobs:
             }
           }
 
-          $unicodeDir = Join-Path $env:TEMP 'eltdx 中文路径'
+          $unicodeDir = Join-Path $env:TEMP 'etdx 中文路径'
           New-Item -ItemType Directory -Path $unicodeDir -Force | Out-Null
-          $unicodeExe = Join-Path $unicodeDir 'eltdx.exe'
+          $unicodeExe = Join-Path $unicodeDir 'etdx.exe'
           Copy-Item $exe $unicodeDir
           & $unicodeExe doctor | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "Unicode path check failed" }
@@ -266,7 +266,7 @@ jobs:
           if (-not (Test-Path $failureJson.backup)) {
             $helperLog = ''
             if (Test-Path $failureJson.log) { $helperLog = Get-Content $failureJson.log -Raw }
-            $upgradeFiles = Get-ChildItem (Split-Path $failureJson.status_file) -Filter 'eltdx.*' | ForEach-Object { $_.Name + '=' + $_.Length }
+            $upgradeFiles = Get-ChildItem (Split-Path $failureJson.status_file) -Filter 'etdx.*' | ForEach-Object { $_.Name + '=' + $_.Length }
             throw "Failed upgrade did not retain a backup. Files: $($upgradeFiles -join ', '). Log: $helperLog"
           }
           try {
@@ -296,7 +296,7 @@ jobs:
           if (-not $installed) {
             $helperLog = ''
             if (Test-Path $successJson.log) { $helperLog = Get-Content $successJson.log -Raw }
-            $upgradeFiles = Get-ChildItem (Split-Path $successJson.status_file) -Filter 'eltdx.*' | ForEach-Object { $_.Name + '=' + $_.Length }
+            $upgradeFiles = Get-ChildItem (Split-Path $successJson.status_file) -Filter 'etdx.*' | ForEach-Object { $_.Name + '=' + $_.Length }
             throw "Upgrade helper did not replace the executable. Status: $successStatus. Hash: $installedHash. Files: $($upgradeFiles -join ', '). Log: $helperLog"
           }
           if ($successStatus -ne 'success') { throw "Upgrade helper reported '$successStatus' after replacing the executable" }
@@ -307,18 +307,18 @@ jobs:
         shell: pwsh
         run: |
           $version = $env:workspace_version
-          $exe = Join-Path $PWD "target\x86_64-pc-windows-msvc\release\eltdx.exe"
+          $exe = Join-Path $PWD "target\x86_64-pc-windows-msvc\release\etdx.exe"
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          $asset = "dist\eltdx-$version-windows-x86_64.exe"
+          $asset = "dist\etdx-$version-windows-x86_64.exe"
           Copy-Item $exe $asset
           $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  eltdx-$version-windows-x86_64.exe" | Set-Content 'dist\SHA256SUMS-windows-exe.txt' -Encoding ascii
+          "$hash  etdx-$version-windows-x86_64.exe" | Set-Content 'dist\SHA256SUMS-windows-exe.txt' -Encoding ascii
           "packaged $asset ($((Get-Item $asset).Length) bytes)"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: eltdx-windows-x86_64
+          name: etdx-windows-x86_64
           path: |
             dist/*.exe
             dist/SHA256SUMS-windows-exe.txt

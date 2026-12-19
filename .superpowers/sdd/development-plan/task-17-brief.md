@@ -13,7 +13,7 @@ New SDK `src/services/{resources,company_info,session,health}.rs`, `src/stats.rs
 - Stats preserves source/date;95%/same-main-date belongs T18 helper, not raw stats parser.
 - Company section byte offsets/GBK separately covered; HQ company info !=HTTP F10.
 - Public-client nonempty query/pagination/fault close source in hq_loopback, not internal Engine-only test.
-- Deferred `cargo test -p eltdx --test resources --test company_info --test stats --test hq_loopback --locked`.
+- Deferred `cargo test -p etdx --test resources --test company_info --test stats --test hq_loopback --locked`.
 
 ## Exact boundaries
 

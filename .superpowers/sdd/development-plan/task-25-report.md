@@ -74,15 +74,15 @@ T26 owns board aggregation and ranking compositions, complete download compositi
 
 ## Exact Stage B seams and evidence gaps
 
-Stage A files here are deliberately not registered by `crates/eltdx/src/lib.rs`; `Cargo.toml` features are also untouched. Stage B registration/owner work must update those root surfaces and add MAC owner/profile/session modules, configuration, endpoints and methods. The MAC owner must consume these pure codecs via the shared operation/runtime gates, use an explicit MAC profile, execute bounded three-step setup with `OptionalReply`, and publish only after validated setup. The MAC-EX owner must create a new MAC-EX profile connection, send 0x2454 before Ready, reject invalid/negative login at `Handshake` with Connection/Protocol classification, and use EX wire machinery only through the approved EX integration seam. First-byte MAC-to-EX rewrite must leave all subsequent packet bytes untouched. No test establishes a late optional setup response boundary in this source-only checkpoint.
+Stage A files here are deliberately not registered by `crates/etdx/src/lib.rs`; `Cargo.toml` features are also untouched. Stage B registration/owner work must update those root surfaces and add MAC owner/profile/session modules, configuration, endpoints and methods. The MAC owner must consume these pure codecs via the shared operation/runtime gates, use an explicit MAC profile, execute bounded three-step setup with `OptionalReply`, and publish only after validated setup. The MAC-EX owner must create a new MAC-EX profile connection, send 0x2454 before Ready, reject invalid/negative login at `Handshake` with Connection/Protocol classification, and use EX wire machinery only through the approved EX integration seam. First-byte MAC-to-EX rewrite must leave all subsequent packet bytes untouched. No test establishes a late optional setup response boundary in this source-only checkpoint.
 
 Evidence gaps remain for MAC setup optional-response boundaries and the login handshake success/negative payload; actual frame sequence/association and decompression policy; source-confirmed market-specific value units; the hash algorithm; 0x1218 JSON payload details; full response parser contracts for tick charts, symbol info, board and resource methods; and network behavior. The new response codec set is therefore preparatory rather than complete coverage of all simple method results. Do not infer A-share units or claim login from Python's leniency. The MAC-EX `all_transactions` accepted market set and the 50-page/90,000-row operation cap belong to Stage B/T26 coordination, not the pure route helper.
 
-The files staged for the next integration are `crates/eltdx/src/mac/{mod.rs,bitmap.rs,commands.rs,models.rs,routing.rs}`, `crates/eltdx/tests/mac_wire.rs`, and this report. `mod.rs` remains internal and unreferenced from the crate root until the controller grants Stage B GO. T24's `ex/` tree is a dependency, not an additional copy site. T26 additions belong in the separately owned MAC services and EX catalog paths; T27 changes belong in the Python bridge paths under `src/eltdx/mac` and `src/eltdx/ex`.
+The files staged for the next integration are `crates/etdx/src/mac/{mod.rs,bitmap.rs,commands.rs,models.rs,routing.rs}`, `crates/etdx/tests/mac_wire.rs`, and this report. `mod.rs` remains internal and unreferenced from the crate root until the controller grants Stage B GO. T24's `ex/` tree is a dependency, not an additional copy site. T26 additions belong in the separately owned MAC services and EX catalog paths; T27 changes belong in the Python bridge paths under `src/etdx/mac` and `src/etdx/ex`.
 
 ## Authored source cases
 
-`crates/eltdx/tests/mac_wire.rs` authors literal cases for (1) legal unknown bits between known slots and reserved bits 151/159, (2) deduplicated selections and 0x122C rejection of bit 128 while allowing 127, (3) exact request envelope bytes, 16-byte header parsing and truncated/half bar response rejection, (4) bit-identical seconds-period bar time and negative-zero float bits, (5) exact seven-field MAC-EX defaults, HK stock versus HK futures route, raw HK price/nature and missing trade count, (6) checked MAC market/code boundaries, and (7) signed i32 raw slot interpretation. These tests are source only.
+`crates/etdx/tests/mac_wire.rs` authors literal cases for (1) legal unknown bits between known slots and reserved bits 151/159, (2) deduplicated selections and 0x122C rejection of bit 128 while allowing 127, (3) exact request envelope bytes, 16-byte header parsing and truncated/half bar response rejection, (4) bit-identical seconds-period bar time and negative-zero float bits, (5) exact seven-field MAC-EX defaults, HK stock versus HK futures route, raw HK price/nature and missing trade count, (6) checked MAC market/code boundaries, and (7) signed i32 raw slot interpretation. These tests are source only.
 
 ## Self-review and execution status
 
@@ -324,7 +324,7 @@ Server bad dates retain observations plus diagnostics. Other simple methods'
 last-response meta is observable through diagnostics.latest_meta.
 
 Registered mac module in lib.rs behind existing mac=[ex]. Replaced the three
-path-included MAC source suites with imports from actual public eltdx::mac;
+path-included MAC source suites with imports from actual public etdx::mac;
 private owner/profile modules are no longer cloned into integration crates.
 Authored5 public mac_session source functions: lazy independent build/shared
 close; required three-step setup/nonempty known+unknown quote/raw provenance;

@@ -16,7 +16,7 @@ New/complete `src/f10/{client,fields,news}.rs`, focused query/endpoint/model sub
 
 ## Authored evidence
 
-Author a static route case for each registry method plus closed branches, comparing exact Entry and ordered typed params/defaults with source values; test request ordering/types rather than reproducing implementation constants. Cases include all dynamic table/column collisions, exact large numbers, second news set, BOM/nonobject errors, report dependencies under one deadline/cancel, legacy BRK.B/HK/ignored args/extra differences, finite pagination and historical-flow date/window slicing. No golden regeneration to conceal changed behavior. Deferred `cargo test -p eltdx --features f10 --test f10_results --test f10_routes --locked`.
+Author a static route case for each registry method plus closed branches, comparing exact Entry and ordered typed params/defaults with source values; test request ordering/types rather than reproducing implementation constants. Cases include all dynamic table/column collisions, exact large numbers, second news set, BOM/nonobject errors, report dependencies under one deadline/cancel, legacy BRK.B/HK/ignored args/extra differences, finite pagination and historical-flow date/window slicing. No golden regeneration to conceal changed behavior. Deferred `cargo test -p etdx --features f10 --test f10_results --test f10_routes --locked`.
 
 ## Workflow/report
 

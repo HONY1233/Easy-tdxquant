@@ -4,7 +4,7 @@
 
 ## 示例如何进入实际编译
 
-权威文本为本目录的 `examples-hq.md`、`examples-f10.md`、`examples-offline.md`、`examples-ex.md`、`examples-mac.md` 与 `examples-serde.md`。它们逐字复制到 `crates/eltdx/src/guide/{hq,f10,offline,ex,mac,serde}.md`，由 crate 的 `include_str!` 文档属性收录；可选域仅在相应 feature 下收录。`src/**` 已纳入 SDK 归档，因此离开仓库打包解包后仍能编译这些示例。
+权威文本为本目录的 `examples-hq.md`、`examples-f10.md`、`examples-offline.md`、`examples-ex.md`、`examples-mac.md` 与 `examples-serde.md`。它们逐字复制到 `crates/etdx/src/guide/{hq,f10,offline,ex,mac,serde}.md`，由 crate 的 `include_str!` 文档属性收录；可选域仅在相应 feature 下收录。`src/**` 已纳入 SDK 归档，因此离开仓库打包解包后仍能编译这些示例。
 
 现有 `check_release_metadata.py` 增加六对文档的字节一致性检查，另继续检查完整 Python 包内 docs mirror。它只检查同步，不宣称示例覆盖或可编译。stage131 的 Windows Rust1.89/1.100 platform matrices 已执行最小/default/serde/f10/full 严格 doctest 和 rustdoc；stage132 的解包归档consumer也编译了候选包并运行11种公开模式。正式metadata/MkDocs/site-local-links门禁仍需在stage132的新增记录后重跑。
 
@@ -14,7 +14,7 @@
 
 ## 18 个公开 service
 
-测试路径以下均相对 `crates/eltdx/tests/`；右栏为源码中的真实函数名。某一正常用例不替代分域索引中完整的边界、失败、取消、单位和来源合同。
+测试路径以下均相对 `crates/etdx/tests/`；右栏为源码中的真实函数名。某一正常用例不替代分域索引中完整的边界、失败、取消、单位和来源合同。
 
 | Service / feature | 示例的实际调用 | 非空回环源码与关键观察 |
 | --- | --- | --- |

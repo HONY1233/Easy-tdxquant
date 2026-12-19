@@ -27,7 +27,7 @@ T19 final source handoff. Only then start unified verification and repairs.
 
 Base1c28931. Extended the actual standalone consumer at
  tests/consumers/python-wheel/consumer.py using only stdlib and installed
-public eltdx imports. Three independent loopback TCP sources now author exact
+public etdx imports. Three independent loopback TCP sources now author exact
 request bytes and fragmented responses. EX covers92-byte setup, nonempty
 markets/count/instrument info/five-level quote and exact raw rows. MAC covers
 all3 setup exchanges, custom selected quotes with an unknown legal slot and
@@ -146,8 +146,8 @@ owners and old high-level handles. No test/build/collection/network/dependency/
 compiler/AST/format/diff-check execution. All signatures and behavior still
 require final verification after the entire source gate.
 
-Files: crates/eltdx/src/{session.rs,__python_compat.rs,
-__python_compat/extension.rs}, crates/eltdx-python/src/{extension_lifecycle.rs,
+Files: crates/etdx/src/{session.rs,__python_compat.rs,
+__python_compat/extension.rs}, crates/etdx-python/src/{extension_lifecycle.rs,
 extension_transport.rs,extension_management.rs,lib.rs}, Python EX/MAC transport,
 new contract source, report/progress/status/plan and mirrors. Counts remain25
 source-complete/2 partial(T19/T27)/3 unstarted(T28-T30), goal active unlimited.
@@ -181,8 +181,8 @@ public Python test-function sources(1 parametrized) and1 shared Rust case.
 Fifteen extension contract files total329 public Python function sources;
 none collected/compiled/executed. Static reads/diffs only, no verification.
 
-Files: crates/eltdx-python/src/{extension_probe.rs,lib.rs},
-crates/eltdx/src/ex/{legacy.rs,hosts.rs}, src/eltdx/{ex/transport/sync.py,
+Files: crates/etdx-python/src/{extension_probe.rs,lib.rs},
+crates/etdx/src/ex/{legacy.rs,hosts.rs}, src/etdx/{ex/transport/sync.py,
 mac/transport.py}, tests/test_native_extension_probe_contract.py and recovery
 docs/mirrors. Counts25 source-complete/2 partial(T19/T27)/3 unstarted(T28-T30).
 Next: native owner/generation lifecycle and explicit custom transport scope;
@@ -225,8 +225,8 @@ best-host timing, live host selection and probe callable capture. Fourteen
 new extension contract files now contain308 public function sources. All
 remain uncollected/uncompiled/unexecuted; ordinary source review only.
 
-Files: crates/eltdx-python/src/{extension_management.rs,lib.rs},
-src/eltdx/{ex/client.py,ex/mac_client.py,mac/client.py}, the new contract file,
+Files: crates/etdx-python/src/{extension_management.rs,lib.rs},
+src/etdx/{ex/client.py,ex/mac_client.py,mac/client.py}, the new contract file,
 canonical report/progress/status/plan and status/plan package mirrors.
 Next: actual transport probe/rank functions; native owner/generation lifecycle;
 models/enums/presets/export inventory; actual public-symbol/source/fixture
@@ -829,9 +829,9 @@ Python star expansion edge errors must be assessed at final execution;
 production MAC optional-frame boundaries/MAC-EX login proof still absent.
 No production ACK was invented. Runtime/native ABI issues remain deferred.
 
-Files: crates/eltdx-python/{Cargo.toml,src/lib.rs,src/extension_bitmap.rs},
-crates/eltdx/src/mac/{bitmap,enums}.rs, src/eltdx/mac/{bitmap,client}.py,
-tests/test_native_extension_contract.py, crates/eltdx/tests/mac_routing.rs,
+Files: crates/etdx-python/{Cargo.toml,src/lib.rs,src/extension_bitmap.rs},
+crates/etdx/src/mac/{bitmap,enums}.rs, src/etdx/mac/{bitmap,client}.py,
+tests/test_native_extension_contract.py, crates/etdx/tests/mac_routing.rs,
 canonical progress/status/plan and their package mirrors. Recovery commit
 contains exact file changes; its SHA is recorded by the following stage.
 

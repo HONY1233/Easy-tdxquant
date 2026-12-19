@@ -4,11 +4,11 @@
 
 ## 两个独立入口
 
-Rust 用户依赖 `eltdx` crate，按功能启用 `f10`、`offline`；调用不经过 Python。Python 用户继续安装 Python 包，使用原来的公开方法和 Python 模型；发行 wheel 内的原生模块调用共享 Rust 实现。普通 wheel 消费环境无需 Rust 工具链。是否满足这些安装承诺由 T28/T29 的独立环境执行证据确认。
+Rust 用户依赖 `etdx` crate，按功能启用 `f10`、`offline`；调用不经过 Python。Python 用户继续安装 Python 包，使用原来的公开方法和 Python 模型；发行 wheel 内的原生模块调用共享 Rust 实现。普通 wheel 消费环境无需 Rust 工具链。是否满足这些安装承诺由 T28/T29 的独立环境执行证据确认。
 
 ```mermaid
 flowchart TD
-    R[Rust 应用] --> S[eltdx 公开 Rust 服务]
+    R[Rust 应用] --> S[etdx 公开 Rust 服务]
     P[Python 应用] --> F[原公开 Python facade]
     F --> B[PyO3 兼容绑定]
     S --> C[共享请求模板、解析与组合算法]
@@ -32,7 +32,7 @@ Python 的 `params/call`、HTTP、自定义资源客户端、Path、Struct、解
 | 本地文件、日线/分钟/EX 日线、写入、GBBQ、板块 | `offline/` | `offline_paths/bars/write/gbbq/blocks.rs` | `offline` |
 | 财报列表、DAT、ZIP、本地与 HQ 下载 | `offline/financial.rs`、`financial.rs`、共享资源下载 | `offline_financial.rs` | `offline` |
 
-表中的绑定文件均位于 `crates/eltdx-python/src/`；Rust 实现路径相对 `crates/eltdx/src/`。默认 HQ-only helper 保持默认 feature 可用。F10 helper 缺少 `f10` 时不暴露该方法，不通过 Python 或另一传输在运行时补齐。
+表中的绑定文件均位于 `crates/etdx-python/src/`；Rust 实现路径相对 `crates/etdx/src/`。默认 HQ-only helper 保持默认 feature 可用。F10 helper 缺少 `f10` 时不暴露该方法，不通过 Python 或另一传输在运行时补齐。
 
 ## 必需与可选来源
 
@@ -75,10 +75,10 @@ Rust 跨源请求共用一个父 operation：owner admission、绝对总期限�
 | `tests/contracts/test_sdk_money_flow_history_bridge.py` | 参数/constructor 捕获、完整反转、私有切片、raw 和错误次序 |
 | `tests/test_native_offline_contract.py` | 路径、各类 bar/append、GBBQ、blocks、模型及自定义对象 |
 | `tests/test_native_financial_contract.py` | DAT/ZIP/本地/HQ 组合、原限额、parser/model/exception hooks |
-| `crates/eltdx/tests/f10_*.rs`、`helpers.rs` | 具名入口 HTTP、字面量请求清单、typed 结果、owner/预算/失败 |
-| `crates/eltdx/tests/offline_*.rs`、`gbbq.rs`、`financial*.rs` | 文件、位级保真、ZIP、HQ 资源、完整性及取消/期限 |
+| `crates/etdx/tests/f10_*.rs`、`helpers.rs` | 具名入口 HTTP、字面量请求清单、typed 结果、owner/预算/失败 |
+| `crates/etdx/tests/offline_*.rs`、`gbbq.rs`、`financial*.rs` | 文件、位级保真、ZIP、HQ 资源、完整性及取消/期限 |
 
-独立 Rust consumer 的 `f10` 模式只依赖 std + eltdx，实际发送六个字面量期望 HTTP 请求，覆盖 generic/named/index/topics/compare、raw/status、共享关闭和 HQ 不启动。`offline` 模式覆盖 daily roundtrip/append/tail 和 industry；`financial` 模式用手写 ZIP/DAT 经过真实 HQ list/archive 下载。单文件 wheel consumer 用 stdlib 和已安装公开包提供对应覆盖，并保留 forbidden-root/no-toolchain 和产物 hash 证据入口。
+独立 Rust consumer 的 `f10` 模式只依赖 std + etdx，实际发送六个字面量期望 HTTP 请求，覆盖 generic/named/index/topics/compare、raw/status、共享关闭和 HQ 不启动。`offline` 模式覆盖 daily roundtrip/append/tail 和 industry；`financial` 模式用手写 ZIP/DAT 经过真实 HQ list/archive 下载。单文件 wheel consumer 用 stdlib 和已安装公开包提供对应覆盖，并保留 forbidden-root/no-toolchain 和产物 hash 证据入口。
 
 消费者源码位于 `tests/consumers/rust-sdk/` 与 `tests/consumers/python-wheel/`，其 README 给出最终阶段命令。仍须复制到仓库外，在无 Python 的 Rust 环境和无 Rust 构建工具的 wheel 环境分别执行，记录源码 SHA、工具链、feature、平台、产物和日志 hash。源码 path consumer 不足以证明包内容或平台支持。
 

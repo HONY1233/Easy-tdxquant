@@ -104,7 +104,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p artifacts/no-python
-          docker run --rm -e ELTDX_IMPLEMENTATION_COMPLETE=yes \
+          docker run --rm -e ETDX_IMPLEMENTATION_COMPLETE=yes \
             -v "$GITHUB_WORKSPACE:/source:ro" \
             -v "$GITHUB_WORKSPACE/artifacts/no-python:/evidence" \
             rust:1.89.0-slim-bookworm bash -c \
@@ -123,7 +123,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install 1.89.0 --profile minimal
-      - run: cargo +1.89.0 test -p eltdx-runtime --features loom --locked
+      - run: cargo +1.89.0 test -p etdx-runtime --features loom --locked
 
   archive-consumer:
     if: github.event_name == 'push' || inputs.implementation-complete

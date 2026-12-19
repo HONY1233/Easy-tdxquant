@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from eltdx import _native
+from etdx import _native
 
 from loopback_support import (
     ScriptedServer,

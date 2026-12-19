@@ -11,6 +11,6 @@ All four original Important findings ADDRESSED:
 
 ## New Important finding in fix diff
 
-`crates/eltdx/src/operation_tests.rs:216` calls `commit_with_clock` on the value returned by `authorization.reserve`, which is `Box<dyn ReservedAttempt>`. The trait exposes start/start_before only; commit_with_clock belongs to concrete Reservation. Construct a concrete mutable test reservation or add a narrow test-only concrete helper. This is a source type-check defect, not an executed compiler result.
+`crates/etdx/src/operation_tests.rs:216` calls `commit_with_clock` on the value returned by `authorization.reserve`, which is `Box<dyn ReservedAttempt>`. The trait exposes start/start_before only; commit_with_clock belongs to concrete Reservation. Construct a concrete mutable test reservation or add a narrow test-only concrete helper. This is a source type-check defect, not an executed compiler result.
 
 Round verdict: Needs fixes. No new Critical or Minor findings. No out-of-scope blockers. Reviewer read the supplied diff and expanded cut-off affected functions only.

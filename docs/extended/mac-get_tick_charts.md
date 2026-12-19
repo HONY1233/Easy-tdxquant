@@ -34,7 +34,7 @@ MacClient.get_stock_minute_time_hist(market: int, code: str, date: int | None=No
 示例代码用于展示调用方式。
 
 ```python
-from eltdx.mac import MacClient
+from etdx.mac import MacClient
 
 with MacClient() as client:
     result = client.get_tick_charts(0, "000001", days=5)
@@ -86,7 +86,7 @@ get_stock_minute_time_hist 是完全相同的别名。days 的协议范围为 1.
 
 ## 来源与相关文档
 
-签名与行为依据当前仓库 `src/eltdx/mac/client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
+签名与行为依据当前仓库 `src/etdx/mac/client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
 
 - [完整接口索引](README.md)
 - [枚举与字段位图](枚举与字段位图.md)

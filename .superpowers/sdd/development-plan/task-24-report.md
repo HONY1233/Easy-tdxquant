@@ -37,7 +37,7 @@ the final implementation seams, source cases, example and domain handoff.
   Race cases use channels/barriers, not sleep-based readiness assertions.
   Existing Stage A `ex_wire` carries literal requests and exhaustive pure frame
   fragmentation/sequence-wrap/schema/time/config cases.
-- Added `examples/ex_query.rs`, required only feature ex, using std+eltdx and
+- Added `examples/ex_query.rs`, required only feature ex, using std+etdx and
   an explicit numeric endpoint; it reads markets/one directory page and closes
   even if the business operation returns an error. Example is not compiled/run.
 - Added/mirrored `docs/rust-sdk/ex-implementation-index.md` with complete
@@ -117,15 +117,15 @@ Review base: controller-authorized `b6e4beb`. The shared worktree advanced while
 
 Only new owned code paths were authored:
 
-- `crates/eltdx/src/ex/mod.rs`: pure module organization and EX error context helpers; no owner/session facade.
-- `crates/eltdx/src/ex/query.rs`: checked market/code/identity/period/category and command-specific query values.
-- `crates/eltdx/src/ex/models.rs`: immutable raw/native DTOs, shared ResultMeta alias, raw projection, page result integration seam.
-- `crates/eltdx/src/ex/time.rs`: Gregorian/packed-minute/daily decoding, dated rollover, synthetic close provenance, TimeOfDay.
-- `crates/eltdx/src/ex/frame.rs`: fixed setup, 16-byte header, bounded exact zlib decode, incremental one-frame accumulator, association inputs, pure session sequence lease, explicit EX/MAC-EX profile choice.
-- `crates/eltdx/src/ex/commands.rs`: all eleven request encoders and response decoders.
-- `crates/eltdx/src/ex/hosts.rs`: numeric candidates, strict host parsing, probe/discovery values, immutable snapshots, pure ranking.
-- `crates/eltdx/src/ex/config.rs`: explicit config sources/load/save and immutable EX configuration.
-- `crates/eltdx/tests/ex_wire.rs`: unexecuted source cases.
+- `crates/etdx/src/ex/mod.rs`: pure module organization and EX error context helpers; no owner/session facade.
+- `crates/etdx/src/ex/query.rs`: checked market/code/identity/period/category and command-specific query values.
+- `crates/etdx/src/ex/models.rs`: immutable raw/native DTOs, shared ResultMeta alias, raw projection, page result integration seam.
+- `crates/etdx/src/ex/time.rs`: Gregorian/packed-minute/daily decoding, dated rollover, synthetic close provenance, TimeOfDay.
+- `crates/etdx/src/ex/frame.rs`: fixed setup, 16-byte header, bounded exact zlib decode, incremental one-frame accumulator, association inputs, pure session sequence lease, explicit EX/MAC-EX profile choice.
+- `crates/etdx/src/ex/commands.rs`: all eleven request encoders and response decoders.
+- `crates/etdx/src/ex/hosts.rs`: numeric candidates, strict host parsing, probe/discovery values, immutable snapshots, pure ranking.
+- `crates/etdx/src/ex/config.rs`: explicit config sources/load/save and immutable EX configuration.
+- `crates/etdx/tests/ex_wire.rs`: unexecuted source cases.
 
 This report is the only additional task-owned documentation path. No Cargo manifest/lock, root lib, shared types, owner, operation, runtime, metadata, Python, controller progress, or status file was edited by this task. No session.rs or ex_session.rs was added because that would imply the Stage B transport surface.
 

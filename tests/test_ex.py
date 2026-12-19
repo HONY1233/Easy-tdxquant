@@ -1,4 +1,4 @@
-"""eltdx.ex（扩展行情 EX 协议栈，同步版）测试。"""
+"""etdx.ex（扩展行情 EX 协议栈，同步版）测试。"""
 
 from __future__ import annotations
 
@@ -9,35 +9,35 @@ import zlib
 
 import pytest
 
-from eltdx.ex._hk_transaction import (
+from etdx.ex._hk_transaction import (
     _fetch_all_hk_transactions_sync,
     _fetch_hk_transactions_sync,
     is_hk_stock_market,
 )
-from eltdx.ex.client import ExTdxClient
-from eltdx.ex.commands.base import BaseCommand
-from eltdx.ex.commands.get_history_bars_range import GetExHistoryInstrumentBarsRangeCmd
-from eltdx.ex.commands.get_instrument_bars import GetExInstrumentBarsCmd
-from eltdx.ex.commands.get_instrument_count import GetExInstrumentCountCmd
-from eltdx.ex.commands.get_instrument_info import GetExInstrumentInfoCmd
-from eltdx.ex.commands.get_instrument_quote import GetExInstrumentQuoteCmd
-from eltdx.ex.commands.get_instrument_quote_list import GetExInstrumentQuoteListCmd
-from eltdx.ex.commands.get_markets import GetExMarketsCmd
-from eltdx.ex.commands.get_minute_time import (
+from etdx.ex.client import ExTdxClient
+from etdx.ex.commands.base import BaseCommand
+from etdx.ex.commands.get_history_bars_range import GetExHistoryInstrumentBarsRangeCmd
+from etdx.ex.commands.get_instrument_bars import GetExInstrumentBarsCmd
+from etdx.ex.commands.get_instrument_count import GetExInstrumentCountCmd
+from etdx.ex.commands.get_instrument_info import GetExInstrumentInfoCmd
+from etdx.ex.commands.get_instrument_quote import GetExInstrumentQuoteCmd
+from etdx.ex.commands.get_instrument_quote_list import GetExInstrumentQuoteListCmd
+from etdx.ex.commands.get_markets import GetExMarketsCmd
+from etdx.ex.commands.get_minute_time import (
     GetExHistoryMinuteTimeDataCmd,
     GetExMinuteTimeDataCmd,
 )
-from eltdx.ex.commands.get_transaction import (
+from etdx.ex.commands.get_transaction import (
     GetExHistoryTransactionDataCmd,
     GetExTransactionDataCmd,
 )
-from eltdx.ex.commands.login import MacExLoginCmd
-from eltdx.ex.frame import HEADER_SIZE, decompress_body, encode_header, parse_header
-from eltdx.protocol.decompress import MAX_FRAME_UNZIPPED_BYTES
-from eltdx.ex.models import ExInstrumentInfo, ExMarketInfo, ExTransactionRecord
-from eltdx.ex.transport import sync as sync_mod
-from eltdx.ex.transport.sync import ExTdxConnection
-from eltdx.exceptions import ProtocolError, TransportError
+from etdx.ex.commands.login import MacExLoginCmd
+from etdx.ex.frame import HEADER_SIZE, decompress_body, encode_header, parse_header
+from etdx.protocol.decompress import MAX_FRAME_UNZIPPED_BYTES
+from etdx.ex.models import ExInstrumentInfo, ExMarketInfo, ExTransactionRecord
+from etdx.ex.transport import sync as sync_mod
+from etdx.ex.transport.sync import ExTdxConnection
+from etdx.exceptions import ProtocolError, TransportError
 
 # ── 帧编解码 ──────────────────────────────────────────────────────────────
 
@@ -612,7 +612,7 @@ def test_history_range_seqid_never_uses_zero() -> None:
 
 
 def test_connect_sends_92byte_setup_and_drains_reply(monkeypatch: pytest.MonkeyPatch) -> None:
-    from eltdx.ex.transport.sync import _EX_SETUP_PKG
+    from etdx.ex.transport.sync import _EX_SETUP_PKG
 
     setup_frame = _frame(b"S" * 299)
     fake = FakeSocket([setup_frame[:HEADER_SIZE], setup_frame[HEADER_SIZE:]])
@@ -680,8 +680,8 @@ def test_mac_ex_mode_skips_setup(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_default_probe_command_is_markets() -> None:
-    from eltdx.ex.commands.get_markets import GetExMarketsCmd
-    from eltdx.ex.transport.sync import default_probe_command
+    from etdx.ex.commands.get_markets import GetExMarketsCmd
+    from etdx.ex.transport.sync import default_probe_command
 
     cmd = default_probe_command()
     assert isinstance(cmd, GetExMarketsCmd)

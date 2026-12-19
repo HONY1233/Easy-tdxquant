@@ -48,7 +48,7 @@
 真实 `7709` 行情客户端。默认创建时不进行候选主站测速，使用默认连接配置；显式设置 `host` / `hosts` 可指定节点，设置 `probe_hosts=True` 才会测速并缓存排名。测速不建立业务连接或握手。进入 `with`、手动 `connect()` 或首次普通请求时建立普通池连接；集合竞价和资金流向各自在首次请求时建立专用池连接，并按 `heartbeat_interval` 自动保活。同一客户端生命周期内不重复测速；内存及自定义非池化 transport 不触发测速。
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3) as client:
     quote = client.helpers.full_quotes("sz000001")
@@ -907,7 +907,7 @@ if not flow.records:
 
 历史日资金流向，走 7615 TQLEX 的 `CWServ.tdxf10_gg_sj` 区间通道（`{"Params": ["zjlx_sj", code, str(days), code]}`，代码取 `split_code(code)[2]` 的 6 位部分）。`days` 只接受 `3` / `5` / `10` / `20` / `60`，其它值抛 `ValueError`；`start` / `count` 是拿到响应后的客户端切片，`count` 上限 800；`batch_size` 只影响传代码序列时的并发。
 
-传单个代码返回 `FundFlowRangeSeries`（定义在 `eltdx.models.money_flow`，已由 `eltdx.models` 导出），字段为 `code` / `days` / `codes` / `rows` / `raw_payload`，并提供 `count` 属性（切片后的行数）；传代码列表返回 `dict[str, FundFlowRangeSeries]`，键为规范化后的完整代码。
+传单个代码返回 `FundFlowRangeSeries`（定义在 `etdx.models.money_flow`，已由 `etdx.models` 导出），字段为 `code` / `days` / `codes` / `rows` / `raw_payload`，并提供 `count` 属性（切片后的行数）；传代码列表返回 `dict[str, FundFlowRangeSeries]`，键为规范化后的完整代码。
 
 ```python
 series = client.money_flow.history("688004", days=60)
@@ -1156,7 +1156,7 @@ client.workdays.range("2026-05-01", "2026-05-31")
 把 dataclass 模型、日期、bytes、列表、字典转成适合 JSON 的结构或字符串。
 
 ```python
-from eltdx import to_json, to_jsonable
+from etdx import to_json, to_jsonable
 
 data = to_jsonable(client.helpers.full_quotes("sz000001"))
 text = to_json(data, indent=2)

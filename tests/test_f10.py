@@ -6,10 +6,10 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Barrier, BrokenBarrierError, Thread
 
-from eltdx import F10Client, TdxClient
-from eltdx.exceptions import ProtocolError
-from eltdx.f10 import parse_tqlex_response
-from eltdx.f10.fields import describe_field_notes, describe_fields, field_labels_for
+from etdx import F10Client, TdxClient
+from etdx.exceptions import ProtocolError
+from etdx.f10 import parse_tqlex_response
+from etdx.f10.fields import describe_field_notes, describe_fields, field_labels_for
 
 
 @pytest.mark.parametrize("use_proxy", [False, True])
@@ -84,7 +84,7 @@ def test_f10_ipv4_requests_are_concurrent_and_leave_dns_unchanged(monkeypatch, u
 
 @pytest.mark.parametrize("scenario", ["ipv4", "fallback", "ipv6_only", "all_fail", "empty"])
 def test_f10_address_order_and_connection_cleanup(monkeypatch, scenario):
-    from eltdx.f10._http import _connect_ipv4_first
+    from etdx.f10._http import _connect_ipv4_first
 
     v6 = (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 7615, 0, 0))
     v4a = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.2", 7615))
@@ -132,7 +132,7 @@ def test_f10_address_order_and_connection_cleanup(monkeypatch, scenario):
 
 def test_f10_system_order_opt_out(monkeypatch):
     from io import BytesIO
-    from eltdx.f10 import client as module
+    from etdx.f10 import client as module
 
     calls = []
 
@@ -153,7 +153,7 @@ def test_f10_system_order_opt_out(monkeypatch):
 def test_f10_https_retains_sni_and_certificate_checks(monkeypatch):
     import ssl
     from unittest.mock import Mock
-    from eltdx.f10._http import _IPv4HTTPSConnection
+    from etdx.f10._http import _IPv4HTTPSConnection
 
     connection = _IPv4HTTPSConnection("f10.test", timeout=2)
     assert connection._context.check_hostname

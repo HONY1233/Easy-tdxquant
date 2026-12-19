@@ -3,8 +3,8 @@ from __future__ import annotations
 from datetime import date, datetime
 from types import SimpleNamespace
 
-from eltdx import HelperApi
-from eltdx.models import (
+from etdx import HelperApi
+from etdx.models import (
     CategoryQuotePage,
     CategoryQuoteRecord,
     HandshakeInfo,
@@ -171,7 +171,7 @@ def test_common_a_share_helpers_and_rank() -> None:
 
 
 def test_daily_price_limits_apply_same_day_ex_right_event_and_use_current_st_rule() -> None:
-    from eltdx.helpers.core import _build_daily_price_limit
+    from etdx.helpers.core import _build_daily_price_limit
 
     security = _security("sh600000", "ST浦发")
     event = SimpleNamespace(c1_value=0.0, c2_value=25.0, c3_value=0.0, c4_value=2.0)

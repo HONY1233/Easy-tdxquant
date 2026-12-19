@@ -1,22 +1,22 @@
 [workspace]
 resolver = "2"
 members = [
-  "crates/eltdx",
-  "crates/eltdx-app",
-  "crates/eltdx-tools",
-  "crates/eltdx-protocol",
-  "crates/eltdx-runtime",
-  "crates/eltdx-store",
-  "crates/eltdx-console",
-  "crates/eltdx-python",
+  "crates/etdx",
+  "crates/etdx-app",
+  "crates/etdx-tools",
+  "crates/etdx-protocol",
+  "crates/etdx-runtime",
+  "crates/etdx-store",
+  "crates/etdx-console",
+  "crates/etdx-python",
 ]
 
 [workspace.package]
-version = "3.6.0"
+version = "3.3.8"
 edition = "2021"
 rust-version = "1.89"
 license-file = "LICENSE"
-repository = "https://github.com/electkismet/eltdx"
+repository = "https://github.com/HONY1233/Easy-tdxquant"
 
 [workspace.dependencies]
 bytes = "=1.12.1"

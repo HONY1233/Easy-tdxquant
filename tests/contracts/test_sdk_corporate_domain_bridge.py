@@ -5,10 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.api.corporate import CorporateApi
-from eltdx.exceptions import MissingCodesError, MissingCodesWarning, ProtocolError
-from eltdx.models import CapitalChangeBatch, CapitalChangeBlock, FinanceBatch
-from eltdx.transport import PooledSocketTransport, SocketTransport
+from etdx.api.corporate import CorporateApi
+from etdx.exceptions import MissingCodesError, MissingCodesWarning, ProtocolError
+from etdx.models import CapitalChangeBatch, CapitalChangeBlock, FinanceBatch
+from etdx.transport import PooledSocketTransport, SocketTransport
 
 
 CODE = "sh" + str(600_001)

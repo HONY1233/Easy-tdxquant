@@ -13,8 +13,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).parents[2]
-RESPONSE = ROOT / "crates" / "eltdx-python" / "src" / "response.rs"
-TRADES = ROOT / "crates" / "eltdx-protocol" / "src" / "commands" / "trades.rs"
+RESPONSE = ROOT / "crates" / "etdx-python" / "src" / "response.rs"
+TRADES = ROOT / "crates" / "etdx-protocol" / "src" / "commands" / "trades.rs"
 
 EXPECTED_TAGS = {
     "heartbeat",
@@ -142,7 +142,7 @@ def test_response_tags_are_exhaustive() -> None:
 
 def test_response_tuple_shapes_and_raw_policy_are_frozen() -> None:
     source = RESPONSE.read_text(encoding="utf-8")
-    model_root = ROOT / "src" / "eltdx" / "models"
+    model_root = ROOT / "src" / "etdx" / "models"
     for model_name, expected_count in EXPECTED_MODEL_FIELDS.items():
         actual_count = _dataclass_field_counts(model_root / MODEL_FILES[model_name])[model_name]
         assert actual_count == expected_count
@@ -164,7 +164,7 @@ def test_response_tuple_shapes_and_raw_policy_are_frozen() -> None:
 
 def test_hot_record_dtos_use_flat_fixed_stride_aggregates() -> None:
     response_source = RESPONSE.read_text(encoding="utf-8")
-    models_source = (ROOT / "src" / "eltdx" / "_native_models.py").read_text(
+    models_source = (ROOT / "src" / "etdx" / "_native_models.py").read_text(
         encoding="utf-8"
     )
     level_body = response_source.split("fn level", 1)[1].split("\nfn ", 1)[0]

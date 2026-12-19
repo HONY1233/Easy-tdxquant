@@ -3,9 +3,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.api import bars, corporate, delisted_bars, minutes, money_flow, trades
-from eltdx.models import CapitalChangeBatch, CapitalChangeBlock, MoneyFlowBatch, MoneyFlowBlock
-from eltdx.transport.native import native_module
+from etdx.api import bars, corporate, delisted_bars, minutes, money_flow, trades
+from etdx.models import CapitalChangeBatch, CapitalChangeBlock, MoneyFlowBatch, MoneyFlowBlock
+from etdx.transport.native import native_module
 
 CODE = "sh" + str(600_001)
 OTHER = "sh" + str(600_002)

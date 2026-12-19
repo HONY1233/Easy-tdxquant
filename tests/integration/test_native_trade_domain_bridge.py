@@ -9,14 +9,14 @@ import time
 
 import pytest
 
-from eltdx import _native_models
-from eltdx.api.trades import TradeApi
-from eltdx.client import TdxClient
-from eltdx.exceptions import ProtocolError
-from eltdx.protocol.commands import parse_command_response
-from eltdx.protocol.frame import ResponseFrame
-from eltdx.transport import PooledSocketTransport, SocketTransport
-from eltdx.transport.native import call_native, native_module
+from etdx import _native_models
+from etdx.api.trades import TradeApi
+from etdx.client import TdxClient
+from etdx.exceptions import ProtocolError
+from etdx.protocol.commands import parse_command_response
+from etdx.protocol.frame import ResponseFrame
+from etdx.transport import PooledSocketTransport, SocketTransport
+from etdx.transport.native import call_native, native_module
 
 from loopback_support import ScriptedServer, answer_handshake, read_request, response_bytes, wait_for_peer_close
 

@@ -62,7 +62,7 @@ def _png_text_chunks(path: Path) -> list[bytes]:
 
 def _mirror_errors() -> list[str]:
     source = ROOT / "docs"
-    mirror = ROOT / "src" / "eltdx" / "docs"
+    mirror = ROOT / "src" / "etdx" / "docs"
     source_files = {
         path.relative_to(source): path for path in source.rglob("*") if path.is_file()
     }
@@ -84,7 +84,7 @@ def _sdk_guide_errors() -> list[str]:
     errors = []
     for domain in ("hq", "f10", "offline", "ex", "mac", "serde"):
         source = ROOT / "docs" / "rust-sdk" / f"examples-{domain}.md"
-        included = ROOT / "crates" / "eltdx" / "src" / "guide" / f"{domain}.md"
+        included = ROOT / "crates" / "etdx" / "src" / "guide" / f"{domain}.md"
         try:
             same = source.read_bytes() == included.read_bytes()
         except OSError as error:
@@ -112,7 +112,7 @@ def check(
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     if (
         'dynamic = ["version"]' not in pyproject
-        or 'module-name = "eltdx._native"' not in pyproject
+        or 'module-name = "etdx._native"' not in pyproject
     ):
         errors.append("pyproject does not use dynamic native package versioning")
     development_status = (
@@ -135,11 +135,11 @@ def check(
         if not path.is_file() or needle not in path.read_text(encoding="utf-8"):
             errors.append(f"{relative} does not contain {needle!r}")
     if not IS_PRERELEASE:
-        banner = ROOT / ".github" / "assets" / f"eltdx-readme-banner-v{TARGET_PYTHON_VERSION}.png"
-        keyword = b"eltdx_release\x00" + TARGET_PYTHON_VERSION.encode("ascii")
+        banner = ROOT / ".github" / "assets" / f"etdx-readme-banner-v{TARGET_PYTHON_VERSION}.png"
+        keyword = b"etdx_release\x00" + TARGET_PYTHON_VERSION.encode("ascii")
         if not banner.is_file() or keyword not in _png_text_chunks(banner):
             errors.append(
-                f"README banner lacks eltdx_release={TARGET_PYTHON_VERSION} PNG metadata"
+                f"README banner lacks etdx_release={TARGET_PYTHON_VERSION} PNG metadata"
             )
     errors.extend(_mirror_errors())
     errors.extend(_sdk_guide_errors())

@@ -1,6 +1,6 @@
 """扩展行情主机列表的用户可覆盖配置层（环境变量 / 用户配置文件）。
 
-全部离线：不触网，用 ``ELTDX_DATA_DIR`` 指向临时目录做隔离。
+全部离线：不触网，用 ``ETDX_DATA_DIR`` 指向临时目录做隔离。
 """
 
 from __future__ import annotations
@@ -9,8 +9,8 @@ import json
 
 import pytest
 
-from eltdx.ex import client as ex_client
-from eltdx.ex.hosts import (
+from etdx.ex import client as ex_client
+from etdx.ex.hosts import (
     DEFAULT_EX_HOSTS,
     DEFAULT_EX_PORT,
     EX_HOSTS_ENV,
@@ -30,7 +30,7 @@ from eltdx.ex.hosts import (
 def isolated_data_dir(tmp_path, monkeypatch):
     """把用户数据目录隔离到临时目录，并清空可能存在的环境变量。"""
 
-    monkeypatch.setenv("ELTDX_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ETDX_DATA_DIR", str(tmp_path))
     monkeypatch.delenv(EX_HOSTS_ENV, raising=False)
     return tmp_path
 

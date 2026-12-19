@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.helpers.core import HelperApi
-from eltdx.helpers.market import FundFlow, classify_fund_flow, fetch_today_fund_flow
-from eltdx.models import QuoteLevel, QuoteRefreshRecord, QuoteSnapshot, TradeTick
+from etdx.helpers.core import HelperApi
+from etdx.helpers.market import FundFlow, classify_fund_flow, fetch_today_fund_flow
+from etdx.models import QuoteLevel, QuoteRefreshRecord, QuoteSnapshot, TradeTick
 
 CODE = "sh" + str(600_001)
 
@@ -214,7 +214,7 @@ def test_rank_invalid_count_is_rejected_before_client_access():
 
 
 def test_rank_custom_count_arithmetic_and_numeric_projection_hooks(monkeypatch):
-    from eltdx.helpers import core
+    from etdx.helpers import core
 
     seen = []
     client = _Client(quotes=SimpleNamespace(list_by_category=lambda *args, **kwargs:

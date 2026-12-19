@@ -32,7 +32,7 @@ hide:
 ## 示例
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3) as client:
     rows = client.helpers.latest_st()

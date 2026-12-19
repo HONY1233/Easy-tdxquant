@@ -1,6 +1,6 @@
 {
   "$type": "dataclass",
-  "module": "eltdx.models.resource",
+  "module": "etdx.models.resource",
   "qualname": "FileContentChunk",
   "fields": [
     [

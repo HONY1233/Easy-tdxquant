@@ -33,7 +33,7 @@ MacExClient.goods_transaction_all(market: int, code: str, query_date: date | Non
 
 ```python
 from datetime import date
-from eltdx.ex import MacExClient
+from etdx.ex import MacExClient
 
 with MacExClient() as client:
     result = client.goods_transaction_all(31, "00700", query_date=date(2026, 10, 29))
@@ -59,7 +59,7 @@ with MacExClient() as client:
 
 ## 来源与相关文档
 
-签名与行为依据当前仓库 `src/eltdx/ex/mac_client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
+签名与行为依据当前仓库 `src/etdx/ex/mac_client.py` 及对应命令解析器；本页未标注实测的市场覆盖不作线上成功承诺。
 
 - [完整接口索引](README.md)
 - [枚举与字段位图](枚举与字段位图.md)

@@ -1,8 +1,8 @@
-# eltdx 1.0 产品说明
+# etdx 1.0 产品说明
 
 ## 一句话定位
 
-`eltdx` 是一个面向通达信数据源的 Python 客户端：`7709` 负责行情数据，`7615` 负责 F10 / 资料数据。
+`etdx` 是一个面向通达信数据源的 Python 客户端：`7709` 负责行情数据，`7615` 负责 F10 / 资料数据。
 
 ## 目标用户
 
@@ -14,7 +14,7 @@
 
 ## 核心价值
 
-| 问题 | eltdx 的处理方式 |
+| 问题 | etdx 的处理方式 |
 | --- | --- |
 | 底层协议是二进制 TCP 帧，直接用起来不直观 | 对外提供 `client.quotes`、`client.bars`、`client.minutes` 等业务 API |
 | 命令号很多，记忆成本高 | 命令号集中放在 `protocol.commands`，业务代码不直接依赖 `0x054c` |
@@ -41,14 +41,14 @@
 | 指数成份股、指数跟踪产品、近期新股 | `client.f10` / `client.helpers` | `7615/TQLEX` |
 | 订阅式实时行情回调 | `client.quotes.subscribe` | `0x0547` + 推送队列 |
 | 常用场景组合调用（含 21 个短线指标） | `client.helpers` | 组合 7709 / F10 |
-| MCP 工具服务 | `eltdx-mcp` | 组合 7709 / F10 |
+| MCP 工具服务 | `etdx-mcp` | 组合 7709 / F10 |
 
 ## 对外 API 风格
 
 使用者按业务调用。真实 7709 主站连接使用：
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient(timeout=3) as client:
     count = client.codes.count("sz")
@@ -88,7 +88,7 @@ with TdxClient(timeout=3) as client:
 开发和测试时可以使用内存 transport：
 
 ```python
-from eltdx import TdxClient
+from etdx import TdxClient
 
 with TdxClient.in_memory() as client:
     request = client.codes.count("sz")
@@ -98,7 +98,7 @@ with TdxClient.in_memory() as client:
 底层命令号仍然保留，可以用于调试和追溯：
 
 ```python
-from eltdx.protocol import COMMANDS
+from etdx.protocol import COMMANDS
 
 print(COMMANDS["snapshots"].hex)  # 0x054c
 ```
@@ -106,7 +106,7 @@ print(COMMANDS["snapshots"].hex)  # 0x054c
 支持 MCP 的客户端可以启动工具服务：
 
 ```bash
-eltdx-mcp
+etdx-mcp
 ```
 
 ## 1.0 能力状态

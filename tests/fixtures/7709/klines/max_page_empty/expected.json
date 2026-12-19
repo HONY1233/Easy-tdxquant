@@ -1,6 +1,6 @@
 {
   "$type": "dataclass",
-  "module": "eltdx.models.kline",
+  "module": "etdx.models.kline",
   "qualname": "KlineSeries",
   "fields": [
     [

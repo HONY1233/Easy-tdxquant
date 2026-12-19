@@ -4,7 +4,7 @@ Read this first: requirements authority is `docs/rust-sdk/development-plan.md` T
 
 ## Exact plan scope
 
-Modify `crates/eltdx-python/Cargo.toml` and binding `lib/request/response/transport`, add `service.rs`. Modify Python `src/eltdx/api/{quotes,codes}.py` and `client.py`; author `tests/contracts/test_sdk_quote_bridge.py` and necessary domain compatibility source cases.
+Modify `crates/etdx-python/Cargo.toml` and binding `lib/request/response/transport`, add `service.rs`. Modify Python `src/etdx/api/{quotes,codes}.py` and `client.py`; author `tests/contracts/test_sdk_quote_bridge.py` and necessary domain compatibility source cases.
 
 Native service calls SDK's hidden compatibility bridge into the shared Rust domain algorithm and returns the original tuple/dataclass projection. Keep Python aliases, exception mapping and per-request timing.
 
@@ -15,7 +15,7 @@ Native service calls SDK's hidden compatibility bridge into the shared Rust doma
 
 ## Binding contracts
 
-Use `eltdx::__python_compat`, no private crate visibility tricks. Normal Rust client has no legacy switch; legacy generation is distinct and owns its existing transport/domain gates. Python has original startup timing then per-wire timeout; no new total 8s/32-extra cap/65535 input restriction or Rust cursor semantics imposed. One shared codes/quotes algorithm; facade should perform input/model/error compatibility only. Do not call public Rust strict methods then undo errors or results in Python.
+Use `etdx::__python_compat`, no private crate visibility tricks. Normal Rust client has no legacy switch; legacy generation is distinct and owns its existing transport/domain gates. Python has original startup timing then per-wire timeout; no new total 8s/32-extra cap/65535 input restriction or Rust cursor semantics imposed. One shared codes/quotes algorithm; facade should perform input/model/error compatibility only. Do not call public Rust strict methods then undo errors or results in Python.
 
 Reuse the existing Python ABI conversion once. Preserve model constructors, list versus tuple versus dict, raw_payload/record_hex rules and QuoteSnapshot original unknown/tail fields, price resolver and metadata-prefetch semantics. Additional protocol raw preservation fields from T09 are internal only, not added Python dataclass fields. Category count/sort and lenient code aliases preserve old acceptance and error precedence. Snapshot singleton absence produces original MissingCodesError or one MissingCodesWarning and shortened ordered rows in skip mode; corrupted records, extra unknown IDs and timeout remain real failures. COMP-028 duplicate occurrences A/B/A must retain distinct 10/12 A values when returned independently.
 

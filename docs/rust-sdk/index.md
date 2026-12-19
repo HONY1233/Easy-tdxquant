@@ -10,8 +10,8 @@
 
 | 使用者 | 只需要安装什么 | 不需要额外安装什么 |
 | --- | --- | --- |
-| Rust 项目 | 在 `Cargo.toml` 添加 `eltdx` crate，由 Cargo 构建 | Python、Python `eltdx` 包、PyO3运行环境 |
-| Python 项目 | `pip install eltdx`，安装与平台匹配的预编译 wheel | Rust工具链、另一个Cargo库、单独的本地服务 |
+| Rust 项目 | 在 `Cargo.toml` 添加 `etdx` crate，由 Cargo 构建 | Python、Python `etdx` 包、PyO3运行环境 |
+| Python 项目 | `pip install easy-tdxquant`，安装与平台匹配的预编译 wheel | Rust工具链、另一个Cargo库、单独的本地服务 |
 
 共享的是维护者仓库里的 Rust 源码。Rust 库直接包含它；Python wheel 内包含由这些源码编译出的 native 扩展。**普通用户不需要把两个产品都安装。** Rust SDK 的注册表包尚未发布，本表描述目标交付方式，不表示现在已经能从注册表安装新SDK。
 
@@ -65,8 +65,8 @@ Python 从源码安装、为暂未提供wheel的平台自行构建，以及参�
 
 ## 核心决策
 
-1. 新增 `crates/eltdx`，同时承担稳定 Rust API 和共享业务实现，初期不再增加独立的“业务核心 crate”。
-2. 保留 `eltdx-protocol`、`eltdx-runtime` 的已有基础；`eltdx-python` 逐业务域改为调用 `eltdx`。
+1. 新增 `crates/etdx`，同时承担稳定 Rust API 和共享业务实现，初期不再增加独立的“业务核心 crate”。
+2. 保留 `etdx-protocol`、`etdx-runtime` 的已有基础；`etdx-python` 逐业务域改为调用 `etdx`。
 3. 首先交付同步 SDK。真正的异步 API 单独实施，必须设计 Future 取消和资源交接。
 4. 新 SDK 使用显式元数据上下文，不依赖进程级价格精度缓存。
 5. 新 Rust 入口的每次高层操作共享总期限、取消信号和有限重试预算；Python 兼容入口保留原逐请求超时和重试范围，通过执行策略共用业务算法。

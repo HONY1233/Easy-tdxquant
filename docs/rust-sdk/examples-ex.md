@@ -7,8 +7,8 @@
 调用者先以 `ExClient::builder().with_endpoints(...)` 配置明确数字端点，再将 client 借给查询函数；EX 使用自身握手和会话，不把它与 HQ 的 market ID、metadata 或连接混用。
 
 ```no_run
-use eltdx::{OperationOptions, Result};
-use eltdx::ex::{ExClient, InstrumentsQuery};
+use etdx::{OperationOptions, Result};
+use etdx::ex::{ExClient, InstrumentsQuery};
 fn directory(client: &ExClient, options: &OperationOptions) -> Result<()> {
     let markets = client.markets(options)?;
     println!("{markets:?}");

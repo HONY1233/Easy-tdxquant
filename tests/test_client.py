@@ -5,12 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from eltdx import Client, HelperApi, TdxClient, __version__, to_json, to_jsonable
-from eltdx import WorkdayService
-from eltdx.api import ping
-from eltdx import hosts as hosts_module
-from eltdx import client as client_module
-from eltdx.hosts import (
+from etdx import Client, HelperApi, TdxClient, __version__, to_json, to_jsonable
+from etdx import WorkdayService
+from etdx.api import ping
+from etdx import hosts as hosts_module
+from etdx import client as client_module
+from etdx.hosts import (
     DEFAULT_HOSTS,
     FALLBACK_HOSTS,
     HostProbeResult,
@@ -22,17 +22,17 @@ from eltdx.hosts import (
     rank_hosts_from_cache,
     server_ranking_path,
 )
-from eltdx.protocol.constants import TYPE_REFRESH_STREAM
-from eltdx.protocol import COMMANDS, decode, encode, required_commands
-from eltdx.transport import InMemoryTransport, PooledSocketTransport, SocketTransport
-from eltdx.transport import pool as pool_module
-from eltdx.transport.pool import validate_pool_size
-from eltdx.models import QuoteLevel, QuoteRefreshPage, QuoteRefreshRecord, QuoteSnapshot
+from etdx.protocol.constants import TYPE_REFRESH_STREAM
+from etdx.protocol import COMMANDS, decode, encode, required_commands
+from etdx.transport import InMemoryTransport, PooledSocketTransport, SocketTransport
+from etdx.transport import pool as pool_module
+from etdx.transport.pool import validate_pool_size
+from etdx.models import QuoteLevel, QuoteRefreshPage, QuoteRefreshRecord, QuoteSnapshot
 
 
 @pytest.fixture(autouse=True)
 def local_probe_results(tmp_path, monkeypatch):
-    monkeypatch.setenv("ELTDX_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ETDX_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(
         hosts_module, "probe_host",
         lambda host, **kwargs: HostProbeResult(host=host, ok=True, latency_ms=1.0),
@@ -391,7 +391,7 @@ def test_in_memory_auctions_keep_the_supplied_transport():
 
 
 def test_probe_hosts_persists_ranking_for_next_process(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("ELTDX_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ETDX_DATA_DIR", str(tmp_path))
     latencies = {
         "127.0.0.1:7709": 30.0,
         "127.0.0.2:7709": 10.0,
@@ -642,7 +642,7 @@ def test_new_binary_client_entrypoints_keep_exact_payloads() -> None:
 
 
 def test_trade_apis_accept_code_sequences_and_return_code_maps() -> None:
-    from eltdx.models import TradePage
+    from etdx.models import TradePage
 
     calls = []
 
@@ -877,7 +877,7 @@ def test_quote_depth_uses_refresh_interface() -> None:
 
 
 def test_code_filters_use_security_categories() -> None:
-    from eltdx.models import SecurityCode
+    from etdx.models import SecurityCode
 
     def item(exchange: str, code: str, category: str) -> SecurityCode:
         return SecurityCode(
@@ -928,7 +928,7 @@ def test_code_filters_use_security_categories() -> None:
 
 
 def test_code_api_requests_current_data() -> None:
-    from eltdx.models import SecurityCode
+    from etdx.models import SecurityCode
 
     def item(exchange: str, code: str) -> SecurityCode:
         return SecurityCode(
@@ -1085,7 +1085,7 @@ def test_capital_changes_forwards_include_raw() -> None:
 
 
 def test_money_flow_accepts_multiple_codes_and_uses_pool_concurrency() -> None:
-    from eltdx.models import MoneyFlowBatch, MoneyFlowBlock
+    from etdx.models import MoneyFlowBatch, MoneyFlowBlock
 
     class FakeTransport:
         pool_size = 2
@@ -1133,7 +1133,7 @@ def test_money_flow_batch_size_is_validated(batch_size) -> None:
 
 
 def test_money_flow_block_provides_returned_period_totals() -> None:
-    from eltdx.models import MoneyFlowBlock, MoneyFlowDaily
+    from etdx.models import MoneyFlowBlock, MoneyFlowDaily
 
     record = MoneyFlowDaily(
         20260831,
@@ -1156,7 +1156,7 @@ def test_money_flow_block_provides_returned_period_totals() -> None:
 
 
 def test_capital_changes_batches_200_codes_and_uses_pool_concurrency() -> None:
-    from eltdx.models import CapitalChangeBatch, CapitalChangeBlock
+    from etdx.models import CapitalChangeBatch, CapitalChangeBlock
 
     class FakeTransport:
         pool_size = 3
@@ -1208,7 +1208,7 @@ def test_capital_changes_batches_200_codes_and_uses_pool_concurrency() -> None:
 
 
 def test_capital_changes_defaults_to_75_and_accepts_custom_batch_size() -> None:
-    from eltdx.models import CapitalChangeBatch, CapitalChangeBlock
+    from etdx.models import CapitalChangeBatch, CapitalChangeBlock
 
     class FakeTransport:
         pool_size = 1
@@ -1256,7 +1256,7 @@ def test_capital_change_batch_size_is_validated(batch_size) -> None:
 
 
 def test_adjustment_factors_batch_reuses_capital_change_batches() -> None:
-    from eltdx.models import (
+    from etdx.models import (
         AdjustmentFactorBatch,
         CapitalChangeBatch,
         CapitalChangeBlock,
@@ -1297,7 +1297,7 @@ def test_adjustment_factors_batch_reuses_capital_change_batches() -> None:
 
 
 def test_capital_changes_continues_after_server_response_prefix() -> None:
-    from eltdx.models import CapitalChangeBatch, CapitalChangeBlock
+    from etdx.models import CapitalChangeBatch, CapitalChangeBlock
 
     class FakeTransport:
         pool_size = 1
@@ -1351,7 +1351,7 @@ def test_removed_corporate_helpers_stay_removed() -> None:
 
 
 def test_helper_finance_cache_and_clear_cache() -> None:
-    from eltdx.models import FinanceBatch
+    from etdx.models import FinanceBatch
 
     class FakeTransport:
         def __init__(self) -> None:
@@ -1428,7 +1428,7 @@ def test_workday_service_weekday_fallback() -> None:
 
 
 def test_workday_service_uses_client_daily_bars() -> None:
-    from eltdx.models import KlineBar, KlineSeries
+    from etdx.models import KlineBar, KlineSeries
 
     def bar(day: date) -> KlineBar:
         return KlineBar(
@@ -1494,7 +1494,7 @@ def test_workday_service_uses_client_daily_bars() -> None:
 
 
 def test_corporate_adjustment_factors_use_only_capital_changes() -> None:
-    from eltdx.models import CapitalChangeBlock, CapitalChangeRecord
+    from etdx.models import CapitalChangeBlock, CapitalChangeRecord
 
     def record(category: int, when: date, c1: float, c2: float, c3: float, c4: float):
         return CapitalChangeRecord(
@@ -1581,7 +1581,7 @@ def test_corporate_adjustment_factors_use_only_capital_changes() -> None:
     )
     assert all_events.count == 3
 
-    from eltdx.equity import build_adjustment_factor_response
+    from etdx.equity import build_adjustment_factor_response
 
     same_day_changes = replace(
         changes,
@@ -1623,7 +1623,7 @@ def test_corporate_adjustment_factors_use_only_capital_changes() -> None:
 
 
 def test_trades_all_pages_until_short_page() -> None:
-    from eltdx.models import TradePage, TradeTick
+    from etdx.models import TradePage, TradeTick
 
     tick = TradeTick(
         index=0,
@@ -1675,7 +1675,7 @@ def test_trades_all_pages_until_short_page() -> None:
 def test_trades_all_pages_restore_chronological_order_without_renumbering_source_indexes() -> (
     None
 ):
-    from eltdx.models import TradePage, TradeTick
+    from etdx.models import TradePage, TradeTick
 
     template = TradeTick(
         index=0,
@@ -1766,7 +1766,7 @@ def test_trades_all_pages_restore_chronological_order_without_renumbering_source
 
 
 def test_trades_all_history_uses_server_page_limit_without_losing_early_ticks() -> None:
-    from eltdx.models import TradePage, TradeTick
+    from etdx.models import TradePage, TradeTick
 
     regular = TradeTick(
         index=0,
@@ -1833,7 +1833,7 @@ def test_trades_all_history_uses_server_page_limit_without_losing_early_ticks() 
 
 
 def test_trade_event_specific_helpers_split_today_and_history_sources() -> None:
-    from eltdx.models import TradePage, TradeTick
+    from etdx.models import TradePage, TradeTick
 
     tick = TradeTick(
         index=0,
@@ -1890,7 +1890,7 @@ def test_trade_event_specific_helpers_split_today_and_history_sources() -> None:
 
 
 def test_trade_event_specific_helpers_return_none_when_no_opening_match() -> None:
-    from eltdx.models import TradePage
+    from etdx.models import TradePage
 
     class FakeTransport:
         def connect(self) -> None:
@@ -1938,7 +1938,7 @@ def test_auction_series_forwards_optional_trading_date() -> None:
 
 
 def test_trade_event_specific_helpers_paginate_to_opening_match() -> None:
-    from eltdx.models import TradePage, TradeTick
+    from etdx.models import TradePage, TradeTick
 
     regular = TradeTick(
         index=0,
@@ -2010,7 +2010,7 @@ def test_trade_event_specific_helpers_paginate_to_opening_match() -> None:
 
 
 def test_trade_page_keeps_snapshot_and_opening_match_properties() -> None:
-    from eltdx.models import TradePage, TradeTick
+    from etdx.models import TradePage, TradeTick
 
     snapshot = TradeTick(
         index=0,
@@ -2120,7 +2120,7 @@ def test_trade_page_keeps_snapshot_and_opening_match_properties() -> None:
 
 
 def test_trade_page_has_more_until_an_empty_page_confirms_completion() -> None:
-    from eltdx.models import TradePage, TradeTick
+    from etdx.models import TradePage, TradeTick
 
     tick = TradeTick(
         index=0,
@@ -2145,7 +2145,7 @@ def test_trade_page_has_more_until_an_empty_page_confirms_completion() -> None:
 
 
 def test_json_helpers_handle_models_and_bytes() -> None:
-    from eltdx.models import QuoteLevel
+    from etdx.models import QuoteLevel
 
     value = {
         "date": date(2026, 5, 20),
@@ -2193,7 +2193,7 @@ def test_codes_all_pages_until_short_page() -> None:
 def test_bars_all_pages_until_short_page() -> None:
     from datetime import datetime
 
-    from eltdx.models import KlineSeries
+    from etdx.models import KlineSeries
 
     total = 5
 
@@ -2256,7 +2256,7 @@ def test_server_page_limits_are_validated_before_request() -> None:
 
 
 def test_finance_batch_field_filter_is_local() -> None:
-    from eltdx.models import FinanceBatch, FinanceRecord
+    from etdx.models import FinanceBatch, FinanceRecord
 
     class FakeTransport:
         def connect(self) -> None:
@@ -2337,8 +2337,8 @@ class _MissingBatchTransport:
 
     def execute(self, command, payload):
         import struct
-        from eltdx.protocol import ResponseFrame, decode_response, parse_command_response
-        from eltdx.protocol.unit import split_code
+        from etdx.protocol import ResponseFrame, decode_response, parse_command_response
+        from etdx.protocol.unit import split_code
 
         codes = payload["codes"]
         self.requests.append(list(codes))
@@ -2369,8 +2369,8 @@ class _MissingBatchTransport:
 
 
 def _batch_api(transport, kind):
-    from eltdx.api.corporate import CorporateApi
-    from eltdx.api.quotes import QuoteApi
+    from etdx.api.corporate import CorporateApi
+    from etdx.api.quotes import QuoteApi
 
     return CorporateApi(transport).finance_batch if kind == "finance" else QuoteApi(transport).get_snapshots
 
@@ -2378,7 +2378,7 @@ def _batch_api(transport, kind):
 @pytest.mark.parametrize("kind", ["finance", "snapshot"])
 @pytest.mark.parametrize("position", [0, 4, 9])
 def test_batch_skip_isolates_missing_code_preserving_good_records(kind, position):
-    from eltdx.exceptions import MissingCodesWarning
+    from etdx.exceptions import MissingCodesWarning
 
     codes = [f"sh{600000 + i:06d}" for i in range(10)]
     missing = codes[position]
@@ -2393,7 +2393,7 @@ def test_batch_skip_isolates_missing_code_preserving_good_records(kind, position
 
 @pytest.mark.parametrize("kind", ["finance", "snapshot"])
 def test_batch_default_raises_with_all_confirmed_missing_codes(kind):
-    from eltdx.exceptions import MissingCodesError
+    from etdx.exceptions import MissingCodesError
 
     codes = ["sh600000", "sh600001", "sh600002", "sh600003"]
     with pytest.raises(MissingCodesError) as caught:
@@ -2403,7 +2403,7 @@ def test_batch_default_raises_with_all_confirmed_missing_codes(kind):
 
 @pytest.mark.parametrize("kind", ["finance", "snapshot"])
 def test_batch_skip_single_missing_returns_empty_with_warning(kind):
-    from eltdx.exceptions import MissingCodesWarning
+    from etdx.exceptions import MissingCodesWarning
 
     with pytest.warns(MissingCodesWarning):
         result = _batch_api(_MissingBatchTransport(["sh600000"]), kind)(["sh600000"], on_missing="skip")
@@ -2412,7 +2412,7 @@ def test_batch_skip_single_missing_returns_empty_with_warning(kind):
 
 @pytest.mark.parametrize("kind", ["finance", "snapshot"])
 def test_batch_transport_error_is_never_split_or_suppressed(kind):
-    from eltdx.exceptions import ResponseTimeoutError
+    from etdx.exceptions import ResponseTimeoutError
 
     transport = _MissingBatchTransport(error=ResponseTimeoutError("timed out"))
     with pytest.raises(ResponseTimeoutError, match="timed out"):
@@ -2421,7 +2421,7 @@ def test_batch_transport_error_is_never_split_or_suppressed(kind):
 
 
 def test_finance_corrupt_single_record_is_not_treated_as_missing():
-    from eltdx.exceptions import ProtocolError
+    from etdx.exceptions import ProtocolError
 
     transport = _MissingBatchTransport(["sh600000"], corrupt_single=True)
     with pytest.raises(ProtocolError, match="finance"):
@@ -2429,7 +2429,7 @@ def test_finance_corrupt_single_record_is_not_treated_as_missing():
 
 
 def test_snapshot_corrupt_single_marker_is_not_treated_as_missing():
-    from eltdx.exceptions import ProtocolError
+    from etdx.exceptions import ProtocolError
 
     transport = _MissingBatchTransport(error=ProtocolError("snapshot record marker not found: sh600000"))
     with pytest.raises(ProtocolError, match="marker"):
@@ -2438,8 +2438,8 @@ def test_snapshot_corrupt_single_marker_is_not_treated_as_missing():
 
 
 def test_snapshot_skip_does_not_swallow_garbage_after_zero_count():
-    from eltdx.exceptions import ProtocolError
-    from eltdx.protocol import ResponseFrame, parse_command_response
+    from etdx.exceptions import ProtocolError
+    from etdx.protocol import ResponseFrame, parse_command_response
 
     class CorruptEmptyTransport:
         def execute(self, command, payload):
@@ -2462,7 +2462,7 @@ def test_healthy_batch_requires_only_one_request(kind):
 
 @pytest.mark.parametrize("kind", ["finance", "snapshot"])
 def test_batch_recovery_preserves_duplicate_input_codes(kind):
-    from eltdx.exceptions import MissingCodesWarning
+    from etdx.exceptions import MissingCodesWarning
 
     transport = _MissingBatchTransport(["sh600002"])
     with pytest.warns(MissingCodesWarning, match="sh600002"):
@@ -2472,7 +2472,7 @@ def test_batch_recovery_preserves_duplicate_input_codes(kind):
 
 
 def test_finance_missing_policy_preserves_local_field_filter():
-    from eltdx.exceptions import MissingCodesWarning
+    from etdx.exceptions import MissingCodesWarning
 
     with pytest.warns(MissingCodesWarning, match="sh600002"):
         result = _batch_api(_MissingBatchTransport(["sh600002"]), "finance")(
@@ -2482,7 +2482,7 @@ def test_finance_missing_policy_preserves_local_field_filter():
 
 
 def test_snapshot_foreign_single_reply_does_not_leak_into_partial_results():
-    from eltdx.exceptions import MissingCodesWarning
+    from etdx.exceptions import MissingCodesWarning
 
     transport = _MissingBatchTransport(["sh600002"], foreign_single=True)
     with pytest.warns(MissingCodesWarning, match="sh600002"):
@@ -2497,7 +2497,7 @@ def test_healthy_finance_include_raw_keeps_original_payload():
 
 @pytest.mark.parametrize("kind", ["finance", "snapshot"])
 def test_batch_recovery_has_a_hard_request_budget(kind):
-    from eltdx.exceptions import ProtocolError
+    from etdx.exceptions import ProtocolError
 
     codes = [f"sh{600000 + i:06d}" for i in range(80)]
     transport = _MissingBatchTransport(codes)
@@ -2508,7 +2508,7 @@ def test_batch_recovery_has_a_hard_request_budget(kind):
 
 @pytest.mark.parametrize("kind", ["finance", "snapshot"])
 def test_batch_recovery_ignores_unrelated_protocol_errors(kind):
-    from eltdx.exceptions import ProtocolError
+    from etdx.exceptions import ProtocolError
 
     transport = _MissingBatchTransport(error=ProtocolError("unrelated decoder error"))
     with pytest.raises(ProtocolError, match="unrelated"):
@@ -2544,8 +2544,8 @@ def test_socket_transport_has_no_legacy_reader_or_socket_owner_paths() -> None:
 
 
 def test_convertible_bond_kline_full_pagination_is_chronological_and_has_no_fake_raw():
-    from eltdx.models import KlineBar, KlineSeries
-    from eltdx.api.bars import BarApi
+    from etdx.models import KlineBar, KlineSeries
+    from etdx.api.bars import BarApi
     def bar(day):
         return KlineBar(datetime(2026, 10, day, 15), 100, 100, 100, 100,
                         100000, 100000, 100000, 100000, None,

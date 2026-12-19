@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import pytest
 
-from eltdx.api.limits import LimitApi
-from eltdx.api.health import ping
-from eltdx.client import TdxClient
-from eltdx.models import SpecialLimitPage, SpecialLimitRecord
-from eltdx.transport import PooledSocketTransport, SocketTransport
+from etdx.api.limits import LimitApi
+from etdx.api.health import ping
+from etdx.client import TdxClient
+from etdx.models import SpecialLimitPage, SpecialLimitRecord
+from etdx.transport import PooledSocketTransport, SocketTransport
 
 
 def _row(number):

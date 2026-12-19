@@ -1,9 +1,9 @@
 Review base: d8574bb Review head: cd6735b
 cd6735b feat(stats): author bounded archive and statistics stage A
  .../sdd/development-plan/task-17-report.md         | 177 +++++++++++
- crates/eltdx/src/archive.rs                        | 268 +++++++++++++++++
- crates/eltdx/src/stats.rs                          | 333 +++++++++++++++++++++
- crates/eltdx/tests/stats.rs                        | 309 +++++++++++++++++++
+ crates/etdx/src/archive.rs                        | 268 +++++++++++++++++
+ crates/etdx/src/stats.rs                          | 333 +++++++++++++++++++++
+ crates/etdx/tests/stats.rs                        | 309 +++++++++++++++++++
  4 files changed, 1087 insertions(+)
 diff --git a/.superpowers/sdd/development-plan/task-17-report.md b/.superpowers/sdd/development-plan/task-17-report.md
 new file mode 100644
@@ -14,8 +14,8 @@ index 0000000..b7ea153
 +# T17 Stage A — bounded archive and source statistics checkpoint
 +
 +Status: **partial T17 implementation only; authored, not executed or validated**.
-+Stage A owns only `crates/eltdx/src/archive.rs`, `crates/eltdx/src/stats.rs`,
-+`crates/eltdx/tests/stats.rs`, and this report. No Stage B public service, Cargo,
++Stage A owns only `crates/etdx/src/archive.rs`, `crates/etdx/src/stats.rs`,
++`crates/etdx/tests/stats.rs`, and this report. No Stage B public service, Cargo,
 +root registration, DTO, Python, shared owner/operation or ledger changes are part
 +of this checkpoint. Reviewed base was d8574bb; the controller's documentation
 +checkpoint bf94f0b was HEAD when authoring began. The commit containing this
@@ -58,8 +58,8 @@ index 0000000..b7ea153
 +## Proposed dependency, exact evidence and unknowns
 +
 +Propose workspace `zip = { version = "=0.6.6", default-features = false,
-+features = ["deflate"] }`; default-HQ `eltdx` must depend on it unconditionally.
-+Also propose direct workspace `crc32fast = "=1.5.0"` and unconditional `eltdx`
++features = ["deflate"] }`; default-HQ `etdx` must depend on it unconditionally.
++Also propose direct workspace `crc32fast = "=1.5.0"` and unconditional `etdx`
 +dependency for independent accumulated CRC. No dependency file was edited.
 +
 +Local source folder search had found no `zip` implementation. The local sparse
@@ -188,11 +188,11 @@ index 0000000..b7ea153
 +implementation and manual source review. Only source reads/writes and ordinary
 +git status/log/add/commit with hooks disabled were used. This is **not full T17
 +completion**, a passing test claim or approval to proceed with Stage B.
-diff --git a/crates/eltdx/src/archive.rs b/crates/eltdx/src/archive.rs
+diff --git a/crates/etdx/src/archive.rs b/crates/etdx/src/archive.rs
 new file mode 100644
 index 0000000..09b9a8a
 --- /dev/null
-+++ b/crates/eltdx/src/archive.rs
++++ b/crates/etdx/src/archive.rs
 @@ -0,0 +1,268 @@
 +//! Internal, in-memory, bounded classic ZIP reader shared by HQ and financial resources.
 +//!
@@ -462,11 +462,11 @@ index 0000000..09b9a8a
 +fn limit(resource: &'static str) -> Error {
 +    Error::new(ErrorKind::LimitExceeded, "ZIP resource limit exceeded").with_context("resource", resource)
 +}
-diff --git a/crates/eltdx/src/stats.rs b/crates/eltdx/src/stats.rs
+diff --git a/crates/etdx/src/stats.rs b/crates/etdx/src/stats.rs
 new file mode 100644
 index 0000000..64f04da
 --- /dev/null
-+++ b/crates/eltdx/src/stats.rs
++++ b/crates/etdx/src/stats.rs
 @@ -0,0 +1,333 @@
 +//! Source-faithful HQ statistics decoding, before public DTO projection.
 +//!
@@ -801,17 +801,17 @@ index 0000000..64f04da
 +fn limit(resource: &'static str) -> Error {
 +    Error::new(ErrorKind::LimitExceeded, "statistics resource limit exceeded").with_context("resource", resource)
 +}
-diff --git a/crates/eltdx/tests/stats.rs b/crates/eltdx/tests/stats.rs
+diff --git a/crates/etdx/tests/stats.rs b/crates/etdx/tests/stats.rs
 new file mode 100644
 index 0000000..9d7f6e7
 --- /dev/null
-+++ b/crates/eltdx/tests/stats.rs
++++ b/crates/etdx/tests/stats.rs
 @@ -0,0 +1,309 @@
 +//! Stage A source cases. Intentionally unexecuted until the T01–T30 validation gate.
 +//! Include private modules so these cases need no temporary public parser API.
 +#![allow(dead_code)]
 +
-+pub use eltdx::error;
++pub use etdx::error;
 +// Temporary fixture implementation of the future crate-private shared GBK seam.
 +// Production integration must use T21's complete source-derived scalar table.
 +mod encoding {
@@ -829,7 +829,7 @@ index 0000000..9d7f6e7
 +mod stats;
 +
 +use std::io::{Cursor, Write};
-+use eltdx::{Error, ErrorKind};
++use etdx::{Error, ErrorKind};
 +use zip::write::FileOptions;
 +use zip::{CompressionMethod, ZipWriter};
 +
@@ -861,7 +861,7 @@ index 0000000..9d7f6e7
 +    parts.join("|")
 +}
 +
-+fn parse(bytes: &[u8]) -> eltdx::Result<stats::ParsedStats> {
++fn parse(bytes: &[u8]) -> etdx::Result<stats::ParsedStats> {
 +    stats::parse_stats_archive(bytes, "tdx://zhb.zip", &mut || Ok(()))
 +}
 +

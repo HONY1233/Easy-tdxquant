@@ -6,7 +6,7 @@ from types import FunctionType, GeneratorType, SimpleNamespace
 
 import pytest
 
-from eltdx.mac import client as mac
+from etdx.mac import client as mac
 
 
 def client_with_boards(boards):

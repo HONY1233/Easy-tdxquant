@@ -4,23 +4,23 @@ Base: 2ac38707f2f48b1a3acd248cf9c5de91f18e3429 Head: 7a85f5c
 5222e60 feat(sdk): add T10 metadata and typed provenance stage A
 fc90734 fix(sdk): address T08 operation review findings
  .../sdd/development-plan/task-10-report.md         |   90 ++
- crates/eltdx/src/client.rs                         |    9 +-
- crates/eltdx/src/config.rs                         |    5 +
- crates/eltdx/src/hq/executor.rs                    |  233 ++++-
- crates/eltdx/src/lib.rs                            |    2 +
- crates/eltdx/src/metadata/loader.rs                |  228 +++++
- crates/eltdx/src/metadata/mod.rs                   |    9 +
- crates/eltdx/src/metadata/precision.rs             |   96 ++
- crates/eltdx/src/metadata/snapshot.rs              |  135 +++
- crates/eltdx/src/metadata/store.rs                 | 1061 ++++++++++++++++++++
- crates/eltdx/src/operation.rs                      |   40 +-
- crates/eltdx/src/session.rs                        |   63 +-
- crates/eltdx/src/types/mod.rs                      |    6 +-
- crates/eltdx/src/types/numeric.rs                  |  191 +++-
- crates/eltdx/src/types/provenance.rs               |  118 +++
- crates/eltdx/src/types/time.rs                     |  118 +++
- crates/eltdx/tests/metadata.rs                     |   19 +
- crates/eltdx/tests/units.rs                        |   70 ++
+ crates/etdx/src/client.rs                         |    9 +-
+ crates/etdx/src/config.rs                         |    5 +
+ crates/etdx/src/hq/executor.rs                    |  233 ++++-
+ crates/etdx/src/lib.rs                            |    2 +
+ crates/etdx/src/metadata/loader.rs                |  228 +++++
+ crates/etdx/src/metadata/mod.rs                   |    9 +
+ crates/etdx/src/metadata/precision.rs             |   96 ++
+ crates/etdx/src/metadata/snapshot.rs              |  135 +++
+ crates/etdx/src/metadata/store.rs                 | 1061 ++++++++++++++++++++
+ crates/etdx/src/operation.rs                      |   40 +-
+ crates/etdx/src/session.rs                        |   63 +-
+ crates/etdx/src/types/mod.rs                      |    6 +-
+ crates/etdx/src/types/numeric.rs                  |  191 +++-
+ crates/etdx/src/types/provenance.rs               |  118 +++
+ crates/etdx/src/types/time.rs                     |  118 +++
+ crates/etdx/tests/metadata.rs                     |   19 +
+ crates/etdx/tests/units.rs                        |   70 ++
  18 files changed, 2465 insertions(+), 28 deletions(-)
 diff --git a/.superpowers/sdd/development-plan/task-10-report.md b/.superpowers/sdd/development-plan/task-10-report.md
 new file mode 100644
@@ -102,11 +102,11 @@ index 0000000..b2ea4a0
 +
 +## Owned files
 +
-+- `crates/eltdx/src/metadata/{mod,loader,precision,snapshot,store}.rs`
-+- `crates/eltdx/src/types/{mod,numeric,provenance,time}.rs`
-+- `crates/eltdx/src/{lib,client,config,session,operation}.rs`
-+- `crates/eltdx/src/hq/executor.rs`
-+- `crates/eltdx/tests/{metadata,units}.rs`
++- `crates/etdx/src/metadata/{mod,loader,precision,snapshot,store}.rs`
++- `crates/etdx/src/types/{mod,numeric,provenance,time}.rs`
++- `crates/etdx/src/{lib,client,config,session,operation}.rs`
++- `crates/etdx/src/hq/executor.rs`
++- `crates/etdx/tests/{metadata,units}.rs`
 +- this report
 +
 +No edits to protocol/runtime, Python bridge, future HQ services, EX/offline domain source, or controller progress/ledger.
@@ -117,11 +117,11 @@ index 0000000..b2ea4a0
 +
 +## No-execution statement
 +
-+No tests, test collection, build, check, clippy, doctest, network probe, compilation, AST validation, formatting or diff checks were run. Work used source/specification reads, source authoring and permitted Git status/log/staging/commit operations with hooks disabled. Deferred acceptance command is `cargo test -p eltdx --test metadata --test units --locked`, alongside controller-selected unit/lifecycle/feature coverage, only after all T01–T30 implementation code is complete and validation is explicitly opened.
-diff --git a/crates/eltdx/src/client.rs b/crates/eltdx/src/client.rs
++No tests, test collection, build, check, clippy, doctest, network probe, compilation, AST validation, formatting or diff checks were run. Work used source/specification reads, source authoring and permitted Git status/log/staging/commit operations with hooks disabled. Deferred acceptance command is `cargo test -p etdx --test metadata --test units --locked`, alongside controller-selected unit/lifecycle/feature coverage, only after all T01–T30 implementation code is complete and validation is explicitly opened.
+diff --git a/crates/etdx/src/client.rs b/crates/etdx/src/client.rs
 index 2283825..0c42fb3 100644
---- a/crates/eltdx/src/client.rs
-+++ b/crates/eltdx/src/client.rs
+--- a/crates/etdx/src/client.rs
++++ b/crates/etdx/src/client.rs
 @@ -16,24 +16,30 @@ pub struct ClientBuilder {
  impl ClientBuilder {
      pub fn new() -> Self {
@@ -183,10 +183,10 @@ index 2283825..0c42fb3 100644
      fn default() -> Self {
          Self::new()
      }
-diff --git a/crates/eltdx/src/config.rs b/crates/eltdx/src/config.rs
+diff --git a/crates/etdx/src/config.rs b/crates/etdx/src/config.rs
 index 64b3ab6..3a24d21 100644
---- a/crates/eltdx/src/config.rs
-+++ b/crates/eltdx/src/config.rs
+--- a/crates/etdx/src/config.rs
++++ b/crates/etdx/src/config.rs
 @@ -1,31 +1,33 @@
  use std::net::SocketAddr;
  use std::num::NonZeroU32;
@@ -287,18 +287,18 @@ index 64b3ab6..3a24d21 100644
      }
  }
  
-diff --git a/crates/eltdx/src/hq/executor.rs b/crates/eltdx/src/hq/executor.rs
+diff --git a/crates/etdx/src/hq/executor.rs b/crates/etdx/src/hq/executor.rs
 index 6f7ff2a..bfbc3bf 100644
---- a/crates/eltdx/src/hq/executor.rs
-+++ b/crates/eltdx/src/hq/executor.rs
+--- a/crates/etdx/src/hq/executor.rs
++++ b/crates/etdx/src/hq/executor.rs
 @@ -1,23 +1,25 @@
  use std::sync::Arc;
 -use std::time::Instant;
 +use std::time::{Duration, Instant};
  
- use eltdx_protocol::CommandRequest;
- use eltdx_runtime::engine::{Engine, PendingPoll, PendingRawExecution, PinHandle, SIGNAL_POLL_INTERVAL};
- use eltdx_runtime::execution::RawReply;
+ use etdx_protocol::CommandRequest;
+ use etdx_runtime::engine::{Engine, PendingPoll, PendingRawExecution, PinHandle, SIGNAL_POLL_INTERVAL};
+ use etdx_runtime::execution::RawReply;
  
  use crate::config::ClientConfig;
  use crate::error::{Error, ErrorKind, Result, TimeoutPhase};
@@ -423,7 +423,7 @@ index 6f7ff2a..bfbc3bf 100644
 +        validate_request_precision(&snapshot, std::slice::from_ref(&raw.request))?;
 +        let decoded = super::decode::decode_reply(raw, context.raw(), snapshot.as_ref()).map_err(|error| {
 +            let kind = match &error {
-+                eltdx_protocol::ProtocolError::InvalidData { context: "price precision", .. } => ErrorKind::MetadataUnavailable,
++                etdx_protocol::ProtocolError::InvalidData { context: "price precision", .. } => ErrorKind::MetadataUnavailable,
 +                _ => ErrorKind::Protocol,
 +            };
 +            context.annotate(Error::new(kind, "HQ response decoding failed").with_source(error), TimeoutPhase::Decode, Some(command))
@@ -510,7 +510,7 @@ index 6f7ff2a..bfbc3bf 100644
      }
  }
 +
-+fn requested_securities(request: &CommandRequest) -> Vec<&eltdx_protocol::unit::NormalizedCode> {
++fn requested_securities(request: &CommandRequest) -> Vec<&etdx_protocol::unit::NormalizedCode> {
 +    match request {
 +        CommandRequest::Snapshots(request) => request.codes.iter().collect(),
 +        CommandRequest::LegacyQuotes(request) => request.codes.iter().collect(),
@@ -567,9 +567,9 @@ index 6f7ff2a..bfbc3bf 100644
 +
 +    #[test]
 +    fn irrelevant_command_preparation_leaves_engine_unstarted_and_snapshot_empty() {
-+        use eltdx_protocol::commands::security::SecurityCountRequest;
-+        use eltdx_protocol::unit::Market;
-+        use eltdx_runtime::engine::{Engine, EngineConfig, EngineConfigOptions};
++        use etdx_protocol::commands::security::SecurityCountRequest;
++        use etdx_protocol::unit::Market;
++        use etdx_runtime::engine::{Engine, EngineConfig, EngineConfigOptions};
 +        let config = ClientBuilder::new().build().unwrap().config().clone();
 +        let owner = Arc::new(SessionOwner::new(Duration::from_secs(1), Duration::from_secs(1)));
 +        let executor = HqExecutor::new(Arc::clone(&owner));
@@ -581,7 +581,7 @@ index 6f7ff2a..bfbc3bf 100644
 +            global_raw_bytes: None, global_decoded_bytes: None, heartbeat_interval: None,
 +            max_pending_requests: 1, push_queue_size: 1, push_queue_bytes: 1024,
 +        }).unwrap()).unwrap();
-+        let request = eltdx_protocol::CommandRequest::SecurityCount(SecurityCountRequest { market: Market::Shanghai, client_date: 0 });
++        let request = etdx_protocol::CommandRequest::SecurityCount(SecurityCountRequest { market: Market::Shanghai, client_date: 0 });
 +        let snapshot = executor.prepare_metadata(&engine, &context, &config, "no-network", &[request]).unwrap();
 +        assert_eq!(snapshot.version(), 0);
 +        assert_eq!(context.counters().unwrap().logical_requests, 0);
@@ -592,9 +592,9 @@ index 6f7ff2a..bfbc3bf 100644
 +
 +    #[test]
 +    fn strict_request_identity_selects_only_its_market() {
-+        use eltdx_protocol::commands::quotes::SnapshotsRequest;
-+        use eltdx_protocol::unit::NormalizedCode;
-+        let request = eltdx_protocol::CommandRequest::Snapshots(SnapshotsRequest {
++        use etdx_protocol::commands::quotes::SnapshotsRequest;
++        use etdx_protocol::unit::NormalizedCode;
++        let request = etdx_protocol::CommandRequest::Snapshots(SnapshotsRequest {
 +            codes: vec![NormalizedCode::parse("sh510300").unwrap()],
 +        });
 +        assert_eq!(super::required_markets(&[request]), vec![crate::types::HqMarket::Shanghai]);
@@ -607,14 +607,14 @@ index 6f7ff2a..bfbc3bf 100644
 +        let context = HqExecutor::new(Arc::clone(&owner))
 +            .begin_context("cancelled_lookup", &config, &OperationOptions::default())
 +            .expect("operation");
-+        let runtime = eltdx_runtime::RuntimeError::timeout(eltdx_runtime::error::TimeoutPhase::Response)
++        let runtime = etdx_runtime::RuntimeError::timeout(etdx_runtime::error::TimeoutPhase::Response)
 +            .with_context("attempt", "2").with_context("host", "fixture:7709");
 +        let cause = context.annotate(Error::from_runtime(runtime.clone()), TimeoutPhase::Response,
 +            Some(0x044e));
 +        let cause = context.stop(cause);
 +        let returned = HqExecutor::complete_retirement(&context, cause, 0x044e, Ok(()));
 +        assert_eq!(returned.kind(), ErrorKind::Timeout);
-+        assert_eq!(returned.source().and_then(|source| source.downcast_ref::<eltdx_runtime::RuntimeError>()), Some(&runtime));
++        assert_eq!(returned.source().and_then(|source| source.downcast_ref::<etdx_runtime::RuntimeError>()), Some(&runtime));
 +        for key in ["operation", "operation_id", "session_id", "phase", "command", "attempt", "host"] {
 +            assert!(returned.context().iter().any(|(actual, _)| actual == key), "missing {key}");
 +        }
@@ -622,10 +622,10 @@ index 6f7ff2a..bfbc3bf 100644
 +        owner.close().expect("no runtime started");
 +    }
 +}
-diff --git a/crates/eltdx/src/lib.rs b/crates/eltdx/src/lib.rs
+diff --git a/crates/etdx/src/lib.rs b/crates/etdx/src/lib.rs
 index 5ae2ad7..aab0113 100644
---- a/crates/eltdx/src/lib.rs
-+++ b/crates/eltdx/src/lib.rs
+--- a/crates/etdx/src/lib.rs
++++ b/crates/etdx/src/lib.rs
 @@ -1,30 +1,32 @@
  #![forbid(unsafe_code)]
  
@@ -659,20 +659,20 @@ index 5ae2ad7..aab0113 100644
  pub use types::security::{HqMarket, SecurityId};
  pub use types::time::{EventTime, EventTimeSource, TradingDate};
 +pub use types::time::{Clock, SystemClock};
-diff --git a/crates/eltdx/src/metadata/loader.rs b/crates/eltdx/src/metadata/loader.rs
+diff --git a/crates/etdx/src/metadata/loader.rs b/crates/etdx/src/metadata/loader.rs
 new file mode 100644
 index 0000000..727d77b
 --- /dev/null
-+++ b/crates/eltdx/src/metadata/loader.rs
++++ b/crates/etdx/src/metadata/loader.rs
 @@ -0,0 +1,228 @@
 +use std::time::{Duration, Instant};
 +
-+use eltdx_protocol::commands::security::SecurityListRequest;
-+use eltdx_protocol::context::PricePrecisionSource;
-+use eltdx_protocol::unit::{Market, NormalizedCode};
-+use eltdx_protocol::{CommandRequest, CommandResponse};
-+use eltdx_runtime::engine::{Engine, PendingPoll, PendingRawExecution, SIGNAL_POLL_INTERVAL};
-+use eltdx_runtime::execution::{RawReply, SubmissionOptions};
++use etdx_protocol::commands::security::SecurityListRequest;
++use etdx_protocol::context::PricePrecisionSource;
++use etdx_protocol::unit::{Market, NormalizedCode};
++use etdx_protocol::{CommandRequest, CommandResponse};
++use etdx_runtime::engine::{Engine, PendingPoll, PendingRawExecution, SIGNAL_POLL_INTERVAL};
++use etdx_runtime::execution::{RawReply, SubmissionOptions};
 +
 +use super::{FlightControl, MarketCandidate, MetadataRecord, PageEvidence, PrecisionMetadata};
 +use crate::error::{Error, ErrorKind, Result};
@@ -798,8 +798,8 @@ index 0000000..727d77b
 +    use std::sync::Arc;
 +    use std::thread;
 +
-+    use eltdx_protocol::frame::{RequestFrame, RESPONSE_PREFIX};
-+    use eltdx_runtime::engine::{EngineConfig, EngineConfigOptions};
++    use etdx_protocol::frame::{RequestFrame, RESPONSE_PREFIX};
++    use etdx_runtime::engine::{EngineConfig, EngineConfigOptions};
 +    use crate::config::ConfigDraft;
 +    use crate::metadata::{FlightPolicy, SnapshotKey};
 +    use crate::operation::{OperationContext, OperationOptions};
@@ -854,7 +854,7 @@ index 0000000..727d77b
 +                (1, vec![1, 0]), // declared record is truncated
 +            ] {
 +                let request = read_request(&mut stream);
-+                assert_eq!(request.msg_type, eltdx_protocol::commands::security::TYPE_SECURITY_LIST);
++                assert_eq!(request.msg_type, etdx_protocol::commands::security::TYPE_SECURITY_LIST);
 +                assert_eq!(u32::from_le_bytes(request.data[2..6].try_into().unwrap()), offset);
 +                respond(&mut stream, &request, &payload);
 +            }
@@ -893,11 +893,11 @@ index 0000000..727d77b
 +        server.join().unwrap();
 +    }
 +}
-diff --git a/crates/eltdx/src/metadata/mod.rs b/crates/eltdx/src/metadata/mod.rs
+diff --git a/crates/etdx/src/metadata/mod.rs b/crates/etdx/src/metadata/mod.rs
 new file mode 100644
 index 0000000..130f775
 --- /dev/null
-+++ b/crates/eltdx/src/metadata/mod.rs
++++ b/crates/etdx/src/metadata/mod.rs
 @@ -0,0 +1,9 @@
 +mod loader;
 +mod precision;
@@ -908,11 +908,11 @@ index 0000000..130f775
 +pub(crate) use snapshot::{MetadataSnapshot, ProtocolFamily, SnapshotKey};
 +pub(crate) use store::{FlightControl, FlightPolicy, MetadataStore, PageEvidence, MarketCandidate};
 +pub(crate) use loader::hq_market;
-diff --git a/crates/eltdx/src/metadata/precision.rs b/crates/eltdx/src/metadata/precision.rs
+diff --git a/crates/etdx/src/metadata/precision.rs b/crates/etdx/src/metadata/precision.rs
 new file mode 100644
 index 0000000..8e57466
 --- /dev/null
-+++ b/crates/eltdx/src/metadata/precision.rs
++++ b/crates/etdx/src/metadata/precision.rs
 @@ -0,0 +1,96 @@
 +use crate::types::{AmountUnit, HqMarket, QuantityUnit, SecurityId, ValueProvenance};
 +
@@ -1010,16 +1010,16 @@ index 0000000..8e57466
 +            crate::types::NumericValue::ScaledInteger { value: 125_528, scale: 3 });
 +    }
 +}
-diff --git a/crates/eltdx/src/metadata/snapshot.rs b/crates/eltdx/src/metadata/snapshot.rs
+diff --git a/crates/etdx/src/metadata/snapshot.rs b/crates/etdx/src/metadata/snapshot.rs
 new file mode 100644
 index 0000000..5e2f1d3
 --- /dev/null
-+++ b/crates/eltdx/src/metadata/snapshot.rs
++++ b/crates/etdx/src/metadata/snapshot.rs
 @@ -0,0 +1,135 @@
 +use std::collections::HashMap;
 +
-+use eltdx_protocol::context::PricePrecisionSource;
-+use eltdx_protocol::unit::{Market, NormalizedCode};
++use etdx_protocol::context::PricePrecisionSource;
++use etdx_protocol::unit::{Market, NormalizedCode};
 +
 +use crate::error::{Error, ErrorKind, Result};
 +use crate::metadata::{MetadataRecord, PrecisionMetadata};
@@ -1151,11 +1151,11 @@ index 0000000..5e2f1d3
 +        self.precision_for(&id).map(PrecisionMetadata::decimals)
 +    }
 +}
-diff --git a/crates/eltdx/src/metadata/store.rs b/crates/eltdx/src/metadata/store.rs
+diff --git a/crates/etdx/src/metadata/store.rs b/crates/etdx/src/metadata/store.rs
 new file mode 100644
 index 0000000..cd2fa61
 --- /dev/null
-+++ b/crates/eltdx/src/metadata/store.rs
++++ b/crates/etdx/src/metadata/store.rs
 @@ -0,0 +1,1061 @@
 +use std::collections::{HashMap, HashSet};
 +use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -1163,10 +1163,10 @@ index 0000000..cd2fa61
 +use std::thread::{self, JoinHandle};
 +use std::time::{Duration, Instant};
 +
-+use eltdx_protocol::CommandRequest;
-+use eltdx_runtime::execution::{AttemptAuthorization, ReservedAttempt};
-+use eltdx_runtime::request::RetryPolicy;
-+use eltdx_runtime::RuntimeError;
++use etdx_protocol::CommandRequest;
++use etdx_runtime::execution::{AttemptAuthorization, ReservedAttempt};
++use etdx_runtime::request::RetryPolicy;
++use etdx_runtime::RuntimeError;
 +
 +use crate::error::{Error, ErrorKind, Result};
 +use crate::metadata::{MetadataRecord, MetadataSnapshot, SnapshotKey};
@@ -1521,7 +1521,7 @@ index 0000000..cd2fa61
 +    /// The sole production loader owns only runtime state and cooperatively
 +    /// polls its source/cleanup bounds; arbitrary callbacks are test-only.
 +    pub(crate) fn load_hq_market(
-+        &self, engine: eltdx_runtime::engine::Engine, namespace: &str, market: HqMarket,
++        &self, engine: etdx_runtime::engine::Engine, namespace: &str, market: HqMarket,
 +        sponsor: OperationSponsor, policy: FlightPolicy, request_timeout: Duration,
 +        ttl: Duration, refresh: bool,
 +    ) -> Result<Arc<MetadataSnapshot>> {
@@ -1634,7 +1634,7 @@ index 0000000..cd2fa61
 +        // The worker owns no strong store/owner reference. Completion always lives in flight.
 +        let weak_inner = Arc::downgrade(&self.inner);
 +        let failure_flight = Arc::clone(&flight);
-+        let worker = thread::Builder::new().name("eltdx-metadata".to_owned()).spawn(move || {
++        let worker = thread::Builder::new().name("etdx-metadata".to_owned()).spawn(move || {
 +            let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
 +                let candidate = load(&control)?;
 +                control.check_active()?;
@@ -2218,18 +2218,18 @@ index 0000000..cd2fa61
 +        store.close_until(Instant::now() + Duration::from_secs(1)).unwrap();
 +    }
 +}
-diff --git a/crates/eltdx/src/operation.rs b/crates/eltdx/src/operation.rs
+diff --git a/crates/etdx/src/operation.rs b/crates/etdx/src/operation.rs
 index 2735d6c..73ac3d8 100644
---- a/crates/eltdx/src/operation.rs
-+++ b/crates/eltdx/src/operation.rs
+--- a/crates/etdx/src/operation.rs
++++ b/crates/etdx/src/operation.rs
 @@ -2,24 +2,25 @@ use std::num::{NonZeroU32, NonZeroUsize};
  use std::sync::atomic::{AtomicU64, Ordering};
  use std::sync::{Arc, Mutex};
  use std::time::{Duration, Instant};
  
- use eltdx_protocol::CommandRequest;
- use eltdx_runtime::execution::SubmissionOptions;
- use eltdx_runtime::RuntimeError;
+ use etdx_protocol::CommandRequest;
+ use etdx_runtime::execution::SubmissionOptions;
+ use etdx_runtime::RuntimeError;
  
  use crate::config::ClientConfig;
  use crate::error::{Error, ErrorKind, Result, TimeoutPhase};
@@ -2255,7 +2255,7 @@ index 2735d6c..73ac3d8 100644
                  (SubmissionOptions::new(deadline), rust_retry_policy(request, wire_attempts)),
              ExecutionProfile::PythonLegacy { request_timeout } =>
                  (SubmissionOptions::legacy_after_startup(request_timeout),
-                  eltdx_runtime::request::RetryPolicy::ordinary(request.retry_safe())),
+                  etdx_runtime::request::RetryPolicy::ordinary(request.retry_safe())),
          };
          options.with_attempt_authorization(retry, self.authorization)
      }
@@ -2397,18 +2397,18 @@ index 2735d6c..73ac3d8 100644
      /// Claim retirement once for this operation; token cancellation does not gate cleanup.
      pub(crate) fn claim_cleanup(&self) -> Result<()> {
          let mut state = self.budget.state.lock().map_err(|_| Error::new(ErrorKind::Internal, "operation budget poisoned"))?;
-diff --git a/crates/eltdx/src/session.rs b/crates/eltdx/src/session.rs
+diff --git a/crates/etdx/src/session.rs b/crates/etdx/src/session.rs
 index 4ecc9a5..d005c86 100644
---- a/crates/eltdx/src/session.rs
-+++ b/crates/eltdx/src/session.rs
+--- a/crates/etdx/src/session.rs
++++ b/crates/etdx/src/session.rs
 @@ -1,21 +1,31 @@
  use std::sync::atomic::{AtomicBool, Ordering};
  use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
  use std::time::{Duration, Instant};
  
- use eltdx_runtime::engine::Engine;
- use eltdx_runtime::engine::{PendingPoll, PinHandle, SIGNAL_POLL_INTERVAL};
- use eltdx_runtime::RuntimeError;
+ use etdx_runtime::engine::Engine;
+ use etdx_runtime::engine::{PendingPoll, PinHandle, SIGNAL_POLL_INTERVAL};
+ use etdx_runtime::RuntimeError;
  
  use crate::error::{Error, ErrorKind, Result};
 +use crate::metadata::MetadataStore;
@@ -2691,10 +2691,10 @@ index 4ecc9a5..d005c86 100644
      pin: Option<PinHandle>,
  }
  
-diff --git a/crates/eltdx/src/types/mod.rs b/crates/eltdx/src/types/mod.rs
+diff --git a/crates/etdx/src/types/mod.rs b/crates/etdx/src/types/mod.rs
 index 7db8d8e..fec5e57 100644
---- a/crates/eltdx/src/types/mod.rs
-+++ b/crates/eltdx/src/types/mod.rs
+--- a/crates/etdx/src/types/mod.rs
++++ b/crates/etdx/src/types/mod.rs
 @@ -1,11 +1,13 @@
  pub mod batch;
  pub mod numeric;
@@ -2711,10 +2711,10 @@ index 7db8d8e..fec5e57 100644
  pub use security::{HqMarket, SecurityId};
 -pub use time::{EventTime, EventTimeSource, TradingDate};
 +pub use time::{Clock, EventTime, EventTimeSource, SystemClock, TradingDate};
-diff --git a/crates/eltdx/src/types/numeric.rs b/crates/eltdx/src/types/numeric.rs
+diff --git a/crates/etdx/src/types/numeric.rs b/crates/etdx/src/types/numeric.rs
 index 994ca37..a52c603 100644
---- a/crates/eltdx/src/types/numeric.rs
-+++ b/crates/eltdx/src/types/numeric.rs
+--- a/crates/etdx/src/types/numeric.rs
++++ b/crates/etdx/src/types/numeric.rs
 @@ -1,18 +1,22 @@
 +use std::num::NonZeroU32;
 +
@@ -3059,11 +3059,11 @@ index 994ca37..a52c603 100644
 +    serializer.serialize_f64(*value)
 +}
 +
-diff --git a/crates/eltdx/src/types/provenance.rs b/crates/eltdx/src/types/provenance.rs
+diff --git a/crates/etdx/src/types/provenance.rs b/crates/etdx/src/types/provenance.rs
 new file mode 100644
 index 0000000..0c8eb2a
 --- /dev/null
-+++ b/crates/eltdx/src/types/provenance.rs
++++ b/crates/etdx/src/types/provenance.rs
 @@ -0,0 +1,118 @@
 +use std::net::SocketAddr;
 +
@@ -3183,10 +3183,10 @@ index 0000000..0c8eb2a
 +    pub fn diagnostics(&self) -> &[Diagnostic] { &self.diagnostics }
 +    pub fn raw(&self) -> Option<&RawData> { self.raw.as_ref() }
 +}
-diff --git a/crates/eltdx/src/types/time.rs b/crates/eltdx/src/types/time.rs
+diff --git a/crates/etdx/src/types/time.rs b/crates/etdx/src/types/time.rs
 index 0e79276..da3539a 100644
---- a/crates/eltdx/src/types/time.rs
-+++ b/crates/eltdx/src/types/time.rs
+--- a/crates/etdx/src/types/time.rs
++++ b/crates/etdx/src/types/time.rs
 @@ -1,33 +1,97 @@
 +use std::time::{SystemTime, UNIX_EPOCH};
 +use std::sync::Arc;
@@ -3377,15 +3377,15 @@ index 0e79276..da3539a 100644
 +fn date_error(message: &str) -> Error {
 +    Error::new(ErrorKind::InvalidArgument, message).with_context("field", "date/time")
 +}
-diff --git a/crates/eltdx/tests/metadata.rs b/crates/eltdx/tests/metadata.rs
+diff --git a/crates/etdx/tests/metadata.rs b/crates/etdx/tests/metadata.rs
 new file mode 100644
 index 0000000..36b91e3
 --- /dev/null
-+++ b/crates/eltdx/tests/metadata.rs
++++ b/crates/etdx/tests/metadata.rs
 @@ -0,0 +1,19 @@
 +//! Shared DTO source cases. Private cache/flight cases live beside metadata::store.
-+use eltdx::types::{Diagnostic, EnrichmentStatus, ResultMeta, SourceStamp};
-+use eltdx::ErrorKind;
++use etdx::types::{Diagnostic, EnrichmentStatus, ResultMeta, SourceStamp};
++use etdx::ErrorKind;
 +
 +#[test]
 +fn frozen_diagnostic_constructor_and_readonly_result_provenance() {
@@ -3402,17 +3402,17 @@ index 0000000..36b91e3
 +    assert_eq!(meta.source().command(), None);
 +    assert_eq!(meta.diagnostics().len(), 1);
 +}
-diff --git a/crates/eltdx/tests/units.rs b/crates/eltdx/tests/units.rs
+diff --git a/crates/etdx/tests/units.rs b/crates/etdx/tests/units.rs
 new file mode 100644
 index 0000000..7497999
 --- /dev/null
-+++ b/crates/eltdx/tests/units.rs
++++ b/crates/etdx/tests/units.rs
 @@ -0,0 +1,70 @@
 +//! Authored source cases; execution is deferred until the controller opens validation.
 +use std::num::NonZeroU32;
 +
-+use eltdx::types::{Amount, AmountUnit, Clock, NumericValue, Price, Quantity, QuantityUnit, Ratio, RatioUnit, RoundingMode, TradingDate, ValueProvenance};
-+use eltdx::{EventTime, EventTimeSource};
++use etdx::types::{Amount, AmountUnit, Clock, NumericValue, Price, Quantity, QuantityUnit, Ratio, RatioUnit, RoundingMode, TradingDate, ValueProvenance};
++use etdx::{EventTime, EventTimeSource};
 +
 +#[test]
 +fn exact_integer_sources_survive_large_and_minimum_values() {
@@ -3462,7 +3462,7 @@ index 0000000..7497999
 +
 +struct FixedClock(i64);
 +impl Clock for FixedClock {
-+    fn unix_seconds(&self) -> eltdx::Result<i64> { Ok(self.0) }
++    fn unix_seconds(&self) -> etdx::Result<i64> { Ok(self.0) }
 +}
 +
 +#[test]

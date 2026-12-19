@@ -1,4 +1,4 @@
-//! Independent public-API consumer. Only std and eltdx are imported.
+//! Independent public-API consumer. Only std and etdx are imported.
 //! Synthetic wire bytes are authored here, without using a production parser
 //! or encoder as the expected-value oracle. Execution is deferred until T30.
 mod server;
@@ -12,7 +12,7 @@ mod offline;
 mod f10;
 use std::io;
 use std::time::Duration;
-use eltdx::{BatchItemState, CodeScanQuery, EndEvidence, ErrorKind, HqMarket, OperationOptions,
+use etdx::{BatchItemState, CodeScanQuery, EndEvidence, ErrorKind, HqMarket, OperationOptions,
     PageOptions, RawPolicy, SecurityId, TdxClient};
 
 fn require(condition: bool, message: &str) -> io::Result<()> {
@@ -36,7 +36,7 @@ fn loopback() -> Result<(), Box<dyn std::error::Error>> {
         require(codes.end() == EndEvidence::EmptyPage && codes.pages() == 3, "directory must continue to the terminal empty page")?;
         require(codes.items().iter().map(|row| row.id().number()).collect::<Vec<_>>() == ["600001", "600000"], "directory source order changed")?;
         let ids = ["sh600000", "sh600001", "sh600000"].iter()
-            .map(|value| value.parse()).collect::<eltdx::Result<Vec<SecurityId>>>()?;
+            .map(|value| value.parse()).collect::<etdx::Result<Vec<SecurityId>>>()?;
         let batch = client.quotes().snapshots(&ids, &options)?;
         require(batch.len() == 3, "snapshot occurrence count changed")?;
         for (index, item) in batch.items().iter().enumerate() {

@@ -15,7 +15,7 @@ Complete feature-gated SDK helpers for index_members/index_etfs/ipo_calendar/boa
 
 ## Evidence/workflow/report
 
-Author cross-language same-corpus cases for every transitioned domain and source-specific fallback/mandatory failures/cancel/legacy time differences/custom transports, plus helper feature visibility and strict Rust inputs. Deferred Rust `cargo test -p eltdx --features f10,offline --test helpers --locked` and all Python F10/offline/financial/helper suites; do not execute now.
+Author cross-language same-corpus cases for every transitioned domain and source-specific fallback/mandatory failures/cancel/legacy time differences/custom transports, plus helper feature visibility and strict Rust inputs. Deferred Rust `cargo test -p etdx --features f10,offline --test helpers --locked` and all Python F10/offline/financial/helper suites; do not execute now.
 
 Workspace `C:/Users/ax/.codex/worktrees/rust-sdk-implementation/tdx抓包`, branch `codex/rust-sdk-implementation`. Until ALL T01–T30 code complete NO tests/collection/build/check/clippy/doctest/network/compile/AST/format/diff checks/equivalents. Source read/write/normal review diff and exact Git checkpoint with hooks disabled allowed. No subagents/push/tag/publish/merge/controller status edits. Coordinate Cargo/binding/manifest root files and commit scoped checkpoints.
 

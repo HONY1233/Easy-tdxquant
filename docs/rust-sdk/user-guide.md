@@ -10,7 +10,7 @@ SDK 候选最低需要 Rust 1.89，使用 Rust 2021 edition。发布到 crates.i
 
 ```toml
 [dependencies]
-eltdx = { path = "/absolute/candidate/crates/eltdx", default-features = false }
+etdx = { path = "/absolute/candidate/crates/etdx", default-features = false }
 ```
 
 Windows 可使用正斜杠绝对路径。路径是本机候选的实际位置，不能直接复制为 crates.io 已可安装的声明。独立消费的最终证据还要求工作区外的独立 manifest、lock 和 target，不只是在仓库内运行一个 example。
@@ -26,7 +26,7 @@ Windows 可使用正斜杠绝对路径。路径是本机候选的实际位置，
 | full | 上述五个 feature | 测试 full 不代替测试各子集 |
 
 ```rust
-use eltdx::{Result, TdxClient};
+use etdx::{Result, TdxClient};
 
 fn main() -> Result<()> {
     let client = TdxClient::builder().build()?;
@@ -41,13 +41,13 @@ fn main() -> Result<()> {
 
 ## 实际查询与关闭
 
-网络示例在 `crates/eltdx/examples/hq_query.rs`，要求显式数字地址和至少一个证券代码。它调用 `full_quotes`，打印单位、来源和诊断，成功或业务错误都执行 close。EX 示例为 `ex_query.rs`，财报本地/下载示例分别为 `financial_read.rs`、`financial_download.rs`。源码完成后的运行模板：
+网络示例在 `crates/etdx/examples/hq_query.rs`，要求显式数字地址和至少一个证券代码。它调用 `full_quotes`，打印单位、来源和诊断，成功或业务错误都执行 close。EX 示例为 `ex_query.rs`，财报本地/下载示例分别为 `financial_read.rs`、`financial_download.rs`。源码完成后的运行模板：
 
 ```sh
-cargo run -p eltdx --example hq_query -- IP:PORT SECURITY_ID
-cargo run -p eltdx --example ex_query --features ex -- IP:PORT
-cargo run -p eltdx --example financial_read --features offline -- /absolute/report.zip
-cargo run -p eltdx --example financial_download --features offline -- IP:PORT gpcw20240331.zip
+cargo run -p etdx --example hq_query -- IP:PORT SECURITY_ID
+cargo run -p etdx --example ex_query --features ex -- IP:PORT
+cargo run -p etdx --example financial_read --features offline -- /absolute/report.zip
+cargo run -p etdx --example financial_download --features offline -- IP:PORT gpcw20240331.zip
 ```
 
 本地回环验收不需要真实服务器；只有这些显式网络示例使用调用者给定的服务地址。并发应用应将同步调用安排在线程边界上，不能把同步函数直接放入 async 函数后宣称非阻塞。包装任务的取消也不等于底层请求已被取消。

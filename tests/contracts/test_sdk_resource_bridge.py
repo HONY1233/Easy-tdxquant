@@ -6,11 +6,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.api.resources import ResourceApi
-from eltdx.exceptions import ProtocolError, TransportError
-from eltdx.models import FileContentChunk
-from eltdx.transport import PooledSocketTransport, SocketTransport
-from eltdx.transport.native import native_module
+from etdx.api.resources import ResourceApi
+from etdx.exceptions import ProtocolError, TransportError
+from etdx.models import FileContentChunk
+from etdx.transport import PooledSocketTransport, SocketTransport
+from etdx.transport.native import native_module
 
 
 class Reader:

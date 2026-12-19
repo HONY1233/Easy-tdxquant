@@ -2,19 +2,19 @@
 
 这一页回答两个问题：
 
-1. **eltdx 相对通达信 TQ（`tqcenter` / [TQ 量化文档](https://help.tdx.com.cn/quant/docs/markdown/mindoc-1ctuhthaq5qmg/)）覆盖了哪些能力**；
+1. **etdx 相对通达信 TQ（`tqcenter` / [TQ 量化文档](https://help.tdx.com.cn/quant/docs/markdown/mindoc-1ctuhthaq5qmg/)）覆盖了哪些能力**；
 2. **哪些能力明确不做（定位差异）、哪些是真缺口（要别的通道）**——集中标注，方便按图索骥。
 
-结论先行：eltdx 是**行情 + F10 资料的数据层**（免客户端、Rust 原生 7709 引擎 + 7615 HTTP
+结论先行：etdx 是**行情 + F10 资料的数据层**（免客户端、Rust 原生 7709 引擎 + 7615 HTTP
 通道）；TQ 是**数据 + 公式 + 交易 + 回测的一体化平台**（必须启动并登录通达信终端）。
-数据面上 eltdx 已覆盖 TQ 的绝大部分查询接口，公式引擎、交易通道和回测框架是定位差异，
+数据面上 etdx 已覆盖 TQ 的绝大部分查询接口，公式引擎、交易通道和回测框架是定位差异，
 不做对齐。
 
 ## 一、能力覆盖总览
 
-| 能力域 | TQ 接口 | eltdx | 说明 |
+| 能力域 | TQ 接口 | etdx | 说明 |
 | --- | --- | --- | --- |
-| 行情快照 / 五档 / 分类 | `get_market_data` / `get_depth` / 分类行情 | ✅ `quotes.get_snapshots` / `quotes.get_depth` / `quotes.list_by_category` / `helpers.full_quotes` | eltdx 多一层五档自动合并 |
+| 行情快照 / 五档 / 分类 | `get_market_data` / `get_depth` / 分类行情 | ✅ `quotes.get_snapshots` / `quotes.get_depth` / `quotes.list_by_category` / `helpers.full_quotes` | etdx 多一层五档自动合并 |
 | K 线 / 分时 / 成交明细 | `get_market_data` / `get_transaction` | ✅ `bars.get` / `minutes.*` / `trades.*` | 含退市 K 线、复权系数、GBBQ |
 | 板块 / 成份股 | `get_sector_list` / `get_stock_list_in_sector` | ✅ `helpers.board_quotes` / `board_member_quotes` / `topic_stocks` | 板块快照 + 涨停梯队 |
 | 指数成份股 | `get_index_stocks` / `get_zzgz_stocklist` | ✅ `f10.index_members` / `helpers.index_members` | v3.4.4 新增 |
@@ -28,9 +28,9 @@
 | 实盘 / 模拟交易 | `order_stock` / `query_stock_orders` 等 | ❌ | 结构性缺失，见下 |
 | 回测框架 | Lambda `context` / `run_daily` / `get_profile_stats` | ❌ | 定位差异 |
 
-### eltdx 反超项（TQ 没有，不必对齐）
+### etdx 反超项（TQ 没有，不必对齐）
 
-- **免客户端**：TQ 必须启动通达信终端并登录；eltdx 全链路直连服务器。
+- **免客户端**：TQ 必须启动通达信终端并登录；etdx 全链路直连服务器。
 - **F10 深度资料**：30+ 个分区（股东研究、行业分析、基金 / ETF、沪深股通、盈利预测、
   估值、题材对比、财务诊断、个股总评），TQ 只有文本包 `download_file`。
 - **资金流向日数据**：`money_flow.daily` / `history` 的近 3/5/10/20/60 日主力 / 超大单 /
@@ -45,12 +45,12 @@
 
 | # | 能力 | TQ 接口 | 不做的理由 |
 | --- | --- | --- | --- |
-| 1 | 自定义板块写入（创建 / 删除 / 重命名 / 清空 / 添加成分股） | 客户端板块管理 | 写入要改用户本地客户端数据，超出免客户端数据层定位；eltdx 对 `blocknew` 只读 |
+| 1 | 自定义板块写入（创建 / 删除 / 重命名 / 清空 / 添加成分股） | 客户端板块管理 | 写入要改用户本地客户端数据，超出免客户端数据层定位；etdx 对 `blocknew` 只读 |
 | 2 | 公式选股 | `formula_xg` / `formula_process_mul_xg` | 公式引擎整体缺失，依赖客户端公式的选股链路在 Python 侧重写指标 |
 | 3 | 下单 / 撤单 / 查询 | `order_stock` / `cancel_order_stock` / `query_stock_*` | 交易需要券商通道与合规资质，数据层不做 |
-| 4 | 回测与绩效归因 | Lambda `context` / `get_profile_stats` | eltdx 提供数据与指标，回测框架由调用方自行搭建或使用 TQ |
+| 4 | 回测与绩效归因 | Lambda `context` / `get_profile_stats` | etdx 提供数据与指标，回测框架由调用方自行搭建或使用 TQ |
 
-## 三、真缺口：eltdx 拿不到、需要别的通道的能力
+## 三、真缺口：etdx 拿不到、需要别的通道的能力
 
 | # | 能力 | TQ 接口 | 现状与替代通道 |
 | --- | --- | --- | --- |
@@ -58,11 +58,11 @@
 | 2 | **可转债专项数据** | `get_kzz_info` / `get_kzz_info_batch` | ⚠️ **通道已确认、待封装**（2026-10-16）：`CWServ.skef10_bond_kzz_*` 家族齐备——转股价、信用评级、赎回 / 回售 / 下修条款、利率、转股情况、发行人资料、公告全可取（见第五节）。仍缺：**溢价率**（无现成列，需自算 = 转债价 / 转股价值 − 1）、**十大持有人** `["sdcyr", code, 报告期]` 需显式报告期（两段式） |
 | 3 | **ETF 申赎成分证券** | `download_file`（申赎清单） | ✅ **通道已确认、待封装**（2026-10-16）：`CWServ.skef10_jj_fxsy` 的 `["etfsscfzq", code, ""]`，实测 `510300` **300 只** / `588000` 50 只 / `159915` 100 只成分证券 + `ZXRQ` 最新日期（见第五节）。不再需要解析 PCF 文件 |
 | 4 | **基金 F10 持股明细第二段** | — | ⚠️ 仍是两段式：`f10.fund_report(holdings / holdings_detail)` 只给报告期列表（第一段，`rq` 列），第二段请求的 Entry / Params 未确认。**同类问题的参数格式已确认**：可转债十大持有人用 `["sdcyr", code, "20260630"]`（`20260630` 或 `2026-06-30`）即得明细 10 行，说明服务端第二段普遍靠**报告期参数**驱动，基金持股明细可按此思路继续探 |
-| 5 | **市场 / 板块级财务聚合** | `get_gpjy_value` / `get_bkjy_value` / `get_scjy_value` / `get_gp_one_data` | 这条**只指财务 / 经营指标**（净利润、ROE、经营性现金流一类）的市场 · 板块级**预聚合**口径：eltdx 有个股财务（`finance_batch` / `finance_report`）和板块成份股财务对比（`market_report(section="board_finance_compare")`，实测 `880472` 50 行 × 12 列），汇总要自己聚合近似。**不含资金流向 / 两融**——那两类 eltdx 已有市场 · 板块级预聚合，见下方说明 |
+| 5 | **市场 / 板块级财务聚合** | `get_gpjy_value` / `get_bkjy_value` / `get_scjy_value` / `get_gp_one_data` | 这条**只指财务 / 经营指标**（净利润、ROE、经营性现金流一类）的市场 · 板块级**预聚合**口径：etdx 有个股财务（`finance_batch` / `finance_report`）和板块成份股财务对比（`market_report(section="board_finance_compare")`，实测 `880472` 50 行 × 12 列），汇总要自己聚合近似。**不含资金流向 / 两融**——那两类 etdx 已有市场 · 板块级预聚合，见下方说明 |
 
 !!! note "资金流向 / 两融不是第 5 条的缺口（已预聚合，不必自己汇总）"
 
-    这两类 eltdx 已直接给**市场 / 板块级汇总**：
+    这两类 etdx 已直接给**市场 / 板块级汇总**：
 
     - **全市场两融日序列**：`market_report(section="market_margin_summary")`（`000001` 实测
       8676 行、2010-03-31 起，列含融资买入 / 融资余额 / 融券余额 / 两融余额 / 两融差额 /
@@ -92,7 +92,7 @@
 
 ## 四、哪些不用去客户端找
 
-- **指数成份股清单、指数跟踪产品、新股列表**：v3.4.5 已由 eltdx 直接提供
+- **指数成份股清单、指数跟踪产品、新股列表**：v3.4.5 已由 etdx 直接提供
   （`helpers.index_members` / `index_etfs` / `ipo_calendar`）。
 - **外盘股票（美股 / 德股 / 新加坡股）**：扩展行情 MAC-EX 通道直接给数据
   （`market=74/73/78`，用法见 [EXTENDED_MARKET.md](EXTENDED_MARKET.md)）。
@@ -100,7 +100,7 @@
   `f10.shareholders(section="top")`（十大股东，列 `gd`/`rq`/`cgs`/`pos` 等）、
   `f10.business_report`（经营分析，主营概述 / 主营构成 / 前五客户供应商）、
   `f10.hot_topics`（题材，列 `ztmc`/`ztnr`/`ztrq` 等）、`f10.company_news` /
-  `f10.digest`（新闻 / 公告 / 资讯），CLI 对应 `eltdx f10 shareholders|business|topics|news`。
+  `f10.digest`（新闻 / 公告 / 资讯），CLI 对应 `etdx f10 shareholders|business|topics|news`。
 - **板块分红成份**：`helpers.board_members`（见总览表反超项）。
 
 ## 五、已确认通道、待封装（2026-10-16 抓客户端 F10 缓存取证）

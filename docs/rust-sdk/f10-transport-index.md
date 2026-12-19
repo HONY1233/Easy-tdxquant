@@ -4,7 +4,7 @@
 
 ## 实现分工和不变量
 
-| 源码（`crates/eltdx/src/`） | 责任与关键边界 |
+| 源码（`crates/etdx/src/`） | 责任与关键边界 |
 | --- | --- |
 | `f10/config.rs`、`client.rs` | checked URL/header/byte/timeout配置；build/getter无DNS、根证书或环境代理读取；独立或HQ共用owner；clone共享不可逆close |
 | `f10/request.rs`、`json.rs` | Entry分路、compact UTF8 Params；整个文档共用node/depth/byte上限；ordered keys/重复键/数字lexeme保留；BOM只在输入边界处理 |
@@ -22,7 +22,7 @@ HTTP连接driver拥有socket，所有结果路径都drop sender并abort+await dr
 
 ## 已执行的公开接口回环用例
 
-下列用例来自 `crates/eltdx/tests/f10_http.rs`。测试使用本机 TCP/UDP、合成证书和独立字面量响应，覆盖本地传输行为。生产 F10 样本另见统一验证记录 Stage163。
+下列用例来自 `crates/etdx/tests/f10_http.rs`。测试使用本机 TCP/UDP、合成证书和独立字面量响应，覆盖本地传输行为。生产 F10 样本另见统一验证记录 Stage163。
 
 | 边界 | 主要用例 |
 | --- | --- |
@@ -54,8 +54,8 @@ HTTP连接driver拥有socket，所有结果路径都drop sender并abort+await dr
 变更传输或依赖后，按影响范围复验：
 
 ```sh
-cargo +1.89.0 test -p eltdx --no-default-features --features f10 --test f10_http --locked
-cargo +1.89.0 test -p eltdx --no-default-features --features f10 --test f10_values --test f10_routes --test f10_named_methods --test f10_route_inventory --test f10_results --test f10_shared_templates --locked
+cargo +1.89.0 test -p etdx --no-default-features --features f10 --test f10_http --locked
+cargo +1.89.0 test -p etdx --no-default-features --features f10 --test f10_values --test f10_routes --test f10_named_methods --test f10_route_inventory --test f10_results --test f10_shared_templates --locked
 ```
 
 第二条命令涉及 T19 值层和 T20 端点；各目标的既有证据以开发计划和统一验证记录中绑定的实际命令为准。

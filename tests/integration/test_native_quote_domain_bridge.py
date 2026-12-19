@@ -9,12 +9,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.api.quotes import QuoteApi
-from eltdx.client import TdxClient
-from eltdx.exceptions import ConnectionClosedError, ProtocolError
-from eltdx.protocol.commands import parse_command_response
-from eltdx.protocol.frame import ResponseFrame
-from eltdx.transport import PooledSocketTransport, SocketTransport
+from etdx.api.quotes import QuoteApi
+from etdx.client import TdxClient
+from etdx.exceptions import ConnectionClosedError, ProtocolError
+from etdx.protocol.commands import parse_command_response
+from etdx.protocol.frame import ResponseFrame
+from etdx.transport import PooledSocketTransport, SocketTransport
 
 from loopback_support import ScriptedServer, answer_handshake, read_request, response_bytes, wait_for_peer_close
 

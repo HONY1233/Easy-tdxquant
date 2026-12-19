@@ -1,4 +1,4 @@
-"""Run the frozen eltdx candidate through the mandatory nine rounds.
+"""Run the frozen etdx candidate through the mandatory nine rounds.
 
 This orchestrator never pushes, tags, uploads, publishes, or triggers remote
 workflows. Cross-platform results are explicit evidence gates supplied by the
@@ -23,7 +23,7 @@ PLAN_SHA256 = "f2d51a72ac653f6ae146bd1f3338b3f1920689edc7a38699b9c20e11c5819f27"
 ROOT = Path(__file__).resolve().parents[1]
 EVIDENCE_ROOT = ROOT / "artifacts" / "release-evidence"
 EDITABLE_NATIVE_RELATIVE = Path(
-    "src/eltdx/_native.pyd" if os.name == "nt" else "src/eltdx/_native.abi3.so"
+    "src/etdx/_native.pyd" if os.name == "nt" else "src/etdx/_native.abi3.so"
 )
 
 
@@ -73,7 +73,7 @@ ROUNDS = (
             ),
             command("python-compileall", "{python}", "-m", "compileall", "-q", "src", "tests", "scripts"),
             command("python-ruff", "{python}", "-m", "ruff", "check", "."),
-            command("python-mypy", "{python}", "-m", "mypy", "src/eltdx", "scripts", "tests"),
+            command("python-mypy", "{python}", "-m", "mypy", "src/etdx", "scripts", "tests"),
             command("maturin-develop", "{python}", "-m", "maturin", "develop", "--locked"),
             command("native-import-and-abi", "{python}", "scripts/verification/check_native_abi.py"),
         ),
@@ -83,12 +83,12 @@ ROUNDS = (
         "rust-unit-and-property",
         (
             command("cargo-test-workspace", "cargo", "test", "--workspace"),
-            command("frame-fragmentation", "cargo", "test", "-p", "eltdx-protocol", "frame_decoder"),
-            command("parser-properties", "cargo", "test", "-p", "eltdx-protocol", "parser_properties"),
-            command("runtime-properties", "cargo", "test", "-p", "eltdx-runtime", "arbitrary_"),
-            command("loom", "cargo", "test", "-p", "eltdx-runtime", "--features", "loom", "loom"),
-            command("parser-fuzz-corpus", "cargo", "test", "-p", "eltdx-protocol", "fuzz_corpus"),
-            command("panic-and-limits", "cargo", "test", "-p", "eltdx-protocol", "protocol_limits"),
+            command("frame-fragmentation", "cargo", "test", "-p", "etdx-protocol", "frame_decoder"),
+            command("parser-properties", "cargo", "test", "-p", "etdx-protocol", "parser_properties"),
+            command("runtime-properties", "cargo", "test", "-p", "etdx-runtime", "arbitrary_"),
+            command("loom", "cargo", "test", "-p", "etdx-runtime", "--features", "loom", "loom"),
+            command("parser-fuzz-corpus", "cargo", "test", "-p", "etdx-protocol", "fuzz_corpus"),
+            command("panic-and-limits", "cargo", "test", "-p", "etdx-protocol", "protocol_limits"),
         ),
     ),
     Round(
@@ -216,7 +216,7 @@ ROUNDS = (
                 "real-f10-7615",
                 "{python}",
                 "-m",
-                "eltdx.f10_smoke",
+                "etdx.f10_smoke",
                 "--code",
                 "000034",
                 "--timeout",
@@ -479,7 +479,7 @@ def _command_environment(argv: tuple[str, ...], *, working_fixtures: str) -> dic
         {
             "PYTHONHASHSEED": "0",
             "CARGO_TERM_COLOR": "never",
-            "ELTDX_FIXTURES_ROOT": working_fixtures,
+            "ETDX_FIXTURES_ROOT": working_fixtures,
         }
     )
     virtualenv = _virtualenv_for_executable(argv[0])
@@ -599,7 +599,7 @@ def run_next_round(
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run frozen eltdx unified-test rounds")
+    parser = argparse.ArgumentParser(description="Run frozen etdx unified-test rounds")
     subparsers = parser.add_subparsers(dest="action", required=True)
 
     initialize_parser = subparsers.add_parser("init")

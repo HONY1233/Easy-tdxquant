@@ -3,7 +3,7 @@
   "items": [
     {
       "$type": "dataclass",
-      "module": "eltdx.models.security",
+      "module": "etdx.models.security",
       "qualname": "SecurityCode",
       "fields": [
         [

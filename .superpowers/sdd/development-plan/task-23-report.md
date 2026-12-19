@@ -14,9 +14,9 @@ digits and the original rule of skipping only ValueError. Other errors escape
 unchanged. Standard exact bytes use this entry; custom bytes/decode objects
 retain the Python adapter. Empty input still returns before loading native.
 
-Files: crates/eltdx/src/offline/financial.rs;
-crates/eltdx-python/Cargo.toml and src/{lib,offline_financial}.rs;
-src/eltdx/offline/history_financial.py;
+Files: crates/etdx/src/offline/financial.rs;
+crates/etdx-python/Cargo.toml and src/{lib,offline_financial}.rs;
+src/etdx/offline/history_financial.py;
 tests/test_native_financial_contract.py (four authored source cases).
 
 Cases cover Unicode/sign/arbitrary-size conversion, invalid integer skipping,
@@ -56,9 +56,9 @@ generic buffer/codec callback adapter validated with the full compatibility
 suite; do not delete it before that evidence exists. The old body is not used
 for ordinary exact-bytes parsing. ZIP selection and file I/O are still pending.
 
-Changed production sources: crates/eltdx/src/offline/financial.rs;
-crates/eltdx-python/src/{offline_financial,lib}.rs;
-src/eltdx/offline/history_financial.py. Authored nine Python contract functions
+Changed production sources: crates/etdx/src/offline/financial.rs;
+crates/etdx-python/src/{offline_financial,lib}.rs;
+src/etdx/offline/history_financial.py. Authored nine Python contract functions
 (one parameterized) for raw dates, evaluation order, short headers, exact
 errors, duplicates/invalid offsets, overlap/float values, struct/buffer hooks,
 dynamic comparison exception identity and incomplete tables. Added three
@@ -100,9 +100,9 @@ conversion. Exception formatting calls Python format rather than str for
 custom object compatibility. Generic iterable unpacking consumes at most the
 one extra element needed to detect an overlong row.
 
-Sources: crates/eltdx/src/offline/financial.rs; crates/eltdx-python/src/
-offline_financial.rs and lib.rs; src/eltdx/financial.py and
-src/eltdx/offline/history_financial.py. Authored 20 further Python contract
+Sources: crates/etdx/src/offline/financial.rs; crates/etdx-python/src/
+offline_financial.rs and lib.rs; src/etdx/financial.py and
+src/etdx/offline/history_financial.py. Authored 20 further Python contract
 functions (including parameterized ZIP guards) and one Rust selection traversal
 function; no collection/compile/run has happened. Existing financial source
 tests remain required for final regression. No manifest migration promotion.
@@ -131,7 +131,7 @@ keeps first key order and last duplicate value. Shared traversal checks the
 boundary even on malformed lines; no direct-file read cap is added to Python.
 Industry local open/UnicodeDecodeError wrapping remains Python I/O glue.
 
-New binding source `crates/eltdx-python/src/offline_paths.rs`; modified shared
+New binding source `crates/etdx-python/src/offline_paths.rs`; modified shared
 offline paths/daily/industry, lib registration, Python paths/daily/minute/
 industry facades. New `tests/test_native_offline_contract.py` contains12 source
 functions with parameterized prefix/layout cases; two Rust source functions
@@ -287,7 +287,7 @@ Python continues exposing its original method signatures and docstrings.
 
 Scope: international fixed methods (41), all31 bond methods, ten fixed A-share
 report methods, and ten industry/futures methods. Exact names are the entries
-in crates/eltdx/src/f10/endpoints/simple_registry.rs. Complex/dynamic Entry,
+in crates/etdx/src/f10/endpoints/simple_registry.rs. Complex/dynamic Entry,
 indicator mapping, paginated, prerequisite and model/field compositions remain
 outside this checkpoint and are NOT counted as migrated here.
 
@@ -670,7 +670,7 @@ stale size/opaque hash as completeness proof. No protocol/runtime direct imports
 or consumer dependencies were added.
 
 The installed-wheel single-file consumer now authors corresponding real HTTP
-and HQ requests plus local files using only stdlib and public installed eltdx.
+and HQ requests plus local files using only stdlib and public installed etdx.
 Python F10 keeps its original lifecycle, cache identity, row containers and
 topic semantics. Local ZIP keeps its header date; downloaded ZIP uses the
 filename date. Source review corrected this intentional policy distinction in

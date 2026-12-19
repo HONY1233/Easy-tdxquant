@@ -6,17 +6,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.api.codes import CodeApi
-from eltdx.api.bars import BarApi
-from eltdx.api.company_info import CompanyInfoApi
-from eltdx.api.minutes import MinuteApi
-from eltdx.api.quotes import QuoteApi
-from eltdx.api.session import SessionApi
-from eltdx.api.trades import TradeApi
-from eltdx.client import TdxClient
-from eltdx.models.quote import QuoteRefreshPage
-from eltdx.transport import PooledSocketTransport, SocketTransport
-from eltdx.transport.pool import PinnedTransportProxy
+from etdx.api.codes import CodeApi
+from etdx.api.bars import BarApi
+from etdx.api.company_info import CompanyInfoApi
+from etdx.api.minutes import MinuteApi
+from etdx.api.quotes import QuoteApi
+from etdx.api.session import SessionApi
+from etdx.api.trades import TradeApi
+from etdx.client import TdxClient
+from etdx.models.quote import QuoteRefreshPage
+from etdx.transport import PooledSocketTransport, SocketTransport
+from etdx.transport.pool import PinnedTransportProxy
 
 
 class NativeQuotes:

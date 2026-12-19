@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.mac import commands as mac
+from etdx.mac import commands as mac
 
 
 @pytest.mark.parametrize("constructor,args,kwargs,msg_id,fmt,values", [

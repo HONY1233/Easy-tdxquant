@@ -1,9 +1,9 @@
 # 1.0 实现进度
 
 !!! note "历史实现记录"
-    本页记录 `eltdx 1.0` 的实现过程，不是当前 `v2.0.5` API 使用说明。当前用法请查看 [API 参考](API_REFERENCE.md) 和 [调用方法](METHOD_REFERENCE.md)。
+    本页记录 `etdx 1.0` 的实现过程，不是当前 `v2.0.5` API 使用说明。当前用法请查看 [API 参考](API_REFERENCE.md) 和 [调用方法](METHOD_REFERENCE.md)。
 
-这份文档记录 `eltdx 1.0` 已接入的模块和验证进度。
+这份文档记录 `etdx 1.0` 已接入的模块和验证进度。
 
 ## 项目重建
 
@@ -24,10 +24,10 @@
 
 | 模块 | 位置 |
 | --- | --- |
-| 二进制帧构造和解析 | `src/eltdx/protocol/frame.py` |
-| socket 门面、Actor 请求入口和诊断快照 | `src/eltdx/transport/socket.py` |
-| FIFO 连接池和 lease 调度 | `src/eltdx/transport/pool.py` |
-| 主站列表和 TCP 测速 | `src/eltdx/hosts.py` |
+| 二进制帧构造和解析 | `src/etdx/protocol/frame.py` |
+| socket 门面、Actor 请求入口和诊断快照 | `src/etdx/transport/socket.py` |
+| FIFO 连接池和 lease 调度 | `src/etdx/transport/pool.py` |
+| 主站列表和 TCP 测速 | `src/etdx/hosts.py` |
 
 验收标准：
 
@@ -121,7 +121,7 @@
 - 连接池和主站测速。
 - 部分调试入口支持 `include_raw`。
 - `to_jsonable()` / `to_json()`。
-- `eltdx-mcp` MCP 工具服务。
+- `etdx-mcp` MCP 工具服务。
 
 ## 7615 F10 / HTTP 资料
 

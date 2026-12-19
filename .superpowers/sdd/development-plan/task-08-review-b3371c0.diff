@@ -5,21 +5,21 @@ be129bb feat(sdk): complete operation policies and legacy bridge
 f837921 feat(operation): add shared attempt admission and operation policies (T08 source checkpoint)
 ## Stat
  .../sdd/development-plan/task-08-report.md         |  60 +++
- crates/eltdx-runtime/src/engine.rs                 | 393 ++++++++++++++++--
- crates/eltdx-runtime/src/execution.rs              | 134 ++++++-
- crates/eltdx-runtime/src/pin.rs                    |  46 ++-
- crates/eltdx-runtime/src/request.rs                |  50 ++-
- crates/eltdx-runtime/src/supervisor.rs             |  17 +-
- crates/eltdx/src/__python_compat.rs                | 103 +++++
- crates/eltdx/src/error.rs                          |  45 ++-
- crates/eltdx/src/hq/executor.rs                    | 134 ++++++-
- crates/eltdx/src/lib.rs                            |   5 +
- crates/eltdx/src/operation.rs                      | 348 ++++++++++++++++
- crates/eltdx/src/operation_tests.rs                | 442 +++++++++++++++++++++
- crates/eltdx/src/policy/mod.rs                     |   1 +
- crates/eltdx/src/policy/retries.rs                 | 272 +++++++++++++
- crates/eltdx/src/session.rs                        |  16 +-
- crates/eltdx/tests/operation.rs                    |  56 +++
+ crates/etdx-runtime/src/engine.rs                 | 393 ++++++++++++++++--
+ crates/etdx-runtime/src/execution.rs              | 134 ++++++-
+ crates/etdx-runtime/src/pin.rs                    |  46 ++-
+ crates/etdx-runtime/src/request.rs                |  50 ++-
+ crates/etdx-runtime/src/supervisor.rs             |  17 +-
+ crates/etdx/src/__python_compat.rs                | 103 +++++
+ crates/etdx/src/error.rs                          |  45 ++-
+ crates/etdx/src/hq/executor.rs                    | 134 ++++++-
+ crates/etdx/src/lib.rs                            |   5 +
+ crates/etdx/src/operation.rs                      | 348 ++++++++++++++++
+ crates/etdx/src/operation_tests.rs                | 442 +++++++++++++++++++++
+ crates/etdx/src/policy/mod.rs                     |   1 +
+ crates/etdx/src/policy/retries.rs                 | 272 +++++++++++++
+ crates/etdx/src/session.rs                        |  16 +-
+ crates/etdx/tests/operation.rs                    |  56 +++
  16 files changed, 2061 insertions(+), 61 deletions(-)
 ## Diff (40 lines context)
 diff --git a/.superpowers/sdd/development-plan/task-08-report.md b/.superpowers/sdd/development-plan/task-08-report.md
@@ -60,10 +60,10 @@ index 0000000..00afed5
 +
 +## Files
 +
-+- SDK operation/public wiring: `crates/eltdx/src/lib.rs`, `operation.rs`, `__python_compat.rs`.
-+- SDK policy/error/owner execution: `crates/eltdx/src/policy/mod.rs`, `policy/retries.rs`, `error.rs`, `session.rs`, `hq/executor.rs`.
-+- Shared runtime: `crates/eltdx-runtime/src/execution.rs`, `request.rs`, `supervisor.rs`, `engine.rs`, `pin.rs`.
-+- Test sources: `crates/eltdx/src/operation_tests.rs`, `crates/eltdx/tests/operation.rs`, plus inline runtime cases in `execution.rs`, `engine.rs`, and `pin.rs`.
++- SDK operation/public wiring: `crates/etdx/src/lib.rs`, `operation.rs`, `__python_compat.rs`.
++- SDK policy/error/owner execution: `crates/etdx/src/policy/mod.rs`, `policy/retries.rs`, `error.rs`, `session.rs`, `hq/executor.rs`.
++- Shared runtime: `crates/etdx-runtime/src/execution.rs`, `request.rs`, `supervisor.rs`, `engine.rs`, `pin.rs`.
++- Test sources: `crates/etdx/src/operation_tests.rs`, `crates/etdx/tests/operation.rs`, plus inline runtime cases in `execution.rs`, `engine.rs`, and `pin.rs`.
 +- Report: `.superpowers/sdd/development-plan/task-08-report.md`.
 +
 +No T09-owned protocol files, SDK `hq/mod.rs`, SDK `hq/decode.rs`, or Cargo manifest were edited by T08. Concurrent controller/T09 changes were excluded from T08 staging.
@@ -81,17 +81,17 @@ index 0000000..00afed5
 +
 +## Deferred validation and remaining integration concerns
 +
-+Run the required `cargo test -p eltdx --test operation --locked` only after all T01–T30 implementation is complete. That integration target does not execute the private budget/runtime cases. Final validation must additionally include the SDK library operation unit cases (for example `cargo test -p eltdx --lib operation --locked`) and runtime library cases (`cargo test -p eltdx-runtime --lib --locked`), followed by the plan's workspace checks.
++Run the required `cargo test -p etdx --test operation --locked` only after all T01–T30 implementation is complete. That integration target does not execute the private budget/runtime cases. Final validation must additionally include the SDK library operation unit cases (for example `cargo test -p etdx --lib operation --locked`) and runtime library cases (`cargo test -p etdx-runtime --lib --locked`), followed by the plan's workspace checks.
 +
 +The synthetic comparison uses the original typed runtime transport, not executed old/new Python wheels. COMP-009/010/013 recovery ordering, domain close behavior, and actual Python differential fixtures still require the planned binding/compatibility phase. The legacy bridge exposes the necessary separate owner/domain mechanism but does not implement Python facade exception projection or domain orchestration.
 +
 +Later service methods must capture entry before validation, pass it to `begin_context_at`, freeze domain work limits before the first child, use one context through metadata/pages/fallback, preserve recoverable causes, and call `finish` after the final CPU/decode/aggregate boundary. T10 owns metadata snapshot installation and shared-flight sponsorship integration. All real loopback timing and race assertions remain unexecuted and may require fixture tuning during final validation.
 +
 +Existing legacy endpoint continuation behavior was retained; the new request-local timeout handling targets initial dispatch and the counted retry path. The repository contains pre-existing unusual rendered identifiers in unrelated source; T08 did not broaden into repository-wide identifier cleanup.
-diff --git a/crates/eltdx-runtime/src/engine.rs b/crates/eltdx-runtime/src/engine.rs
+diff --git a/crates/etdx-runtime/src/engine.rs b/crates/etdx-runtime/src/engine.rs
 index c2da743..34d4387 100644
---- a/crates/eltdx-runtime/src/engine.rs
-+++ b/crates/eltdx-runtime/src/engine.rs
+--- a/crates/etdx-runtime/src/engine.rs
++++ b/crates/etdx-runtime/src/engine.rs
 @@ -1,71 +1,71 @@
  use std::cell::Cell;
  use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -102,16 +102,16 @@ index c2da743..34d4387 100644
  use std::thread::{self, JoinHandle};
  use std::time::{Duration, Instant};
  
- use eltdx_protocol::commands::money_flow::{MONEY_FLOW_CHANNEL, MONEY_FLOW_ROUTE, TYPE_MONEY_FLOW};
- use eltdx_protocol::commands::session::{
+ use etdx_protocol::commands::money_flow::{MONEY_FLOW_CHANNEL, MONEY_FLOW_ROUTE, TYPE_MONEY_FLOW};
+ use etdx_protocol::commands::session::{
      parse_handshake_payload, parse_heartbeat_payload, HandshakeInfo, HandshakeRequest,
      HeartbeatAck, HeartbeatRequest, TYPE_HANDSHAKE, TYPE_HEARTBEAT,
  };
- use eltdx_protocol::frame::ResponseFrame;
- use eltdx_protocol::limits::{
+ use etdx_protocol::frame::ResponseFrame;
+ use etdx_protocol::limits::{
      MAX_DECODED_QUEUE_BYTES, MAX_RAW_STAGING_BUFFER_SIZE, SLOT_FRAME_BUDGET,
  };
- use eltdx_protocol::{CommandRequest, CommandResponse};
+ use etdx_protocol::{CommandRequest, CommandResponse};
  use tokio::net::TcpStream;
  use tokio::runtime::{Builder, Runtime};
  use tokio::sync::{mpsc, oneshot, watch, Notify, OwnedSemaphorePermit, Semaphore};
@@ -2645,9 +2645,9 @@ index c2da743..34d4387 100644
 +        };
 +        let (result, receiver) = std_mpsc::sync_channel(1);
 +        core.pending.insert(request_id, super::PendingRequest {
-+            request: eltdx_protocol::CommandRequest::SecurityCount(
-+                eltdx_protocol::commands::security::SecurityCountRequest {
-+                    market: eltdx_protocol::unit::Market::Shanghai, client_date: 0,
++            request: etdx_protocol::CommandRequest::SecurityCount(
++                etdx_protocol::commands::security::SecurityCountRequest {
++                    market: etdx_protocol::unit::Market::Shanghai, client_date: 0,
 +                },
 +            ),
 +            authorization: None, result,
@@ -2792,17 +2792,17 @@ index c2da743..34d4387 100644
          let config = distributed_config(160, 4)?;
          let available = std::thread::available_parallelism()
              .map(std::num::NonZeroUsize::get)
-diff --git a/crates/eltdx-runtime/src/execution.rs b/crates/eltdx-runtime/src/execution.rs
+diff --git a/crates/etdx-runtime/src/execution.rs b/crates/etdx-runtime/src/execution.rs
 index 5dbf024..ae823d6 100644
---- a/crates/eltdx-runtime/src/execution.rs
-+++ b/crates/eltdx-runtime/src/execution.rs
+--- a/crates/etdx-runtime/src/execution.rs
++++ b/crates/etdx-runtime/src/execution.rs
 @@ -1,78 +1,198 @@
 -use std::time::Instant;
 +use std::sync::Arc;
 +use std::time::{Duration, Instant};
  
- use eltdx_protocol::frame::ResponseFrame;
- use eltdx_protocol::CommandRequest;
+ use etdx_protocol::frame::ResponseFrame;
+ use etdx_protocol::CommandRequest;
  
  use crate::error::RuntimeError;
 -use crate::request::RequestWireIdentity;
@@ -3002,10 +3002,10 @@ index 5dbf024..ae823d6 100644
 +        assert_eq!(public.timing().resolve_after_startup().expect("absolute").instant(), entry + Duration::from_secs(8));
 +    }
 +}
-diff --git a/crates/eltdx-runtime/src/pin.rs b/crates/eltdx-runtime/src/pin.rs
+diff --git a/crates/etdx-runtime/src/pin.rs b/crates/etdx-runtime/src/pin.rs
 index dbbef3b..ed45967 100644
---- a/crates/eltdx-runtime/src/pin.rs
-+++ b/crates/eltdx-runtime/src/pin.rs
+--- a/crates/etdx-runtime/src/pin.rs
++++ b/crates/etdx-runtime/src/pin.rs
 @@ -445,120 +445,129 @@ impl PinRegistry {
          acknowledgement: ReconnectAck,
      ) -> Result<bool, RuntimeError> {
@@ -3252,10 +3252,10 @@ index dbbef3b..ed45967 100644
      #[test]
      fn close_keeps_started_call_until_exact_terminal_then_releases_once() -> Result<(), RuntimeError>
      {
-diff --git a/crates/eltdx-runtime/src/request.rs b/crates/eltdx-runtime/src/request.rs
+diff --git a/crates/etdx-runtime/src/request.rs b/crates/etdx-runtime/src/request.rs
 index 09b7d3b..a86e3da 100644
---- a/crates/eltdx-runtime/src/request.rs
-+++ b/crates/eltdx-runtime/src/request.rs
+--- a/crates/etdx-runtime/src/request.rs
++++ b/crates/etdx-runtime/src/request.rs
 @@ -735,164 +735,171 @@ impl RequestDeadlinePolicy {
          match self {
              Self::Absolute(deadline) => Ok(deadline),
@@ -3762,10 +3762,10 @@ index 09b7d3b..a86e3da 100644
      if owner.engine_epoch != wire.engine_epoch
          || owner.request_id != wire.request_id
          || owner.lease_id != wire.lease_id
-diff --git a/crates/eltdx-runtime/src/supervisor.rs b/crates/eltdx-runtime/src/supervisor.rs
+diff --git a/crates/etdx-runtime/src/supervisor.rs b/crates/etdx-runtime/src/supervisor.rs
 index f86f22f..4ae7200 100644
---- a/crates/eltdx-runtime/src/supervisor.rs
-+++ b/crates/eltdx-runtime/src/supervisor.rs
+--- a/crates/etdx-runtime/src/supervisor.rs
++++ b/crates/etdx-runtime/src/supervisor.rs
 @@ -902,80 +902,95 @@ impl Supervisor {
                  .validate_advance_generation(call, acknowledgement)?
              {
@@ -3945,11 +3945,11 @@ index f86f22f..4ae7200 100644
              }
          }
          Ok(())
-diff --git a/crates/eltdx/src/__python_compat.rs b/crates/eltdx/src/__python_compat.rs
+diff --git a/crates/etdx/src/__python_compat.rs b/crates/etdx/src/__python_compat.rs
 new file mode 100644
 index 0000000..ba6ca00
 --- /dev/null
-+++ b/crates/eltdx/src/__python_compat.rs
++++ b/crates/etdx/src/__python_compat.rs
 @@ -0,0 +1,103 @@
 +//! Unstable bridge used only by the separately versioned Python binding.
 +//! No Python runtime, object or exception type crosses this boundary.
@@ -3958,9 +3958,9 @@ index 0000000..ba6ca00
 +use std::sync::Arc;
 +use std::time::{Duration, Instant};
 +
-+use eltdx_protocol::CommandRequest;
-+use eltdx_runtime::engine::{Engine, PinHandle};
-+use eltdx_runtime::execution::RawReply;
++use etdx_protocol::CommandRequest;
++use etdx_runtime::engine::{Engine, PinHandle};
++use etdx_runtime::execution::RawReply;
 +
 +use crate::error::{Error, ErrorKind, Result};
 +use crate::hq::executor::HqExecutor;
@@ -4054,10 +4054,10 @@ index 0000000..ba6ca00
 +    pub fn remember_recoverable(&self, error: Error) { self.context.remember_recoverable(error); }
 +    pub fn finish(self) -> Result<()> { self.context.finish() }
 +}
-diff --git a/crates/eltdx/src/error.rs b/crates/eltdx/src/error.rs
+diff --git a/crates/etdx/src/error.rs b/crates/etdx/src/error.rs
 index 86938bf..33578ee 100644
---- a/crates/eltdx/src/error.rs
-+++ b/crates/eltdx/src/error.rs
+--- a/crates/etdx/src/error.rs
++++ b/crates/etdx/src/error.rs
 @@ -1,118 +1,159 @@
  use std::error::Error as StdError;
  use std::fmt;
@@ -4156,8 +4156,8 @@ index 86938bf..33578ee 100644
 +        self
 +    }
 +
-+    pub(crate) fn from_runtime(error: eltdx_runtime::RuntimeError) -> Self {
-+        use eltdx_runtime::RuntimeError as R;
++    pub(crate) fn from_runtime(error: etdx_runtime::RuntimeError) -> Self {
++        use etdx_runtime::RuntimeError as R;
 +        let context = error.context();
 +        let sdk_kind = context.iter().find(|(key, _)| key == "sdk_kind").map(|(_, value)| value.as_str());
 +        let kind = match sdk_kind {
@@ -4220,18 +4220,18 @@ index 86938bf..33578ee 100644
              .map(|source| source as &(dyn StdError + 'static))
      }
  }
-diff --git a/crates/eltdx/src/hq/executor.rs b/crates/eltdx/src/hq/executor.rs
+diff --git a/crates/etdx/src/hq/executor.rs b/crates/etdx/src/hq/executor.rs
 index b972abb..6f7ff2a 100644
---- a/crates/eltdx/src/hq/executor.rs
-+++ b/crates/eltdx/src/hq/executor.rs
+--- a/crates/etdx/src/hq/executor.rs
++++ b/crates/etdx/src/hq/executor.rs
 @@ -1,34 +1,164 @@
  use std::sync::Arc;
 +use std::time::Instant;
  
--use eltdx_runtime::engine::Engine;
-+use eltdx_protocol::CommandRequest;
-+use eltdx_runtime::engine::{Engine, PendingPoll, PendingRawExecution, PinHandle, SIGNAL_POLL_INTERVAL};
-+use eltdx_runtime::execution::RawReply;
+-use etdx_runtime::engine::Engine;
++use etdx_protocol::CommandRequest;
++use etdx_runtime::engine::{Engine, PendingPoll, PendingRawExecution, PinHandle, SIGNAL_POLL_INTERVAL};
++use etdx_runtime::execution::RawReply;
  
 -use crate::error::Result;
 +use crate::config::ClientConfig;
@@ -4391,10 +4391,10 @@ index b972abb..6f7ff2a 100644
 +        }
 +    }
  }
-diff --git a/crates/eltdx/src/lib.rs b/crates/eltdx/src/lib.rs
+diff --git a/crates/etdx/src/lib.rs b/crates/etdx/src/lib.rs
 index 8456262..5ced503 100644
---- a/crates/eltdx/src/lib.rs
-+++ b/crates/eltdx/src/lib.rs
+--- a/crates/etdx/src/lib.rs
++++ b/crates/etdx/src/lib.rs
 @@ -1,23 +1,28 @@
  #![forbid(unsafe_code)]
  
@@ -4424,20 +4424,20 @@ index 8456262..5ced503 100644
  pub use types::raw::RawPolicy;
  pub use types::security::{HqMarket, SecurityId};
  pub use types::time::{EventTime, EventTimeSource, TradingDate};
-diff --git a/crates/eltdx/src/operation.rs b/crates/eltdx/src/operation.rs
+diff --git a/crates/etdx/src/operation.rs b/crates/etdx/src/operation.rs
 new file mode 100644
 index 0000000..2735d6c
 --- /dev/null
-+++ b/crates/eltdx/src/operation.rs
++++ b/crates/etdx/src/operation.rs
 @@ -0,0 +1,348 @@
 +use std::num::{NonZeroU32, NonZeroUsize};
 +use std::sync::atomic::{AtomicU64, Ordering};
 +use std::sync::{Arc, Mutex};
 +use std::time::{Duration, Instant};
 +
-+use eltdx_protocol::CommandRequest;
-+use eltdx_runtime::execution::SubmissionOptions;
-+use eltdx_runtime::RuntimeError;
++use etdx_protocol::CommandRequest;
++use etdx_runtime::execution::SubmissionOptions;
++use etdx_runtime::RuntimeError;
 +
 +use crate::config::ClientConfig;
 +use crate::error::{Error, ErrorKind, Result, TimeoutPhase};
@@ -4538,7 +4538,7 @@ index 0000000..2735d6c
 +        match self.profile { ExecutionProfile::RustPublic { deadline, .. } => Some(deadline), _ => None }
 +    }
 +
-+    pub(crate) fn metadata_authorization(&self) -> Result<Arc<dyn eltdx_runtime::execution::AttemptAuthorization>> {
++    pub(crate) fn metadata_authorization(&self) -> Result<Arc<dyn etdx_runtime::execution::AttemptAuthorization>> {
 +        self.budget.gate(Instant::now(), |state| {
 +            state.counters.logical_requests = checked_add(state.counters.logical_requests, 1)?;
 +            Ok(())
@@ -4549,10 +4549,10 @@ index 0000000..2735d6c
 +        }))
 +    }
 +
-+    pub(crate) fn retry_policy(&self, request: &CommandRequest) -> eltdx_runtime::request::RetryPolicy {
++    pub(crate) fn retry_policy(&self, request: &CommandRequest) -> etdx_runtime::request::RetryPolicy {
 +        match self.profile {
 +            ExecutionProfile::RustPublic { wire_attempts, .. } => rust_retry_policy(request, wire_attempts),
-+            ExecutionProfile::PythonLegacy { .. } => eltdx_runtime::request::RetryPolicy::ordinary(request.retry_safe()),
++            ExecutionProfile::PythonLegacy { .. } => etdx_runtime::request::RetryPolicy::ordinary(request.retry_safe()),
 +        }
 +    }
 +}
@@ -4562,7 +4562,7 @@ index 0000000..2735d6c
 +    pub operation_id: u64,
 +    pub child_id: usize,
 +    profile: ExecutionProfile,
-+    authorization: Arc<dyn eltdx_runtime::execution::AttemptAuthorization>,
++    authorization: Arc<dyn etdx_runtime::execution::AttemptAuthorization>,
 +}
 +
 +impl RequestPermit {
@@ -4572,7 +4572,7 @@ index 0000000..2735d6c
 +                (SubmissionOptions::new(deadline), rust_retry_policy(request, wire_attempts)),
 +            ExecutionProfile::PythonLegacy { request_timeout } =>
 +                (SubmissionOptions::legacy_after_startup(request_timeout),
-+                 eltdx_runtime::request::RetryPolicy::ordinary(request.retry_safe())),
++                 etdx_runtime::request::RetryPolicy::ordinary(request.retry_safe())),
 +        };
 +        options.with_attempt_authorization(retry, self.authorization)
 +    }
@@ -4778,11 +4778,11 @@ index 0000000..2735d6c
 +#[cfg(test)]
 +#[path = "operation_tests.rs"]
 +mod tests;
-diff --git a/crates/eltdx/src/operation_tests.rs b/crates/eltdx/src/operation_tests.rs
+diff --git a/crates/etdx/src/operation_tests.rs b/crates/etdx/src/operation_tests.rs
 new file mode 100644
 index 0000000..d8a6bbf
 --- /dev/null
-+++ b/crates/eltdx/src/operation_tests.rs
++++ b/crates/etdx/src/operation_tests.rs
 @@ -0,0 +1,442 @@
 +//! T08 authored test source. Execution is deferred until all T01–T30 implementation.
 +use std::error::Error as _;
@@ -4791,11 +4791,11 @@ index 0000000..d8a6bbf
 +use std::thread;
 +use std::time::{Duration, Instant};
 +
-+use eltdx_protocol::commands::security::SecurityCountRequest;
-+use eltdx_protocol::unit::Market;
-+use eltdx_protocol::CommandRequest;
-+use eltdx_runtime::execution::{AttemptAuthorization, ReservedAttempt};
-+use eltdx_runtime::RuntimeError;
++use etdx_protocol::commands::security::SecurityCountRequest;
++use etdx_protocol::unit::Market;
++use etdx_protocol::CommandRequest;
++use etdx_runtime::execution::{AttemptAuthorization, ReservedAttempt};
++use etdx_runtime::RuntimeError;
 +
 +use super::*;
 +use crate::policy::retries::{rust_retry_policy, ChildAuthorization};
@@ -5085,8 +5085,8 @@ index 0000000..d8a6bbf
 +
 +// Synthetic loopback frames exercise the actual runtime scheduler, rather than a
 +// facade retry model. These are authored fixtures, not captured market responses.
-+fn wire_response(request: &eltdx_protocol::frame::RequestFrame, payload: &[u8]) -> Vec<u8> {
-+    let mut response = Vec::from(eltdx_protocol::frame::RESPONSE_PREFIX);
++fn wire_response(request: &etdx_protocol::frame::RequestFrame, payload: &[u8]) -> Vec<u8> {
++    let mut response = Vec::from(etdx_protocol::frame::RESPONSE_PREFIX);
 +    response.push(1);
 +    response.extend_from_slice(&request.msg_id.to_le_bytes());
 +    response.push(0);
@@ -5097,7 +5097,7 @@ index 0000000..d8a6bbf
 +    response
 +}
 +
-+fn read_wire(stream: &mut std::net::TcpStream) -> std::io::Result<eltdx_protocol::frame::RequestFrame> {
++fn read_wire(stream: &mut std::net::TcpStream) -> std::io::Result<etdx_protocol::frame::RequestFrame> {
 +    use std::io::Read;
 +    let mut bytes = vec![0; 12];
 +    stream.read_exact(&mut bytes)?;
@@ -5105,13 +5105,13 @@ index 0000000..d8a6bbf
 +    let body = encoded.checked_sub(2).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid request length"))?;
 +    bytes.resize(12 + body, 0);
 +    stream.read_exact(&mut bytes[12..])?;
-+    eltdx_protocol::frame::RequestFrame::decode(&bytes)
++    etdx_protocol::frame::RequestFrame::decode(&bytes)
 +        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string()))
 +}
 +
-+fn loopback_engine(endpoints: Vec<eltdx_runtime::endpoint::Endpoint>, timeout: Duration) -> eltdx_runtime::Engine {
-+    eltdx_runtime::Engine::new(eltdx_runtime::EngineConfig::from_endpoints(endpoints, timeout,
-+        eltdx_runtime::EngineConfigOptions {
++fn loopback_engine(endpoints: Vec<etdx_runtime::endpoint::Endpoint>, timeout: Duration) -> etdx_runtime::Engine {
++    etdx_runtime::Engine::new(etdx_runtime::EngineConfig::from_endpoints(endpoints, timeout,
++        etdx_runtime::EngineConfigOptions {
 +            pool_size: 1, runtime_workers: Some(1), server_count: 1,
 +            max_connections_per_host: None, connect_concurrency: None, connect_concurrency_per_host: None,
 +            global_raw_bytes: None, global_decoded_bytes: None, heartbeat_interval: None,
@@ -5119,7 +5119,7 @@ index 0000000..d8a6bbf
 +        }).expect("config")).expect("lazy engine")
 +}
 +
-+fn page_server(delay: Duration, pages: usize) -> (eltdx_runtime::Engine, thread::JoinHandle<usize>) {
++fn page_server(delay: Duration, pages: usize) -> (etdx_runtime::Engine, thread::JoinHandle<usize>) {
 +    use std::io::Write;
 +    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("loopback");
 +    let address = listener.local_addr().expect("address");
@@ -5147,7 +5147,7 @@ index 0000000..d8a6bbf
 +        }
 +        received
 +    });
-+    let engine = loopback_engine(vec![eltdx_runtime::endpoint::Endpoint::numeric(&address.to_string()).expect("endpoint")],
++    let engine = loopback_engine(vec![etdx_runtime::endpoint::Endpoint::numeric(&address.to_string()).expect("endpoint")],
 +        Duration::from_millis(120));
 +    (engine, server)
 +}
@@ -5187,7 +5187,7 @@ index 0000000..d8a6bbf
 +fn real_host_failover_consumes_extra_budget_and_preserves_failed_host_source() {
 +    use crate::hq::executor::HqExecutor;
 +    let listeners: Vec<_> = (0..2).map(|_| std::net::TcpListener::bind("127.0.0.1:0").expect("reserved loopback port")).collect();
-+    let endpoints = listeners.iter().map(|listener| eltdx_runtime::endpoint::Endpoint::numeric(
++    let endpoints = listeners.iter().map(|listener| etdx_runtime::endpoint::Endpoint::numeric(
 +        &listener.local_addr().expect("address").to_string()).expect("endpoint")).collect();
 +    drop(listeners); // Both connect attempts fail locally; no network service or external dependency.
 +    let engine = loopback_engine(endpoints, Duration::from_secs(1));
@@ -5226,27 +5226,27 @@ index 0000000..d8a6bbf
 +    engine.close().expect("close");
 +    assert_eq!(server.join().expect("server"), 1);
 +}
-diff --git a/crates/eltdx/src/policy/mod.rs b/crates/eltdx/src/policy/mod.rs
+diff --git a/crates/etdx/src/policy/mod.rs b/crates/etdx/src/policy/mod.rs
 new file mode 100644
 index 0000000..ba538d9
 --- /dev/null
-+++ b/crates/eltdx/src/policy/mod.rs
++++ b/crates/etdx/src/policy/mod.rs
 @@ -0,0 +1 @@
 +pub(crate) mod retries;
-diff --git a/crates/eltdx/src/policy/retries.rs b/crates/eltdx/src/policy/retries.rs
+diff --git a/crates/etdx/src/policy/retries.rs b/crates/etdx/src/policy/retries.rs
 new file mode 100644
 index 0000000..0e1d8a1
 --- /dev/null
-+++ b/crates/eltdx/src/policy/retries.rs
++++ b/crates/etdx/src/policy/retries.rs
 @@ -0,0 +1,272 @@
 +use std::collections::BTreeMap;
 +use std::sync::{Arc, Mutex, Weak};
 +use std::time::Instant;
 +
-+use eltdx_protocol::CommandRequest;
-+use eltdx_runtime::execution::{AttemptAuthorization, ReservedAttempt};
-+use eltdx_runtime::request::RetryPolicy;
-+use eltdx_runtime::RuntimeError;
++use etdx_protocol::CommandRequest;
++use etdx_runtime::execution::{AttemptAuthorization, ReservedAttempt};
++use etdx_runtime::request::RetryPolicy;
++use etdx_runtime::RuntimeError;
 +
 +use crate::error::{Error, ErrorKind, Result};
 +use crate::operation::{CancellationToken, ChildPurpose, RecoveryLimit};
@@ -5487,7 +5487,7 @@ index 0000000..0e1d8a1
 +pub(crate) fn to_runtime(error: Error) -> RuntimeError {
 +    let kind = error.kind();
 +    let mut runtime = if kind == ErrorKind::Timeout {
-+        RuntimeError::timeout(eltdx_runtime::error::TimeoutPhase::Admission)
++        RuntimeError::timeout(etdx_runtime::error::TimeoutPhase::Admission)
 +    } else if kind == ErrorKind::Protocol {
 +        RuntimeError::Protocol { code: "legacy_recovery_limit".to_owned(), message: error.to_string(), context: Vec::new() }
 +    } else {
@@ -5511,10 +5511,10 @@ index 0000000..0e1d8a1
 +
 +fn poisoned() -> Error { Error::new(ErrorKind::Internal, "operation budget state is unavailable") }
 +fn closed() -> Error { Error::new(ErrorKind::Closed, "operation owner is closed") }
-diff --git a/crates/eltdx/src/session.rs b/crates/eltdx/src/session.rs
+diff --git a/crates/etdx/src/session.rs b/crates/etdx/src/session.rs
 index 3d58701..4ecc9a5 100644
---- a/crates/eltdx/src/session.rs
-+++ b/crates/eltdx/src/session.rs
+--- a/crates/etdx/src/session.rs
++++ b/crates/etdx/src/session.rs
 @@ -66,80 +66,92 @@ struct SessionState {
  /// Shared owner for clients, services, operations, pins, and subscriptions.
  #[derive(Debug)]
@@ -5693,17 +5693,17 @@ index 3d58701..4ecc9a5 100644
                                  .as_ref()
                                  .ok_or_else(|| {
                                      Error::new(
-diff --git a/crates/eltdx/tests/operation.rs b/crates/eltdx/tests/operation.rs
+diff --git a/crates/etdx/tests/operation.rs b/crates/etdx/tests/operation.rs
 new file mode 100644
 index 0000000..3b86bf6
 --- /dev/null
-+++ b/crates/eltdx/tests/operation.rs
++++ b/crates/etdx/tests/operation.rs
 @@ -0,0 +1,56 @@
 +//! Public options/bridge source cases; authored now, executed only in final plan validation.
 +use std::error::Error as _;
 +use std::time::{Duration, Instant};
 +
-+use eltdx::{CancellationToken, Error, ErrorKind, OperationOptions, RawPolicy, TdxClient};
++use etdx::{CancellationToken, Error, ErrorKind, OperationOptions, RawPolicy, TdxClient};
 +
 +#[test]
 +fn public_options_are_owned_snapshots_and_tokens_can_outlive_clients() {
@@ -5725,19 +5725,19 @@ index 0000000..3b86bf6
 +
 +#[test]
 +fn runtime_errors_remain_typed_language_neutral_causes() {
-+    let source = eltdx_runtime::RuntimeError::connection_closed("fixture connection lost")
++    let source = etdx_runtime::RuntimeError::connection_closed("fixture connection lost")
 +        .with_context("host", "fixture:7709").with_context("attempt", "2");
 +    let error = Error::new(ErrorKind::Connection, "connection failed")
 +        .with_context("operation", "fixture_pages").with_source(source.clone());
-+    assert_eq!(error.source().and_then(|cause| cause.downcast_ref::<eltdx_runtime::RuntimeError>()), Some(&source));
++    assert_eq!(error.source().and_then(|cause| cause.downcast_ref::<etdx_runtime::RuntimeError>()), Some(&source));
 +    assert_eq!(error.clone().kind(), ErrorKind::Connection);
 +}
 +
 +#[test]
 +fn legacy_bridge_is_cross_crate_visible_without_python_runtime() {
-+    use eltdx::__python_compat::{LegacyChildPurpose, LegacyExecutor};
-+    use eltdx_runtime::endpoint::Endpoint;
-+    use eltdx_runtime::{Engine, EngineConfig, EngineConfigOptions};
++    use etdx::__python_compat::{LegacyChildPurpose, LegacyExecutor};
++    use etdx_runtime::endpoint::Endpoint;
++    use etdx_runtime::{Engine, EngineConfig, EngineConfigOptions};
 +    let engine = Engine::new(EngineConfig::from_endpoints(
 +        vec![Endpoint::numeric("127.0.0.1:7709").expect("numeric only")], Duration::from_secs(8),
 +        EngineConfigOptions {

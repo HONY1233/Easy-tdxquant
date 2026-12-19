@@ -5,8 +5,8 @@
 ## 默认严格模式
 
 ```python
-from eltdx import TdxClient
-from eltdx.exceptions import MissingCodesError
+from etdx import TdxClient
+from etdx.exceptions import MissingCodesError
 
 with TdxClient(timeout=6) as client:
     try:
@@ -23,8 +23,8 @@ with TdxClient(timeout=6) as client:
 
 ```python
 import warnings
-from eltdx import TdxClient
-from eltdx.exceptions import MissingCodesWarning
+from etdx import TdxClient
+from etdx.exceptions import MissingCodesWarning
 
 with TdxClient(timeout=6) as client:
     with warnings.catch_warnings(record=True) as notices:

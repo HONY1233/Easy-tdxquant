@@ -82,7 +82,7 @@ def main() -> None:
     try:
         if args.require_no_toolchain_image and any(found_tools.values()):
             raise RuntimeError("The required clean image exposes Rust/maturin: %r" % found_tools)
-        wheels = sorted(wheelhouse.glob("eltdx-*.whl"))
+        wheels = sorted(wheelhouse.glob("easy_tdxquant-*.whl"))
         if len(wheels) != 1:
             raise RuntimeError("Provide exactly one platform candidate wheel")
         wheel = wheels[0]
@@ -91,7 +91,7 @@ def main() -> None:
             if len(metadata_files) != 1:
                 raise RuntimeError("Wheel has ambiguous METADATA")
             metadata = email.message_from_bytes(archive.read(metadata_files[0]))
-            if metadata["Name"] != "eltdx" or not metadata["Version"]:
+            if metadata["Name"] != "easy-tdxquant" or not metadata["Version"]:
                 raise RuntimeError("Unexpected wheel identity")
             version = metadata["Version"]
             native = {name: hashlib.sha256(archive.read(name)).hexdigest()
@@ -102,7 +102,7 @@ def main() -> None:
         report["wheels"].append({"name": wheel.name, "sha256": sha256(wheel), "version": version,
                                   "tags": [line[5:] for line in wheel_metadata.splitlines() if line.startswith("Tag: ")],
                                   "native_sha256": native})
-        with tempfile.TemporaryDirectory(prefix="eltdx-wheel-consumer-") as directory:
+        with tempfile.TemporaryDirectory(prefix="etdx-wheel-consumer-") as directory:
             temporary = Path(directory).resolve()
             if temporary.is_relative_to(source):
                 raise RuntimeError("Consumer directory must be outside the checkout")
@@ -122,7 +122,7 @@ def main() -> None:
             environment["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
             execute([str(python), "-I", "-m", "pip", "install", "--only-binary=:all:",
                      "--no-index", "--no-cache-dir", "--find-links", str(wheelhouse),
-                     "eltdx==" + version], temporary, environment)
+                     "easy-tdxquant==" + version], temporary, environment)
             execute([str(python), "-I", "-m", "pip", "check"], temporary, environment)
             consumer_evidence = output / "public-api.json"
             execute([str(python), "-I", str(consumer), "--forbidden-root", str(source),

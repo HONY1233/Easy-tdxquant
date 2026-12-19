@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import pytest
 
-from eltdx import F10Client
-from eltdx.f10.news import (
+from etdx import F10Client
+from etdx.f10.news import (
     HOME_TAB_LABELS,
     NEWS_CHANNEL_LABELS,
     NewsChannel,

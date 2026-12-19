@@ -2,10 +2,10 @@ Base: 83540ec
 Head: 04f613a
 04f613a fix(ex): reject undeclared fixed-layout response tails
  .../sdd/development-plan/task-24-report.md         | 19 ++++-
- crates/eltdx/src/ex/commands.rs                    | 54 ++++++++------
- crates/eltdx/src/ex/models.rs                      |  2 +
- crates/eltdx/src/ex/time.rs                        | 10 ++-
- crates/eltdx/tests/ex_wire.rs                      | 84 ++++++++++++++++++++++
+ crates/etdx/src/ex/commands.rs                    | 54 ++++++++------
+ crates/etdx/src/ex/models.rs                      |  2 +
+ crates/etdx/src/ex/time.rs                        | 10 ++-
+ crates/etdx/tests/ex_wire.rs                      | 84 ++++++++++++++++++++++
  5 files changed, 144 insertions(+), 25 deletions(-)
 diff --git a/.superpowers/sdd/development-plan/task-24-report.md b/.superpowers/sdd/development-plan/task-24-report.md
 index 741a3b1..0aa7c65 100644
@@ -94,10 +94,10 @@ index 741a3b1..0aa7c65 100644
 +- **Focused source cases:** each counted command/schema has zero- and one-record valid controls, every suffix length1 through its record width rejected, plus complete undeclared rows rejected. Count/quote suffix cases cover their scalar/single-record layouts. Additional cases assert minute/second/direction/offset context and identity getter equivalence. Previously authored full-layout, raw-tail-inside-record and zero-count cases remain the source baseline.
 +- **Scoped self-review:** reviewed only this round's ordinary source diff, its helper call sites, new source cases and report changes against the reviewed checkpoint. No untouched Stage A surface was presented as newly re-reviewed. The original review's Stage B concerns remain unresolved and unchanged. Controller/reviewer should re-review the fix diff against83540ec; no subagent was spawned.
 +- **No execution:** no tests, collection, build, check, clippy, doctest, dependency resolution, network, compiler, AST, formatter or diff-check ran. Literal source edits, source reads, ordinary Git diff, and hooks-disabled exact-path checkpoint only. Cases remain uncompiled and unexecuted.
-diff --git a/crates/eltdx/src/ex/commands.rs b/crates/eltdx/src/ex/commands.rs
+diff --git a/crates/etdx/src/ex/commands.rs b/crates/etdx/src/ex/commands.rs
 index 5170c88..6492e15 100644
---- a/crates/eltdx/src/ex/commands.rs
-+++ b/crates/eltdx/src/ex/commands.rs
+--- a/crates/etdx/src/ex/commands.rs
++++ b/crates/etdx/src/ex/commands.rs
 @@ -70,180 +70,194 @@ fn slice(data: &[u8], offset: usize, len: usize) -> Result<&[u8]> {
      if data.len() > super::frame::WIRE_BODY_LIMIT {
          return Err(crate::Error::new(crate::ErrorKind::LimitExceeded, "EX payload exceeds u16 wire limit").with_context("domain", "ex"));
@@ -313,10 +313,10 @@ index 5170c88..6492e15 100644
 -    Ok(finish(rows,Vec::new(),ranges,end,body.len()).with_wire_page(count, None))
 +    Ok(finish(rows,Vec::new(),ranges).with_wire_page(count, None))
  }
-diff --git a/crates/eltdx/src/ex/models.rs b/crates/eltdx/src/ex/models.rs
+diff --git a/crates/etdx/src/ex/models.rs b/crates/etdx/src/ex/models.rs
 index 614c485..dded705 100644
---- a/crates/eltdx/src/ex/models.rs
-+++ b/crates/eltdx/src/ex/models.rs
+--- a/crates/etdx/src/ex/models.rs
++++ b/crates/etdx/src/ex/models.rs
 @@ -56,24 +56,26 @@ pub struct MarketInfo { pub(crate) market: ExMarketId, pub(crate) category: u8,
  impl MarketInfo {
      pub const fn market(&self) -> ExMarketId { self.market }
@@ -344,10 +344,10 @@ index 614c485..dded705 100644
      pub(crate) id: ResponseIdentity,
      pub(crate) pre_close: NativeNumber<WireFloat>, pub(crate) open: NativeNumber<WireFloat>,
      pub(crate) high: NativeNumber<WireFloat>, pub(crate) low: NativeNumber<WireFloat>, pub(crate) price: NativeNumber<WireFloat>,
-diff --git a/crates/eltdx/src/ex/time.rs b/crates/eltdx/src/ex/time.rs
+diff --git a/crates/etdx/src/ex/time.rs b/crates/etdx/src/ex/time.rs
 index 3fe23f4..dfb86d3 100644
---- a/crates/eltdx/src/ex/time.rs
-+++ b/crates/eltdx/src/ex/time.rs
+--- a/crates/etdx/src/ex/time.rs
++++ b/crates/etdx/src/ex/time.rs
 @@ -1,20 +1,26 @@
  //! Source-backed clock decoding; no host clock, timezone or trading calendar.
  use crate::{EventTime, Result, TradingDate};
@@ -377,10 +377,10 @@ index 3fe23f4..dfb86d3 100644
      TradingDate::new(year, ((raw % 10000) / 100) as u8, (raw % 100) as u8)
          .map_err(|_| protocol("invalid EX YYYYMMDD date").with_context("raw_date", format!("{raw}")))
  }
-diff --git a/crates/eltdx/tests/ex_wire.rs b/crates/eltdx/tests/ex_wire.rs
+diff --git a/crates/etdx/tests/ex_wire.rs b/crates/etdx/tests/ex_wire.rs
 index 65bc9db..f74a7eb 100644
---- a/crates/eltdx/tests/ex_wire.rs
-+++ b/crates/eltdx/tests/ex_wire.rs
+--- a/crates/etdx/tests/ex_wire.rs
++++ b/crates/etdx/tests/ex_wire.rs
 @@ -389,12 +389,96 @@ fn filtered_rows_do_not_change_wire_consumption_and_returned_offset_survives() -
  }
  
@@ -397,7 +397,7 @@ index 65bc9db..f74a7eb 100644
 +
 +#[test]
 +fn fixed_width_commands_reject_undeclared_tail_bytes_and_records() -> TestResult {
-+    fn decode(kind: u8, body: Bytes) -> Result<(), eltdx::Error> {
++    fn decode(kind: u8, body: Bytes) -> Result<(), etdx::Error> {
 +        match kind {
 +            0 => decode_markets(body).map(|_| ()),
 +            1 => decode_instruments(body).map(|_| ()),
@@ -446,10 +446,10 @@ index 65bc9db..f74a7eb 100644
 +
 +#[test]
 +fn malformed_clocks_preserve_source_minutes_seconds_and_direction() -> TestResult {
-+    fn context<'a>(error: &'a eltdx::Error, key: &str) -> Option<&'a str> {
++    fn context<'a>(error: &'a etdx::Error, key: &str) -> Option<&'a str> {
 +        error.context().iter().find(|(name,_)| name == key).map(|(_,value)|value.as_str())
 +    }
-+    let error = eltdx::ex::time::time_of_day(1440,60).err().ok_or("invalid clock accepted")?;
++    let error = etdx::ex::time::time_of_day(1440,60).err().ok_or("invalid clock accepted")?;
 +    assert_eq!(error.kind(),ErrorKind::Protocol);
 +    assert_eq!(context(&error,"raw_minutes"),Some("1440"));
 +    assert_eq!(context(&error,"raw_seconds"),Some("60"));

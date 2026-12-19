@@ -76,18 +76,18 @@ limitations, with the following explicit updates:
   `C:\Users\ax\.codex\worktrees\rust-sdk-implementation\tdx抓包`
   before native PowerShell `Move-Item` calls. Destination nonexistence was
   checked. No recursive move/delete or cross-shell filesystem operations ran.
-- Moved `crates/eltdx/src/offline/gbk_pairs.rs` to
-  `crates/eltdx/src/encoding/gbk_pairs.rs`. The actual mapping constants were
+- Moved `crates/etdx/src/offline/gbk_pairs.rs` to
+  `crates/etdx/src/encoding/gbk_pairs.rs`. The actual mapping constants were
   preserved by moving the original file, without parsing/regenerating/replacing
   mapping values. Two comment lines record the move and current generator path;
   original generator/recipe, executable and Python 3.12.14 provenance are kept.
-- Moved `crates/eltdx/src/offline/generate_gbk_pairs.py` to
-  `crates/eltdx/src/encoding/generate_gbk_pairs.py`. Only the two emitted
+- Moved `crates/etdx/src/offline/generate_gbk_pairs.py` to
+  `crates/etdx/src/encoding/generate_gbk_pairs.py`. Only the two emitted
   generator/recipe path strings now name `encoding/`. Its codec, iteration,
   sentinel, indexing and generation logic are unchanged. **The generator was
   not run**, and no byte/hash/diff equivalence check was executed. Preservation
   is by the native move and the intentionally comment-only table edit.
-- Added `crates/eltdx/src/encoding/mod.rs` with private `gbk_scalar` strict
+- Added `crates/etdx/src/encoding/mod.rs` with private `gbk_scalar` strict
   two-byte lookup and allocation-free `scan_gbk`. The scanner takes explicit
   `Replace`/`Ignore` policies, reports whether invalid bytes occurred, and emits
   one scalar at a time. Invalid lead/undefined pair consumes only one byte;
@@ -97,7 +97,7 @@ limitations, with the following explicit updates:
   Errors propagate unchanged; already-emitted output belongs to the caller
   and cannot be delivered as complete after a boundary error. Output allocation
   and input limits remain each consumer's responsibility.
-- Added only private `mod encoding;` to `crates/eltdx/src/lib.rs`. No archive,
+- Added only private `mod encoding;` to `crates/etdx/src/lib.rs`. No archive,
   stats, services or other module registration was made in this checkpoint.
 - Removed the old `offline::gbk_pairs` module declaration and changed existing
   `offline::decode_gbk` to delegate to `encoding::scan_gbk(Replace)` using an
@@ -110,7 +110,7 @@ limitations, with the following explicit updates:
   No caller-injected production codec, copied mapping table or public encoding
   API was introduced. Stage B may consolidate its scan loop only with explicit
   scope approval; it already shares the strict scalar source.
-- Added `crates/eltdx/tests/encoding.rs`: source cases for known strict pairs,
+- Added `crates/etdx/tests/encoding.rs`: source cases for known strict pairs,
   ASCII/NUL, invalid lead/trail and undefined pairs, standalone 0x80, replacement
   versus ignore with recovery, cancellation before emission/between chunks/at
   final return, empty input, a valid pair straddling a chunk boundary, and the
@@ -129,8 +129,8 @@ runtime correctness. T17 Stage B, full default-HQ archive/stats registration,
 dependencies and public resource/owner integration remain outstanding.
 
 Status: **partial T17 implementation only; authored, not executed or validated**.
-Stage A owns only `crates/eltdx/src/archive.rs`, `crates/eltdx/src/stats.rs`,
-`crates/eltdx/tests/stats.rs`, and this report. No Stage B public service, Cargo,
+Stage A owns only `crates/etdx/src/archive.rs`, `crates/etdx/src/stats.rs`,
+`crates/etdx/tests/stats.rs`, and this report. No Stage B public service, Cargo,
 root registration, DTO, Python, shared owner/operation or ledger changes are part
 of this checkpoint. Reviewed base was d8574bb; the controller's documentation
 checkpoint bf94f0b was HEAD when authoring began. The commit containing this
@@ -173,8 +173,8 @@ and T21 offline GBK implementation. No network requests were made.
 ## Proposed dependency, exact evidence and unknowns
 
 Propose workspace `zip = { version = "=0.6.6", default-features = false,
-features = ["deflate"] }`; default-HQ `eltdx` must depend on it unconditionally.
-Also propose direct workspace `crc32fast = "=1.5.0"` and unconditional `eltdx`
+features = ["deflate"] }`; default-HQ `etdx` must depend on it unconditionally.
+Also propose direct workspace `crc32fast = "=1.5.0"` and unconditional `etdx`
 dependency for independent accumulated CRC. No dependency file was edited.
 
 Local source folder search had found no `zip` implementation. The local sparse

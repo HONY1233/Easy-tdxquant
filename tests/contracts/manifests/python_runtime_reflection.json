@@ -4,7 +4,7 @@
   "extraction": "runtime_import_reflection",
   "modules": [
     {
-      "module": "eltdx.protocol.frame",
+      "module": "etdx.protocol.frame",
       "classes": [
         {
           "name": "RequestFrame",
@@ -12,7 +12,7 @@
             "builtins.object"
           ],
           "mro": [
-            "eltdx.protocol.frame.RequestFrame",
+            "etdx.protocol.frame.RequestFrame",
             "builtins.object"
           ],
           "signature": "(msg_id: 'int', msg_type: 'int', data: 'bytes' = b'', control: 'int' = 1) -> None",
@@ -58,7 +58,7 @@
             "builtins.object"
           ],
           "mro": [
-            "eltdx.protocol.frame.ResponseFrame",
+            "etdx.protocol.frame.ResponseFrame",
             "builtins.object"
           ],
           "signature": "(control: 'int', msg_id: 'int', msg_type: 'int', zip_length: 'int', length: 'int', data: 'bytes', raw: 'bytes', response_header_reserved: 'int' = 0) -> None",
@@ -125,7 +125,7 @@
       ]
     },
     {
-      "module": "eltdx.protocol.commands.registry",
+      "module": "etdx.protocol.commands.registry",
       "classes": [
         {
           "name": "CommandSpec",
@@ -133,7 +133,7 @@
             "builtins.object"
           ],
           "mro": [
-            "eltdx.protocol.commands.registry.CommandSpec",
+            "etdx.protocol.commands.registry.CommandSpec",
             "builtins.object"
           ],
           "signature": "(code: 'int', name: 'str', module: 'str', method: 'str', required_for_1_0: 'bool', document: 'str', retry_safe: 'bool' = False) -> None",
@@ -199,7 +199,7 @@
       ]
     },
     {
-      "module": "eltdx.models.enums",
+      "module": "etdx.models.enums",
       "classes": [
         {
           "name": "Market",
@@ -207,7 +207,7 @@
             "enum.IntEnum"
           ],
           "mro": [
-            "eltdx.models.enums.Market",
+            "etdx.models.enums.Market",
             "enum.IntEnum",
             "builtins.int",
             "enum.ReprEnum",
@@ -239,7 +239,7 @@
       ]
     },
     {
-      "module": "eltdx.models.kline",
+      "module": "etdx.models.kline",
       "classes": [
         {
           "name": "KlineBar",
@@ -247,7 +247,7 @@
             "builtins.object"
           ],
           "mro": [
-            "eltdx.models.kline.KlineBar",
+            "etdx.models.kline.KlineBar",
             "builtins.object"
           ],
           "signature": "(time: 'datetime', open: 'float', close: 'float', high: 'float', low: 'float', open_price_milli: 'int', close_price_milli: 'int', high_price_milli: 'int', low_price_milli: 'int', last_close_price_milli: 'int | None', volume_raw: 'int', amount_raw: 'int', volume_wire_value: 'float', volume_lots: 'float', amount: 'float', open_delta_raw: 'int', close_delta_raw: 'int', high_delta_raw: 'int', low_delta_raw: 'int', up_count: 'int | None' = None, down_count: 'int | None' = None, record_hex: 'str' = '') -> None",
@@ -401,7 +401,7 @@
             "builtins.object"
           ],
           "mro": [
-            "eltdx.models.kline.KlineSeries",
+            "etdx.models.kline.KlineSeries",
             "builtins.object"
           ],
           "signature": "(exchange: 'str', market_id: 'int', code: 'str', period_raw: 'int', period_param_raw: 'int', period_name: 'str', start: 'int', request_count: 'int', adjust_mode_raw: 'int', adjust_mode: 'str', anchor_date_raw: 'int', anchor_date: 'date | None', bars: 'tuple[KlineBar, ...]', raw_payload: 'bytes' = b'') -> None",
@@ -513,7 +513,7 @@
       ]
     },
     {
-      "module": "eltdx.ex.enums",
+      "module": "etdx.ex.enums",
       "classes": [
         {
           "name": "ExMarket",
@@ -521,7 +521,7 @@
             "enum.IntEnum"
           ],
           "mro": [
-            "eltdx.ex.enums.ExMarket",
+            "etdx.ex.enums.ExMarket",
             "enum.IntEnum",
             "builtins.int",
             "enum.ReprEnum",

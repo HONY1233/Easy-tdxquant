@@ -4,7 +4,7 @@ T01–T30源码范围已写齐，stage115后进入统一验收。stage134已在�
 
 ## 独立 Rust 压力源码
 
-`crates/eltdx/tests/stress.rs`、`stress_mac.rs` 中的用例全部显式 ignored；`src/stress_internal.rs` 仅通过 `cfg(test)` 加入私有 library test。SDK 生产 API 不增加测试诊断入口。所有服务器均为本机合成服务器；MAC-EX 显式配置的正负登录字节不构成生产证据。
+`crates/etdx/tests/stress.rs`、`stress_mac.rs` 中的用例全部显式 ignored；`src/stress_internal.rs` 仅通过 `cfg(test)` 加入私有 library test。SDK 生产 API 不增加测试诊断入口。所有服务器均为本机合成服务器；MAC-EX 显式配置的正负登录字节不构成生产证据。
 
 | 原始日志 case | 默认工作量 | 实际路径与断言 |
 | --- | --- | --- |

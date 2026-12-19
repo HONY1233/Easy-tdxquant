@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.helpers import core
+from etdx.helpers import core
 
 
 def helper_with(f10):

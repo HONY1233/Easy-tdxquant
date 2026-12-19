@@ -7,8 +7,8 @@ Two things this pins down that a hand-typed command line did not:
    when it is missing, and an executable carrying the old console looks healthy
    until someone opens 行情;
 2. `--jobs 1`. `include_bytes!` of the ~380 MB runtime payload pushes a single
-   rustc to roughly 7.5 GB RSS, and `eltdx-console` compiles alongside
-   `eltdx-app`; on an 8 GB WSL the pair is killed by the OOM reaper. Serialising
+   rustc to roughly 7.5 GB RSS, and `etdx-console` compiles alongside
+   `etdx-app`; on an 8 GB WSL the pair is killed by the OOM reaper. Serialising
    keeps the peak at one compiler's worth. It is a workaround for the payload
    passing through rustc's memory, not a fix for it.
 
@@ -30,9 +30,9 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-WEB = ROOT / "crates" / "eltdx-console" / "web-src"
+WEB = ROOT / "crates" / "etdx-console" / "web-src"
 PAYLOAD = ROOT / "target" / "webview2-payload"
-EXE = ROOT / "target" / "x86_64-pc-windows-msvc" / "release" / "eltdx.exe"
+EXE = ROOT / "target" / "x86_64-pc-windows-msvc" / "release" / "etdx.exe"
 TARGET = "x86_64-pc-windows-msvc"
 
 # Mirrors the $drop list in publish.yml.
@@ -86,12 +86,12 @@ def build_env(embed: bool, zip_path: Path | None, version: str | None) -> dict[s
     ]
     env["PATH"] = os.pathsep.join([str(p) for p in extra if p.is_dir()] + [env.get("PATH", "")])
     if embed and zip_path is not None and version is not None:
-        env["ELTDX_WEBVIEW2_ZIP"] = str(zip_path)
-        env["ELTDX_WEBVIEW2_VERSION"] = version
+        env["ETDX_WEBVIEW2_ZIP"] = str(zip_path)
+        env["ETDX_WEBVIEW2_VERSION"] = version
     else:
         # Without these the build silently produces the system-runtime variant.
-        env.pop("ELTDX_WEBVIEW2_ZIP", None)
-        env.pop("ELTDX_WEBVIEW2_VERSION", None)
+        env.pop("ETDX_WEBVIEW2_ZIP", None)
+        env.pop("ETDX_WEBVIEW2_VERSION", None)
     return env
 
 
@@ -114,7 +114,7 @@ def build_web(env: dict[str, str]) -> None:
 
 def resolve_runtime() -> tuple[Path, str]:
     """Newest installed WebView2 runtime, mirroring how publish.yml picks one."""
-    override = os.environ.get("ELTDX_WEBVIEW2_ROOT")
+    override = os.environ.get("ETDX_WEBVIEW2_ROOT")
     roots = [Path(override)] if override else list(RUNTIME_ROOTS)
     candidates: list[tuple[tuple[int, ...], Path]] = []
     for root in roots:
@@ -128,7 +128,7 @@ def resolve_runtime() -> tuple[Path, str]:
                 candidates.append((key, entry))
     if not candidates:
         raise SystemExit(
-            "no WebView2 runtime found; install one, or pass ELTDX_WEBVIEW2_ROOT, "
+            "no WebView2 runtime found; install one, or pass ETDX_WEBVIEW2_ROOT, "
             "or build with --no-embed"
         )
     _key, newest = max(candidates)
@@ -273,9 +273,9 @@ def main() -> int:
             "--target",
             TARGET,
             "-p",
-            "eltdx-app",
+            "etdx-app",
             "--bin",
-            "eltdx",
+            "etdx",
         ],
         ROOT,
         env,

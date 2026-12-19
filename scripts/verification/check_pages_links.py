@@ -34,8 +34,8 @@ def _document(path: Path) -> LinkParser:
 
 def _target(site: Path, source: Path, raw_path: str) -> Path:
     decoded = unquote(raw_path)
-    if decoded.startswith("/eltdx/"):
-        decoded = decoded[len("/eltdx/") :]
+    if decoded.startswith("/Easy-tdxquant/"):
+        decoded = decoded[len("/Easy-tdxquant/") :]
         return site / decoded
     if decoded.startswith("/"):
         return site / decoded.lstrip("/")

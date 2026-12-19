@@ -11,8 +11,8 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from eltdx import TdxClient
-from eltdx.protocol.unit import date_from_yyyymmdd, normalize_code, yyyymmdd
+from etdx import TdxClient
+from etdx.protocol.unit import date_from_yyyymmdd, normalize_code, yyyymmdd
 
 
 FIELDS = [

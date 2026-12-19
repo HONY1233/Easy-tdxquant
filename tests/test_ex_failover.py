@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import pytest
 
-from eltdx.ex import client as ex_client
-from eltdx.ex import transport as ex_transport
-from eltdx.ex.models import ExInstrumentInfo
-from eltdx.ex.transport.sync import (
+from etdx.ex import client as ex_client
+from etdx.ex import transport as ex_transport
+from etdx.ex.models import ExInstrumentInfo
+from etdx.ex.transport.sync import (
     ExHostProbe,
     probe_ex_host,
     probe_ex_hosts,
     rank_ex_hosts,
 )
-from eltdx.exceptions import TransportError
+from etdx.exceptions import TransportError
 
 
 class FakeNet:
@@ -395,7 +395,7 @@ def test_from_best_host_falls_back_when_nothing_answers():
 
 
 def test_probe_registry_aborts_registered_connections():
-    from eltdx.ex.transport.sync import _ProbeRegistry
+    from etdx.ex.transport.sync import _ProbeRegistry
 
     closed: list[str] = []
 
@@ -420,7 +420,7 @@ def test_probe_registry_aborts_registered_connections():
 
 
 def test_probe_ex_host_registers_and_releases_connection():
-    from eltdx.ex.transport.sync import _ProbeRegistry
+    from etdx.ex.transport.sync import _ProbeRegistry
 
     seen: list[int] = []
 
@@ -468,17 +468,17 @@ def test_early_exit_does_not_leave_probe_threads(monkeypatch):
 
     monkeypatch.setattr(ex_transport.sync, "ExTdxConnection", BlockingConnection)
 
-    before = len([t for t in threading.enumerate() if "eltdx-ex-probe" in t.name])
+    before = len([t for t in threading.enumerate() if "etdx-ex-probe" in t.name])
     started = time.monotonic()
     results = probe_ex_hosts(["good", "b1", "b2", "b3"], timeout=0.1, stop_after_first=True)
     elapsed = time.monotonic() - started
 
     deadline = time.monotonic() + 2.0
     while time.monotonic() < deadline:
-        if len([t for t in threading.enumerate() if "eltdx-ex-probe" in t.name]) <= before:
+        if len([t for t in threading.enumerate() if "etdx-ex-probe" in t.name]) <= before:
             break
         time.sleep(0.02)
-    after = [t for t in threading.enumerate() if "eltdx-ex-probe" in t.name]
+    after = [t for t in threading.enumerate() if "etdx-ex-probe" in t.name]
 
     assert [r.host for r in results if r.ok] == ["good"]
     assert elapsed < 3.0, f"早退被在途探活拖住: {elapsed:.2f}s"

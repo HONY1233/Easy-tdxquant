@@ -8,7 +8,7 @@ dependency, platform, server availability or Python compatibility acceptance.
 
 ## Public surface and source ownership
 
-Every method below belongs to `eltdx::f10::F10Client`. Unless explicitly noted,
+Every method below belongs to `etdx::f10::F10Client`. Unless explicitly noted,
 the query type is the method name in PascalCase plus `Query`, with private
 fields, constructor/getters and checked builders. Network methods additionally
 take `&OperationOptions`. All ordinary endpoints return `Result<Response>`.

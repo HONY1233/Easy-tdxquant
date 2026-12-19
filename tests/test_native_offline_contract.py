@@ -9,14 +9,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.offline import daily_bar, industry, paths
-from eltdx.offline import min_bar
-from eltdx.offline import ex_daily_bar
-from eltdx.offline import alignment, write_daily, write_ex_daily
+from etdx.offline import daily_bar, industry, paths
+from etdx.offline import min_bar
+from etdx.offline import ex_daily_bar
+from etdx.offline import alignment, write_daily, write_ex_daily
 
 # The package exports a function named write_min_bar; these hook tests need the
 # module containing that function, without changing the public package export.
-write_min_bar = import_module("eltdx.offline.write_min_bar")
+write_min_bar = import_module("etdx.offline.write_min_bar")
 
 
 def test_industry_shared_rows_keep_unicode_length_whitespace_and_last_value():
@@ -46,7 +46,7 @@ def test_industry_custom_decode_and_replacement_are_preserved():
 
 
 def test_industry_empty_input_does_not_load_native(monkeypatch):
-    from eltdx import _native_abi
+    from etdx import _native_abi
 
     def unexpected():
         raise AssertionError("empty content returns before extension load")
@@ -251,7 +251,7 @@ def test_ex_reader_retains_integer_amount_and_float_view(tmp_path):
 
 
 def test_daily_encoder_keeps_python_rounding_and_struct_errors():
-    from eltdx.offline.models import DailyBar
+    from etdx.offline.models import DailyBar
 
     bar = DailyBar(2026, 13, 99, 2.5, 3.5, 4.5, 5.5, 6.5, -0.0, 7)
     assert daily_bar.encode_daily_bar(bar, 1.0, 1.0) == struct.pack("<IIIIIfII", 20261399, 2, 4, 4, 6, -0.0, 6, 7)
@@ -288,7 +288,7 @@ def test_minute_encoders_keep_custom_date_time_round_and_pack(monkeypatch):
 
 
 def test_ex_encoder_keeps_amount_slot_independent_of_float_view():
-    from eltdx.offline.models import ExDailyBar
+    from etdx.offline.models import ExDailyBar
 
     bar = ExDailyBar(2026, 13, 99, 1, 2, 3, 4, 0x7FC12345, 9, -0.0, hk_stock_amount=42)
     assert ex_daily_bar.encode_ex_daily_bar(bar) == struct.pack("<IffffIIf", 20261399, 1, 2, 3, 4, 0x7FC12345, 9, -0.0)
@@ -340,7 +340,7 @@ def test_minute_reader_uses_live_float_constructor(monkeypatch):
 
 
 def test_append_filters_against_original_last_key_and_keeps_input_order(tmp_path):
-    from eltdx.offline.models import DailyBar
+    from etdx.offline.models import DailyBar
 
     def bar(day):
         return DailyBar(2026, 1, day, 1, 1, 1, 1, 1, 1)
@@ -461,7 +461,7 @@ def test_all_filtered_rows_skip_encoder_and_file_open(tmp_path, monkeypatch):
 
 def _encrypt_gbbq_rows(rows):
     """Independent forward cipher; production only implements decryption."""
-    from eltdx.offline import gbbq
+    from etdx.offline import gbbq
 
     def key(offset):
         return int.from_bytes(gbbq._BIN_KEYS[offset:offset + 4], "little")
@@ -484,7 +484,7 @@ def _encrypt_gbbq_rows(rows):
 
 
 def test_gbbq_shared_cipher_keeps_source_dates_categories_and_values(tmp_path):
-    from eltdx.offline import gbbq
+    from etdx.offline import gbbq
 
     clear = struct.pack("<B7sIBffff", 255, b"600000", 20269999, 5, -0.0, float("nan"), float("inf"), 1.25)
     path = tmp_path / "gbbq"
@@ -499,7 +499,7 @@ def test_gbbq_shared_cipher_keeps_source_dates_categories_and_values(tmp_path):
 
 @pytest.mark.parametrize("size", [4, 5, 7, 8, 11, 12, 15, 20, 27, 28, 31, 32])
 def test_gbbq_truncation_keeps_struct_error(tmp_path, size):
-    from eltdx.offline import gbbq
+    from etdx.offline import gbbq
 
     row = struct.pack("<B7sIBffff", 1, b"600000", 20260101, 1, 1, 2, 3, 4)
     path = tmp_path / "gbbq"
@@ -509,7 +509,7 @@ def test_gbbq_truncation_keeps_struct_error(tmp_path, size):
 
 
 def test_gbbq_invalid_code_retains_unicode_decode_error(tmp_path):
-    from eltdx.offline import gbbq
+    from etdx.offline import gbbq
 
     row = struct.pack("<B7sIBffff", 1, b"\xff", 0, 0, 0, 0, 0, 0)
     path = tmp_path / "gbbq"
@@ -521,7 +521,7 @@ def test_gbbq_invalid_code_retains_unicode_decode_error(tmp_path):
 
 
 def test_gbbq_model_lookup_precedes_decode_and_is_live_each_row(tmp_path, monkeypatch):
-    from eltdx.offline import gbbq
+    from etdx.offline import gbbq
 
     row = struct.pack("<B7sIBffff", 1, b"600000", 20260101, 1, 1, 2, 3, 4)
     path = tmp_path / "gbbq"
@@ -541,7 +541,7 @@ def test_gbbq_model_lookup_precedes_decode_and_is_live_each_row(tmp_path, monkey
 
 
 def test_gbbq_custom_struct_keys_and_mask_stay_callable(tmp_path, monkeypatch):
-    from eltdx.offline import gbbq
+    from etdx.offline import gbbq
 
     clear = struct.pack("<B7sIBffff", 1, b"600000", 20260101, 2, 1, 2, 3, 4)
     path = tmp_path / "gbbq"
@@ -569,8 +569,8 @@ def test_gbbq_custom_struct_keys_and_mask_stay_callable(tmp_path, monkeypatch):
 
 
 def test_gbbq_early_short_file_does_not_load_native(tmp_path, monkeypatch):
-    from eltdx import _native_abi
-    from eltdx.offline import gbbq
+    from etdx import _native_abi
+    from etdx.offline import gbbq
 
     def unexpected():
         raise AssertionError("short header returns before native load")
@@ -598,7 +598,7 @@ def _customer_cfg(*entries):
 
 
 def test_block_shared_layout_replacement_trim_count_and_tail(tmp_path):
-    from eltdx.offline import block
+    from etdx.offline import block
 
     path = tmp_path / "BLOCK_GNFGDY.dat"
     path.write_bytes(_block_dat(count=401) + b"tail")
@@ -608,7 +608,7 @@ def test_block_shared_layout_replacement_trim_count_and_tail(tmp_path):
 
 
 def test_block_category_and_model_hooks_are_live(tmp_path, monkeypatch):
-    from eltdx.offline import block
+    from etdx.offline import block
 
     path = tmp_path / "block.dat"
     path.write_bytes(_block_dat())
@@ -623,7 +623,7 @@ def test_block_category_and_model_hooks_are_live(tmp_path, monkeypatch):
 
 
 def test_block_truncated_error_keeps_exact_legacy_message(tmp_path):
-    from eltdx.offline import block
+    from etdx.offline import block
 
     path = tmp_path / "block.dat"
     data = bytearray(_block_dat())
@@ -635,7 +635,7 @@ def test_block_truncated_error_keeps_exact_legacy_message(tmp_path):
 
 
 def test_block_replaced_layout_uses_object_adapter(tmp_path, monkeypatch):
-    from eltdx.offline import block
+    from etdx.offline import block
 
     path = tmp_path / "block.dat"
     path.write_bytes(_block_dat(count=2))
@@ -646,7 +646,7 @@ def test_block_replaced_layout_uses_object_adapter(tmp_path, monkeypatch):
 
 
 def test_customer_blocks_skip_empty_leaves_and_keep_duplicate_unicode_codes(tmp_path):
-    from eltdx.offline import block
+    from etdx.offline import block
 
     (tmp_path / "blocknew.cfg").write_bytes(_customer_cfg(("Skipped", ""), ("Name", "first"),
                                                            ("Name", "first"), ("", "missing")) + b"tail")
@@ -658,7 +658,7 @@ def test_customer_blocks_skip_empty_leaves_and_keep_duplicate_unicode_codes(tmp_
 
 
 def test_customer_blocks_safe_leaf_hook_and_exact_error(tmp_path, monkeypatch):
-    from eltdx.offline import block
+    from etdx.offline import block
 
     (tmp_path / "blocknew.cfg").write_bytes(_customer_cfg(("Name", "first")))
     calls = []
@@ -670,7 +670,7 @@ def test_customer_blocks_safe_leaf_hook_and_exact_error(tmp_path, monkeypatch):
 
 
 def test_customer_blocks_checks_resolved_path_before_empty_name_and_missing_file(monkeypatch):
-    from eltdx.offline import block
+    from etdx.offline import block
 
     events = []
 
@@ -714,13 +714,13 @@ def test_customer_blocks_checks_resolved_path_before_empty_name_and_missing_file
 @pytest.mark.parametrize("leaf,expected", [("", False), (".", False), ("..", False),
     ("a/b", False), ("a\\b", False), ("a:b", False), ("..name", True), ("中文", True)])
 def test_block_safe_leaf_shared_rules(leaf, expected):
-    from eltdx.offline import block
+    from etdx.offline import block
 
     assert block._is_safe_block_type(leaf) is expected
 
 
 def test_offline_model_date_keeps_arbitrary_numbers_and_operation_order():
-    from eltdx.offline.models import DailyBar, ExDailyBar
+    from etdx.offline.models import DailyBar, ExDailyBar
 
     events = []
 
@@ -748,7 +748,7 @@ def test_offline_model_date_keeps_arbitrary_numbers_and_operation_order():
 
 def test_offline_model_datetime_preserves_identity_and_dataclass_contract():
     from dataclasses import FrozenInstanceError, fields
-    from eltdx.offline.models import MinBar
+    from etdx.offline.models import MinBar
 
     values = [object() for _ in range(5)]
     bar = MinBar(*values, 1, 2, 3, 4, 5, 6)

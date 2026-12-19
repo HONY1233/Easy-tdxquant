@@ -1,19 +1,19 @@
 # MCP 工具
 
-`eltdx` 使用 MCP Python SDK 2 提供 stdio 服务。服务覆盖 7709 行情、K 线、分时、成交、竞价、短线指标，以及 7615 F10 和题材数据。
+`etdx` 使用 MCP Python SDK 2 提供 stdio 服务。服务覆盖 7709 行情、K 线、分时、成交、竞价、短线指标，以及 7615 F10 和题材数据。
 
 ## 安装和启动
 
 ```bash
-pip install "eltdx[mcp]"
-eltdx-mcp
+pip install "easy-tdxquant[mcp]"
+etdx-mcp
 ```
 
 源码目录运行：
 
 ```bash
 pip install -e ".[mcp]"
-eltdx-mcp
+etdx-mcp
 ```
 
 MCP 客户端配置示例：
@@ -21,21 +21,21 @@ MCP 客户端配置示例：
 ```json
 {
   "mcpServers": {
-    "eltdx": {
-      "command": "eltdx-mcp"
+    "etdx": {
+      "command": "etdx-mcp"
     }
   }
 }
 ```
 
-Windows 上找不到脚本时，可以直接指定安装 `eltdx` 的 Python：
+Windows 上找不到脚本时，可以直接指定安装 `etdx` 的 Python：
 
 ```json
 {
   "mcpServers": {
-    "eltdx": {
+    "etdx": {
       "command": "C:\\path\\to\\python.exe",
-      "args": ["-m", "eltdx.mcp"]
+      "args": ["-m", "etdx.mcp"]
     }
   }
 }
@@ -49,46 +49,46 @@ Windows 上找不到脚本时，可以直接指定安装 `eltdx` 的 Python：
 
 | 工具 | 作用 |
 | --- | --- |
-| `eltdx_quote` | 查询一个或多个证券的行情快照 |
-| `eltdx_quote_depth` | 查询原生五档盘口，单次最多 100 只证券 |
-| `eltdx_kline` | 查询一页 K 线，支持单只或多只证券、周期、复权和锚定日期 |
-| `eltdx_capital_changes` | 查询标签 1..15 的股本变迁和权息资料，默认每批 75 只 |
-| `eltdx_adjustment_factors` | 根据权息资料计算本地前、后复权系数，默认每批 75 只 |
-| `eltdx_money_flow` | 查询最近日资金流向、主力/主买净额和两种口径的四档净额，默认每批 75 只 |
-| `eltdx_delisted_kline` | 查询退市日线（不复权）；`start`/`count` 分页，`all_pages` 连续翻页 |
-| `eltdx_company_info` | 查询公司信息目录；给 `section` 或 `filename` 时返回正文（GBK 严格解码） |
-| `eltdx_daily_price_limits` | 按指定交易日的日线、权息和市场规则计算涨跌停价；`trade_date` 必填 |
-| `eltdx_minute` | 查询当前或指定日期分时；`code` 可传单只或多只证券，列表时 `batch_size` 控制并发数 |
-| `eltdx_trades` | 查询一页当前或历史成交明细；`code` 可传单只或多只证券，列表时 `batch_size` 控制并发数 |
-| `eltdx_call_auction` | 查询当日或历史集合竞价过程快照；`trading_date` 可选 |
-| `eltdx_opening_match_today` | 查询当日 09:25 正式撮合 |
-| `eltdx_opening_match_history` | 查询历史 09:25 正式撮合 |
-| `eltdx_auction_data` | 不传日期汇总当日竞价过程、09:25 正式撮合和前收盘参考价；传日期时用 `0x056a` 查询历史竞价过程，并用 `0x0fc6` 取得正式撮合和前收盘参考价 |
+| `etdx_quote` | 查询一个或多个证券的行情快照 |
+| `etdx_quote_depth` | 查询原生五档盘口，单次最多 100 只证券 |
+| `etdx_kline` | 查询一页 K 线，支持单只或多只证券、周期、复权和锚定日期 |
+| `etdx_capital_changes` | 查询标签 1..15 的股本变迁和权息资料，默认每批 75 只 |
+| `etdx_adjustment_factors` | 根据权息资料计算本地前、后复权系数，默认每批 75 只 |
+| `etdx_money_flow` | 查询最近日资金流向、主力/主买净额和两种口径的四档净额，默认每批 75 只 |
+| `etdx_delisted_kline` | 查询退市日线（不复权）；`start`/`count` 分页，`all_pages` 连续翻页 |
+| `etdx_company_info` | 查询公司信息目录；给 `section` 或 `filename` 时返回正文（GBK 严格解码） |
+| `etdx_daily_price_limits` | 按指定交易日的日线、权息和市场规则计算涨跌停价；`trade_date` 必填 |
+| `etdx_minute` | 查询当前或指定日期分时；`code` 可传单只或多只证券，列表时 `batch_size` 控制并发数 |
+| `etdx_trades` | 查询一页当前或历史成交明细；`code` 可传单只或多只证券，列表时 `batch_size` 控制并发数 |
+| `etdx_call_auction` | 查询当日或历史集合竞价过程快照；`trading_date` 可选 |
+| `etdx_opening_match_today` | 查询当日 09:25 正式撮合 |
+| `etdx_opening_match_history` | 查询历史 09:25 正式撮合 |
+| `etdx_auction_data` | 不传日期汇总当日竞价过程、09:25 正式撮合和前收盘参考价；传日期时用 `0x056a` 查询历史竞价过程，并用 `0x0fc6` 取得正式撮合和前收盘参考价 |
 
 ### 汇总与短线指标
 
 | 工具 | 作用 |
 | --- | --- |
-| `eltdx_stock_profile` | 合并行情、代码表和财务基础信息 |
-| `eltdx_shortline_indicators` | 返回交易日安全的 21 个短线指标字段 |
+| `etdx_stock_profile` | 合并行情、代码表和财务基础信息 |
+| `etdx_shortline_indicators` | 返回交易日安全的 21 个短线指标字段 |
 
 ### 题材与 F10
 
 | 工具 | 作用 |
 | --- | --- |
-| `eltdx_stock_topics` | 查询个股关联的全部题材 |
-| `eltdx_topic_stocks` | 查询题材成分股及题材内对比数据 |
-| `eltdx_limit_up_down_list` | 查询指定日期 / 日期范围的逐股涨停、炸板和跌停列表，可选市场概况 |
-| `eltdx_limit_board_ladder` | `eltdx_limit_up_down_list` 的兼容名称 |
-| `eltdx_company_profile` | 查询 F10 公司概况 |
-| `eltdx_hot_topics` | 查询 F10 热点题材明细 |
-| `eltdx_etf_basket` | 查询 ETF 申赎成分证券与最新 `ZXRQ`（`skef10_jj_fxsy` / `etfsscfzq`） |
-| `eltdx_index_close` | 查询指数日线收盘序列：走 7709 指数 K 线（`kind=index`），`code` 传 `sh000300` 这类指数代码，`start_date`/`end_date` 按日期过滤，`count` 限制抓取条数 |
-| `eltdx_finance_report` | 查询 F10 财务报表 |
-| `eltdx_company_news` | 查询 F10 公司资讯或研报 |
-| `eltdx_market_news` | 查询资讯首页要闻流（滚动 / 今日焦点 / 要闻速递 / 正面 / 负面 / 精华 / 最新提示 / 机构调研） |
-| `eltdx_channel_news` | 按频道号查询栏目资讯（84 个频道） |
-| `eltdx_news_channels` | 列出全部资讯频道号与中文名 |
+| `etdx_stock_topics` | 查询个股关联的全部题材 |
+| `etdx_topic_stocks` | 查询题材成分股及题材内对比数据 |
+| `etdx_limit_up_down_list` | 查询指定日期 / 日期范围的逐股涨停、炸板和跌停列表，可选市场概况 |
+| `etdx_limit_board_ladder` | `etdx_limit_up_down_list` 的兼容名称 |
+| `etdx_company_profile` | 查询 F10 公司概况 |
+| `etdx_hot_topics` | 查询 F10 热点题材明细 |
+| `etdx_etf_basket` | 查询 ETF 申赎成分证券与最新 `ZXRQ`（`skef10_jj_fxsy` / `etfsscfzq`） |
+| `etdx_index_close` | 查询指数日线收盘序列：走 7709 指数 K 线（`kind=index`），`code` 传 `sh000300` 这类指数代码，`start_date`/`end_date` 按日期过滤，`count` 限制抓取条数 |
+| `etdx_finance_report` | 查询 F10 财务报表 |
+| `etdx_company_news` | 查询 F10 公司资讯或研报 |
+| `etdx_market_news` | 查询资讯首页要闻流（滚动 / 今日焦点 / 要闻速递 / 正面 / 负面 / 精华 / 最新提示 / 机构调研） |
+| `etdx_channel_news` | 按频道号查询栏目资讯（84 个频道） |
+| `etdx_news_channels` | 列出全部资讯频道号与中文名 |
 
 F10 工具保留服务端返回的原始字段名，同时在每个 `result_sets` 项中增加：
 
@@ -102,31 +102,31 @@ F10 工具保留服务端返回的原始字段名，同时在每个 `result_sets
 
 | 工具 | 作用 |
 | --- | --- |
-| `eltdx_docs_index` | 返回项目主要文档的 `eltdx://docs/*` resource URI |
+| `etdx_docs_index` | 返回项目主要文档的 `etdx://docs/*` resource URI |
 
 ### 本地数据集
 
-Rust 与 Python 两个 `eltdx-mcp` 都注册 42 个工具；`eltdx_index_close` 在两边都走 7709 指数日线，
-不再依赖未确认的 `ReqId=200134`。`eltdx_delisted_kline` 两边都使用 `start`/`count` 分页。
+Rust 与 Python 两个 `etdx-mcp` 都注册 42 个工具；`etdx_index_close` 在两边都走 7709 指数日线，
+不再依赖未确认的 `ReqId=200134`。`etdx_delisted_kline` 两边都使用 `start`/`count` 分页。
 
-以下 3 个工具在 Rust 与 Python 的 `eltdx-mcp` 中都提供，读取控制台采集库，不访问 7709/7615：
+以下 3 个工具在 Rust 与 Python 的 `etdx-mcp` 中都提供，读取控制台采集库，不访问 7709/7615：
 
 | 工具 | 作用 |
 | --- | --- |
-| `eltdx_data_query` | 分页读取白名单数据集（`dataset` 必填；`filters`、`fields`、`limit`、`cursor` 可选） |
-| `eltdx_data_status` | 返回数据集水位、最近成功/尝试、状态与 `latest_change_seq`（`dataset` 可选） |
-| `eltdx_data_changes` | 按 `since_seq` 读取 `change_log`，返回 `changes`、`next_seq`（`dataset` 可选） |
+| `etdx_data_query` | 分页读取白名单数据集（`dataset` 必填；`filters`、`fields`、`limit`、`cursor` 可选） |
+| `etdx_data_status` | 返回数据集水位、最近成功/尝试、状态与 `latest_change_seq`（`dataset` 可选） |
+| `etdx_data_changes` | 按 `since_seq` 读取 `change_log`，返回 `changes`、`next_seq`（`dataset` 可选） |
 
-数据库路径按 `--db PATH`（仅 Rust）→ `ELTDX_CONSOLE_DB` → `ELTDX_DATA_DIR/console.db` → 控制台默认路径（Windows
-`%APPDATA%\eltdx\console.db`，Linux `$XDG_DATA_HOME/eltdx/console.db` 或
-`~/.local/share/eltdx/console.db`）的顺序解析。文件不存在时行情/F10 工具照常可用，只有这 3 个
+数据库路径按 `--db PATH`（仅 Rust）→ `ETDX_CONSOLE_DB` → `ETDX_DATA_DIR/console.db` → 控制台默认路径（Windows
+`%APPDATA%\etdx\console.db`，Linux `$XDG_DATA_HOME/etdx/console.db` 或
+`~/.local/share/etdx/console.db`）的顺序解析。文件不存在时行情/F10 工具照常可用，只有这 3 个
 工具返回“local database is not configured”。`data_query` 没有 SQL 透传：表名、过滤键和列名固定，
 `filters`、`limit`、`cursor` 由工具校验，`fields` 只做列投影。
 
 服务每次 `tools/call` 都会写 `mcp_call_log`，并在执行前读取控制台的 `mcp_tools` 启停状态；被停用
 的工具返回 JSON-RPC 错误 `-32602`（`Tool disabled by the local console`）。
 
-服务还发布 `eltdx://docs/*` MCP resources，可直接读取 MCP、API、方法、字段、7709 命令、F10 和 Helper 文档。
+服务还发布 `etdx://docs/*` MCP resources，可直接读取 MCP、API、方法、字段、7709 命令、F10 和 Helper 文档。
 
 ## 调用示例
 
@@ -216,7 +216,7 @@ Rust 与 Python 两个 `eltdx-mcp` 都注册 42 个工具；`eltdx_index_close` 
 | --- | --- |
 | 普通行情和汇总工具 `codes` | 每次最多 200 个代码，建议使用 `sz000001`、`sh600000` 格式 |
 | 股本变迁和复权系数 `codes` | 每次最多 200 个代码，默认每批 75 个；`batch_size` 可设为 `1..200` |
-| 五档盘口 `codes` | `eltdx_quote_depth` 单次最多 100 个代码；底层使用原生 `0x0547` 刷新 / 推送接口 |
+| 五档盘口 `codes` | `etdx_quote_depth` 单次最多 100 个代码；底层使用原生 `0x0547` 刷新 / 推送接口 |
 | `timeout` | 大于 0 且不超过 120 秒，默认 8 秒 |
 | `host` | 可选的单个 7709 主站，例如 `HOST:PORT` |
 | K 线 `count` | 每次最多 800 根 |

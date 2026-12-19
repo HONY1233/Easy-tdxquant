@@ -1,6 +1,6 @@
 {
   "$type": "dataclass",
-  "module": "eltdx.models.kline",
+  "module": "etdx.models.kline",
   "qualname": "KlineSeries",
   "fields": [
     [
@@ -93,7 +93,7 @@
         "items": [
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -260,7 +260,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -428,7 +428,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -596,7 +596,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -764,7 +764,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -932,7 +932,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -1100,7 +1100,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -1268,7 +1268,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -1436,7 +1436,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -1604,7 +1604,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -1772,7 +1772,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -1940,7 +1940,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -2108,7 +2108,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -2276,7 +2276,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -2444,7 +2444,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -2612,7 +2612,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -2780,7 +2780,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -2948,7 +2948,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -3116,7 +3116,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [
@@ -3284,7 +3284,7 @@
           },
           {
             "$type": "dataclass",
-            "module": "eltdx.models.kline",
+            "module": "etdx.models.kline",
             "qualname": "KlineBar",
             "fields": [
               [

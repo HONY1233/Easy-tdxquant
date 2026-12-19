@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from eltdx.api import subscription
-from eltdx.api.quotes import QuoteApi
-from eltdx.models.quote import QuoteRefreshPage, QuoteRefreshRecord
+from etdx.api import subscription
+from etdx.api.quotes import QuoteApi
+from etdx.models.quote import QuoteRefreshPage, QuoteRefreshRecord
 
 CODE = "sh" + str(600_001)
 OTHER = "sh" + str(600_002)

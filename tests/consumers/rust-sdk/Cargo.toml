@@ -1,5 +1,5 @@
 [package]
-name = "eltdx-independent-consumer"
+name = "etdx-independent-consumer"
 version = "0.0.0"
 edition = "2021"
 rust-version = "1.89"
@@ -11,13 +11,13 @@ publish = false
 
 [features]
 default = ["sdk-default"]
-sdk-default = ["eltdx/default"]
-sdk-serde = ["eltdx/serde"]
-sdk-offline = ["eltdx/offline"]
-sdk-f10 = ["eltdx/f10"]
-sdk-ex = ["eltdx/ex"]
-sdk-mac = ["eltdx/mac"]
-sdk-full = ["eltdx/full"]
+sdk-default = ["etdx/default"]
+sdk-serde = ["etdx/serde"]
+sdk-offline = ["etdx/offline"]
+sdk-f10 = ["etdx/f10"]
+sdk-ex = ["etdx/ex"]
+sdk-mac = ["etdx/mac"]
+sdk-full = ["etdx/full"]
 
 [dependencies]
-eltdx = { path = "../../../crates/eltdx", default-features = false }
+etdx = { path = "../../../crates/etdx", default-features = false }

@@ -7,11 +7,11 @@ from zipfile import ZipFile
 
 import pytest
 
-from eltdx.api.resources import ResourceApi
-from eltdx.exceptions import ProtocolError, ResourceFormatError
-from eltdx.models import FileContentChunk
-from eltdx.protocol.constants import TYPE_FILE_CONTENT
-from eltdx.stats import parse_tdx_stats_archive
+from etdx.api.resources import ResourceApi
+from etdx.exceptions import ProtocolError, ResourceFormatError
+from etdx.models import FileContentChunk
+from etdx.protocol.constants import TYPE_FILE_CONTENT
+from etdx.stats import parse_tdx_stats_archive
 
 
 class ResourceTransport:

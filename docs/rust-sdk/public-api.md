@@ -1,8 +1,8 @@
 # Rust SDK 公共 API、类型与会话契约
 
-状态：设计草案，尚未实现。本文约束拟新增的 `crates/eltdx`，代码块用于确定接口方向，不表示仓库已经存在这些类型或方法。落地时应先完成 P0 契约与离线验证，再按域提交实现；不能以本文代码块替代编译结果。
+状态：设计草案，尚未实现。本文约束拟新增的 `crates/etdx`，代码块用于确定接口方向，不表示仓库已经存在这些类型或方法。落地时应先完成 P0 契约与离线验证，再按域提交实现；不能以本文代码块替代编译结果。
 
-`eltdx` 同时承担公共 facade 和共享业务实现，不另建业务 core crate。它依赖现有 `eltdx-protocol`、`eltdx-runtime`；`eltdx-python` 逐域改为调用 `eltdx`。现有 HQ 调度、连接池、帧边界和退休确认机制继续复用。共享算法通过内部执行策略参数化：新 Rust 公共入口采用整次操作期限与共享尝试预算，Python 兼容入口保留原来的逐请求期限及各层限制；共享实现不等于两种产品必须采用相同的超时语义。
+`etdx` 同时承担公共 facade 和共享业务实现，不另建业务 core crate。它依赖现有 `etdx-protocol`、`etdx-runtime`；`etdx-python` 逐域改为调用 `etdx`。现有 HQ 调度、连接池、帧边界和退休确认机制继续复用。共享算法通过内部执行策略参数化：新 Rust 公共入口采用整次操作期限与共享尝试预算，Python 兼容入口保留原来的逐请求期限及各层限制；共享实现不等于两种产品必须采用相同的超时语义。
 
 ## 1. 现状与必须新增的边界
 
@@ -10,17 +10,17 @@
 
 | 当前事实 | 源码定位 | 对 SDK 的约束 |
 | --- | --- | --- |
-| `Engine::execute` 已返回 `CommandResponse` | `crates/eltdx-runtime/src/engine.rs:1174` | 不再重写 wire 编解码；但新增上下文解析路径不能直接沿用所有旧解析行为 |
+| `Engine::execute` 已返回 `CommandResponse` | `crates/etdx-runtime/src/engine.rs:1174` | 不再重写 wire 编解码；但新增上下文解析路径不能直接沿用所有旧解析行为 |
 | typed 响应在等待者线程解析 | `engine.rs:735`，尤其 `:758` | 新原始响应入口保留 I/O 与业务解析的分离 |
 | `begin_execute` 先启动/取得 runtime，每次再用 `Deadline::after(request_timeout)` 创建请求 deadline | `engine.rs:1137`、`:1694` | 新 Rust 公共入口的总期限必须传入启动、入队和请求流程；Python 兼容入口保留原逐请求计时起点与 startup 范围，不套用整次操作8秒 |
 | `Engine`、`PinHandle` 都可 Clone | `engine.rs:392` | SDK 自行定义 owner 与资源句柄，不把底层 Clone 语义直接公开 |
 | `EngineInner::Drop` 只尝试发关闭信号，不等待 join | `engine.rs:1848` | Drop 与显式关闭的保证不同 |
 | `PinHandle` 没有自动释放；pending pin 的取消可能丢弃已成功的 identity | `engine.rs:844`、`:894`、`:3935` | 正式公开 pin 前必须修复成功交付与取消竞态 |
 | 正常底层 close 后可重新启动，失败 lineage 不可 | `engine.rs:1513`、`:1694` | SDK 采用关闭后不可重开的新契约，Python 旧契约通过换代适配 |
-| 证券精度为进程级可变缓存，证券表解析会写缓存 | `crates/eltdx-protocol/src/unit.rs:16`、`commands/security.rs:206` | SDK 新路径使用会话 metadata snapshot，不能依赖该全局状态 |
+| 证券精度为进程级可变缓存，证券表解析会写缓存 | `crates/etdx-protocol/src/unit.rs:16`、`commands/security.rs:206` | SDK 新路径使用会话 metadata snapshot，不能依赖该全局状态 |
 | 多数 parser 在 `include_raw=false` 时仍复制 payload、生成 hex | `commands/klines.rs:235`、`:256`；`commands/trades.rs:339`、`:265` | 新 raw 策略必须下传到 parser；只在 Python 输出时删除字段不算完成 |
-| `RuntimeError::InvalidArgument` 含 `python_kind` | `crates/eltdx-runtime/src/error.rs:54` | 公共 SDK 错误必须语言中立，旧字段只留在兼容转换边界 |
-| `EngineConfig::new` 接受数字地址；域名需外部解析 | `crates/eltdx-runtime/src/endpoint.rs:17`、`:38` | builder 不偷偷执行 DNS，resolver 要有单独契约 |
+| `RuntimeError::InvalidArgument` 含 `python_kind` | `crates/etdx-runtime/src/error.rs:54` | 公共 SDK 错误必须语言中立，旧字段只留在兼容转换边界 |
+| `EngineConfig::new` 接受数字地址；域名需外部解析 | `crates/etdx-runtime/src/endpoint.rs:17`、`:38` | builder 不偷偷执行 DNS，resolver 要有单独契约 |
 
 ## 2. 包、命名空间和阶段
 
@@ -31,21 +31,21 @@
 公共入口固定为少量根级类型和按业务划分的命名空间：
 
 ```text
-eltdx::{TdxClient, ClientBuilder, ClientConfig, Result, Error, ErrorKind}
-eltdx::{OperationOptions, CancellationToken, PageOptions, RawPolicy}
-eltdx::{SecurityId, HqMarket, TradingDate, EventTime, Price, Quantity, Amount, Ratio}
-eltdx::{BatchOutcome, BatchItem, SnapshotBatch, MissingPolicy}
-eltdx::{DownloadResult, DownloadCompletion}
-eltdx::{PinnedSession, Subscription, SubscriptionOptions, GapPolicy, PushEvent}
-eltdx::types::{...已审核的 DTO、query、SubscriptionOptions、GapPolicy...}
-eltdx::services::{...HQ owned service handles、PinnedQuoteService...}
-eltdx::advanced::hq::{...精选 HQ 帧/命令/受控会话接口...}
-eltdx::f10 / offline / ex / mac     // 对应 feature 开启时存在
+etdx::{TdxClient, ClientBuilder, ClientConfig, Result, Error, ErrorKind}
+etdx::{OperationOptions, CancellationToken, PageOptions, RawPolicy}
+etdx::{SecurityId, HqMarket, TradingDate, EventTime, Price, Quantity, Amount, Ratio}
+etdx::{BatchOutcome, BatchItem, SnapshotBatch, MissingPolicy}
+etdx::{DownloadResult, DownloadCompletion}
+etdx::{PinnedSession, Subscription, SubscriptionOptions, GapPolicy, PushEvent}
+etdx::types::{...已审核的 DTO、query、SubscriptionOptions、GapPolicy...}
+etdx::services::{...HQ owned service handles、PinnedQuoteService...}
+etdx::advanced::hq::{...精选 HQ 帧/命令/受控会话接口...}
+etdx::f10 / offline / ex / mac     // 对应 feature 开启时存在
 ```
 
-`SessionOwner`、`OperationContext`、执行策略、底层租约、slot/generation reducer、锁、任务队列与缓存实现为 `pub(crate)` 或更窄。跨 crate 的 `eltdx-python` 不能直接访问它们，须通过第2.4节的绑定桥接面调用。不得使用 `pub use eltdx_runtime::*` 或 `pub use eltdx_protocol::*`。新增根级类型要列入公共 API 审核，不因为内部使用方便而公开。
+`SessionOwner`、`OperationContext`、执行策略、底层租约、slot/generation reducer、锁、任务队列与缓存实现为 `pub(crate)` 或更窄。跨 crate 的 `etdx-python` 不能直接访问它们，须通过第2.4节的绑定桥接面调用。不得使用 `pub use etdx_runtime::*` 或 `pub use etdx_protocol::*`。新增根级类型要列入公共 API 审核，不因为内部使用方便而公开。
 
-根级类型是同一 `eltdx::types` 定义的精选重导出，不创建两种同名 DTO。`SubscriptionOptions`、`GapPolicy` 同时能从根和 `types` 使用；活动 `Subscription`/`PinnedSession` 是资源对象，不归入可序列化 DTO。
+根级类型是同一 `etdx::types` 定义的精选重导出，不创建两种同名 DTO。`SubscriptionOptions`、`GapPolicy` 同时能从根和 `types` 使用；活动 `Subscription`/`PinnedSession` 是资源对象，不归入可序列化 DTO。
 
 ### 2.2 feature 矩阵
 
@@ -75,14 +75,14 @@ P1 骨架可构建不等于 P2 业务完成；P2 完成也不能宣称覆盖 F10
 
 ### 2.4 Python 绑定桥接面
 
-`eltdx-python` 是独立 crate，不能把 `pub(crate)` 当成可用接口。`eltdx` 提供以下显式、未稳定的绑定专用桥接模块，导出实现跨 crate 调用所需的最小包装类型与方法；其内部创建 `PythonLegacyExecutionProfile` 并调用共享业务算法，不公开内部 owner、context、锁或执行策略枚举：
+`etdx-python` 是独立 crate，不能把 `pub(crate)` 当成可用接口。`etdx` 提供以下显式、未稳定的绑定专用桥接模块，导出实现跨 crate 调用所需的最小包装类型与方法；其内部创建 `PythonLegacyExecutionProfile` 并调用共享业务算法，不公开内部 owner、context、锁或执行策略枚举：
 
 ```rust,ignore
 #[doc(hidden)]
 pub mod __python_compat;
 ```
 
-该模块不引入 PyO3，不新增 Cargo feature，不计入面向普通 Rust 用户的稳定 API 承诺；`eltdx-python` 与它按同一发布计划适配。`#[doc(hidden)]` 只隐藏常规文档展示，其他 Rust crate 在技术上仍能调用其公开成员，因此这是 API 兼容边界，不是安全隔离。正常的 `TdxClient`、`ClientBuilder`、`OperationOptions` 没有 legacy 开关，也不能由桥接模块将既有普通 client 静默切换为 legacy 策略。
+该模块不引入 PyO3，不新增 Cargo feature，不计入面向普通 Rust 用户的稳定 API 承诺；`etdx-python` 与它按同一发布计划适配。`#[doc(hidden)]` 只隐藏常规文档展示，其他 Rust crate 在技术上仍能调用其公开成员，因此这是 API 兼容边界，不是安全隔离。正常的 `TdxClient`、`ClientBuilder`、`OperationOptions` 没有 legacy 开关，也不能由桥接模块将既有普通 client 静默切换为 legacy 策略。
 
 ## 3. 最小公共入口
 
@@ -170,7 +170,7 @@ impl QuoteService {
 
 P0 默认配置数值与现有 Python 入口对齐：pool size 1、server count 1、request timeout 8 秒、heartbeat 30 秒、max pending 256、push count 1024、push bytes 64 MiB、connect concurrency 1。但8秒的作用范围不同：正常 Rust 公共入口将它作为整次业务操作的默认总期限；Python 兼容入口保留每个请求独立8秒，不能给分页、精度预取、批量恢复或其他 helper 追加隐含总8秒。第6节分别定义两套策略。
 
-全局 raw/decoded 容量及 worker 数沿用 runtime 的有界自动计算，不在 facade 复制另一套公式。拟议 SDK 的 `close_timeout` 默认 1 秒；现有单 Engine 使用 `CLOSE_TIMEOUT = Duration::from_secs(1)`（`crates/eltdx-runtime/src/engine.rs:46`），但尚不具备多专属池的 owner 级关闭。实现时在共享 close 线性化处创建一次绝对 shutdown deadline，停止订阅和关闭每个池只能使用剩余时间，不能每池重置为1秒。允许修改 `close_timeout` 也必须把期限传到 runtime，不能只修改外层等待。
+全局 raw/decoded 容量及 worker 数沿用 runtime 的有界自动计算，不在 facade 复制另一套公式。拟议 SDK 的 `close_timeout` 默认 1 秒；现有单 Engine 使用 `CLOSE_TIMEOUT = Duration::from_secs(1)`（`crates/etdx-runtime/src/engine.rs:46`），但尚不具备多专属池的 owner 级关闭。实现时在共享 close 线性化处创建一次绝对 shutdown deadline，停止订阅和关闭每个池只能使用剩余时间，不能每池重置为1秒。允许修改 `close_timeout` 也必须把期限传到 runtime，不能只修改外层等待。
 
 所有 count、bytes、duration 在 build 阶段做范围和 checked arithmetic 验证。`pool_size(0).build()` 返回 `ErrorKind::InvalidArgument`，不 panic。配置中的 `Duration` 避免 Python 浮点秒进入新公共 API。`ClientConfig` 可提供其余只读 getter，不能通过公开字段绕过校验。
 
@@ -313,7 +313,7 @@ pub enum PushEvent {
 | --- | --- |
 | per-subscription max events | 1024；必须大于0，包含 Initial/Update 等待队列项 |
 | per-subscription max bytes | 64 MiB；必须能放一个受支持最大事件，有独立内存计费；不等于已有 runtime wire 队列预算 |
-| renew interval | `Some(Duration::from_secs(7))`，对齐现有 `src/eltdx/api/quotes.py:86`；None 显式禁用，非None必须大于0 |
+| renew interval | `Some(Duration::from_secs(7))`，对齐现有 `src/etdx/api/quotes.py:86`；None 显式禁用，非None必须大于0 |
 | gap policy | ReportOnly；保留 gap 事实及失同步标记。Resynchronize 显式开启有限重取快照；Close 报告 gap 后停止订阅 |
 
 构造 options 不做 I/O；`subscribe` 在占用 pin 前校验其值和当前 session 的资源上限。预先比较配置只能拒绝静态不可能满足的组数；动态并发占用要靠有界分组获取及失败回滚，不能声称普通 precheck 是原子资源预留。
@@ -390,7 +390,7 @@ impl CancellationToken {
 | 正常工作量 | query/page 的 max pages、max records、拆分批次数，以及有界 metadata 工作；每个正常请求各计一次 |
 | 额外尝试 | endpoint failover、重发、单代码诊断和 fallback 都要消耗操作级共享额外预算，同时服从每请求最大尝试数 |
 
-正常 Rust 公共入口P0建议每请求最大尝试数为2；另设有限操作级额外尝试预算，避免“每页重试2次再每代码fallback2次”形成乘法放大。正常的下一页不等同于 retry，但受页/记录预算限制。高阶服务在发起拆分前就计算上限，诊断缺失的请求也计预算。Python legacy 则保留原每请求及各层限制，例如 `src/eltdx/api/_batch.py` 的 `_RECOVERY_REQUESTS = 32` 在原作用域内计数，不能被新增共享 cap 提前截断，也不能把旧 `max_pages=None` 映射为 Rust 默认上限。
+正常 Rust 公共入口P0建议每请求最大尝试数为2；另设有限操作级额外尝试预算，避免“每页重试2次再每代码fallback2次”形成乘法放大。正常的下一页不等同于 retry，但受页/记录预算限制。高阶服务在发起拆分前就计算上限，诊断缺失的请求也计预算。Python legacy 则保留原每请求及各层限制，例如 `src/etdx/api/_batch.py` 的 `_RECOVERY_REQUESTS = 32` 在原作用域内计数，不能被新增共享 cap 提前截断，也不能把旧 `max_pages=None` 映射为 Rust 默认上限。
 
 现有 `CommandRequest::retry_safe()` 无条件 true，Rust public 新路径必须按命令与阶段分类。读请求也不能让两个并发层同时重发；由所选策略授权、runtime 执行一次尝试推进。Python legacy 保持已有重试及批量格式恢复条件，其修订需独立兼容决策。业务缺失、格式损坏与传输失败区分处理，不能把任意 parse error 都改成另一来源“兜底成功”。第9.4节明确允许降级的可选补充源也要保留失败诊断，不能改写为该来源成功。
 
@@ -408,7 +408,7 @@ CPU parser 的单条解码以及操作系统调用不是可抢占的。用最大
 
 ### 7.1 protocol 接口归属
 
-`PricePrecisionSource` 必须定义在 `eltdx-protocol`，protocol 不能依赖 `eltdx`。拟议最小接口：
+`PricePrecisionSource` 必须定义在 `etdx-protocol`，protocol 不能依赖 `etdx`。拟议最小接口：
 
 ```rust,ignore
 pub trait PricePrecisionSource: Send + Sync {
@@ -451,7 +451,7 @@ impl CommandResponse {
 
 新 Rust 的构造只接收字符串代码或显式 `HqMarket + 六位 ASCII 数字`；不做整数、空值、未知市场或任意对象到证券代码的隐式转换。裸代码只在已有无歧义规则覆盖时推断市场；显式 `sh`/`sz`/`bj` 前缀优先。扩展协议的 market id、香港股票和期货代码使用各自类型。Python facade 继续执行当前 `normalize_code`/`normalize_market` 与 host 输入投影，包括 `normalize_code` 的字符串化行为、大小写/外围空白、`0`/`1`/`2`、`sza`/`sha`/`bse`、中文市场别名，以及 `normalize_host` 对裸域名和 IPv6 补默认 7709 端口；这些宽松行为不泄漏到 Rust 类型构造。Rust 显式 endpoint 使用带端口的 `SocketAddr`。
 
-精度预取的旧实现不是 `normalize_code` 的等价映射：例如裸 `510300` 和 `430047` 可分别规范化为沪市、北交所身份，但 `_ensure_decimals` 不识别 5/4 开头，回退为同时请求沪深北三份目录。Python 兼容路径保留旧请求范围；Rust 先得到严格 `SecurityId`，再只按该身份与 owner namespace 查找元数据。新路径的解析不得读写 `eltdx-protocol` 的 legacy 全局精度表。
+精度预取的旧实现不是 `normalize_code` 的等价映射：例如裸 `510300` 和 `430047` 可分别规范化为沪市、北交所身份，但 `_ensure_decimals` 不识别 5/4 开头，回退为同时请求沪深北三份目录。Python 兼容路径保留旧请求范围；Rust 先得到严格 `SecurityId`，再只按该身份与 owner namespace 查找元数据。新路径的解析不得读写 `etdx-protocol` 的 legacy 全局精度表。
 
 `TradingDate` 使用校验后的年/月/日，公开构造不可产生无效日期。`EventTime` 明确区分：仅交易日期、交易所本地日期时间（已知 Shanghai +08:00）、来源未明确时区的 local 日期时间、仅日内时间。来源未明确不得默认成 UTC；仅有 time+用户 date 的值也不能伪装成服务端完整时间。
 
@@ -509,7 +509,7 @@ RawPolicy 控制诊断原文保留，不控制业务必需信息。request conte
 
 MAC 自定义字段有位图布局，不宜用 `HashMap<String, f64>` 作为完整公开模型。已识别字段用 `MacFieldId` 与匹配的 `MacFieldValue`，未知 bit 保留 `Unknown { bit, bytes: [u8; 4] }`，按 wire 顺序保存；不要为未知字段发明业务名称或猜测 f32/整数。
 
-响应行宽按全部置位的合法字段位计算，未知合法 bit 仍占槽位；0x122B 当前合法范围为0–150，151–159保留位不占槽位（`src/eltdx/mac/bitmap.py:495`、`:511`）。不同命令位图长度和控制尾不同，必须各自核验；例如现有 MAC 0x122B 读取20字节位图但屏蔽保留位，而0x122C后4字节是控制区，不能一概当成160位字段。此处另见 `src/eltdx/mac/commands.py:102`、`:141`。
+响应行宽按全部置位的合法字段位计算，未知合法 bit 仍占槽位；0x122B 当前合法范围为0–150，151–159保留位不占槽位（`src/etdx/mac/bitmap.py:495`、`:511`）。不同命令位图长度和控制尾不同，必须各自核验；例如现有 MAC 0x122B 读取20字节位图但屏蔽保留位，而0x122C后4字节是控制区，不能一概当成160位字段。此处另见 `src/etdx/mac/commands.py:102`、`:141`。
 
 未知原始4字节是 forward-compatible 语义数据，即使 RawPolicy::Omit 也保留。已识别但未证实单位的字段标记单位未知。截断行不能作为完整结果静默返回；按该域明确 partial/framing 契约报告。
 
@@ -706,7 +706,7 @@ Python adapter 的目标映射：
 
 `FrameDecoder` 是 SDK 选择的公开包装名；当前 protocol 中对应实现名为 `ResponseFrameDecoder`，不能把草案名称误当成现有源码符号。公开包装必须固定缓冲上限、分片/损坏恢复与错误契约，新增 raw 执行能力也不提供任意 socket 写入绕过通道。
 
-高级用户若直接依赖独立 `eltdx-runtime` crate，其 API 稳定范围由该 crate 另行说明；它不因 SDK 的存在自动获得 SDK 契约。
+高级用户若直接依赖独立 `etdx-runtime` crate，其 API 稳定范围由该 crate 另行说明；它不因 SDK 的存在自动获得 SDK 契约。
 
 ### 11.2 P1–P5 同步保证
 
@@ -734,6 +734,6 @@ Future Drop 无法 await 退休确认：应发取消并把 owned grant/cleanup�
 8. 资源覆盖空文件、零上限、精确上限、超过上限、精确 chunk 边界、短响应和异常；仅有 EOF 证据才标 Complete，严格下载在无法证实时返回 LimitExceeded，read_stats 的上限加一探测在解压前拒绝超限。
 9. Python close/connect 换代保持旧行为，旧 pin/subscription 永久失效；错误和 public models 逐域兼容，原 max_bytes 截取与可选补充降级不因新 Rust 类型改变。
 10. 同一 fake transport/受控时钟下双向验证执行策略：两页各5秒、总耗时10秒时 Rust 默认总8秒超时而 Python legacy 成功；单个 Python 请求超过8秒仍触发旧请求超时。分别验证精度预取与主请求各自小于8秒但合计超过8秒、超过Rust共享cap仍在旧恢复次数内、原 `_RECOVERY_REQUESTS=32` 用尽及 `max_pages=None` 的终止条件；Rust与Python都按各自契约完成或失败，不以统一预期掩盖差异。另用受控startup延迟验证Rust入口计时与Python原 `reserve_submission` 后计时边界。
-11. 从独立 `eltdx-python` crate 编译调用 `#[doc(hidden)] pub mod __python_compat` 的最小桥接面；桥接内部选legacy策略，普通Rust API无legacy开关，内部context/owner仍不导出。默认、逐项 feature、mac→ex、full、serde 组合可从独立consumer编译，依赖图无Python/PyO3；真实async未实现时不导出虚假能力。
+11. 从独立 `etdx-python` crate 编译调用 `#[doc(hidden)] pub mod __python_compat` 的最小桥接面；桥接内部选legacy策略，普通Rust API无legacy开关，内部context/owner仍不导出。默认、逐项 feature、mac→ex、full、serde 组合可从独立consumer编译，依赖图无Python/PyO3；真实async未实现时不导出虚假能力。
 
-所有 online 行情、延迟和订阅覆盖验证另列显式环境条件。空响应/合成 fixture 可以证明边界行为，不能证明服务端完整业务语义；尤其历史资金流 category22 的完整记录目前缺实际样本，见 `crates/eltdx-protocol/src/commands/history_fund_flow.rs:78`。
+所有 online 行情、延迟和订阅覆盖验证另列显式环境条件。空响应/合成 fixture 可以证明边界行为，不能证明服务端完整业务语义；尤其历史资金流 category22 的完整记录目前缺实际样本，见 `crates/etdx-protocol/src/commands/history_fund_flow.rs:78`。
