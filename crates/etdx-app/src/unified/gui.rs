@@ -9,7 +9,7 @@
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use etdx_console::{run as run_console, ConsoleConfig};
@@ -19,8 +19,33 @@ const PORT_SCAN_LIMIT: u16 = 24;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(45);
 
+/// Diagnostic timing marks enabled by `ETDX_GUI_TIMING`; default output is untouched.
+struct Timing {
+    started: Instant,
+    enabled: bool,
+}
+
+impl Timing {
+    fn start() -> Self {
+        Self {
+            started: Instant::now(),
+            enabled: std::env::var_os("ETDX_GUI_TIMING").is_some(),
+        }
+    }
+
+    fn mark(&self, stage: &str) {
+        if self.enabled {
+            eprintln!(
+                "GUI_TIMING {stage}={}ms",
+                self.started.elapsed().as_millis()
+            );
+        }
+    }
+}
+
 /// Start the console in-process, then hand the URL to the Wails shell.
 pub fn run() -> io::Result<()> {
+    let timing = Timing::start();
     // 统一 EXE 是控制台子系统程序，`cli`/`http`/`mcp` 需要标准输入输出；
     // 图形界面用不到这个控制台。双击启动时控制台只属于本进程，断开后窗口
     // 随之关闭；从终端启动时只断开本进程，终端窗口本身不受影响。
@@ -30,7 +55,9 @@ pub fn run() -> io::Result<()> {
     let (port, ready) = match pick_port(&db_path) {
         Startup::Start(port) => {
             start_console(port);
-            (port, wait_for_health(port))
+            let ready = wait_for_health(port);
+            timing.mark("console_ready");
+            (port, ready)
         }
         Startup::Reuse(port) => {
             // Another process already serves this data directory. A second
@@ -39,6 +66,7 @@ pub fn run() -> io::Result<()> {
             eprintln!(
                 "ETDX_INSTANCE=reuse http://127.0.0.1:{port}/ 本窗口复用已在运行的实例（不重复采集）"
             );
+            timing.mark("console_reused");
             (port, true)
         }
     };
@@ -68,13 +96,19 @@ pub fn run() -> io::Result<()> {
             None
         }
     };
+    timing.mark("webview2_runtime");
 
     let shell = crate::wails_shell::installed_shell()?;
+    timing.mark("shell_ready");
     let user_data = data_dir().join("webview2-data");
     let _ = std::fs::create_dir_all(&user_data);
     let mut command = Command::new(&shell);
     command.arg("--url").arg(&url);
     command.env("ETDX_WEBVIEW2_USER_DATA", &user_data);
+    // Keep the child attached to our stdin pipe; the Go shell exits when the
+    // pipe reaches EOF, which also covers an unclean exit of this process.
+    command.env("ETDX_PARENT_WATCH", "1");
+    command.stdin(Stdio::piped());
     if let Some(dir) = &browser_dir {
         command.env("ETDX_WEBVIEW2_DIR", dir);
     }
@@ -87,9 +121,11 @@ pub fn run() -> io::Result<()> {
 
     if smoke {
         let mut child = command.spawn()?;
+        timing.mark("shell_spawned");
         let deadline = Instant::now() + PROBE_TIMEOUT;
         loop {
             if let Some(status) = child.try_wait()? {
+                timing.mark("shell_exit");
                 if status.success() && ready {
                     println!("GUI_SMOKE_OK target={url}");
                     return Ok(());
@@ -100,6 +136,7 @@ pub fn run() -> io::Result<()> {
             if Instant::now() >= deadline {
                 let _ = child.kill();
                 let _ = child.wait();
+                timing.mark("shell_timeout");
                 println!("GUI_SMOKE_FAILED timeout waiting for the capability probe");
                 return Err(io::Error::other("Wails 桌面外壳冒烟超时"));
             }
@@ -107,7 +144,10 @@ pub fn run() -> io::Result<()> {
         }
     }
 
-    let status = command.status()?;
+    let mut child = command.spawn()?;
+    timing.mark("shell_spawned");
+    let status = child.wait()?;
+    timing.mark("shell_exit");
     if status.success() {
         Ok(())
     } else {

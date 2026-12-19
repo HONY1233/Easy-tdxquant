@@ -48,6 +48,7 @@ pub fn installed_dir() -> Option<std::path::PathBuf> {
     let bytes = RUNTIME_ZIP?;
     let base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from)?;
     let root = base.join("etdx").join("webview2");
+    crate::cache::prune_version_dirs(&root, RUNTIME_VERSION, STALE_STAGING);
     let dir = root.join(RUNTIME_VERSION);
     let marker = dir.join("msedgewebview2.exe");
     let stamp = dir.join(COMPLETE);
@@ -62,8 +63,6 @@ pub fn installed_dir() -> Option<std::path::PathBuf> {
     if dir.exists() && std::fs::remove_dir_all(&dir).is_err() {
         return None;
     }
-
-    sweep_stale_staging(&root);
 
     let staging = root.join(format!("{RUNTIME_VERSION}.partial-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&staging);
@@ -92,37 +91,6 @@ pub fn installed_dir() -> Option<std::path::PathBuf> {
 /// Recorded in the stamp so a future format change can invalidate old trees.
 #[cfg(windows)]
 const VERSION_STAMP: &str = "1\n";
-
-/// Remove staging directories abandoned by earlier interrupted launches.
-///
-/// Only directories old enough to be certain no live instance owns them are
-/// touched: a launch that is still unpacking would otherwise have its staging
-/// area deleted from underneath it.
-#[cfg(windows)]
-fn sweep_stale_staging(root: &Path) {
-    let prefix = format!("{RUNTIME_VERSION}.partial-");
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        if !name.starts_with(&prefix) {
-            continue;
-        }
-        let abandoned = entry
-            .metadata()
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|stamp| stamp.elapsed().ok())
-            .is_some_and(|age| age >= STALE_STAGING);
-        if abandoned {
-            let _ = std::fs::remove_dir_all(entry.path());
-        }
-    }
-}
 
 #[cfg(windows)]
 fn grant_app_container_read(dir: &Path) {

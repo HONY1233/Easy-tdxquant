@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 const failedConsoleHTML = `<!doctype html>
@@ -55,6 +56,13 @@ try {
 }
 </script></body></html>`
 
+func browserPathFromEnv() string {
+	if value := os.Getenv("ETDX_WEBVIEW2_DIR"); value != "" {
+		return value
+	}
+	return os.Getenv("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER")
+}
+
 func webviewUserDataDir() string {
 	if value := os.Getenv("ETDX_WEBVIEW2_USER_DATA"); value != "" {
 		return value
@@ -71,29 +79,47 @@ func webviewUserDataDir() string {
 	return filepath.Join(base, "etdx", "wails-webview2")
 }
 
-func main() {
-	targetURL := flag.String("url", "", "console URL to display")
-	smoke := flag.Bool("smoke", false, "run the embedded capability probe and exit")
-	errorMode := flag.Bool("error", false, "show the failed-console page")
-	flag.Parse()
-
-	browserPath := os.Getenv("ETDX_WEBVIEW2_DIR")
-	if browserPath == "" {
-		browserPath = os.Getenv("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER")
-	}
-	userDataPath := webviewUserDataDir()
-	if userDataPath != "" {
-		_ = os.MkdirAll(userDataPath, 0o755)
-	}
-
-	assetHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if *smoke && r.URL.Path == "/" {
+func smokeAssetHandler(smoke bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if smoke && r.URL.Path == "/" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = io.WriteString(w, smokeProbeHTML)
 			return
 		}
 		http.NotFound(w, r)
 	})
+}
+
+func capabilityProbePassed(caps string) bool {
+	return strings.Contains(caps, "pdf=1") && strings.Contains(caps, "widevine=1")
+}
+
+func watchParent(input io.Reader, enabled bool, quit func()) {
+	if !enabled || quit == nil {
+		return
+	}
+	go func() {
+		_, _ = io.Copy(io.Discard, input)
+		quit()
+	}()
+}
+
+func timingEnabled() bool {
+	return os.Getenv("ETDX_GUI_TIMING") != ""
+}
+
+func main() {
+	started := time.Now()
+	targetURL := flag.String("url", "", "console URL to display")
+	smoke := flag.Bool("smoke", false, "run the embedded capability probe and exit")
+	errorMode := flag.Bool("error", false, "show the failed-console page")
+	flag.Parse()
+
+	browserPath := browserPathFromEnv()
+	userDataPath := webviewUserDataDir()
+	if userDataPath != "" {
+		_ = os.MkdirAll(userDataPath, 0o755)
+	}
 
 	app := application.New(application.Options{
 		Name:        "etdx",
@@ -103,9 +129,10 @@ func main() {
 			WebviewUserDataPath: userDataPath,
 		},
 		Assets: application.AssetOptions{
-			Handler: assetHandler,
+			Handler: smokeAssetHandler(*smoke),
 		},
 	})
+	watchParent(os.Stdin, os.Getenv("ETDX_PARENT_WATCH") != "", app.Quit)
 
 	windowOptions := application.WebviewWindowOptions{
 		Title:     "etdx 控制台",
@@ -130,7 +157,7 @@ func main() {
 			caps := fmt.Sprint(event.Data)
 			fmt.Printf("WEBVIEW2_CAPS %s\n", caps)
 			close(finished)
-			if strings.Contains(caps, "pdf=1") && strings.Contains(caps, "widevine=1") {
+			if capabilityProbePassed(caps) {
 				os.Exit(0)
 			}
 			os.Exit(1)
@@ -144,7 +171,12 @@ func main() {
 		windowOptions.URL = *targetURL
 	}
 
-	app.Window.NewWithOptions(windowOptions)
+	window := app.Window.NewWithOptions(windowOptions)
+	if timingEnabled() {
+		window.OnWindowEvent(events.Common.WindowShow, func(_ *application.WindowEvent) {
+			fmt.Printf("GUI_TIMING shell_window_show=%dms\n", time.Since(started).Milliseconds())
+		})
+	}
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

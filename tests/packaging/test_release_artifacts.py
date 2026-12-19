@@ -253,6 +253,7 @@ def test_windows_build_embeds_the_wails_v3_shell() -> None:
     assert "ETDX_WAILS_SHELL_EXE" in script
     assert "build_wails_shell" in script
     assert "go build" in workflow and "go build" in publish
+    assert "go test" in workflow and "go test" in publish
     assert "actions/setup-go" in workflow and "actions/setup-go" in publish
     assert "ETDX_WAILS_SHELL_EXE" in workflow and "ETDX_WAILS_SHELL_EXE" in publish
     assert "Command::new(&shell)" in rust_gui

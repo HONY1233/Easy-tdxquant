@@ -2,6 +2,8 @@
 mod browser;
 #[path = "unified/bundle.rs"]
 mod bundle;
+#[path = "unified/cache.rs"]
+mod cache;
 #[path = "cli/mod.rs"]
 mod cli;
 #[path = "unified/doctor.rs"]

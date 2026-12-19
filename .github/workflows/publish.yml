@@ -252,6 +252,13 @@ jobs:
           # build.rs embeds this file; without it the EXE would silently ship the
           # legacy page, so fail loudly instead.
           "console UI: $([math]::Round((Get-Item $html).Length / 1KB, 1)) KB single file"
+      - name: Test Wails desktop shell helpers
+        shell: pwsh
+        working-directory: crates/etdx-app/wails
+        run: |
+          $env:CGO_ENABLED = '0'
+          go test -tags production ./...
+
       - name: Build Wails desktop shell
         shell: pwsh
         working-directory: crates/etdx-app/wails
