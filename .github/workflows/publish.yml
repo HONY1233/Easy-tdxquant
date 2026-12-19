@@ -354,12 +354,74 @@ jobs:
           $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  etdx-$version-windows-x86_64.exe" | Set-Content 'dist\SHA256SUMS-windows-exe.txt' -Encoding ascii
           "packaged $asset ($((Get-Item $asset).Length) bytes)"
+
+      - name: Build Lite EXE using system WebView2
+        shell: pwsh
+        env:
+          ETDX_WAILS_SHELL_EXE: ${{ github.workspace }}/target/wails-shell/etdx-wails-shell.exe
+        run: |
+          # The staged runtime is exported through GITHUB_ENV for the full build;
+          # clear it so build.rs omits RUNTIME_ZIP and the Lite build leans on
+          # the system WebView2 runtime.
+          Remove-Item Env:\ETDX_WEBVIEW2_ZIP -ErrorAction SilentlyContinue
+          Remove-Item Env:\ETDX_WEBVIEW2_VERSION -ErrorAction SilentlyContinue
+          cargo build --locked --release --target x86_64-pc-windows-msvc -p etdx-app --bin etdx
+          $exe = "target\x86_64-pc-windows-msvc\release\etdx.exe"
+          if (-not (Test-Path $exe)) { throw "Lite etdx.exe was not produced" }
+          $size = (Get-Item $exe).Length
+          if ($size -gt 80MB) { throw "Lite EXE is $size bytes; expected the system-WebView2 build" }
+          "Lite EXE: $size bytes (system WebView2)"
+
+      - name: Sign Lite EXE
+        shell: pwsh
+        env:
+          ETDX_WINDOWS_CERTIFICATE_BASE64: ${{ secrets.ETDX_WINDOWS_CERTIFICATE_BASE64 }}
+          ETDX_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.ETDX_WINDOWS_CERTIFICATE_PASSWORD }}
+          ETDX_WINDOWS_CERT_THUMBPRINT: ${{ vars.ETDX_WINDOWS_CERT_THUMBPRINT }}
+          ETDX_REQUIRE_WINDOWS_SIGNING: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
+        run: |
+          & .\scripts\release\sign_windows.ps1 -Paths @("target\x86_64-pc-windows-msvc\release\etdx.exe")
+
+      - name: Smoke the Lite EXE with system WebView2
+        shell: pwsh
+        run: |
+          $exe = "target\x86_64-pc-windows-msvc\release\etdx.exe"
+          $env:ETDX_GUI_SMOKE = '1'
+          $out = (& $exe 2>&1 | Out-String)
+          Remove-Item Env:\ETDX_GUI_SMOKE
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch 'GUI_SMOKE_OK target=http://') {
+            throw "Lite GUI smoke failed: $out"
+          }
+          if ($out -notmatch 'WEBVIEW2_RUNTIME=system') {
+            throw "the Lite build unexpectedly used an embedded runtime: $out"
+          }
+          if ($out -notmatch 'WEBVIEW2_CAPS pdf=1 widevine=1') {
+            throw "the system WebView2 runtime cannot render PDFs or play Widevine media: $out"
+          }
+          if (Get-Process -Name etdx-wails-shell -ErrorAction SilentlyContinue) {
+            throw "Wails shell process was left running after the Lite GUI smoke"
+          }
+          "Lite GUI smoke: $($out.Trim())"
+
+      - name: Package the Lite EXE
+        shell: pwsh
+        run: |
+          $manifest = Get-Content Cargo.toml -Raw
+          $match = [regex]::Match($manifest, '(?ms)^\[workspace\.package\]\s*.*?^version\s*=\s*"([^"]+)"')
+          if (-not $match.Success) { throw "Could not read workspace version" }
+          $version = $match.Groups[1].Value
+          $asset = "dist\etdx-$version-windows-x86_64-lite.exe"
+          Copy-Item "target\x86_64-pc-windows-msvc\release\etdx.exe" $asset
+          $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  etdx-$version-windows-x86_64-lite.exe" | Set-Content 'dist\SHA256SUMS-windows-exe-lite.txt' -Encoding ascii
+          "packaged $asset ($((Get-Item $asset).Length) bytes)"
+
       - uses: actions/upload-artifact@v7
         with:
           name: windows-exe
           path: |
             dist/*.exe
-            dist/SHA256SUMS-windows-exe.txt
+            dist/SHA256SUMS-windows-exe*.txt
           if-no-files-found: error
 
   release:

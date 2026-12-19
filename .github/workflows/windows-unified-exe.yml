@@ -497,10 +497,10 @@ jobs:
           $version = $env:workspace_version
           $exe = Join-Path $PWD "target\x86_64-pc-windows-msvc\release\etdx.exe"
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          $asset = "dist\etdx-$version-windows-x86_64.exe"
+          $asset = "dist\etdx-$version-windows-x86_64-lite.exe"
           Copy-Item $exe $asset
           $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  etdx-$version-windows-x86_64.exe" | Set-Content 'dist\SHA256SUMS-windows-exe.txt' -Encoding ascii
+          "$hash  etdx-$version-windows-x86_64-lite.exe" | Set-Content 'dist\SHA256SUMS-windows-exe-lite.txt' -Encoding ascii
           "packaged $asset ($((Get-Item $asset).Length) bytes)"
 
       - name: Upload build artifacts
@@ -509,7 +509,7 @@ jobs:
           name: etdx-windows-x86_64
           path: |
             dist/*.exe
-            dist/SHA256SUMS-windows-exe.txt
+            dist/SHA256SUMS-windows-exe-lite.txt
           if-no-files-found: error
           retention-days: 90
 

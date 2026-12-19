@@ -1,6 +1,6 @@
 # etdx Windows 桌面（Wails v3）优化落地计划
 
-> 状态：实施中（W0、W1、W2、W3.1、W3.2、W4、W5.1、W5.2、W5.3、W5.5、W6.1、W6.2、W6.5 已完成并验证；W5.4 签名流水线完成、真实受信任证书 secrets 待配置；W6.3–W6.4 待决策）
+> 状态：实施中（W0、W1、W2、W3.1、W3.2、W4、W5.1、W5.2、W5.3、W5.5、W6.1–W6.5 已完成并验证；W5.4 签名流水线完成、真实受信任证书 secrets 待配置）
 > 日期：2026-12-19
 > 基线：分支 `feat/easy-tdxquant-3.3.8`，提交 `498bd03`
 > 范围：Windows 单文件 EXE、Wails v3 Go 外壳、内嵌 WebView2 运行时、启动与进程生命周期、缓存与安全、Windows CI/发布工程
@@ -235,8 +235,11 @@
   - `etdx-wails-shell.exe` 大小；
   - 首次启动（解压 + 建库）与二次启动耗时。
 - [x] W6.2 评估压缩策略：仅在体积收益显著且解压耗时回退可接受时调整，保留 zip 兼容；任何运行时裁剪必须继续通过 PDF/Widevine 组件与能力冒烟。
-- [ ] W6.3 评估 Rust 发布 profile（如 `lto = "thin"`、`strip`、`codegen-units`）对 `--no-embed` 小版本的影响；完整版以收益/构建时间权衡决定。（已评估：完整版体积由内嵌运行时主导，且 `--jobs 1` 下 LTO 会增加内存与构建时间；本机无 Windows 交叉工具链，暂不修改默认 profile，待有 Windows 测量再决策。）
-- [ ] W6.4 评估是否提供官方 Lite 发行物：复用现有 `--no-embed`，单独命名并标注依赖系统 WebView2；需产品决策，不替代默认完整版。
+- [x] W6.3 评估 Rust 发布 profile（如 `lto = "thin"`、`strip`、`codegen-units`）对 `--no-embed` 小版本的影响；完整版以收益/构建时间权衡决定。
+  - 实测（`windows-unified-exe.yml`）：非内嵌 EXE 基线 `39,315,968` 字节 / artifact zip `15,025,348` 字节；启用 `lto = "thin"`、`codegen-units = 1`、`strip = "symbols"` 后为 `36,990,976` 字节（`-5.91%`）/ zip `14,478,753` 字节（`-3.64%`）。
+  - 代价：冷构建 `Build single static EXE` `313s -> 372s`；缓存命中状态 `125s -> 329s`（`+204s`，且 profile 变化导致现有缓存目标无法复用）；完整版仅节省约 2.3 MB / 462.6 MB（`<0.6%`）。决定不启用该 profile，回退实验提交 `40f1007`，保持默认 profile。
+- [x] W6.4 提供官方 Lite 发行物：复用 `--no-embed` 系统 WebView2 构建，不替代默认完整版。
+  - `publish.yml` 在同一 Windows job 先打包完整版 `etdx-<version>-windows-x86_64.exe`，再移除 `ETDX_WEBVIEW2_ZIP`/`ETDX_WEBVIEW2_VERSION` 构建 Lite `etdx-<version>-windows-x86_64-lite.exe`；Lite 单独生成 `SHA256SUMS-windows-exe-lite.txt`，要求 `WEBVIEW2_RUNTIME=system` 冒烟通过，并复用同一签名/校验步骤；发布说明标注需系统 WebView2。
 - [x] W6.5 不进行无测量的 WebView2 启动参数/内存魔法调优；如必须调整，先写清风险与回退。
 
 验收：

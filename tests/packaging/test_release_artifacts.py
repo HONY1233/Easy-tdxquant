@@ -305,3 +305,29 @@ def test_windows_signing_and_cache_pipeline() -> None:
     assert "Test Windows signing helper with ephemeral certificate" in workflow
     assert "New-SelfSignedCertificate" in workflow
     assert "-AllowUntrusted" in workflow
+
+
+def test_release_publishes_full_and_lite_windows_exes() -> None:
+    publish = (ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github/workflows/windows-unified-exe.yml").read_text(
+        encoding="utf-8"
+    )
+    notes = (ROOT / "docs/releases/v3.3.8.md").read_text(encoding="utf-8")
+
+    for step in (
+        "Build Lite EXE using system WebView2",
+        "Sign Lite EXE",
+        "Smoke the Lite EXE with system WebView2",
+        "Package the Lite EXE",
+    ):
+        assert step in publish
+    assert "Remove-Item Env:\\ETDX_WEBVIEW2_ZIP" in publish
+    assert "Remove-Item Env:\\ETDX_WEBVIEW2_VERSION" in publish
+    assert "WEBVIEW2_RUNTIME=system" in publish
+    assert "windows-x86_64-lite.exe" in publish
+    assert "SHA256SUMS-windows-exe-lite.txt" in publish
+    assert publish.index("Package the single EXE") < publish.index(
+        "Build Lite EXE using system WebView2"
+    )
+    assert "windows-x86_64-lite.exe" in workflow
+    assert "windows-x86_64-lite.exe" in notes
