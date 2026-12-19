@@ -1,6 +1,6 @@
 # etdx Windows 桌面（Wails v3）优化落地计划
 
-> 状态：实施中（W0、W1、W2、W3.1、W3.2、W4、W5.1、W5.2、W5.5、W6.1、W6.2、W6.5 已完成并验证；W5.3–W5.4/W6.3–W6.4 待实施或决策）
+> 状态：实施中（W0、W1、W2、W3.1、W3.2、W4、W5.1、W5.2、W5.3、W5.5、W6.1、W6.2、W6.5 已完成并验证；W5.4 签名流水线完成、真实受信任证书 secrets 待配置；W6.3–W6.4 待决策）
 > 日期：2026-12-19
 > 基线：分支 `feat/easy-tdxquant-3.3.8`，提交 `498bd03`
 > 范围：Windows 单文件 EXE、Wails v3 Go 外壳、内嵌 WebView2 运行时、启动与进程生命周期、缓存与安全、Windows CI/发布工程
@@ -15,7 +15,9 @@
 - 2026-12-19：W5.2 增加 Go 外壳构建/测试命令一致性测试约束；W6.1/W6.2/W6.5 基线完成：完整 EXE `462,608,896` 字节、非内嵌 WebView2 版本 `39,311,872` 字节、WebView2 payload `787.0 MB` raw -> `376.4 MB` zip（`394,714,829` 字节，61 entries，deflate level 6）、Wails 外壳 `11,975,168` 字节、console UI `501.4 KB`；启动实测窗口显示 `685ms` vs 控制台就绪 `8722ms`。压缩试验：deflate level 9 为 `393,594,558` 字节（仅省 1.1 MB，耗时 54.6s），决定保留 level 6。
 - 2026-12-19：W5.5 完成：本地打包脚本在嵌入前校验 payload zip CRC 与条目数并输出 `payload sha256=...`，`publish.yml` 同步输出 PowerShell `Get-FileHash` SHA-256；评估决定保留官方 Action major tag（避免无自动化更新的长期过期风险，采购/审计约束变化时再统一固定 SHA）。`publish.yml` dry-run run `50455388659`（提交 `3e2bafd`）success：记录 `staged 158.0.4370.61: 818.2 MB raw -> 403.6 MB zip`、`payload sha256=86591256ff9f431e220ebb16a34ab5d10afd2b7ce58d9ebaa385d63d45eb7062`、`WEBVIEW2_CAPS pdf=1 widevine=1`、`GUI_SMOKE_OK`，产物 `462,608,896` 字节；release/registry jobs skipped。
 - 2026-12-19：W4 单实例窗口激活完成（提交 `2f70b5f`）：采用 Wails v3 内置 `SingleInstance`（按数据目录哈希隔离 `UniqueID`，第二实例通知后退出，首实例 `Show`/`Restore`/`Focus` 已有窗口；`--smoke` 不参与锁）。`windows-unified-exe.yml` run `50458537913` success，新增双开检查记录 `single-instance: GUI_TIMING shell_activated=9671ms`，第二次启动退出码 0，且 `etdx-wails-shell` 始终只有 1 个。
-- 尚未执行：W5.3 缓存（`actions/setup-go@v5` 已启用 Go 模块/构建缓存；Rust 缓存需新增第三方 Action，待授权）、W5.4 代码签名（需证书）、W6.3 Rust profile（本机无 cargo-xwin，暂不修改默认 profile）、W6.4 官方 Lite 发行物（待产品决策）。
+- 2026-12-19：W5.3 缓存完成（提交 `c7a223a`）：`setup-go` 显式启用缓存、Windows 工作流加入 `Swatinem/rust-cache@v2`；run `50461392497` 首次无缓存总耗时约 `702s`，run `50462503660` 命中缓存后约 `368s`（减少 `47.6%`，`Build single static EXE` `313s -> 125s`）。
+- 2026-12-19：W5.4 签名流水线完成（提交 `c7a223a`）：外壳先签名再嵌入、EXE 构建后签名并校验 Authenticode/SHA-256，tag 发布会强制要求证书；`publish.yml` dry-run `50461395395` 与 Windows run `50461392497`/`50462503660` 全部通过，临时自签名证书测试记录 `SIGNED sign-target.exe ... signer=CN=etdx CI signing test`。真实受信任证书 secrets 尚未配置，发布时需提供 `ETDX_WINDOWS_CERTIFICATE_BASE64` 与 `ETDX_WINDOWS_CERTIFICATE_PASSWORD`（可选 `ETDX_WINDOWS_CERT_THUMBPRINT`）。
+- 尚未执行：W5.4 真实受信任证书 secrets 配置、W6.3 Rust profile（本机无 cargo-xwin，暂不修改默认 profile）、W6.4 官方 Lite 发行物（待产品决策）。
 
 ## 1. 背景与现状
 
@@ -206,12 +208,14 @@
 
 - [x] W5.1 为 `crates/etdx-app/wails` 增加 Go 单元测试（覆盖参数解析、用户数据目录回退、探针 HTML/能力字符串、错误模式、看护退出逻辑等）；在本地以 `GOOS=windows` 构建与 Linux `purego` 方式运行测试。
 - [x] W5.2 抽取 Windows 工作流中重复的 Go 外壳构建步骤（`windows-unified-exe.yml` 与 `publish.yml`），或增加测试约束两处命令/参数一致，避免后续漂移。
-- [ ] W5.3 评估并实施 Rust/Go 依赖缓存或构建缓存；记录缓存命中后的耗时变化，避免缓存失效策略引入错误产物。（已实施：`actions/setup-go@v5` 显式 `cache: true`；Windows 工作流新增 `Swatinem/rust-cache@v2`，分别使用 `etdx-windows` / `etdx-windows-publish` shared-key；待 Windows CI 两次运行记录命中前后耗时。）
-- [ ] W5.4 Windows EXE 代码签名（需用户提供证书/签名服务与授权后实施）：
+- [x] W5.3 评估并实施 Rust/Go 依赖缓存或构建缓存；记录缓存命中后的耗时变化，避免缓存失效策略引入错误产物。
+  - 实施：`actions/setup-go@v5` 显式 `cache: true`；Windows 工作流新增 `Swatinem/rust-cache@v2`，分别使用 `etdx-windows` / `etdx-windows-publish` shared-key，缓存 `~/.cargo` 与 `target`。
+  - 实测（`windows-unified-exe.yml`，提交 `c7a223a`）：首次 run `50461392497` 无缓存，总耗时约 `702s`（`Build single static EXE` `313s`，Rust 缓存保存约 `14s`）；第二次 run `50462503660` 命中 Rust 缓存（约 `433 MB`，restore `15s`）与 Go 缓存（约 `92 MB`），总耗时约 `368s`（减少约 `334s` / `47.6%`），`Build single static EXE` `125s`（减少约 `188s` / `60.0%`），签名与全部冒烟仍通过。
+- [x] W5.4 Windows EXE 代码签名流水线（真实受信任证书 secrets 待配置）：
   - [x] 决定同时签名 `etdx-wails-shell.exe`：先签名外壳再嵌入 `etdx.exe`，两个可执行文件都有发布者身份；
   - [x] 签名步骤放在产物校验前，签名后校验 Authenticode 状态与 SHA-256，再执行冒烟/打包；
-  - [x] 新增 `scripts/release/sign_windows.ps1`：支持 `ETDX_WINDOWS_CERTIFICATE_BASE64`、`ETDX_WINDOWS_CERTIFICATE_PASSWORD`、可选 `vars.ETDX_WINDOWS_CERT_THUMBPRINT`，tag 发布设置 `ETDX_REQUIRE_WINDOWS_SIGNING=true` 强制签名；dry-run/开发缺省跳过并输出 `UNSIGNED`；
-  - [x] CI 使用临时自签名证书验证签名调用链与指纹校验（证书仅运行时生成、不提交），不提交自签名/测试证书；
+  - [x] 新增 `scripts/release/sign_windows.ps1`：支持 `ETDX_WINDOWS_CERTIFICATE_BASE64`、`ETDX_WINDOWS_CERTIFICATE_PASSWORD`、可选 `vars.ETDX_WINDOWS_CERT_THUMBPRINT`、`ETDX_WINDOWS_TIMESTAMP_URL`（默认 DigiCert 时间戳），tag 发布设置 `ETDX_REQUIRE_WINDOWS_SIGNING=true` 强制签名；dry-run/开发缺省跳过并输出 `UNSIGNED`；
+  - [x] CI 使用临时自签名证书验证签名调用链与指纹校验（证书仅运行时生成、不提交），不提交自签名/测试证书；`windows-unified-exe.yml` run `50461392497`/`50462503660` 与 `publish.yml` dry-run `50461395395` 均 success，真实证书路径强制要求 `Valid`；
   - [ ] 配置真实受信任证书 secrets 后生成可信签名发布物（外部依赖；无证书时不能伪称产物已受信任）。
 - [x] W5.5 评估是否将第三方 GitHub Actions 固定到 commit SHA，并补充内嵌 WebView2 payload 的校验和验证。（保留官方 Action major tag；已补充 zip CRC/条目校验与 payload SHA-256 输出。）
 
