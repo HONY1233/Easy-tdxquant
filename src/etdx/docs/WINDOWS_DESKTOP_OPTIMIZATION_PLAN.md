@@ -1,6 +1,6 @@
 # etdx Windows 桌面（Wails v3）优化落地计划
 
-> 状态：实施中（W0 Windows CI 已通过；W1/W2/W3.1/W5.1 已完成并推送）
+> 状态：实施中（W0、W1、W2、W3.1、W3.2、W5.1 已完成并验证；W4/W5.2–W5.5/W6 待实施或决策）
 > 日期：2026-12-19
 > 基线：分支 `feat/easy-tdxquant-3.3.8`，提交 `498bd03`
 > 范围：Windows 单文件 EXE、Wails v3 Go 外壳、内嵌 WebView2 运行时、启动与进程生命周期、缓存与安全、Windows CI/发布工程
@@ -10,7 +10,9 @@
 
 - 2026-12-19：W0 Windows CI 已完成：推送分支 `feat/easy-tdxquant-3.3.8` 后触发 `windows-unified-exe.yml` run `50444418768`（11m13s，success），以及 `publish.yml` dry-run run `50445558664`（success；release/crates.io/PyPI jobs skipped）。前者记录 `WEBVIEW2_CAPS pdf=1 widevine=1`、`GUI_SMOKE_OK target=http://127.0.0.1:8787/`；后者记录内嵌运行时 `WEBVIEW2_RUNTIME=C:\Users\runneradmin\AppData\Local\etdx\webview2\158.0.4370.61-full`、`WEBVIEW2_COMPONENTS pdf=ok widevine=ok`、`WEBVIEW2_CAPS pdf=1 widevine=1`、`GUI_SMOKE_OK`，单文件 EXE 461,149,696 字节，console UI 501.4 KB。最新提交 `a55d44a` 的同一组工作流 run `50447111613` / `50447114954` 也均为 success，并在冒烟后增加 `Get-Process -Name etdx-wails-shell` 残留检查。
 - 2026-12-19：W1（外壳 SHA-256 校验与测试）、W2（旧版本缓存清理、stdin 管道父子看护与测试）、W3.1（`ETDX_GUI_TIMING` 分段计时）、W5.1（Go 外壳单元测试并纳入 Windows CI）已完成本地实现；Rust、Go、Python 打包检查和文档检查通过。
-- 尚未执行：W3 耗时基线与 W3.2 决策、W4 单实例激活、W5.3–W5.5 发布工程/签名、W6 体积基线。
+- 2026-12-19：W3.2 早显示窗口已实施并验证（提交 `398ca52`、`d015068`、`70266b1`）：Rust 在控制台预热期间立即启动 Wails 外壳，外壳先显示加载页并轮询 `/api/health`，健康后导航到控制台；Windows run `50451737016` success，CI 实测 `shell_window_show=685ms`、`shell_console_ready=8722ms`、`shell_navigated=8722ms`，窗口可见时间比控制台就绪提前约 8 秒。同一流程验证了父进程被强杀后 Go 外壳退出（无残留）。
+- 2026-12-19：新增冒烟观察点：冷启动 WebView2 环境创建耗时可达约 11 秒，Go 冒烟探针超时从 12 秒调整为 25 秒（Rust 探针上限仍为 45 秒）；W2.2 stdin 管道在 Rust `Child::wait` 前保持打开的回归修复见 `70266b1`。最新 `publish.yml` dry-run run `50452856371` success，内嵌运行时 `158.0.4370.61-full` 冒烟仍通过，单文件 EXE 462,608,896 字节（比此前 +1.46 MB，主要追溯到 Wails 事件监听/窗口事件引用；Go 外壳当前 11,975,168 字节，console UI 501.4 KB）。
+- 尚未执行：W4 单实例激活（可选）、W5.2 CI 步骤完全去重、W5.3 缓存、W5.4 代码签名（需证书）、W5.5 Action 固定/payload 校验、W6 体积基线完整测量与 Lite/压缩决策。
 
 ## 1. 背景与现状
 
@@ -313,7 +315,7 @@ Windows CI 必须同时核验：
 2. 是否投入时间实现 W4 单实例窗口激活，还是接受“复用控制台但允许新窗口”。
 3. 是否提供 Windows 代码签名证书/签名服务；没有证书时是否接受暂不签名。
 4. 是否发布官方 Lite（系统 WebView2）版本，以及命名/支持策略。
-5. 是否需要把 W3.2 提前显示窗口做成默认行为，还是根据测量结果再决定。
+5. W3.2 已按测量结果默认启用（加载页 -> 控制台就绪后导航）；后续如需增加“关闭早显示”开关可在评审后补充。
 6. 任何新增依赖、公开接口变更、tag、Release、registry 发布都需要单独授权。
 
 ## 10. 完成定义（DoD）
