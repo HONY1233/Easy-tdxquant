@@ -84,6 +84,7 @@ mod tests {
             store.get_setting("data.retention.news_days")?,
             Some("365".to_owned())
         );
+        assert_eq!(store.get_setting("data.retention.news_body_days")?, None);
 
         store.set_setting("console.port", "8790")?;
         assert_eq!(store.get_setting("console.port")?, Some("8790".to_owned()));

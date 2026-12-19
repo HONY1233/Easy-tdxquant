@@ -136,8 +136,16 @@ export function useRetention() {
 export function usePrune() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => post("/api/maintenance/prune", {}),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ["overview"] }),
+    mutationFn: () =>
+      post<{ policy: RetentionPolicy; report: import("@/lib/types").RetentionReport }>(
+        "/api/maintenance/prune",
+        {},
+      ),
+    onSuccess: () => {
+      for (const key of ["overview", "retention", "datasets", "tasks", "runs"]) {
+        void client.invalidateQueries({ queryKey: [key] });
+      }
+    },
   });
 }
 

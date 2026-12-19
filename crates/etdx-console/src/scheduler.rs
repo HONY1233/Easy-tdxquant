@@ -12,7 +12,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::clock::now_epoch;
-use crate::collect::{execute_run_cancellable, start_run, RunOptions};
+use crate::collect::{execute_run_controlled, start_run, RunOptions};
 use crate::retention::{prune, RetentionPolicy};
 use crate::schedule::{is_due, Schedule};
 use crate::server::ConsoleState;
@@ -128,14 +128,19 @@ pub async fn scheduled_tick(state: &Arc<ConsoleState>, reported: &mut HashSet<i6
                 continue;
             }
         };
-        let flag = state.runs().register_run(run_id);
+        // Use the registry's shared flags so `POST /api/runs/{id}/pause`
+        // reaches scheduled runs too. The old private flag made pause return
+        // 202 while the scheduler kept going.
+        let (flag, pause) = state.runs().register_run_flags(run_id);
         let background = Arc::clone(state);
         let pending = task.clone();
         tokio::spawn(async move {
             let store = Arc::clone(&background.store_handle());
             // Gated handle: a scheduled run must not outbid a manual one.
             let gateway = background.rpc();
-            let _ = execute_run_cancellable(store, gateway, pending.clone(), run_id, flag).await;
+            let _ =
+                execute_run_controlled(store, gateway, pending.clone(), run_id, flag, pause, None)
+                    .await;
             background.runs().finish_run(run_id);
             background.runs().release_task(pending.id);
         });

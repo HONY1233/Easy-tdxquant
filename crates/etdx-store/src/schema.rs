@@ -1,6 +1,6 @@
 //! Forward-only SQLite schema for the local console.
 
-pub const SCHEMA_VERSION: i64 = 13;
+pub const SCHEMA_VERSION: i64 = 14;
 
 pub const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -916,4 +916,14 @@ WHEN NEW.status NOT IN ('idle', 'running', 'success', 'failed', 'paused')
 BEGIN
     SELECT RAISE(ABORT, 'dataset_state.status must be idle/running/success/failed/paused');
 END;
+"#;
+
+/// v14: drop the unused `news_body_days` setting seeded by v2.
+///
+/// News articles and bodies share `news_days`; the separate key was never
+/// read, so leaving it in `settings` made operators think bodies had their
+/// own window. Migrations are append-only, so delete it here instead of
+/// rewriting MIGRATION_2's seed.
+pub const MIGRATION_14: &str = r#"
+DELETE FROM settings WHERE key = 'data.retention.news_body_days';
 "#;

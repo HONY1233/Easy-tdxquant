@@ -45,11 +45,20 @@ EXE，缺少产物时该步骤直接失败。
 ```bash
 cd crates/etdx-console/web-src
 npm ci
-npm run build          # 产出 dist/index.html（单文件，约 430 KB）
+npm run build          # 产出 dist/index.html（单文件，约 560 KB）
 ```
 
 控制台没有账号体系：只允许绑定本机回环地址（`--bind` 传非回环地址会拒绝启动），
 浏览器模式每次启动生成一次性令牌，首次打开带令牌的地址后写入 Cookie 即可使用。
+
+采集页是四分区工作台，Tab 状态写入 URL（`#/collect?tab=runs&run=123` 可直接打开某次运行）：
+
+- **任务**：采集套餐、调度时间线、任务搜索/筛选/排序、批量启停/运行/删除、复制任务、三步新建向导（模板 → 字段与预检 → 预览）；任务表展示最近运行结果与下一次触发时间，支持可选列显示与舒适/紧凑密度切换。
+- **运行**：按任务/状态/触发方式/时间范围（今天、近 7 天、近 30 天或自定义日期）筛选与分页；运行详情抽屉展示分片成功/失败/待处理统计、失败分片错误、原始错误与水位前后，并支持暂停/取消/续跑/再次运行。
+- **数据状态**：按健康状态与数据集筛选，展示判定原因、期望窗口、最后尝试时间；可按交易日历查询 K 线/新闻覆盖率并跳转对应任务补齐；支持播种新闻任务。
+- **保留**：只读展示全部 9 项保留策略（`-1` 显示“永久”），二次确认后立即清理并展示清理报告与 vacuum 结果。
+
+未保存的任务编辑在关闭抽屉前会提示确认；时间统一按本机本地时区显示。
 
 ## Windows 单文件版
 
@@ -84,11 +93,13 @@ npm run build          # 产出 dist/index.html（单文件，约 430 KB）
 | `GET` | `/api/methods` | 网关方法名列表 |
 | `GET` | `/api/overview` | 计数、最近运行、审计摘要 |
 | `POST` | `/api/rpc` | 代理数据面 `{method, params}` |
-| `GET` `POST` | `/api/tasks` | 任务列表 / 创建任务；列表附带 `last_run_at`、`next_run_at`、`running` |
+| `GET` `POST` | `/api/tasks` | 任务列表 / 创建任务；列表附带 `last_run_at`、`last_run` 摘要、`next_run_at`、`schedule_valid`、`running` |
 | `PUT` `DELETE` | `/api/tasks/{id}` | 编辑 / 删除任务；运行中的任务返回 409，删除会级联清除运行历史 |
 | `POST` | `/api/tasks/{id}/toggle` | 启用或停用 |
 | `POST` | `/api/tasks/{id}/run` | 立即运行，202 返回 `run_id`；已在运行返回 409 |
-| `GET` | `/api/runs` | 最近运行（`limit`），每条附带 `total_shards` 供进度条使用 |
+| `POST` | `/api/tasks/validate` | 预检任务请求体（不写库），返回 `{ok, errors:[{field,message,hint?}]}` |
+| `POST` | `/api/tasks/bulk` | 批量任务操作：`{action:"enable"\|"disable"\|"run"\|"delete", ids:[...]}`，最多 200 个，逐项返回 `{id,ok,error?,run_id?}` 并写一条 `task.bulk` 审计 |
+| `GET` | `/api/runs` | 最近运行：`limit`（1–500，默认 50）、`offset`、`task_id`、`status`、`trigger`、`from`、`to`（`YYYY-MM-DD` 按 UTC 日界或 UTC ISO-8601；非法或 `from > to` 返回 400）；返回 `{runs,total,limit,offset}`，每条附带 `total_shards` 供进度条使用 |
 | `GET` | `/api/runs/{id}` | 单次运行详情与分片检查点 |
 | `POST` | `/api/runs/{id}/cancel` | 请求取消运行中的任务 |
 | `POST` | `/api/runs/{id}/pause` | 请求暂停；当前批次结束后生效 |
@@ -188,7 +199,7 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
   ```
 
   该 `window` 块只用于编排，不会发给网关；任务里显式写的起止参数优先，控制台不覆盖。
-- **续跑与暂停**：`POST /api/runs/{id}/pause` 在当前批次结束后把运行置为 `paused`，不推进水位、不计失败；`POST /api/runs/{id}/resume` 新建运行并跳过上一运行已 `success` 的分片/页。
+- **续跑与暂停**：`POST /api/runs/{id}/pause` 在当前批次结束后把运行置为 `paused`，不推进水位、不计失败；`POST /api/runs/{id}/resume` 新建运行并跳过上一运行已 `success` 的分片/页。控制台手动、批量、续跑与调度器触发的运行共用同一组取消/暂停标志，调度运行同样可以暂停。
 - **记录上限**：`max_records > 0` 时在分片边界停止，并写 `collect.max_records` 审计。
 - **覆盖对账**：`GET /api/datasets/{dataset}/coverage` 用交易所日历对比已存日期；K 线需 `code`，资讯按发布日期，其余数据集明确返回不支持。
 - **分页**：需要显式声明，未声明的任务保持单页——控制台不猜各方法的游标参数名：
@@ -278,8 +289,7 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 | --- | --- | --- |
 | `data.retention.raw_days` | 7 | `collected_payloads` |
 | `data.retention.snapshot_days` | 30 | `quote_snapshots` |
-| `data.retention.news_days` | 365 | 新闻文章 |
-| `data.retention.news_body_days` | 90 | 新闻正文 |
+| `data.retention.news_days` | 365 | 新闻文章与正文共用 |
 | `data.retention.audit_days` | 90 | `audit_log` |
 | `data.retention.change_keep` | 10000 | `change_log` 保留条数 |
 | `data.retention.ticks_days` | -1 | `trade_ticks`（默认保留） |
@@ -288,6 +298,8 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 | `data.retention.klines_days` | -1 | K 线（默认保留） |
 
 `days < 0` 表示该类别不清理；清理后执行 `PRAGMA incremental_vacuum`。
+
+任务上的 `retention_days` 在清理时也会生效：按该任务运行最近写入的行（`run_id` 归属该任务）删除超出天数的数据，覆盖原始载荷、快照、K 线/分时/逐笔、F10/公司信息、债券/基金/财务/资金变化与新闻等带 `run_id` 的表；其他任务写入、无 `run_id` 或任务已删除的遗留行仍交给全局策略。逐笔自选代码继续按 `max(任务天数, data.retention.ticks_days_watch)` 的更长窗口保留。清理报告中的 `task_rows` 是任务级清理删除的总行数。
 
 ## 数据表
 
@@ -302,11 +314,12 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 schema v6 迁移会 `DROP TABLE IF EXISTS` 把两者删掉；升级前 `Store` 会在数据库旁写入
 `<库名>.pre-v6.bak`，删除不可撤销时仍有一份可回退的副本。
 
-schema 版本当前为 **13**，迁移只向前。v3–v6 增加财务/股本/索引与运行分片快照；
+schema 版本当前为 **14**，迁移只向前。v3–v6 增加财务/股本/索引与运行分片快照；
 v7 增加数据集尝试与新鲜度字段、`dataset_expectations`；v8 增加 `watch_codes`、行情明细保留策略与索引清理；
 v9 增加资讯分类字典/标签/规则与未分类视图；v10 把 `kline_bars` 重建为双时态表（`kline_bars_v2` + 视图）；
 v11 增加载荷压缩（`payload_enc` / `payload_raw_bytes`）；v12 播种资讯分类开关；
-v13 允许 `dataset_state.status='paused'`，使暂停不再被记为失败。
+v13 允许 `dataset_state.status='paused'`，使暂停不再被记为失败；
+v14 删除已不再读取的遗留设置键 `data.retention.news_body_days`（新闻列表与正文统一使用 `news_days`）。
 升级前自动写 `<库名>.pre-vN.bak`，已有快照则复用。
 
 财务与股本的单位口径按 [`methods/7709-财务基础信息.md`](methods/7709-财务基础信息.md) 与

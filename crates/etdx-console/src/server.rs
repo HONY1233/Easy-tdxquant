@@ -2,6 +2,7 @@
 //! data-plane proxy. No authentication layer: the CLI only accepts loopback
 //! bind addresses, so the console is unreachable from other hosts.
 
+use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -16,13 +17,13 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use etdx::TdxClient;
-use etdx_store::{CollectionMode, NewTask, RunSummary, Store, StoreError};
+use etdx_store::{CollectionMode, CollectionTask, NewTask, RunSummary, Store, StoreError};
 use etdx_tools::gateway::{methods_payload, GatewayHandle};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use thiserror::Error;
 
-use crate::clock::{format_iso_utc, now_epoch};
+use crate::clock::{format_iso_utc, now_epoch, parse_iso_utc};
 use crate::collect::{
     build_shards, execute_run_controlled, start_run, CollectError, Rpc, RunOptions,
 };
@@ -512,6 +513,8 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
         .route("/api/overview", get(overview))
         .route("/api/rpc", post(rpc))
         .route("/api/tasks", get(list_tasks).post(create_task))
+        .route("/api/tasks/bulk", post(bulk_tasks))
+        .route("/api/tasks/validate", post(validate_task))
         .route(
             "/api/tasks/{id}",
             axum::routing::put(update_task).delete(delete_task),
@@ -1133,7 +1136,7 @@ fn default_schedule() -> String {
     "manual".to_owned()
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub(crate) struct TaskRequest {
     name: String,
     #[serde(default = "default_port")]
@@ -1219,17 +1222,23 @@ impl TaskRequest {
 }
 
 async fn list_tasks(State(state): State<Arc<ConsoleState>>, _headers: HeaderMap) -> Response {
-    let store = Arc::clone(&state.store);
+    let background = Arc::clone(&state);
     match tokio::task::spawn_blocking(move || {
+        let store = Arc::clone(&background.store);
         let tasks = store.list_tasks()?;
+        let last_runs = store.latest_runs_per_task()?;
         let now = now_epoch();
         let mut enriched = Vec::with_capacity(tasks.len());
         for task in tasks {
             let last_started = store.last_run_started(task.id)?;
-            let next_run_at = Schedule::parse(&task.schedule_kind, task.schedule_expr.as_deref())
+            let parsed_schedule =
+                Schedule::parse(&task.schedule_kind, task.schedule_expr.as_deref());
+            let schedule_valid = parsed_schedule.is_ok();
+            let next_run_at = parsed_schedule
                 .ok()
                 .and_then(|schedule| next_due(&schedule, last_started.as_deref(), now))
                 .map(format_iso_utc);
+            let last_run = last_runs.get(&task.id).cloned().map(run_summary_json);
             enriched.push(json!({
                 "id": task.id,
                 "name": task.name,
@@ -1245,6 +1254,7 @@ async fn list_tasks(State(state): State<Arc<ConsoleState>>, _headers: HeaderMap)
                 "max_records": task.max_records,
                 "schedule_kind": task.schedule_kind,
                 "schedule_expr": task.schedule_expr,
+                "schedule_valid": schedule_valid,
                 "enabled": task.enabled,
                 "timeout_ms": task.timeout_ms,
                 "retry": task.retry,
@@ -1253,8 +1263,9 @@ async fn list_tasks(State(state): State<Arc<ConsoleState>>, _headers: HeaderMap)
                 "created_at": task.created_at,
                 "updated_at": task.updated_at,
                 "last_run_at": last_started,
+                "last_run": last_run,
                 "next_run_at": next_run_at,
-                "running": state.runs.is_task_running(task.id),
+                "running": background.runs.is_task_running(task.id),
             }));
         }
         Ok::<_, StoreError>(enriched)
@@ -1265,6 +1276,325 @@ async fn list_tasks(State(state): State<Arc<ConsoleState>>, _headers: HeaderMap)
         Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
         Err(error) => ApiError::internal(error.to_string()).into_response(),
     }
+}
+
+/// Field-level validation for the task editor's pre-flight check.
+///
+/// The create/update endpoints remain the authority; this only mirrors their
+/// rules so the wizard can point at the exact field before a round trip.
+fn task_request_errors(body: &TaskRequest) -> Vec<Value> {
+    let mut errors: Vec<Value> = Vec::new();
+    let mut push = |field: &str, message: String, hint: Option<&str>| {
+        let mut item = json!({ "field": field, "message": message });
+        if let Some(hint) = hint {
+            item["hint"] = json!(hint);
+        }
+        errors.push(item);
+    };
+
+    if body.name.trim().is_empty() {
+        push("name", "任务名必填".to_owned(), Some("例如：日线全市场"));
+    }
+    if body.dataset.trim().is_empty() {
+        push("dataset", "数据集必填".to_owned(), Some("例如：klines"));
+    }
+    if body.port == 0 {
+        push("port", "行情端口必须大于 0".to_owned(), Some("通常为 7709"));
+    }
+    if body.method.trim().is_empty() {
+        if body.dataset.trim().starts_with("news") {
+            match scope_from_params(&body.dataset, "", &body.params) {
+                Ok(Some(_)) => {}
+                Ok(None) => push(
+                    "method",
+                    "方法必填".to_owned(),
+                    Some("新闻任务需声明 params.news_scope，或直接填写方法名"),
+                ),
+                Err(detail) => push("params", detail, Some("检查 params.news_scope")),
+            }
+        } else {
+            push("method", "方法必填".to_owned(), Some("从网关白名单选择"));
+        }
+    }
+    if !body.params.is_null() && !body.params.is_object() {
+        push("params", "params 必须是 JSON 对象".to_owned(), None);
+    }
+    if CollectionMode::from_str(body.mode.trim()).is_err() {
+        push(
+            "mode",
+            format!(
+                "mode 必须是 full、incremental、backfill、refresh 之一（收到 {}）",
+                body.mode
+            ),
+            None,
+        );
+    }
+    if let Err(error) = Schedule::parse(body.schedule_kind.trim(), body.schedule_expr.as_deref()) {
+        push(
+            "schedule_expr",
+            format!("schedule: {error}"),
+            Some("手动用 manual，间隔用 interval（如 600 或 10m），每日用 daily（HH:MM）"),
+        );
+    }
+    if body.shard_size < 1 || body.shard_size > 100_000 {
+        push("shard_size", "分片大小需在 1–100000 之间".to_owned(), None);
+    }
+    if body.concurrency < 1 || body.concurrency > 8 {
+        push("concurrency", "并发需在 1–8 之间".to_owned(), None);
+    }
+    if body.timeout_ms < 100 || body.timeout_ms > 60_000 {
+        push("timeout_ms", "超时需在 100–60000 ms 之间".to_owned(), None);
+    }
+    if body.retry < 0 || body.retry > 10 {
+        push("retry", "重试次数需在 0–10 之间".to_owned(), None);
+    }
+    if body.overlap_days < 0 || body.overlap_days > 365 {
+        push("overlap_days", "重叠天数需在 0–365 之间".to_owned(), None);
+    }
+    if body.max_pages.is_some_and(|value| value < 1) {
+        push("max_pages", "最大页数必须是正整数，或留空".to_owned(), None);
+    }
+    if body.max_records.is_some_and(|value| value < 1) {
+        push(
+            "max_records",
+            "最大记录必须是正整数，或留空".to_owned(),
+            None,
+        );
+    }
+    if body.retention_days.is_some_and(|value| value < 1) {
+        push(
+            "retention_days",
+            "保留天数必须是正整数，或留空".to_owned(),
+            None,
+        );
+    }
+
+    if errors.is_empty() {
+        if let Err(error) = body.clone().into_task() {
+            let message = error.message;
+            let field = if message.starts_with("schedule:") {
+                "schedule_expr"
+            } else if message.contains("params") || message.contains("news_scope") {
+                "params"
+            } else if message.contains("method") {
+                "method"
+            } else {
+                "form"
+            };
+            let mut item = json!({ "field": field, "message": message });
+            if let Some(hint) = error.hint {
+                item["hint"] = json!(hint);
+            }
+            errors.push(item);
+        }
+    }
+    errors
+}
+
+async fn validate_task(
+    State(_state): State<Arc<ConsoleState>>,
+    _headers: HeaderMap,
+    Json(body): Json<TaskRequest>,
+) -> Response {
+    let errors = task_request_errors(&body);
+    Json(json!({ "ok": errors.is_empty(), "errors": errors })).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct BulkTaskRequest {
+    action: String,
+    ids: Vec<i64>,
+}
+
+const BULK_TASK_LIMIT: usize = 200;
+
+async fn bulk_tasks(
+    State(state): State<Arc<ConsoleState>>,
+    _headers: HeaderMap,
+    Json(body): Json<BulkTaskRequest>,
+) -> Response {
+    let action = body.action.trim().to_ascii_lowercase();
+    if !matches!(action.as_str(), "enable" | "disable" | "run" | "delete") {
+        return ApiError::bad_request(format!(
+            "action must be one of enable, disable, run, delete (got {})",
+            body.action
+        ))
+        .into_response();
+    }
+    if body.ids.is_empty() {
+        return ApiError::bad_request("ids must not be empty").into_response();
+    }
+    if body.ids.len() > BULK_TASK_LIMIT {
+        return ApiError::bad_request(format!(
+            "at most {BULK_TASK_LIMIT} task ids per bulk request"
+        ))
+        .into_response();
+    }
+    let mut seen = HashSet::new();
+    let ids: Vec<i64> = body.ids.into_iter().filter(|id| seen.insert(*id)).collect();
+
+    let mut results = Vec::with_capacity(ids.len());
+    let mut succeeded = 0_usize;
+    let mut failed = 0_usize;
+    for id in &ids {
+        let id = *id;
+        let outcome: Result<Option<i64>, String> = match action.as_str() {
+            "enable" | "disable" => bulk_set_enabled(&state, id, action == "enable")
+                .await
+                .map(|()| None),
+            "delete" => bulk_delete_task(&state, id).await.map(|()| None),
+            "run" => bulk_run_task(&state, id).await.map(Some),
+            _ => Err(format!("unsupported action {action}")),
+        };
+        match outcome {
+            Ok(run_id) => {
+                succeeded += 1;
+                let mut entry = json!({ "id": id, "ok": true });
+                if let Some(run_id) = run_id {
+                    entry["run_id"] = json!(run_id);
+                }
+                results.push(entry);
+            }
+            Err(error) => {
+                failed += 1;
+                results.push(json!({ "id": id, "ok": false, "error": error }));
+            }
+        }
+    }
+
+    audit(
+        &state,
+        LOCAL_ACTOR,
+        "task.bulk",
+        "collection_tasks",
+        json!({
+            "action": action,
+            "succeeded": succeeded,
+            "failed": failed,
+            "ids": ids,
+        }),
+        None,
+    );
+    Json(json!({
+        "action": action,
+        "succeeded": succeeded,
+        "failed": failed,
+        "results": results,
+    }))
+    .into_response()
+}
+
+async fn bulk_set_enabled(state: &Arc<ConsoleState>, id: i64, enabled: bool) -> Result<(), String> {
+    let store = Arc::clone(&state.store);
+    let outcome = tokio::task::spawn_blocking(move || -> Result<bool, StoreError> {
+        if store.get_task(id)?.is_none() {
+            return Ok(false);
+        }
+        store.set_task_enabled(id, enabled)?;
+        Ok(true)
+    })
+    .await;
+    match outcome {
+        Ok(Ok(true)) => Ok(()),
+        Ok(Ok(false)) => Err(format!("task {id} does not exist")),
+        Ok(Err(error)) => Err(error.to_string()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+async fn bulk_delete_task(state: &Arc<ConsoleState>, id: i64) -> Result<(), String> {
+    if state.runs.is_task_running(id) {
+        return Err(format!(
+            "task {id} is running; cancel the run before deleting it"
+        ));
+    }
+    let store = Arc::clone(&state.store);
+    match tokio::task::spawn_blocking(move || store.delete_task(id)).await {
+        Ok(Ok(true)) => Ok(()),
+        Ok(Ok(false)) => Err(format!("task {id} does not exist")),
+        Ok(Err(error)) => Err(error.to_string()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+async fn bulk_run_task(state: &Arc<ConsoleState>, id: i64) -> Result<i64, String> {
+    let store = Arc::clone(&state.store);
+    let task = match tokio::task::spawn_blocking(move || store.get_task(id)).await {
+        Ok(Ok(Some(task))) => task,
+        Ok(Ok(None)) => return Err(format!("task {id} does not exist")),
+        Ok(Err(error)) => return Err(error.to_string()),
+        Err(error) => return Err(error.to_string()),
+    };
+    if !task.enabled {
+        return Err(format!("task {id} is disabled"));
+    }
+    if !state.runs.claim_task(id) {
+        return Err(format!("task {id} is already running"));
+    }
+    launch_task_run(state, task, "console", None)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Shared launcher for console, bulk and resume runs.
+///
+/// The caller must already have claimed the task. On failure to open the run
+/// row the claim is released here; on success the spawned task releases it
+/// after `finish_run`, exactly as the single-run endpoint does.
+async fn launch_task_run(
+    state: &Arc<ConsoleState>,
+    task: CollectionTask,
+    trigger: &str,
+    resumed_from: Option<i64>,
+) -> Result<i64, CollectError> {
+    let run_id = match start_run(
+        &state.store,
+        &task,
+        &RunOptions {
+            trigger: trigger.to_owned(),
+            resumed_from,
+        },
+    )
+    .await
+    {
+        Ok(run_id) => run_id,
+        Err(error) => {
+            state.runs.release_task(task.id);
+            return Err(error);
+        }
+    };
+    let (flag, pause) = state.runs.register_run_flags(run_id);
+    let error_action = if resumed_from.is_some() {
+        "task.resume_error"
+    } else {
+        "task.run_error"
+    };
+    let background = Arc::clone(state);
+    let pending = task.clone();
+    tokio::spawn(async move {
+        let store = Arc::clone(&background.store);
+        let gateway = background.rpc();
+        let task_id = pending.id;
+        if let Err(error) =
+            execute_run_controlled(store, gateway, pending, run_id, flag, pause, resumed_from).await
+        {
+            let store = Arc::clone(&background.store);
+            let message = error.to_string();
+            let _ = tokio::task::spawn_blocking(move || {
+                store.append_audit(
+                    "system",
+                    error_action,
+                    &format!("collection_runs/{run_id}"),
+                    &json!({ "error": message }),
+                    None,
+                )
+            })
+            .await;
+        }
+        background.runs.finish_run(run_id);
+        background.runs.release_task(task_id);
+    });
+    Ok(run_id)
 }
 
 async fn create_task(
@@ -1473,50 +1803,10 @@ async fn run_task_now(
         .into_response();
     }
 
-    let run_id = match start_run(
-        &state.store,
-        &task,
-        &RunOptions {
-            trigger: "console".to_owned(),
-            resumed_from: None,
-        },
-    )
-    .await
-    {
+    let run_id = match launch_task_run(&state, task, "console", None).await {
         Ok(run_id) => run_id,
-        Err(error) => {
-            state.runs.release_task(id);
-            return collect_error(error);
-        }
+        Err(error) => return collect_error(error),
     };
-    let flag = state.runs.register_run(run_id);
-    let pause = state.runs.pause_flag(run_id);
-
-    let background = Arc::clone(&state);
-    let pending = task.clone();
-    tokio::spawn(async move {
-        let store = Arc::clone(&background.store);
-        let gateway = background.rpc();
-        let task_id = pending.id;
-        if let Err(error) =
-            execute_run_controlled(store, gateway, pending, run_id, flag, pause, None).await
-        {
-            let store = Arc::clone(&background.store);
-            let message = error.to_string();
-            let _ = tokio::task::spawn_blocking(move || {
-                store.append_audit(
-                    "system",
-                    "task.run_error",
-                    &format!("collection_runs/{run_id}"),
-                    &json!({ "error": message }),
-                    None,
-                )
-            })
-            .await;
-        }
-        background.runs.finish_run(run_id);
-        background.runs.release_task(task_id);
-    });
 
     audit(
         &state,
@@ -1536,6 +1826,35 @@ async fn run_task_now(
 #[derive(Debug, Deserialize)]
 struct RunsQuery {
     limit: Option<i64>,
+    offset: Option<i64>,
+    task_id: Option<i64>,
+    status: Option<String>,
+    trigger: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+}
+
+/// Accepts `YYYY-MM-DD` (UTC day bounds) or an ISO-8601 timestamp; the frontend
+/// converts local date inputs to UTC ISO before sending.
+fn normalize_run_time_boundary(raw: &str, end: bool) -> Result<String, String> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return Err("time boundary must not be empty".to_owned());
+    }
+    if value.len() == 10 && parse_iso_utc(&format!("{value}T00:00:00Z")).is_some() {
+        let suffix = if end {
+            "23:59:59.999Z"
+        } else {
+            "00:00:00.000Z"
+        };
+        return Ok(format!("{value}T{suffix}"));
+    }
+    if parse_iso_utc(value).is_some() {
+        return Ok(value.to_owned());
+    }
+    Err(format!(
+        "must be YYYY-MM-DD or UTC ISO-8601 timestamp (got {value})"
+    ))
 }
 
 async fn list_runs(
@@ -1544,9 +1863,78 @@ async fn list_runs(
     axum::extract::Query(query): axum::extract::Query<RunsQuery>,
 ) -> Response {
     let limit = query.limit.unwrap_or(50).clamp(1, 500);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let task_id = query.task_id;
+    let status = query
+        .status
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    if let Some(status) = status.as_deref() {
+        if !matches!(
+            status,
+            "running" | "success" | "failed" | "cancelled" | "paused"
+        ) {
+            return ApiError::bad_request(format!(
+                "status must be one of running, success, failed, cancelled, paused (got {status})"
+            ))
+            .into_response();
+        }
+    }
+    let trigger = query
+        .trigger
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let from = match query
+        .from
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(raw) => match normalize_run_time_boundary(raw, false) {
+            Ok(value) => Some(value),
+            Err(message) => {
+                return ApiError::bad_request(format!("from: {message}")).into_response()
+            }
+        },
+        None => None,
+    };
+    let to = match query
+        .to
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(raw) => match normalize_run_time_boundary(raw, true) {
+            Ok(value) => Some(value),
+            Err(message) => return ApiError::bad_request(format!("to: {message}")).into_response(),
+        },
+        None => None,
+    };
+    if let (Some(from), Some(to)) = (from.as_deref(), to.as_deref()) {
+        let from_epoch = parse_iso_utc(from).unwrap_or(i64::MAX);
+        let to_epoch = parse_iso_utc(to).unwrap_or(i64::MIN);
+        if from_epoch > to_epoch {
+            return ApiError::bad_request("from must not be after to").into_response();
+        }
+    }
     let store = Arc::clone(&state.store);
     let runs = tokio::task::spawn_blocking(move || {
-        let runs = store.recent_runs(limit)?;
+        let runs = store.recent_runs_filtered(
+            task_id,
+            status.as_deref(),
+            trigger.as_deref(),
+            from.as_deref(),
+            to.as_deref(),
+            limit,
+            offset,
+        )?;
+        let total = store.count_runs_filtered(
+            task_id,
+            status.as_deref(),
+            trigger.as_deref(),
+            from.as_deref(),
+            to.as_deref(),
+        )?;
         // Preferred source is the snapshot written when the run opened, so the
         // denominator of a finished run cannot move when its task is edited.
         // Rows from before schema v6 carry NULL, so derive a value for those
@@ -1556,11 +1944,11 @@ async fn list_runs(
             .iter()
             .map(|task| (task.id, build_shards(task).len() as i64))
             .collect();
-        Ok::<_, StoreError>((runs, totals))
+        Ok::<_, StoreError>((runs, total, totals))
     })
     .await;
     match runs {
-        Ok(Ok((runs, totals))) => {
+        Ok(Ok((runs, total, totals))) => {
             let enriched: Vec<Value> = runs
                 .into_iter()
                 .map(|run| {
@@ -1572,7 +1960,13 @@ async fn list_runs(
                     value
                 })
                 .collect();
-            Json(json!({ "runs": enriched })).into_response()
+            Json(json!({
+                "runs": enriched,
+                "total": total,
+                "limit": limit,
+                "offset": offset,
+            }))
+            .into_response()
         }
         Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
         Err(error) => ApiError::internal(error.to_string()).into_response(),
@@ -1728,50 +2122,10 @@ async fn resume_run(
         .into_response();
     }
 
-    let run_id = match start_run(
-        &state.store,
-        &task,
-        &RunOptions {
-            trigger: "resume".to_owned(),
-            resumed_from: Some(id),
-        },
-    )
-    .await
-    {
+    let run_id = match launch_task_run(&state, task, "resume", Some(id)).await {
         Ok(run_id) => run_id,
-        Err(error) => {
-            state.runs.release_task(task.id);
-            return collect_error(error);
-        }
+        Err(error) => return collect_error(error),
     };
-    let flag = state.runs.register_run(run_id);
-    let pause = state.runs.pause_flag(run_id);
-
-    let background = Arc::clone(&state);
-    let pending = task.clone();
-    tokio::spawn(async move {
-        let store = Arc::clone(&background.store);
-        let gateway = background.rpc();
-        let task_id = pending.id;
-        if let Err(error) =
-            execute_run_controlled(store, gateway, pending, run_id, flag, pause, Some(id)).await
-        {
-            let store = Arc::clone(&background.store);
-            let message = error.to_string();
-            let _ = tokio::task::spawn_blocking(move || {
-                store.append_audit(
-                    "system",
-                    "task.resume_error",
-                    &format!("collection_runs/{run_id}"),
-                    &json!({ "error": message }),
-                    None,
-                )
-            })
-            .await;
-        }
-        background.runs.finish_run(run_id);
-        background.runs.release_task(task_id);
-    });
 
     audit(
         &state,
@@ -1907,6 +2261,8 @@ fn run_summary_json(run: RunSummary) -> Value {
         "bytes": run.bytes,
         "pages": run.pages,
         "total_shards": run.total_shards,
+        "watermark_before": run.watermark_before,
+        "watermark_after": run.watermark_after,
         "started_at": run.started_at,
         "finished_at": run.finished_at,
         "duration_ms": run.duration_ms,
@@ -2192,6 +2548,45 @@ mod tests {
         )
     }
 
+    async fn post_json_for_test(
+        state: &Arc<ConsoleState>,
+        uri: &str,
+        body: Value,
+    ) -> (StatusCode, String) {
+        let response = router(Arc::clone(state))
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("host", "127.0.0.1:8787")
+                    .header("origin", "http://127.0.0.1:8787")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .expect("request"),
+            )
+            .await
+            .expect("router response");
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .expect("response body");
+        (
+            status,
+            String::from_utf8(bytes.to_vec()).expect("utf8 response"),
+        )
+    }
+
+    fn new_task_request(name: &str) -> Value {
+        json!({
+            "name": name,
+            "dataset": "kline.daily",
+            "method": "bars.get",
+            "params": { "code": ["sz000001"] },
+            "mode": "incremental",
+            "schedule_kind": "manual"
+        })
+    }
+
     async fn get_bytes_for_test(state: &Arc<ConsoleState>, uri: &str) -> (StatusCode, Vec<u8>) {
         let response = router(Arc::clone(state))
             .oneshot(
@@ -2432,6 +2827,302 @@ mod tests {
         assert!(!wants_csv(Some("format=csvx")));
         assert!(!wants_csv(Some("code=format=csv")));
         assert!(!wants_csv(None));
+    }
+
+    #[tokio::test]
+    async fn task_validate_reports_field_errors_without_writing() {
+        let state = export_state();
+
+        let (status, body) =
+            post_json_for_test(&state, "/api/tasks/validate", new_task_request("合法任务")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let parsed: Value = serde_json::from_str(&body).expect("json");
+        assert_eq!(parsed["ok"], json!(true));
+        assert_eq!(parsed["errors"], json!([]));
+
+        let (status, body) = post_json_for_test(
+            &state,
+            "/api/tasks/validate",
+            json!({
+                "name": " ",
+                "dataset": "kline.daily",
+                "method": "",
+                "params": [],
+                "mode": "turbo",
+                "shard_size": 0,
+                "concurrency": 99,
+                "timeout_ms": 1,
+                "retry": 99,
+                "overlap_days": 999,
+                "max_pages": 0,
+                "max_records": 0,
+                "retention_days": 0,
+                "schedule_kind": "daily",
+                "schedule_expr": "not-a-time"
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let parsed: Value = serde_json::from_str(&body).expect("json");
+        assert_eq!(parsed["ok"], json!(false));
+        let fields: Vec<&str> = parsed["errors"]
+            .as_array()
+            .expect("errors array")
+            .iter()
+            .filter_map(|issue| issue["field"].as_str())
+            .collect();
+        for expected in [
+            "name",
+            "method",
+            "params",
+            "mode",
+            "schedule_expr",
+            "shard_size",
+            "concurrency",
+            "timeout_ms",
+            "retry",
+            "overlap_days",
+            "max_pages",
+            "max_records",
+            "retention_days",
+        ] {
+            assert!(
+                fields.contains(&expected),
+                "missing field {expected}: {fields:?}"
+            );
+        }
+        assert!(state.store().list_tasks().expect("tasks").is_empty());
+    }
+
+    #[tokio::test]
+    async fn bulk_task_actions_report_partial_failures_and_audit() {
+        let state = export_state();
+        let store = state.store();
+        let mut first = NewTask::new(
+            "bulk-a",
+            7709,
+            "kline.daily",
+            "bars.get",
+            json!({ "code": ["sz000001"] }),
+            CollectionMode::Incremental,
+        );
+        first.schedule_kind = "manual".to_owned();
+        let first_id = store.create_task(&first).expect("create first");
+        let second_id = store.create_task(&first).expect("create second");
+        store
+            .set_task_enabled(second_id, false)
+            .expect("disable second");
+
+        let (status, body) = post_json_for_test(
+            &state,
+            "/api/tasks/bulk",
+            json!({ "action": "disable", "ids": [first_id, 99_999, first_id] }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let parsed: Value = serde_json::from_str(&body).expect("json");
+        assert_eq!(parsed["succeeded"], json!(1));
+        assert_eq!(parsed["failed"], json!(1));
+        let results = parsed["results"].as_array().expect("results");
+        assert_eq!(results.len(), 2, "duplicate ids must be deduplicated");
+        assert_eq!(results[0]["ok"], json!(true));
+        assert_eq!(results[1]["id"], json!(99_999));
+        assert_eq!(results[1]["ok"], json!(false));
+        let stored = store.get_task(first_id).expect("task").expect("exists");
+        assert!(!stored.enabled);
+
+        // A disabled task cannot be bulk-run; the failure is per-item.
+        let (status, body) = post_json_for_test(
+            &state,
+            "/api/tasks/bulk",
+            json!({ "action": "run", "ids": [first_id] }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let parsed: Value = serde_json::from_str(&body).expect("json");
+        assert_eq!(parsed["failed"], json!(1));
+        assert!(parsed["results"][0]["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("disabled")));
+
+        // A running task cannot be deleted.
+        assert!(state.runs().claim_task(first_id));
+        let (status, body) = post_json_for_test(
+            &state,
+            "/api/tasks/bulk",
+            json!({ "action": "delete", "ids": [first_id, second_id] }),
+        )
+        .await;
+        state.runs().release_task(first_id);
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let parsed: Value = serde_json::from_str(&body).expect("json");
+        assert_eq!(parsed["succeeded"], json!(1));
+        assert_eq!(parsed["failed"], json!(1));
+        assert!(store.get_task(first_id).expect("task").is_some());
+        assert!(store.get_task(second_id).expect("task").is_none());
+
+        let (status, body) = post_json_for_test(
+            &state,
+            "/api/tasks/bulk",
+            json!({ "action": "explode", "ids": [first_id] }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+        // The bulk action is audited once with counts (spawned best-effort).
+        let mut audited = false;
+        for _ in 0..50 {
+            let entries = store.recent_audit(50).expect("audit");
+            if entries.iter().any(|entry| {
+                entry.action == "task.bulk"
+                    && entry.detail["action"] == json!("delete")
+                    && entry.detail["succeeded"] == json!(1)
+            }) {
+                audited = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(audited, "missing task.bulk audit entry");
+    }
+
+    #[tokio::test]
+    async fn run_filters_and_task_last_run_are_exposed() {
+        use etdx_store::{RunStart, RunStatus};
+
+        let state = export_state();
+        let store = state.store();
+        let task = NewTask::new(
+            "filter-task",
+            7709,
+            "kline.daily",
+            "bars.get",
+            json!({ "code": ["sz000001"] }),
+            CollectionMode::Incremental,
+        );
+        let task_id = store.create_task(&task).expect("create task");
+        let mut invalid = NewTask::new(
+            "invalid-schedule",
+            7709,
+            "news.market",
+            "f10.channel_news",
+            json!({ "news_scope": { "kind": "home", "tab": "hot" } }),
+            CollectionMode::Incremental,
+        );
+        invalid.schedule_kind = "daily".to_owned();
+        invalid.schedule_expr = Some("not-a-time".to_owned());
+        let invalid_id = store.create_task(&invalid).expect("create invalid");
+        fn start(id: i64, trigger: &str) -> RunStart<'_> {
+            RunStart {
+                task_id: id,
+                trigger,
+                mode: CollectionMode::Incremental,
+                range_start: None,
+                range_end: None,
+                watermark_before: None,
+                resumed_from: None,
+            }
+        }
+        let failed = store
+            .begin_run(&start(task_id, "console"), Some(3))
+            .expect("run1");
+        store
+            .finish_run(
+                failed,
+                RunStatus::Failed,
+                5,
+                10,
+                Some("synthetic boom"),
+                None,
+            )
+            .expect("finish failed");
+        let success = store
+            .begin_run(&start(task_id, "schedule"), Some(3))
+            .expect("run2");
+        store
+            .finish_run(success, RunStatus::Success, 7, 20, None, None)
+            .expect("finish success");
+        let paused = store
+            .begin_run(&start(invalid_id, "console"), Some(1))
+            .expect("run3");
+        store
+            .finish_run(paused, RunStatus::Paused, 0, 0, None, None)
+            .expect("finish paused");
+
+        let (status, body) = get_for_test(
+            &state,
+            &format!("/api/runs?task_id={task_id}&status=failed&trigger=console&limit=10"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let parsed: Value = serde_json::from_str(&body).expect("json");
+        assert_eq!(parsed["total"], json!(1));
+        assert_eq!(parsed["runs"].as_array().expect("runs").len(), 1);
+        assert_eq!(parsed["runs"][0]["id"], json!(failed));
+        assert_eq!(parsed["runs"][0]["total_shards"], json!(3));
+
+        let (status, body) = get_for_test(
+            &state,
+            &format!("/api/runs?task_id={task_id}&status=paused&limit=10"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let parsed: Value = serde_json::from_str(&body).expect("json");
+        assert_eq!(parsed["total"], json!(0));
+
+        let (status, body) = get_for_test(
+            &state,
+            &format!("/api/runs?task_id={task_id}&limit=1&offset=1"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let parsed: Value = serde_json::from_str(&body).expect("json");
+        assert_eq!(parsed["total"], json!(2));
+        assert_eq!(parsed["runs"][0]["id"], json!(failed));
+        assert_eq!(parsed["offset"], json!(1));
+
+        let (status, body) = get_for_test(
+            &state,
+            &format!("/api/runs?task_id={task_id}&from=2000-01-01&to=2999-12-31"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let parsed: Value = serde_json::from_str(&body).expect("json");
+        assert_eq!(parsed["total"], json!(2));
+
+        let (status, body) = get_for_test(
+            &state,
+            &format!("/api/runs?task_id={task_id}&from=2999-01-01"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let parsed: Value = serde_json::from_str(&body).expect("json");
+        assert_eq!(parsed["total"], json!(0));
+
+        let (status, _) = get_for_test(&state, "/api/runs?from=not-a-date").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) = get_for_test(&state, "/api/runs?from=2026-12-02&to=2026-12-01").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) = get_for_test(&state, "/api/runs?status=bogus").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (status, body) = get_for_test(&state, "/api/tasks").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let parsed: Value = serde_json::from_str(&body).expect("json");
+        let tasks = parsed["tasks"].as_array().expect("tasks");
+        let filtered = tasks
+            .iter()
+            .find(|item| item["id"] == json!(task_id))
+            .expect("task present");
+        assert_eq!(filtered["schedule_valid"], json!(true));
+        assert_eq!(filtered["last_run"]["id"], json!(success));
+        assert_eq!(filtered["last_run"]["status"], json!("success"));
+        let invalid_row = tasks
+            .iter()
+            .find(|item| item["id"] == json!(invalid_id))
+            .expect("invalid task present");
+        assert_eq!(invalid_row["schedule_valid"], json!(false));
+        assert_eq!(invalid_row["last_run"]["status"], json!("paused"));
     }
 
     #[test]

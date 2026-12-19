@@ -6,10 +6,11 @@ import { Fragment } from "react";
 import { cn } from "@/components/ui/utils";
 import { Panel } from "@/components/panel";
 import { formatBytes, formatClock, formatCount, formatDuration } from "@/lib/format";
+import { humanizeError } from "@/lib/humanize";
 import { statusLabel } from "@/api/collect";
 import type { RunSummary, Task } from "@/lib/types";
 
-type StationState = "done" | "active" | "waiting" | "failed" | "cancelled";
+type StationState = "done" | "active" | "waiting" | "failed" | "cancelled" | "paused";
 
 const STATIONS = [
   { key: "plan", label: "分片" },
@@ -32,16 +33,18 @@ function stationStates(run: RunSummary): StationState[] {
     if (index > at) return "waiting";
     if (run.status === "failed") return "failed";
     if (run.status === "cancelled") return "cancelled";
+    if (run.status === "paused") return "paused";
     return "active";
   });
 }
 
-type RailState = "done" | "flowing" | "waiting" | "failed" | "cancelled";
+type RailState = "done" | "flowing" | "waiting" | "failed" | "cancelled" | "paused";
 
 function railState(from: StationState, to: StationState): RailState {
   if (to === "active") return "flowing";
   if (to === "failed") return "failed";
   if (to === "cancelled") return "cancelled";
+  if (to === "paused") return "paused";
   if (from === "done" && to === "done") return "done";
   return "waiting";
 }
@@ -52,6 +55,7 @@ const DOT_STYLE: Record<StationState, string> = {
   waiting: "bg-panel border border-faint/60",
   failed: "bg-up",
   cancelled: "bg-panel border border-faint/40",
+  paused: "bg-primary/60",
 };
 
 const LABEL_STYLE: Record<StationState, string> = {
@@ -60,6 +64,7 @@ const LABEL_STYLE: Record<StationState, string> = {
   waiting: "text-faint",
   failed: "text-up",
   cancelled: "text-faint",
+  paused: "text-primary/80",
 };
 
 function Station({ label, state }: { label: string; state: StationState }) {
@@ -97,6 +102,13 @@ function Rail({ state, flows }: { state: RailState; flows: number }) {
     return (
       <div className="min-w-6 flex-1">
         <div className="border-t border-dashed border-faint/60" />
+      </div>
+    );
+  }
+  if (state === "paused") {
+    return (
+      <div className="min-w-6 flex-1">
+        <div className="border-t border-dashed border-primary/50" />
       </div>
     );
   }
@@ -149,7 +161,7 @@ export function PipelineRail({ runs, tasks }: { runs: RunSummary[]; tasks: Task[
   const task = tasks.find((item) => item.id === run.task_id);
   const states = stationStates(run);
   const live = run.status === "running";
-  const concurrency = Math.min(Math.max(task?.concurrency ?? 1, 1), 3);
+  const concurrency = Math.max(task?.concurrency ?? 1, 1);
   const total = run.total_shards ?? 0;
   const elapsed = live
     ? Date.now() - new Date(run.started_at).getTime()
@@ -191,7 +203,11 @@ export function PipelineRail({ runs, tasks }: { runs: RunSummary[]; tasks: Task[
         <span className="ml-auto text-faint">开始 {formatClock(run.started_at)}</span>
       </div>
 
-      {run.error && <p className="mt-1.5 font-mono text-[11px] text-up">{run.error}</p>}
+      {run.error && (
+        <p className="mt-1.5 text-[11px] text-up" title={run.error}>
+          {humanizeError(run.error).summary}
+        </p>
+      )}
     </Panel>
   );
 }

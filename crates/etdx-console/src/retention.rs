@@ -100,6 +100,9 @@ pub struct RetentionReport {
     pub ticks: usize,
     pub minutes: usize,
     pub klines: usize,
+    /// Rows removed by per-task `retention_days`, summed across tasks and
+    /// tables. Task cleanup is independent of the global windows above.
+    pub task_rows: usize,
     pub vacuumed: bool,
     /// `false` means the file will not shrink: `auto_vacuum` is off, so
     /// `incremental_vacuum` reclaims nothing. Reported instead of assumed.
@@ -155,6 +158,22 @@ pub fn prune_blocking(
     if policy.klines_days >= 0 {
         report.klines = store.prune_klines_before(&cutoff_date(now, policy.klines_days))?;
     }
+    // Per-task windows apply to rows last written by that task's runs. A
+    // task's window can only narrow its own rows; watch-list ticks stay on
+    // the longer of the task and global watch windows.
+    for task in store.list_tasks()? {
+        let Some(days) = task.retention_days else {
+            continue;
+        };
+        if days < 0 {
+            continue;
+        }
+        let fetched_before = cutoff(now, days);
+        let date_before = cutoff_date(now, days);
+        let watch_before = cutoff_date(now, days.max(policy.ticks_days_watch.max(0)));
+        report.task_rows +=
+            store.prune_task_data_before(task.id, &fetched_before, &date_before, &watch_before)?;
+    }
     // Only incremental mode can reclaim; on mode 0 this call is a no-op and
     // saying otherwise would hide the fact that the file is still growing.
     report.auto_vacuum = store.auto_vacuum_mode()? == 2;
@@ -174,7 +193,7 @@ fn cutoff_date(now: i64, days: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use etdx_store::{NewPayload, Store};
+    use etdx_store::{CollectionMode, KlineRow, NewPayload, NewTask, RunStart, Store, TickRow};
     use serde_json::json;
 
     use super::*;
@@ -183,6 +202,52 @@ mod tests {
         match Store::open_in_memory() {
             Ok(store) => Arc::new(store),
             Err(error) => panic!("open store: {error}"),
+        }
+    }
+
+    fn create_task(store: &Store, name: &str, retention_days: Option<i64>) -> i64 {
+        let mut task = NewTask::new(
+            name,
+            7709,
+            "tick.trade",
+            "trades.get",
+            json!({}),
+            CollectionMode::Full,
+        );
+        task.retention_days = retention_days;
+        match store.create_task(&task) {
+            Ok(id) => id,
+            Err(error) => panic!("create task: {error}"),
+        }
+    }
+
+    fn start_run(store: &Store, task_id: i64) -> i64 {
+        let start = RunStart {
+            task_id,
+            trigger: "console",
+            mode: CollectionMode::Full,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        };
+        match store.begin_run(&start, None) {
+            Ok(id) => id,
+            Err(error) => panic!("begin run: {error}"),
+        }
+    }
+
+    fn policy_without_global_windows() -> RetentionPolicy {
+        RetentionPolicy {
+            raw_days: -1,
+            snapshot_days: -1,
+            news_days: -1,
+            audit_days: -1,
+            change_keep: 0,
+            ticks_days: -1,
+            minutes_days: -1,
+            klines_days: -1,
+            ..RetentionPolicy::default()
         }
     }
 
@@ -421,5 +486,172 @@ mod tests {
             report.vacuumed,
             "a failing kline delete used to abort the prune before the vacuum"
         );
+    }
+    #[test]
+    fn task_retention_prunes_only_rows_written_by_that_task() {
+        let store = store();
+        let short_task = create_task(&store, "short", Some(0));
+        let long_task = create_task(&store, "long", None);
+        let short_run = start_run(&store, short_task);
+        let long_run = start_run(&store, long_task);
+
+        for (code, run_id, dataset) in [
+            ("000001", short_run, "quote.snapshot"),
+            ("000002", long_run, "quote.snapshot"),
+        ] {
+            if let Err(error) = store.upsert_payload(&NewPayload {
+                run_id: Some(run_id),
+                port: 7709,
+                dataset,
+                code,
+                trade_date: "2026-12-18",
+                params_hash: "hash",
+                payload: &json!({"last": 12.3}),
+            }) {
+                panic!("seed payload: {error}");
+            }
+        }
+        let short_ticks = vec![TickRow {
+            code: "000001".to_owned(),
+            trade_date: "2026-12-18".to_owned(),
+            seq: 0,
+            time: None,
+            price: Some(1.0),
+            volume: Some(1.0),
+            side: None,
+        }];
+        let long_ticks = vec![TickRow {
+            code: "000002".to_owned(),
+            trade_date: "2026-12-18".to_owned(),
+            seq: 0,
+            time: None,
+            price: Some(1.0),
+            volume: Some(1.0),
+            side: None,
+        }];
+        if let Err(error) = store.write_batch(|batch| {
+            batch.upsert_ticks(&short_ticks, Some(short_run))?;
+            batch.upsert_ticks(&long_ticks, Some(long_run))
+        }) {
+            panic!("seed ticks: {error}");
+        }
+        let kline = KlineRow {
+            code: "000001".to_owned(),
+            source: "tdx".to_owned(),
+            period: "day".to_owned(),
+            adjust: "none".to_owned(),
+            trade_date: "2026-12-18".to_owned(),
+            open: Some(1.0),
+            high: Some(1.0),
+            low: Some(1.0),
+            close: Some(1.0),
+            volume: Some(1.0),
+            amount: Some(1.0),
+        };
+        if let Err(error) =
+            store.write_batch(|batch| batch.upsert_klines(&[kline], Some(short_run)))
+        {
+            panic!("seed kline: {error}");
+        }
+
+        let report = match prune_blocking(
+            &store,
+            policy_without_global_windows(),
+            now_epoch().saturating_add(1),
+        ) {
+            Ok(report) => report,
+            Err(error) => panic!("prune: {error}"),
+        };
+        assert_eq!(report.payloads, 0);
+        assert_eq!(report.ticks, 0);
+        assert_eq!(report.klines, 0);
+        assert_eq!(report.task_rows, 3);
+        assert_eq!(store.count_payloads().unwrap_or(-1), 1);
+        assert_eq!(store.count_klines().unwrap_or(-1), 0);
+        assert_eq!(
+            store
+                .list_ticks(Some("000001"), None, 10, 0)
+                .unwrap_or_default()
+                .len(),
+            0
+        );
+        assert_eq!(
+            store
+                .list_ticks(Some("000002"), None, 10, 0)
+                .unwrap_or_default()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn task_retention_keeps_recent_rows_and_watch_ticks() {
+        let store = store();
+        let task = create_task(&store, "window", Some(30));
+        let run = start_run(&store, task);
+        if let Err(error) = store.add_watch_code("000002", None) {
+            panic!("watch code: {error}");
+        }
+        if let Err(error) = store.upsert_payload(&NewPayload {
+            run_id: Some(run),
+            port: 7709,
+            dataset: "tick.trade",
+            code: "000001",
+            trade_date: "2026-12-19",
+            params_hash: "hash",
+            payload: &json!({"ok": true}),
+        }) {
+            panic!("seed payload: {error}");
+        }
+        let ticks = vec![
+            TickRow {
+                code: "000001".to_owned(),
+                trade_date: "2026-11-01".to_owned(),
+                seq: 0,
+                time: None,
+                price: Some(1.0),
+                volume: Some(1.0),
+                side: None,
+            },
+            TickRow {
+                code: "000001".to_owned(),
+                trade_date: "2026-12-18".to_owned(),
+                seq: 1,
+                time: None,
+                price: Some(1.0),
+                volume: Some(1.0),
+                side: None,
+            },
+            TickRow {
+                code: "000002".to_owned(),
+                trade_date: "2026-10-25".to_owned(),
+                seq: 0,
+                time: None,
+                price: Some(1.0),
+                volume: Some(1.0),
+                side: None,
+            },
+        ];
+        if let Err(error) = store.write_batch(|batch| batch.upsert_ticks(&ticks, Some(run))) {
+            panic!("seed ticks: {error}");
+        }
+        let now = crate::clock::parse_iso_utc("2026-12-19T12:00:00Z").unwrap_or_default();
+        let report = match prune_blocking(&store, policy_without_global_windows(), now) {
+            Ok(report) => report,
+            Err(error) => panic!("prune: {error}"),
+        };
+        // Only the old non-watch tick expires; the recent tick, the watched
+        // tick inside the longer watch window, and today's payload stay.
+        assert_eq!(report.task_rows, 1);
+        assert_eq!(store.count_payloads().unwrap_or(-1), 1);
+        let market = store
+            .list_ticks(Some("000001"), None, 10, 0)
+            .unwrap_or_default();
+        assert_eq!(market.len(), 1);
+        assert_eq!(market[0].trade_date, "2026-12-18");
+        let watched = store
+            .list_ticks(Some("000002"), None, 10, 0)
+            .unwrap_or_default();
+        assert_eq!(watched.len(), 1);
     }
 }

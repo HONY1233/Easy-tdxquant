@@ -68,6 +68,17 @@ impl RunRegistry {
         )
     }
 
+    /// Registers a run and returns `(cancel, pause)` flags sharing the same
+    /// registry state that `cancel_run`/`pause_run` mutate.
+    ///
+    /// Every launcher (console, bulk, resume, scheduler) must use this so the
+    /// HTTP pause endpoint reaches scheduled runs too.
+    pub fn register_run_flags(&self, run_id: i64) -> (Arc<AtomicBool>, Arc<AtomicBool>) {
+        let cancel = self.register_run(run_id);
+        let pause = self.pause_flag(run_id);
+        (cancel, pause)
+    }
+
     /// The cooperative pause flag for a run, created on first use.
     pub fn pause_flag(&self, run_id: i64) -> Arc<AtomicBool> {
         let mut pauses = self
@@ -163,6 +174,21 @@ mod tests {
         registry.finish_run(11);
         assert!(registry.active_runs().is_empty());
         assert!(!registry.cancel_run(11));
+    }
+
+    #[test]
+    fn registered_runs_share_the_pause_flag_used_by_pause_run() {
+        let registry = RunRegistry::default();
+        let (cancel, pause) = registry.register_run_flags(31);
+        assert!(!pause.load(Ordering::SeqCst));
+        assert!(registry.pause_run(31));
+        assert!(pause.load(Ordering::SeqCst));
+        // Pausing must not trip cancellation, and cancellation must not clear pause.
+        assert!(!cancel.load(Ordering::SeqCst));
+        assert!(registry.cancel_run(31));
+        assert!(pause.load(Ordering::SeqCst));
+        registry.finish_run(31);
+        assert!(!registry.pause_run(31));
     }
 
     #[test]

@@ -2,13 +2,22 @@ import * as SwitchPrimitive from "@radix-ui/react-switch";
 import { cn } from "@/components/ui/utils";
 
 // 管线状态点：循环动画只属于"进行中"，结束态一律静止（第 11 节细则）。
-export type PipelinePhase = "idle" | "queued" | "fetching" | "persisting" | "ok" | "failed" | "cancelled";
+export type PipelinePhase =
+  | "idle"
+  | "queued"
+  | "fetching"
+  | "persisting"
+  | "paused"
+  | "ok"
+  | "failed"
+  | "cancelled";
 
 const PHASE_STYLE: Record<PipelinePhase, { className: string; title: string; label: string }> = {
   idle: { className: "bg-faint", title: "空闲", label: "空闲" },
   queued: { className: "bg-muted", title: "已排队", label: "已排队" },
   fetching: { className: "status-spin rounded-full w-2.5 h-2.5", title: "获取中", label: "获取中" },
   persisting: { className: "status-pulse bg-primary rounded-full", title: "落库中", label: "落库中" },
+  paused: { className: "bg-primary/60", title: "已暂停", label: "已暂停" },
   ok: { className: "bg-down", title: "已落库", label: "正常" },
   failed: { className: "bg-up", title: "失败", label: "失败" },
   cancelled: { className: "bg-faint", title: "已取消", label: "已取消" },

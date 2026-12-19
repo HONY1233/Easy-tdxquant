@@ -41,15 +41,18 @@ export function usePresets() {
   });
 }
 
+function invalidatePreset(client: ReturnType<typeof useQueryClient>) {
+  for (const key of ["presets", "tasks", "runs", "datasets", "overview", "schedule"]) {
+    void client.invalidateQueries({ queryKey: [key] });
+  }
+}
+
 export function usePresetToggle() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
       put<{ id: string; enabled: boolean; changed: number }>(`/api/presets/${id}`, { enabled }),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["presets"] });
-      void client.invalidateQueries({ queryKey: ["tasks"] });
-    },
+    onSuccess: () => invalidatePreset(client),
   });
 }
 
@@ -61,9 +64,6 @@ export function usePresetSpeed() {
         `/api/presets/${id}`,
         { speed },
       ),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["presets"] });
-      void client.invalidateQueries({ queryKey: ["tasks"] });
-    },
+    onSuccess: () => invalidatePreset(client),
   });
 }

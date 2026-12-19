@@ -23,9 +23,9 @@ use crate::model::{
 };
 use crate::schema::{
     MIGRATION_1, MIGRATION_10, MIGRATION_11, MIGRATION_11_ADD_COLUMNS, MIGRATION_12, MIGRATION_13,
-    MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_6_ADD_SHARDS,
-    MIGRATION_7, MIGRATION_7_ADD_COLUMNS, MIGRATION_8, MIGRATION_9, MIGRATION_9_ADD_COLUMNS,
-    SCHEMA_VERSION,
+    MIGRATION_14, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6,
+    MIGRATION_6_ADD_SHARDS, MIGRATION_7, MIGRATION_7_ADD_COLUMNS, MIGRATION_8, MIGRATION_9,
+    MIGRATION_9_ADD_COLUMNS, SCHEMA_VERSION,
 };
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -370,6 +370,14 @@ impl Store {
                 "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
                  VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
                 params![13],
+            )?;
+        }
+        if version < 14 {
+            tx.execute_batch(MIGRATION_14)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![14],
             )?;
         }
         tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -1252,6 +1260,90 @@ impl Store {
         let mut runs = Vec::new();
         while let Some(row) = rows.next()? {
             runs.push(read_run_summary(row)?);
+        }
+        Ok(runs)
+    }
+
+    /// Recent runs with optional task/status/trigger/time filters.
+    ///
+    /// `from` and `to` are inclusive UTC ISO bounds as stored in `started_at`;
+    /// the HTTP layer normalizes bare dates before calling this.
+    #[allow(clippy::too_many_arguments)]
+    pub fn recent_runs_filtered(
+        &self,
+        task_id: Option<i64>,
+        status: Option<&str>,
+        trigger: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<RunSummary>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT id, task_id, \"trigger\", mode, status, rows, bytes, pages, total_shards, \
+             watermark_before, watermark_after, started_at, finished_at, duration_ms, error \
+             FROM collection_runs \
+             WHERE (?1 IS NULL OR task_id = ?1) \
+               AND (?2 IS NULL OR status = ?2) \
+               AND (?3 IS NULL OR \"trigger\" = ?3) \
+               AND (?4 IS NULL OR started_at >= ?4) \
+               AND (?5 IS NULL OR started_at <= ?5) \
+             ORDER BY id DESC LIMIT ?6 OFFSET ?7",
+        )?;
+        let mut rows = statement.query(params![
+            task_id,
+            status,
+            trigger,
+            from,
+            to,
+            limit.clamp(1, 500),
+            offset.max(0),
+        ])?;
+        let mut runs = Vec::new();
+        while let Some(row) = rows.next()? {
+            runs.push(read_run_summary(row)?);
+        }
+        Ok(runs)
+    }
+
+    /// Total number of runs matching the same filters as [`recent_runs_filtered`].
+    pub fn count_runs_filtered(
+        &self,
+        task_id: Option<i64>,
+        status: Option<&str>,
+        trigger: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<i64> {
+        let conn = self.read()?;
+        let total = conn.query_row(
+            "SELECT COUNT(*) FROM collection_runs \
+             WHERE (?1 IS NULL OR task_id = ?1) \
+               AND (?2 IS NULL OR status = ?2) \
+               AND (?3 IS NULL OR \"trigger\" = ?3) \
+               AND (?4 IS NULL OR started_at >= ?4) \
+               AND (?5 IS NULL OR started_at <= ?5)",
+            params![task_id, status, trigger, from, to],
+            |row| row.get(0),
+        )?;
+        Ok(total)
+    }
+
+    /// The newest run per task, keyed by task id.
+    pub fn latest_runs_per_task(&self) -> Result<std::collections::HashMap<i64, RunSummary>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT id, task_id, \"trigger\", mode, status, rows, bytes, pages, total_shards, \
+             watermark_before, watermark_after, started_at, finished_at, duration_ms, error \
+             FROM collection_runs \
+             WHERE id IN (SELECT MAX(id) FROM collection_runs GROUP BY task_id)",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut runs = std::collections::HashMap::new();
+        while let Some(row) = rows.next()? {
+            let run = read_run_summary(row)?;
+            runs.insert(run.task_id, run);
         }
         Ok(runs)
     }
@@ -2441,6 +2533,65 @@ impl Store {
         )
     }
 
+    /// Prunes rows last written by any non-deleted run of `task_id`.
+    ///
+    /// Typed tables and payloads only carry `run_id`, not `task_id`. A row is
+    /// therefore attributed to the task whose run last upserted it; rows
+    /// written by another task, legacy rows with `run_id IS NULL`, and rows
+    /// whose run was removed with the task are left for the global policy.
+    /// `fetched_before` bounds UTC timestamp columns, `date_before` bounds
+    /// trading-date columns, and `watch_before` is the longer cutoff keeping
+    /// watch-list ticks alive.
+    pub fn prune_task_data_before(
+        &self,
+        task_id: i64,
+        fetched_before: &str,
+        date_before: &str,
+        watch_before: &str,
+    ) -> Result<usize> {
+        let mut removed = 0_usize;
+        removed += self.delete_for_task(SQL_TASK_PAYLOADS, task_id, fetched_before, 2_000)?;
+        removed += self.delete_for_task(SQL_TASK_SNAPSHOTS, task_id, fetched_before, 2_000)?;
+        removed += self.delete_for_task(SQL_TASK_KLINES, task_id, date_before, 2_000)?;
+        removed += self.delete_for_task(SQL_TASK_MINUTES, task_id, date_before, 20_000)?;
+        removed += self.delete_for_task(SQL_TASK_TICKS, task_id, date_before, 20_000)?;
+        removed += self.delete_for_task(SQL_TASK_TICKS_WATCH, task_id, watch_before, 20_000)?;
+        removed += self.delete_for_task(SQL_TASK_F10, task_id, fetched_before, 2_000)?;
+        removed += self.delete_for_task(SQL_TASK_COMPANY_INFO, task_id, fetched_before, 2_000)?;
+        removed += self.delete_for_task(SQL_TASK_BOND_METRICS, task_id, date_before, 2_000)?;
+        removed += self.delete_for_task(SQL_TASK_FUND_COMPONENTS, task_id, date_before, 2_000)?;
+        removed +=
+            self.delete_for_task(SQL_TASK_FINANCIAL_SNAPSHOTS, task_id, date_before, 2_000)?;
+        removed += self.delete_for_task(SQL_TASK_CAPITAL_CHANGES, task_id, date_before, 2_000)?;
+        removed +=
+            self.delete_for_task(SQL_TASK_FINANCIAL_REPORTS, task_id, fetched_before, 2_000)?;
+        removed += self.delete_for_task(SQL_TASK_NEWS_ARTICLES, task_id, fetched_before, 2_000)?;
+        removed += self.delete_for_task(SQL_TASK_NEWS_BODIES, task_id, fetched_before, 2_000)?;
+        Ok(removed)
+    }
+
+    /// Chunked delete for task-scoped pruning; SQL takes `?1 task_id`,
+    /// `?2 cutoff`, `?3 chunk`.
+    fn delete_for_task(
+        &self,
+        sql: &'static str,
+        task_id: i64,
+        boundary: &str,
+        chunk: i64,
+    ) -> Result<usize> {
+        let mut total = 0_usize;
+        loop {
+            let removed = {
+                let conn = self.conn()?;
+                conn.execute(sql, params![task_id, boundary, chunk])?
+            };
+            total += removed;
+            if removed < chunk as usize {
+                return Ok(total);
+            }
+        }
+    }
+
     /// Rows on the watch list, for the policy preview.
     pub fn list_watch_codes(&self) -> Result<Vec<String>> {
         let conn = self.read()?;
@@ -3347,6 +3498,85 @@ fn news_changed(snapshot: &NewsSnapshot, article: &NewsArticleInput) -> bool {
         || snapshot.is_research != article.is_research
         || snapshot.content_hash != article.content_hash
 }
+
+const SQL_TASK_PAYLOADS: &str = "DELETE FROM collected_payloads WHERE rowid IN \
+     (SELECT p.rowid FROM collected_payloads p WHERE p.fetched_at < ?2 \
+      AND EXISTS (SELECT 1 FROM collection_runs r WHERE r.id = p.run_id AND r.task_id = ?1) \
+      LIMIT ?3)";
+
+const SQL_TASK_SNAPSHOTS: &str = "DELETE FROM quote_snapshots WHERE rowid IN \
+     (SELECT s.rowid FROM quote_snapshots s WHERE s.ts < ?2 \
+      AND EXISTS (SELECT 1 FROM collection_runs r WHERE r.id = s.run_id AND r.task_id = ?1) \
+      LIMIT ?3)";
+
+const SQL_TASK_KLINES: &str = "DELETE FROM kline_bars_v2 \
+     WHERE (code, source, period, adjust, trade_date, known_from) IN \
+     (SELECT k.code, k.source, k.period, k.adjust, k.trade_date, k.known_from \
+      FROM kline_bars_v2 k WHERE k.trade_date < ?2 \
+      AND EXISTS (SELECT 1 FROM collection_runs r WHERE r.id = k.run_id AND r.task_id = ?1) \
+      LIMIT ?3)";
+
+const SQL_TASK_MINUTES: &str = "DELETE FROM minute_bars WHERE rowid IN \
+     (SELECT m.rowid FROM minute_bars m WHERE m.trade_date < ?2 \
+      AND EXISTS (SELECT 1 FROM collection_runs r WHERE r.id = m.run_id AND r.task_id = ?1) \
+      LIMIT ?3)";
+
+const SQL_TASK_TICKS: &str = "DELETE FROM trade_ticks WHERE rowid IN \
+     (SELECT t.rowid FROM trade_ticks t WHERE t.trade_date < ?2 \
+      AND t.code NOT IN (SELECT code FROM watch_codes) \
+      AND EXISTS (SELECT 1 FROM collection_runs r WHERE r.id = t.run_id AND r.task_id = ?1) \
+      LIMIT ?3)";
+
+const SQL_TASK_TICKS_WATCH: &str = "DELETE FROM trade_ticks WHERE rowid IN \
+     (SELECT t.rowid FROM trade_ticks t WHERE t.trade_date < ?2 \
+      AND t.code IN (SELECT code FROM watch_codes) \
+      AND EXISTS (SELECT 1 FROM collection_runs r WHERE r.id = t.run_id AND r.task_id = ?1) \
+      LIMIT ?3)";
+
+const SQL_TASK_F10: &str = "DELETE FROM f10_documents WHERE rowid IN \
+     (SELECT d.rowid FROM f10_documents d WHERE d.fetched_at < ?2 \
+      AND EXISTS (SELECT 1 FROM collection_runs r WHERE r.id = d.run_id AND r.task_id = ?1) \
+      LIMIT ?3)";
+
+const SQL_TASK_COMPANY_INFO: &str = "DELETE FROM company_info_sections WHERE rowid IN \
+     (SELECT c.rowid FROM company_info_sections c WHERE c.fetched_at < ?2 \
+      AND EXISTS (SELECT 1 FROM collection_runs r WHERE r.id = c.run_id AND r.task_id = ?1) \
+      LIMIT ?3)";
+
+const SQL_TASK_BOND_METRICS: &str = "DELETE FROM bond_metrics WHERE rowid IN \
+     (SELECT b.rowid FROM bond_metrics b WHERE b.trade_date < ?2 \
+      AND EXISTS (SELECT 1 FROM collection_runs r WHERE r.id = b.run_id AND r.task_id = ?1) \
+      LIMIT ?3)";
+
+const SQL_TASK_FUND_COMPONENTS: &str = "DELETE FROM fund_components WHERE rowid IN \
+     (SELECT f.rowid FROM fund_components f WHERE f.report_date < ?2 \
+      AND EXISTS (SELECT 1 FROM collection_runs r WHERE r.id = f.run_id AND r.task_id = ?1) \
+      LIMIT ?3)";
+
+const SQL_TASK_FINANCIAL_SNAPSHOTS: &str = "DELETE FROM financial_snapshots WHERE rowid IN \
+     (SELECT f.rowid FROM financial_snapshots f WHERE f.updated_date < ?2 \
+      AND EXISTS (SELECT 1 FROM collection_runs r WHERE r.id = f.run_id AND r.task_id = ?1) \
+      LIMIT ?3)";
+
+const SQL_TASK_CAPITAL_CHANGES: &str = "DELETE FROM capital_changes WHERE rowid IN \
+     (SELECT c.rowid FROM capital_changes c WHERE c.change_date < ?2 \
+      AND EXISTS (SELECT 1 FROM collection_runs r WHERE r.id = c.run_id AND r.task_id = ?1) \
+      LIMIT ?3)";
+
+const SQL_TASK_FINANCIAL_REPORTS: &str = "DELETE FROM financial_reports WHERE rowid IN \
+     (SELECT f.rowid FROM financial_reports f WHERE f.fetched_at < ?2 \
+      AND EXISTS (SELECT 1 FROM collection_runs r WHERE r.id = f.run_id AND r.task_id = ?1) \
+      LIMIT ?3)";
+
+const SQL_TASK_NEWS_ARTICLES: &str = "DELETE FROM news_articles WHERE rowid IN \
+     (SELECT a.rowid FROM news_articles a WHERE a.last_seen_at < ?2 \
+      AND EXISTS (SELECT 1 FROM collection_runs r WHERE r.id = a.run_id AND r.task_id = ?1) \
+      LIMIT ?3)";
+
+const SQL_TASK_NEWS_BODIES: &str = "DELETE FROM news_bodies WHERE rowid IN \
+     (SELECT b.rowid FROM news_bodies b WHERE b.fetched_at < ?2 \
+      AND EXISTS (SELECT 1 FROM collection_runs r WHERE r.id = b.run_id AND r.task_id = ?1) \
+      LIMIT ?3)";
 
 fn validate_news_article(article: &NewsArticleInput) -> Result<()> {
     if !article.dataset.starts_with("news.") {

@@ -45,7 +45,7 @@ export interface Overview {
 
 export type TaskMode = "full" | "incremental" | "backfill" | "refresh";
 export type ScheduleKind = "manual" | "interval" | "daily";
-export type RunStatus = "running" | "success" | "failed" | "cancelled";
+export type RunStatus = "running" | "success" | "failed" | "cancelled" | "paused";
 
 export interface Task {
   id: number;
@@ -70,6 +70,10 @@ export interface Task {
   last_run_at: string | null;
   next_run_at: string | null;
   running: boolean;
+  /** 后端补充：调度表达式是否可解析；老响应可能缺省。 */
+  schedule_valid?: boolean;
+  /** 该任务最近一次运行摘要，避免前端从全局 20 条运行记录反推。 */
+  last_run?: RunSummary | null;
 }
 
 export interface RunSummary {
@@ -83,6 +87,8 @@ export interface RunSummary {
   pages: number;
   /** 分片总数：运行开启时写入的快照；v6 之前的老数据回退为按任务定义推导 */
   total_shards?: number;
+  watermark_before?: string | null;
+  watermark_after?: string | null;
   started_at: string;
   finished_at: string | null;
   duration_ms: number | null;
@@ -179,7 +185,7 @@ export type Freshness = "fresh" | "stale" | "dead" | "unknown";
 export interface DatasetHealth {
   dataset: string;
   scope_key: string;
-  /** idle / running / success / failed，由库里的触发器约束 */
+  /** idle / running / success / failed / paused，由库里的触发器约束 */
   status: string;
   watermark: string | null;
   last_success_at: string | null;
@@ -206,6 +212,83 @@ export interface RunShardDetail {
   shards: { success: number; failed: number; pending: number; running: number; recorded: number };
   failed_shards: { shard_key: string; error: string | null; rows: number; updated_at: string }[];
   failed_shards_truncated: boolean;
+}
+
+export interface RunsPayload {
+  runs: RunSummary[];
+  total?: number;
+  limit?: number;
+  offset?: number;
+}
+
+// —— 调度、覆盖率、批量与校验 ——
+
+export interface ScheduleTask {
+  id: number;
+  name: string;
+  enabled: boolean;
+  schedule_kind: string;
+  schedule_expr: string | null;
+  schedule_valid: boolean;
+  last_started_at: string | null;
+  next_run_at: string | null;
+  running: boolean;
+}
+
+export interface SchedulePayload {
+  tasks: ScheduleTask[];
+  now: string;
+}
+
+export interface CoveragePayload {
+  dataset: string;
+  code: string | null;
+  from: string;
+  to: string;
+  calendar: string;
+  expected: number;
+  present: number;
+  missing: string[];
+  missing_count: number;
+}
+
+export interface BulkTaskResult {
+  action: string;
+  succeeded: number;
+  failed: number;
+  results: { id: number; ok: boolean; error?: string; run_id?: number }[];
+}
+
+export interface TaskValidationError {
+  field: string;
+  message: string;
+  hint?: string;
+}
+
+export interface TaskValidation {
+  ok: boolean;
+  errors: TaskValidationError[];
+}
+
+export interface NewsSeedResult {
+  created: { id: number; scope_key: string }[];
+  skipped: string[];
+  enabled_channels: number;
+}
+
+export interface RetentionReport {
+  payloads: number;
+  snapshots: number;
+  news_articles: number;
+  news_bodies: number;
+  audit: number;
+  changes: number;
+  ticks: number;
+  minutes: number;
+  klines: number;
+  task_rows: number;
+  vacuumed: boolean;
+  auto_vacuum: boolean;
 }
 
 // —— 端口目录 ——
