@@ -17,7 +17,8 @@
 - 2026-12-19：W4 单实例窗口激活完成（提交 `2f70b5f`）：采用 Wails v3 内置 `SingleInstance`（按数据目录哈希隔离 `UniqueID`，第二实例通知后退出，首实例 `Show`/`Restore`/`Focus` 已有窗口；`--smoke` 不参与锁）。`windows-unified-exe.yml` run `50458537913` success，新增双开检查记录 `single-instance: GUI_TIMING shell_activated=9671ms`，第二次启动退出码 0，且 `etdx-wails-shell` 始终只有 1 个。
 - 2026-12-19：W5.3 缓存完成（提交 `c7a223a`）：`setup-go` 显式启用缓存、Windows 工作流加入 `Swatinem/rust-cache@v2`；run `50461392497` 首次无缓存总耗时约 `702s`，run `50462503660` 命中缓存后约 `368s`（减少 `47.6%`，`Build single static EXE` `313s -> 125s`）。
 - 2026-12-19：W5.4 签名流水线完成（提交 `c7a223a`）：外壳先签名再嵌入、EXE 构建后签名并校验 Authenticode/SHA-256，tag 发布会强制要求证书；`publish.yml` dry-run `50461395395` 与 Windows run `50461392497`/`50462503660` 全部通过，临时自签名证书测试记录 `SIGNED sign-target.exe ... signer=CN=etdx CI signing test`。真实受信任证书 secrets 尚未配置，发布时需提供 `ETDX_WINDOWS_CERTIFICATE_BASE64` 与 `ETDX_WINDOWS_CERTIFICATE_PASSWORD`（可选 `ETDX_WINDOWS_CERT_THUMBPRINT`）。
-- 尚未执行：W5.4 真实受信任证书 secrets 配置、W6.3 Rust profile（本机无 cargo-xwin，暂不修改默认 profile）、W6.4 官方 Lite 发行物（待产品决策）。
+- 2026-12-19：W6.3/W6.4 完成（提交 `85f2843`）：W6.3 实测并回退 thin LTO profile 实验 `40f1007`；W6.4 由 `publish.yml` 同时发布完整版与 Lite 版。`publish.yml` dry-run run `50468012003` success：完整版 `462,612,992` 字节、Lite `39,315,968` 字节（`WEBVIEW2_RUNTIME=system`、`WEBVIEW2_CAPS pdf=1 widevine=1`，独立 `SHA256SUMS-windows-exe-lite.txt`）；`windows-unified-exe.yml` run `50468014683` success。
+- 尚未执行：W5.4 真实受信任证书 secrets 配置，以及 tag/Release/Registry 发布（均需外部凭据或显式授权）。
 
 ## 1. 背景与现状
 
