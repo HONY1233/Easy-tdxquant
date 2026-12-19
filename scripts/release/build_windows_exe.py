@@ -222,7 +222,26 @@ def stage_runtime(source: Path, version: str) -> Path:
         f"({entries} entries)",
         flush=True,
     )
+    print(f"payload sha256={verify_payload(archive, entries)}", flush=True)
     return archive
+
+
+def verify_payload(archive: Path, expected_entries: int) -> str:
+    """Check the staged zip before rustc embeds it and return its SHA-256."""
+    with zipfile.ZipFile(archive) as payload:
+        bad = payload.testzip()
+        if bad is not None:
+            raise SystemExit(f"payload zip is corrupt at {bad}")
+        actual_entries = len(payload.infolist())
+        if actual_entries != expected_entries:
+            raise SystemExit(
+                f"payload zip has {actual_entries} entries, expected {expected_entries}"
+            )
+    digest = hashlib.sha256()
+    with archive.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def relax(root: Path) -> None:

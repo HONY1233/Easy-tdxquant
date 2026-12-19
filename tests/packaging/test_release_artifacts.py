@@ -261,6 +261,7 @@ def test_windows_build_embeds_the_wails_v3_shell() -> None:
     assert go_build in workflow and go_build in publish
     assert "go build" in workflow and "go build" in publish
     assert "go test" in workflow and "go test" in publish
+    assert "payload sha256=" in script and "payload sha256=" in publish
     assert "Get-Process -Name etdx-wails-shell" in workflow
     assert "Get-Process -Name etdx-wails-shell" in publish
     assert "Smoke early window startup and parent watchdog" in workflow

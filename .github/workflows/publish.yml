@@ -237,9 +237,11 @@ jobs:
             [System.IO.Compression.CompressionLevel]::Optimal, $false)
           $raw = [math]::Round((Get-ChildItem $staged -Recurse -File |
             Measure-Object Length -Sum).Sum / 1MB, 1)
+          $payloadHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "ETDX_WEBVIEW2_ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "ETDX_WEBVIEW2_VERSION=$($runtime.Name)-full" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "staged $($runtime.Name): $raw MB raw -> $([math]::Round((Get-Item $zip).Length/1MB,1)) MB zip"
+          "payload sha256=$payloadHash"
       - name: Build the console UI
         shell: pwsh
         working-directory: crates/etdx-console/web-src
