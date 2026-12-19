@@ -252,6 +252,13 @@ def test_windows_build_embeds_the_wails_v3_shell() -> None:
     assert "WebviewBrowserPath" in shell
     assert "ETDX_WAILS_SHELL_EXE" in script
     assert "build_wails_shell" in script
+    go_test = "go test -tags production ./..."
+    go_build = (
+        "go build -tags production -trimpath -buildvcs=false "
+        '-ldflags="-s -w -H windowsgui" -o $out .'
+    )
+    assert go_test in workflow and go_test in publish
+    assert go_build in workflow and go_build in publish
     assert "go build" in workflow and "go build" in publish
     assert "go test" in workflow and "go test" in publish
     assert "Get-Process -Name etdx-wails-shell" in workflow
