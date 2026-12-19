@@ -190,7 +190,7 @@ def _isolate_duplicate_rows(
                 for field in fields(row)
                 if field.name not in {"market_id", "code", "diagnostic"}
             }
-            row = replace(row, **missing, diagnostic=reason)
+            row = replace(row, **missing, diagnostic=reason)  # type: ignore[arg-type]
         unique[row.key] = row
     if duplicates:
         sample = ", ".join(f"{market}:{code}" for market, code in sorted(duplicates)[:5])

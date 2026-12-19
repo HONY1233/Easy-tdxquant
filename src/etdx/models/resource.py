@@ -116,10 +116,8 @@ class TdxStatsResource:
 
     @property
     def stats_date_coverage(self) -> float:
-        total = sum(
-            row.diagnostic is None
-            for row in (*self.stat.values(), *self.stat2.values())
-        )
+        total = sum(row.diagnostic is None for row in self.stat.values())
+        total += sum(row.diagnostic is None for row in self.stat2.values())
         if total == 0 or self.stats_date is None:
             return 0.0
         return self.stats_date_counts[self.stats_date] / total

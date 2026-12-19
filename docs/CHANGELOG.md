@@ -9,6 +9,8 @@
 - 修复近期历史分时选择器编码：按 `YYYYMMDD` 的 32 位补码编码，并保留旧常量兼容。
 - 修复 GBK 定宽文本字段在 NUL 字节处未截断导致残留内容混入的问题。
 - 修复控制台无令牌模式的 CSRF 与 DNS rebinding 风险：拒绝跨站状态变更请求与跨站 WebSocket 握手，并要求回环 Host。
+- 修复取消与 Slot 迟到状态转换竞态：取消登记后精确匹配终态退休 wire 的迟到 Transition/首次 wire 发布前取消不再升级为引擎 fatal，转由正常终态退休清理。
+- 修复裸 ETF/LOF 与北交所代码在 native 单代码路径无法推断市场的问题，Rust 归一化规则与 Python 对齐（5xxxxx 沪市基金、4xxxxx 北交所、沪市债券段优先）。
 
 ## v3.6.0
 
