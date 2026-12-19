@@ -447,10 +447,12 @@ pub fn helper_validate_stats(
     format_error: Bound<'_, PyAny>,
     date_error: Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
+    // Only rows with a usable date take part in the dominant-date coverage.
+    // A conflicting duplicate row carries no date and must not dilute it.
     let (date, coverage) =
-        pair(dominant.call1((resource.getattr("stat")?.call_method0("values")?,))?)?;
+        pair(dominant.call1((resource.call_method1("date_rows", ("stat",))?,))?)?;
     let (date2, coverage2) =
-        pair(dominant.call1((resource.getattr("stat2")?.call_method0("values")?,))?)?;
+        pair(dominant.call1((resource.call_method1("date_rows", ("stat2",))?,))?)?;
     if date.is_none() || date2.is_none() {
         return Err(raised(
             &format_error,

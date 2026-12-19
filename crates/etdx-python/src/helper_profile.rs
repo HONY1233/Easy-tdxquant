@@ -63,10 +63,9 @@ pub fn helper_daily_shares(
         let market = markets
             .get_item(code.get_item(PySlice::new(py, 0, 2, 1))?)?
             .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("unknown market"))?;
-        let pair = stats.call_method1(
-            "row",
-            (market, code.get_item(PySlice::new(py, 2, isize::MAX, 1))?),
-        )?;
+        let symbol = code.get_item(PySlice::new(py, 2, isize::MAX, 1))?;
+        let diagnostics = stats.call_method1("diagnostics_for", (&market, &symbol))?;
+        let pair = stats.call_method1("row", (market, symbol))?;
         let pair = builtins.getattr("tuple")?.call1((pair,))?;
         if pair.len()? != 2 {
             return Err(pyo3::exceptions::PyValueError::new_err(
@@ -112,6 +111,7 @@ pub fn helper_daily_shares(
                 sources.join("+")
             },
         )?;
+        kwargs.set_item("diagnostics", diagnostics)?;
         rows.append(row_type.call((), Some(&kwargs))?)?;
     }
     Ok(PyTuple::new(py, rows.iter())?.into_any().unbind())

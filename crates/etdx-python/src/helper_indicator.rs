@@ -37,6 +37,10 @@ pub fn shortline_indicator(
     }
     let mut stat = pair.get_item(0)?;
     let stat2 = pair.get_item(1)?;
+    let diagnostics = stats.call_method1("diagnostics_for", (&market, &symbol))?;
+    // A conflicting duplicate statistics row keeps its identity but carries no
+    // usable values: metrics derived from it stay empty and the row says why.
+    let stat_conflict = !stat.is_none() && !get(&stat, "diagnostic")?.is_none();
     let target = context.getattr("target_trade_date")?;
     let previous = context.getattr("previous_trade_date")?;
     let accepted = PySet::new(
@@ -85,7 +89,10 @@ pub fn shortline_indicator(
     let mut days = get(&stat, "limit_stat_days")?;
     let mut count = get(&stat, "limit_up_count_in_stat_days")?;
     let stat_date = callback(&scope, "_row_stats_date")?.call1((&stat, &stat2))?;
-    if limit_status.eq("sealed")? && stat_date.eq(context.getattr("previous_trade_date")?)? {
+    if !stat_conflict
+        && limit_status.eq("sealed")?
+        && stat_date.eq(context.getattr("previous_trade_date")?)?
+    {
         if !days.is_truthy()? {
             days = 0_i32.into_pyobject(py)?.into_any();
         }
@@ -171,8 +178,13 @@ pub fn shortline_indicator(
     kwargs.set_item("limit_status", limit_status)?;
     row.set_item(
         "ladder_level",
-        callback(&scope, "_ladder_level")?.call((stat,), Some(&kwargs))?,
+        if stat_conflict {
+            py.None().into_bound(py)
+        } else {
+            callback(&scope, "_ladder_level")?.call((stat,), Some(&kwargs))?
+        },
     )?;
+    row.set_item("diagnostics", diagnostics)?;
     row.set_item("open_price", &open)?;
     row.set_item("pre_close", &pre_close)?;
     row.set_item(
