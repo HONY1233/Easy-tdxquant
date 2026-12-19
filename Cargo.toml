@@ -9,6 +9,7 @@ members = [
   "crates/etdx-store",
   "crates/etdx-console",
   "crates/etdx-python",
+  "crates/etdx-android",
 ]
 
 [workspace.package]

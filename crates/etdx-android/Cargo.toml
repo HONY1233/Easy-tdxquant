@@ -1,0 +1,31 @@
+[package]
+name = "etdx-android"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file = "LICENSE"
+repository.workspace = true
+description = "Android JNI bridge for the etdx Rust SDK"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+etdx = { path = "../etdx", features = ["f10"] }
+etdx-tools = { path = "../etdx-tools" }
+jni = "=0.21.1"
+serde.workspace = true
+serde_json.workspace = true
+
+# JNI exports need #[no_mangle]; this is the only crate allowed to waive the
+# workspace-wide unsafe_code forbid. Core etdx crates keep forbid(unsafe_code).
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+expect_used = "deny"

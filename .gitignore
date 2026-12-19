@@ -33,3 +33,12 @@ src/etdx/_native.pyd
 crates/etdx-console/web-src/node_modules/
 crates/etdx-console/web-src/dist/
 crates/etdx-console/web-src/tsconfig.tsbuildinfo
+
+# Android 本地配置与构建产物（native .so 由 scripts/android/build_native.sh 生成）
+android/.gradle/
+android/local.properties
+android/keystore.properties
+android/*.keystore
+android/*.jks
+android/app/src/main/jniLibs/*/libetdx_android.so
+android/**/build/

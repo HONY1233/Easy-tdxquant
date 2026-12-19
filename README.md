@@ -42,7 +42,7 @@
 
 当前版本为 [v3.3.8](docs/releases/v3.3.8.md)，版本号与上游主分支同步；分发包名为 `easy-tdxquant`，Python 导入名为 `etdx`。Python 用户安装 Python 包，Rust 用户添加 Cargo 依赖。
 
-[Rust SDK 与原生工具文档](docs/rust-sdk/index.md)提供 Cargo 依赖、行情查询示例、接口目录和原生工具构建说明。
+[Rust SDK 与原生工具文档](docs/rust-sdk/index.md)提供 Cargo 依赖、行情查询示例、接口目录和原生工具构建说明。Android 原生 APK（内嵌 Rust 核心直连 7709/7615）的架构、构建与验证见 [Android APK 文档](docs/ANDROID.md)。
 
 ## 功能地图
 
@@ -85,6 +85,7 @@ etdx 默认按“想拿什么数据”组织入口。普通调用优先使用模
 | 连接与并发 | 主站测速、Rust 连接池、心跳、pin、push、缓存和 diagnostics | [`TdxClient()`](docs/METHOD_REFERENCE.md#tdxclient) | `Rust Engine` |
 | MCP 工具服务 | 将常用行情、F10、竞价和文档能力提供给 MCP 客户端 | [`etdx-mcp`](docs/MCP.md#安装和启动) | `MCP` |
 | 跨语言网关 | 通过 HTTP JSON、WebSocket RPC 和实时订阅供其他语言调用 | [`etdx-http`](docs/HTTP_GATEWAY.md) | `FastAPI` |
+| Android 原生 APK | 自选、搜索、行情五档、K 线、分时、逐笔、竞价、资料与设置，手机直连主站 | [Android 构建与使用](docs/ANDROID.md) | `JNI + Rust 核心` |
 
 完整接口目录见 [GitHub Pages](https://hony1233.github.io/Easy-tdxquant/)。调用方法和返回字段看 [METHOD_REFERENCE.md](docs/METHOD_REFERENCE.md)，常用问题入口看 [docs/helpers/README.md](docs/helpers/README.md)，完整 API 看 [API_REFERENCE.md](docs/API_REFERENCE.md)，字段总表看 [FIELD_REFERENCE.md](docs/FIELD_REFERENCE.md)，F10 资料看 [F10_7615.md](docs/F10_7615.md)，MCP 工具看 [MCP.md](docs/MCP.md)。
 

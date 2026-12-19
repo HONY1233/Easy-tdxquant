@@ -115,3 +115,22 @@ WAL 允许读写并发，但前提是不同连接：把 `SELECT` 留在写连接
 - 加法迁移幂等：`ALTER TABLE ADD COLUMN` 不能重复执行，v6 先查 `pragma_table_info` 再决定是否加列，版本号落后于实际结构的库也能升级。
 - 保留策略按类别（原始载荷、快照、新闻、审计、change_log）分别配置天数；大表删除按 2000 行分块，块间释放写锁，避免一次清理长时间独占写入。
 - `Store::backup_to` 用 SQLite online backup 生成一致性副本；恢复是整库覆盖，不是合并。
+
+
+## Android APK（3.3.8 衍生分支）
+
+Android 端不迁移桌面控制台，而是独立原生 APK，把同一份 Rust 核心以 JNI 内嵌进手机进程：
+
+```text
+Compose UI (Kotlin)
+  -> NativeBridge JNI (JSON 入/出)
+  -> etdx-android cdylib
+  -> etdx-tools::rpc::call_with_cache
+  -> etdx::TdxClient -> 通达信 7709 / 7615
+```
+
+- `crates/etdx-android` 只做薄桥接：解析配置、连接客户端、维护句柄注册表、把 panic 包成错误信封；除该 crate 的 JNI 导出外，核心 crate 保持 `forbid(unsafe_code)`。它还把 Android `ConnectivityManager` 提供的系统 DNS 地址通过 `dnsServers` 传给 Rust，以 `ResolverPolicy::Nameservers` 驱动 F10 HTTP 客户端（Android 无 `/etc/resolv.conf`）。
+- 仅暴露在线查询：桥接层拒绝 `resources.*` 本地文件/下载与 `quotes.subscribe*` / `poll_push` / `drain_pushes` 推送订阅方法；没有本地数据仓库、采集任务或后台服务。
+- 客户端生命周期由 Kotlin `TdxEngine` 管理，所有阻塞调用在 `Dispatchers.IO` 执行；DataStore 只保存设置与自选。
+- 构建链为 NDK clang 交叉编译 `etdx-android` 的 `arm64-v8a` / `x86_64` 动态库，Gradle 打包 Compose APK；16 KB 页对齐通过 `.cargo/config.toml` 的 linker flag 保证。
+- 详细构建、签名、测试与限制见 [ANDROID.md](ANDROID.md)。

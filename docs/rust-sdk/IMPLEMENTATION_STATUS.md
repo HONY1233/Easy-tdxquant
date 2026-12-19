@@ -3,6 +3,8 @@
 > 本文件是跨会话恢复点。每个阶段和提交后更新状态、当前任务、下一步及未执行验证；重开任务时先读本文件，再读对应实现计划和分域规格。
 
 ## 当前状态
+Android APK（方案 C）记录（2026-12-20，未提交，待人工审阅 diff）：新增 `crates/etdx-android`（JNI JSON 桥接，复用 `etdx_tools::rpc::call_with_cache`，仅该 crate 允许 JNI unsafe）、`android/`（Kotlin + Jetpack Compose 工程，自选/搜索/行情/日K/分时/逐笔/竞价/资料/设置）、`scripts/android/build_native.sh` 与 `build_apk.sh`、`docs/ANDROID.md` 及镜像。F10 限制已解决：Android `ConnectivityManager` 系统 DNS 经 `nativeOpen.dnsServers` 传给 Rust `ResolverPolicy::Nameservers`，绕过 Android 缺失 `/etc/resolv.conf` 导致的 hickory `cannot read system DNS configuration`；模拟器实测 `f10.company_profile`、`f10.company_news`、`f10.market_news` 成功。Rust 工作区 fmt/check/clippy/test --locked 通过，`etdx-android` 4 项宿主单元测试通过；Android debug JVM 测试与 lintDebug 通过；API 35 x86_64 模拟器 debug/x86_64 release 各 6 项仪器测试通过（真实 7709 查询、F10 真实查询、禁用方法/超时/非法配置错误路径、Compose UI 搜索/详情页签/F10/加自选/设置连接流程）；release arm64 本地自签名 APK 通过 `apksigner verify` 与 16 KB 页对齐检查；文档镜像、MkDocs strict 与站点链接检查通过。默认 F10 端点走 HTTP；HTTPS 自定义端点仍需 Android 根证书配置。未做批量下载/离线/后台服务。未 commit/push/tag/release。
+
 Stage145续记：`45f658d` 修正 MAC-EX 商品总数的31字节生产响应，86项关联Rust回归通过。两台公开主站均使用即时采样的严格登录规则完成独立Rust连接、商品总数110651和关闭，与Python一致。精确逐字节规则不能复用含旧时钟的回复，未加入生产默认；长期规则、可选setup和非空category22仍待补。Stage144核对五份带时间和证券代码的公告，涨跌停价格边界仍待。见[统一验证记录](unified-validation.md)。
 
 Stage142续记：候选 `b9d50758d3b711786c0802fc8e6458fa9ab06bd4` 的sdist通过归档检查，并在glibc 2.17的独立manylinux2014 x86_64环境离线重建发布wheel；Python 3.10、3.14的基础消费和带MCP冒烟四项均exit 0。Stage141完成的 `registry-consumer` 已实查三个包名404，等待crate实际发布；macOS、Linux arm64及其余生产证据仍待补。
