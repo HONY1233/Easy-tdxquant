@@ -162,6 +162,9 @@ pub fn run() -> io::Result<()> {
     }
 
     let mut child = command.spawn()?;
+    // `Child::wait` closes stdin before blocking; keep the pipe write end alive
+    // so the shell's parent watchdog only fires when this process really exits.
+    let _stdin = child.stdin.take();
     timing.mark("shell_spawned");
     let status = child.wait()?;
     timing.mark("shell_exit");
