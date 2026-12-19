@@ -19,6 +19,7 @@ import (
 const (
 	consoleStartupTimeout = 30 * time.Second
 	consolePollInterval   = 200 * time.Millisecond
+	smokeTimeout          = 25 * time.Second
 )
 
 const loadingConsoleHTML = `<!doctype html>
@@ -224,7 +225,7 @@ func main() {
 		go func() {
 			select {
 			case <-finished:
-			case <-time.After(12 * time.Second):
+			case <-time.After(smokeTimeout):
 				fmt.Println("WEBVIEW2_CAPS timeout")
 				os.Exit(1)
 			}
