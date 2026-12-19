@@ -50,7 +50,7 @@ pub fn usage() -> String {
 pub fn about() -> String {
     let version = env!("CARGO_PKG_VERSION");
     let commit = COMMIT.unwrap_or("unknown");
-    let components = "gui, cli, http-websocket, mcp-stdio, doctor, local-upgrade";
+    let components = "gui (wails3), cli, http-websocket, mcp-stdio, doctor, local-upgrade";
     let static_crt = if cfg!(target_feature = "crt-static") {
         "yes"
     } else {
@@ -64,7 +64,7 @@ pub fn about() -> String {
          static_crt: {static_crt}\n\
          python_required: no\n\
          components: {components}\n\
-         embedded: console-ui, usage, license, docs\n\
+         embedded: console-ui, wails-shell, usage, license, docs\n\
          webview2_runtime: {}\n",
         target(),
         crate::webview2::RUNTIME_VERSION

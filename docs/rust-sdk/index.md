@@ -65,6 +65,8 @@ cd etdx
 cargo build --locked --release -p etdx-app --bins
 ```
 
+Windows 桌面图形界面由 Wails v3 Go 外壳承载；从源码构建完整 Windows 单文件版还需 Go 1.26+，发布脚本 `scripts/release/build_windows_exe.py` 与 Windows CI 会自动构建并内嵌该外壳。在 Windows 上直接运行 `cargo build` 时，需先构建 `crates/etdx-app/wails` 并设置 `ETDX_WAILS_SHELL_EXE` 指向产物，否则图形入口会提示未内嵌外壳（CLI/HTTP/MCP 不受影响）。
+
 | 工具 | 用法 |
 | --- | --- |
 | CLI | 运行 `./target/release/etdx --help` 查看子命令。 |

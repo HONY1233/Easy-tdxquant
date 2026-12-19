@@ -14,6 +14,8 @@ mod http_entry;
 mod mcp_entry;
 #[path = "unified/upgrade.rs"]
 mod upgrade;
+#[path = "unified/wails_shell.rs"]
+mod wails_shell;
 #[path = "unified/webview2.rs"]
 mod webview2;
 

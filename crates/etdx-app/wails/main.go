@@ -1,0 +1,152 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+const failedConsoleHTML = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>etdx 控制台</title>
+<style>
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f5f6f8;color:#1f2329;margin:0;padding:48px}
+main{max-width:640px;margin:0 auto;background:#fff;border:1px solid #e5e6eb;border-radius:12px;padding:32px}
+h1{font-size:20px;margin:0 0 12px}
+p{line-height:1.7;margin:8px 0;color:#4e5969}
+code{background:#f2f3f5;padding:2px 6px;border-radius:4px;font-size:13px}
+</style></head>
+<body><main>
+<h1>控制台没有启动</h1>
+<p>本地服务在限定时间内没有通过健康检查，通常是端口被占用或数据库目录不可写。</p>
+<p>请关闭本窗口后重试；也可以先用 <code>etdx doctor</code> 查看环境。</p>
+</main></body></html>`
+
+const smokeProbeHTML = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>etdx smoke probe</title></head>
+<body><p>etdx Wails smoke probe</p>
+<script type="module">
+import * as wails from "/wails/runtime.js";
+
+var settled = false;
+var timeout = setTimeout(function () { finish(0); }, 8000);
+function finish(widevine) {
+  if (settled) { return; }
+  settled = true;
+  clearTimeout(timeout);
+  var text = "pdf=" + (navigator.pdfViewerEnabled ? 1 : 0) + " widevine=" + widevine;
+  wails.Events.Emit("etdx:caps", text);
+}
+try {
+  navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{
+    initDataTypes: ["cenc"],
+    audioCapabilities: [{ contentType: "audio/mp4; codecs=\"mp4a.40.2\"" }],
+    videoCapabilities: [{ contentType: "video/mp4; codecs=\"avc1.42E01E\"" }]
+  }]).then(function () { finish(1); }, function () { finish(0); });
+} catch (e) {
+  finish(0);
+}
+</script></body></html>`
+
+func webviewUserDataDir() string {
+	if value := os.Getenv("ETDX_WEBVIEW2_USER_DATA"); value != "" {
+		return value
+	}
+	base := os.Getenv("LOCALAPPDATA")
+	if base == "" {
+		if dir, err := os.UserConfigDir(); err == nil {
+			base = dir
+		}
+	}
+	if base == "" {
+		return ""
+	}
+	return filepath.Join(base, "etdx", "wails-webview2")
+}
+
+func main() {
+	targetURL := flag.String("url", "", "console URL to display")
+	smoke := flag.Bool("smoke", false, "run the embedded capability probe and exit")
+	errorMode := flag.Bool("error", false, "show the failed-console page")
+	flag.Parse()
+
+	browserPath := os.Getenv("ETDX_WEBVIEW2_DIR")
+	if browserPath == "" {
+		browserPath = os.Getenv("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER")
+	}
+	userDataPath := webviewUserDataDir()
+	if userDataPath != "" {
+		_ = os.MkdirAll(userDataPath, 0o755)
+	}
+
+	assetHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if *smoke && r.URL.Path == "/" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, smokeProbeHTML)
+			return
+		}
+		http.NotFound(w, r)
+	})
+
+	app := application.New(application.Options{
+		Name:        "etdx",
+		Description: "etdx 控制台",
+		Windows: application.WindowsOptions{
+			WebviewBrowserPath:  browserPath,
+			WebviewUserDataPath: userDataPath,
+		},
+		Assets: application.AssetOptions{
+			Handler: assetHandler,
+		},
+	})
+
+	windowOptions := application.WebviewWindowOptions{
+		Title:     "etdx 控制台",
+		Width:     1360,
+		Height:    900,
+		MinWidth:  960,
+		MinHeight: 640,
+	}
+	switch {
+	case *smoke:
+		windowOptions.URL = "/"
+		finished := make(chan struct{})
+		go func() {
+			select {
+			case <-finished:
+			case <-time.After(12 * time.Second):
+				fmt.Println("WEBVIEW2_CAPS timeout")
+				os.Exit(1)
+			}
+		}()
+		app.Event.On("etdx:caps", func(event *application.CustomEvent) {
+			caps := fmt.Sprint(event.Data)
+			fmt.Printf("WEBVIEW2_CAPS %s\n", caps)
+			close(finished)
+			if strings.Contains(caps, "pdf=1") && strings.Contains(caps, "widevine=1") {
+				os.Exit(0)
+			}
+			os.Exit(1)
+		})
+	case *errorMode:
+		windowOptions.HTML = failedConsoleHTML
+	default:
+		if *targetURL == "" {
+			log.Fatal("--url is required")
+		}
+		windowOptions.URL = *targetURL
+	}
+
+	app.Window.NewWithOptions(windowOptions)
+
+	if err := app.Run(); err != nil {
+		log.Fatal(err)
+	}
+}

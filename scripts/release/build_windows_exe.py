@@ -1,12 +1,16 @@
 """Build the Windows executable from WSL, cross-compiled, with no Windows toolchain.
 
-Two things this pins down that a hand-typed command line did not:
+Three things this pins down that a hand-typed command line did not:
 
 1. the web bundle is embedded at compile time, so vite runs first and the presence
    of `dist/index.html` is asserted — `build.rs` falls back to the legacy page
    when it is missing, and an executable carrying the old console looks healthy
    until someone opens 行情;
-2. `--jobs 1`. `include_bytes!` of the ~380 MB runtime payload pushes a single
+2. the Go Wails v3 desktop shell is built first and embedded through
+   `ETDX_WAILS_SHELL_EXE`, so the shipped executable still presents the console
+   in an embedded WebView2 window without shipping an extra file (requires Go
+   1.26+);
+3. `--jobs 1`. `include_bytes!` of the ~380 MB runtime payload pushes a single
    rustc to roughly 7.5 GB RSS, and `etdx-console` compiles alongside
    `etdx-app`; on an 8 GB WSL the pair is killed by the OOM reaper. Serialising
    keeps the peak at one compiler's worth. It is a workaround for the payload
@@ -33,6 +37,8 @@ ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / "crates" / "etdx-console" / "web-src"
 PAYLOAD = ROOT / "target" / "webview2-payload"
 EXE = ROOT / "target" / "x86_64-pc-windows-msvc" / "release" / "etdx.exe"
+WAILS = ROOT / "crates" / "etdx-app" / "wails"
+WAILS_SHELL = ROOT / "target" / "wails-shell" / "etdx-wails-shell.exe"
 TARGET = "x86_64-pc-windows-msvc"
 
 # Mirrors the $drop list in publish.yml.
@@ -80,6 +86,7 @@ def build_env(embed: bool, zip_path: Path | None, version: str | None) -> dict[s
     llvm_bins = sorted((Path.home() / ".local" / "opt" / "llvm-root" / "usr" / "lib").glob("llvm-*"))
     extra = [bin / "bin" for bin in llvm_bins]
     extra += [
+        Path.home() / ".agent" / "tools" / "go" / "bin",
         Path.home() / ".rustup" / "toolchains" / "1.89.0-x86_64-unknown-linux-gnu" / "bin",
         Path.home() / ".cargo" / "bin",
         Path.home() / ".local" / "opt" / "node22" / "bin",
@@ -99,6 +106,34 @@ def run(command: list[str], cwd: Path, env: dict[str, str]) -> None:
     print(f"$ {' '.join(command)}  (cwd={cwd.relative_to(ROOT)})", flush=True)
     if subprocess.run(command, cwd=cwd, env=env).returncode != 0:
         raise SystemExit(f"failed: {' '.join(command)}")
+
+
+def build_wails_shell(env: dict[str, str]) -> Path:
+    """Build the Go Wails v3 desktop shell that gets embedded into etdx.exe."""
+    WAILS_SHELL.parent.mkdir(parents=True, exist_ok=True)
+    go_env = dict(env)
+    go_env["GOOS"] = "windows"
+    go_env["GOARCH"] = "amd64"
+    go_env["CGO_ENABLED"] = "0"
+    run(
+        [
+            "go",
+            "build",
+            "-tags",
+            "production",
+            "-trimpath",
+            "-buildvcs=false",
+            "-ldflags=-s -w -H windowsgui",
+            "-o",
+            str(WAILS_SHELL),
+            ".",
+        ],
+        WAILS,
+        go_env,
+    )
+    if not WAILS_SHELL.is_file():
+        raise SystemExit(f"missing Wails shell: {WAILS_SHELL.relative_to(ROOT)}")
+    return WAILS_SHELL
 
 
 def build_web(env: dict[str, str]) -> None:
@@ -210,7 +245,7 @@ def check_result(embed: bool) -> None:
             f"{EXE.relative_to(ROOT)} is only {size / 1048576:.1f} MB; "
             "the runtime payload was not embedded"
         )
-    if not embed and size > 60 * 1024 * 1024:
+    if not embed and size > 80 * 1024 * 1024:
         raise SystemExit(
             f"{EXE.relative_to(ROOT)} is {size / 1048576:.1f} MB; "
             "expected the small build but a payload was embedded"
@@ -250,6 +285,7 @@ def main() -> int:
     env = build_env(False, None, None)
     if not args.skip_web:
         build_web(env)
+    wails_shell = build_wails_shell(env)
 
     archive: Path | None = None
     version: str | None = None
@@ -260,6 +296,7 @@ def main() -> int:
         print(f"embedding {archive.name}", flush=True)
 
     env = build_env(embed, archive, version)
+    env["ETDX_WAILS_SHELL_EXE"] = str(wails_shell)
     run(
         [
             "cargo",

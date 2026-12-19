@@ -1,70 +1,25 @@
-//! Windows entry: run the admin console inside this process and embed it in WebView2.
+//! Windows entry: run the admin console inside this process and present it
+//! in an embedded Wails v3 WebView2 window.
 //!
-//! Everything ships in a single `etdx.exe`: the console server runs on a
-//! background Tokio runtime, and the foreground thread owns a tao window with a
-//! WebView2 surface pointed at it. Closing the window ends the process.
+//! Everything still ships in a single `etdx.exe`: the console server runs on a
+//! background Tokio runtime, while the embedded Go shell is unpacked once and
+//! started as the window process. Closing the window ends the shell, which
+//! ends this process and its console server.
 
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use etdx_console::{run as run_console, ConsoleConfig};
-use tao::dpi::LogicalSize;
-use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoop};
-use tao::window::WindowBuilder;
-use wry::WebViewBuilder;
 
 const DEFAULT_PORT: u16 = 8787;
 const PORT_SCAN_LIMIT: u16 = 24;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(45);
 
-/// Smoke-only probe: report whether this runtime can render PDFs and play
-/// Widevine-protected media, then hand the answer back over web messaging.
-///
-/// `navigator.pdfViewerEnabled` is false when the PDF payload is missing from a
-/// trimmed runtime; requesting the `com.widevine.alpha` key system fails unless
-/// the CDM is present. The result travels over WebView2's native channel so the
-/// check exercises the real engine instead of the files on disk.
-const PROBE_SCRIPT: &str = r#"(function () {
-  var settled = false;
-  function send(text) {
-    try { window.chrome.webview.postMessage(text); return; } catch (e) {}
-    try { window.ipc.postMessage(text); } catch (e) {}
-  }
-  function finish(widevine) {
-    if (settled) { return; }
-    settled = true;
-    send('pdf=' + (navigator.pdfViewerEnabled ? 1 : 0) + ' widevine=' + widevine);
-  }
-  setTimeout(function () { finish(0); }, 8000);
-  try {
-    navigator.requestMediaKeySystemAccess('com.widevine.alpha', [{
-      initDataTypes: ['cenc'],
-      audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }],
-      videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"' }]
-    }]).then(function () { finish(1); }, function () { finish(0); });
-  } catch (e) { finish(0); }
-})();"#;
-
-const FAILED_CONSOLE_HTML: &str = r#"<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>etdx 控制台</title>
-<style>
-body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f5f6f8;color:#1f2329;margin:0;padding:48px}
-main{max-width:640px;margin:0 auto;background:#fff;border:1px solid #e5e6eb;border-radius:12px;padding:32px}
-h1{font-size:20px;margin:0 0 12px}
-p{line-height:1.7;margin:8px 0;color:#4e5969}
-code{background:#f2f3f5;padding:2px 6px;border-radius:4px;font-size:13px}
-</style></head>
-<body><main>
-<h1>控制台没有启动</h1>
-<p>本地服务在限定时间内没有通过健康检查，通常是端口被占用或数据库目录不可写。</p>
-<p>请关闭本窗口后重试；也可以先用 <code>etdx doctor</code> 查看环境。</p>
-</main></body></html>"#;
-
-/// Start the console in-process, then open a WebView2 window on it.
+/// Start the console in-process, then hand the URL to the Wails shell.
 pub fn run() -> io::Result<()> {
     // 统一 EXE 是控制台子系统程序，`cli`/`http`/`mcp` 需要标准输入输出；
     // 图形界面用不到这个控制台。双击启动时控制台只属于本进程，断开后窗口
@@ -92,7 +47,7 @@ pub fn run() -> io::Result<()> {
 
     // Prefer the runtime packed into this executable so a clean Windows install
     // needs nothing else. Falls back to the system runtime for developer builds.
-    match crate::webview2::installed_dir() {
+    let browser_dir = match crate::webview2::installed_dir() {
         Some(dir) => {
             std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &dir);
             eprintln!("WEBVIEW2_RUNTIME={}", dir.display());
@@ -102,68 +57,64 @@ pub fn run() -> io::Result<()> {
                 "WEBVIEW2_COMPONENTS {}",
                 crate::webview2::Components::of(&dir).describe()
             );
+            Some(dir)
         }
         None if crate::webview2::RUNTIME_ZIP.is_some() => {
             eprintln!("WEBVIEW2_RUNTIME=unpack-failed; using the system runtime");
+            None
         }
-        None => eprintln!("WEBVIEW2_RUNTIME=system"),
+        None => {
+            eprintln!("WEBVIEW2_RUNTIME=system");
+            None
+        }
+    };
+
+    let shell = crate::wails_shell::installed_shell()?;
+    let user_data = data_dir().join("webview2-data");
+    let _ = std::fs::create_dir_all(&user_data);
+    let mut command = Command::new(&shell);
+    command.arg("--url").arg(&url);
+    command.env("ETDX_WEBVIEW2_USER_DATA", &user_data);
+    if let Some(dir) = &browser_dir {
+        command.env("ETDX_WEBVIEW2_DIR", dir);
+    }
+    if smoke {
+        command.arg("--smoke");
+    }
+    if !ready {
+        command.arg("--error");
     }
 
-    let event_loop = EventLoop::new();
-    let window = WindowBuilder::new()
-        .with_title("etdx 控制台")
-        .with_inner_size(LogicalSize::new(1360.0, 900.0))
-        .with_min_inner_size(LogicalSize::new(960.0, 640.0))
-        .build(&event_loop)
-        .map_err(|error| io::Error::other(error.to_string()))?;
-
-    let builder = if smoke {
-        let probe_url = url.clone();
-        WebViewBuilder::new()
-            .with_initialization_script(PROBE_SCRIPT)
-            .with_ipc_handler(move |request: wry::http::Request<String>| {
-                let caps = request.body().clone();
-                println!("WEBVIEW2_CAPS {caps}");
-                if ready && caps.contains("pdf=1") && caps.contains("widevine=1") {
-                    println!("GUI_SMOKE_OK target={probe_url}");
-                    std::process::exit(0);
+    if smoke {
+        let mut child = command.spawn()?;
+        let deadline = Instant::now() + PROBE_TIMEOUT;
+        loop {
+            if let Some(status) = child.try_wait()? {
+                if status.success() && ready {
+                    println!("GUI_SMOKE_OK target={url}");
+                    return Ok(());
                 }
-                println!("GUI_SMOKE_FAILED caps={caps} console_ready={ready}");
-                std::process::exit(1);
-            })
-    } else {
-        WebViewBuilder::new()
-    };
-    let builder = if ready {
-        builder.with_url(url.clone())
-    } else {
-        builder.with_html(FAILED_CONSOLE_HTML)
-    };
-    let _webview = builder
-        .build(&window)
-        .map_err(|error| io::Error::other(error.to_string()))?;
-
-    // The probe reports from inside the page; if it never does, fail the smoke
-    // run instead of hanging the pipeline.
-    let deadline = Instant::now() + PROBE_TIMEOUT;
-    event_loop.run(move |event, _, control_flow| {
-        if smoke {
-            if Instant::now() >= deadline {
-                println!("GUI_SMOKE_FAILED timeout waiting for the capability probe");
-                std::process::exit(1);
+                println!("GUI_SMOKE_FAILED status={status} console_ready={ready}");
+                return Err(io::Error::other("Wails 桌面外壳冒烟失败"));
             }
-            *control_flow = ControlFlow::WaitUntil(deadline);
-        } else {
-            *control_flow = ControlFlow::Wait;
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                println!("GUI_SMOKE_FAILED timeout waiting for the capability probe");
+                return Err(io::Error::other("Wails 桌面外壳冒烟超时"));
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
-        if let Event::WindowEvent {
-            event: WindowEvent::CloseRequested,
-            ..
-        } = event
-        {
-            *control_flow = ControlFlow::Exit;
-        }
-    });
+    }
+
+    let status = command.status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "Wails 桌面外壳退出异常: {status}"
+        )))
+    }
 }
 
 fn start_console(port: u16) {

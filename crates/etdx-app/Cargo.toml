@@ -24,8 +24,6 @@ path = "src/etdx-mcp.rs"
 
 [target.'cfg(windows)'.dependencies]
 consolex = { version = "=0.1.0", default-features = false }
-tao = "=0.37.3"
-wry = "=0.57.4"
 
 [dependencies]
 axum = { version = "=0.8.9", features = ["ws"] }

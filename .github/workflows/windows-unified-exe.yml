@@ -28,6 +28,12 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: crates/etdx-app/wails/go.sum
+
       - name: Validate release tag version
         shell: pwsh
         env:
@@ -74,8 +80,22 @@ jobs:
           npm run build
           if (-not (Test-Path "dist\index.html")) { throw "console UI was not built" }
 
+      - name: Build Wails desktop shell
+        shell: pwsh
+        working-directory: crates/etdx-app/wails
+        run: |
+          $out = Join-Path $env:GITHUB_WORKSPACE 'target\wails-shell\etdx-wails-shell.exe'
+          New-Item -ItemType Directory -Path (Split-Path $out) -Force | Out-Null
+          $env:GOOS = 'windows'
+          $env:GOARCH = 'amd64'
+          $env:CGO_ENABLED = '0'
+          go build -tags production -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o $out .
+          if (-not (Test-Path $out)) { throw "Wails shell was not built" }
+
       - name: Build single static EXE
         shell: pwsh
+        env:
+          ETDX_WAILS_SHELL_EXE: ${{ github.workspace }}/target/wails-shell/etdx-wails-shell.exe
         run: cargo build --locked --release --target x86_64-pc-windows-msvc -p etdx-app --bin etdx
 
       - name: Smoke test embedded console, WebView2 and media support

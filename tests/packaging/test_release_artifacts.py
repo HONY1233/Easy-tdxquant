@@ -235,3 +235,25 @@ def test_full_native_distribution_only_runs_in_publish_workflow() -> None:
     assert "uses: ./.github/workflows/native-wheels.yml" not in ci
     assert "uses: ./.github/workflows/native-wheels.yml" in publish
     assert "needs: preflight" in publish.split("  native-dist:", maxsplit=1)[1]
+
+
+def test_windows_build_embeds_the_wails_v3_shell() -> None:
+    script = (ROOT / "scripts/release/build_windows_exe.py").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github/workflows/windows-unified-exe.yml").read_text(
+        encoding="utf-8"
+    )
+    publish = (ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8")
+    go_mod = (ROOT / "crates/etdx-app/wails/go.mod").read_text(encoding="utf-8")
+    shell = (ROOT / "crates/etdx-app/wails/main.go").read_text(encoding="utf-8")
+    rust_gui = (ROOT / "crates/etdx-app/src/unified/gui.rs").read_text(encoding="utf-8")
+    cargo = (ROOT / "crates/etdx-app/Cargo.toml").read_text(encoding="utf-8")
+
+    assert "github.com/wailsapp/wails/v3 v3.1.0" in go_mod
+    assert "WebviewBrowserPath" in shell
+    assert "ETDX_WAILS_SHELL_EXE" in script
+    assert "build_wails_shell" in script
+    assert "go build" in workflow and "go build" in publish
+    assert "actions/setup-go" in workflow and "actions/setup-go" in publish
+    assert "ETDX_WAILS_SHELL_EXE" in workflow and "ETDX_WAILS_SHELL_EXE" in publish
+    assert "Command::new(&shell)" in rust_gui
+    assert "tao =" not in cargo and "wry =" not in cargo

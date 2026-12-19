@@ -150,7 +150,7 @@ python -m pytest
 
 ### 从源码构建 Rust 工具
 
-需要 Rust 1.89 或更新版本。在仓库根目录运行：
+需要 Rust 1.89 或更新版本；Windows 桌面窗口由 Wails v3 Go 外壳承载，完整构建还需 Go 1.26+，发布脚本 `scripts/release/build_windows_exe.py` 与 Windows CI 会自动构建并内嵌该外壳。Windows 上直接运行 `cargo build` 时，需先构建 `crates/etdx-app/wails` 并设置 `ETDX_WAILS_SHELL_EXE` 指向产物，否则图形入口会提示未内嵌外壳（CLI/HTTP/MCP 不受影响）。在仓库根目录运行：
 
 ```bash
 cargo build --locked --release -p etdx-app

@@ -160,6 +160,11 @@ jobs:
       ETDX_BUILD_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v7
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: crates/etdx-app/wails/go.sum
       - name: Install Rust 1.89 with the MSVC target
         shell: pwsh
         run: |
@@ -247,8 +252,22 @@ jobs:
           # build.rs embeds this file; without it the EXE would silently ship the
           # legacy page, so fail loudly instead.
           "console UI: $([math]::Round((Get-Item $html).Length / 1KB, 1)) KB single file"
+      - name: Build Wails desktop shell
+        shell: pwsh
+        working-directory: crates/etdx-app/wails
+        run: |
+          $out = Join-Path $env:GITHUB_WORKSPACE 'target\wails-shell\etdx-wails-shell.exe'
+          New-Item -ItemType Directory -Path (Split-Path $out) -Force | Out-Null
+          $env:GOOS = 'windows'
+          $env:GOARCH = 'amd64'
+          $env:CGO_ENABLED = '0'
+          go build -tags production -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o $out .
+          if (-not (Test-Path $out)) { throw "Wails shell was not built" }
+
       - name: Build single static EXE
         shell: pwsh
+        env:
+          ETDX_WAILS_SHELL_EXE: ${{ github.workspace }}/target/wails-shell/etdx-wails-shell.exe
         run: cargo build --locked --release --target x86_64-pc-windows-msvc -p etdx-app --bin etdx
       - name: Smoke the embedded console and WebView2
         shell: pwsh

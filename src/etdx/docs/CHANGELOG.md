@@ -15,6 +15,7 @@
 - 修复裸 ETF/LOF 与北交所代码在 native 单代码路径无法推断市场的问题，Rust 归一化规则与 Python 对齐（5xxxxx 沪市基金、4xxxxx 北交所、沪市债券段优先）。
 - 同步上游 Rust API 逐接口文档与 Python/Rust 接口目录切换，补齐 v3.3.6 / v3.3.7 发布说明，并同步发布 CI 优化与赞助方信息。
 - 打包修复：sdist 排除 `crates/etdx-console/web-src/node_modules/**` 与 `dist/**`，避免前端开发依赖被打入源码包。
+- 桌面外壳：Windows 图形界面从 `tao`/`wry` 迁移到内嵌 Wails v3 Go 外壳，保持单文件 `etdx.exe`、内嵌 WebView2 运行时和原有冒烟测试接口。
 
 ## v3.6.0
 

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-env-changed=ETDX_WEBVIEW2_ZIP");
     println!("cargo:rerun-if-env-changed=ETDX_WEBVIEW2_VERSION");
+    println!("cargo:rerun-if-env-changed=ETDX_WAILS_SHELL_EXE");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR")?);
     let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
@@ -33,5 +34,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
 
     fs::write(out_dir.join("webview2_asset.rs"), source)?;
+
+    let shell_source = match env::var("ETDX_WAILS_SHELL_EXE") {
+        Ok(path) if windows && Path::new(&path).is_file() => {
+            println!("cargo:rerun-if-changed={path}");
+            format!(
+                "#[cfg_attr(not(windows), allow(dead_code))]\n\
+                 pub const SHELL_EXE: Option<&[u8]> = Some(include_bytes!({path:?}));\n"
+            )
+        }
+        _ => "#[cfg_attr(not(windows), allow(dead_code))]\n\
+              pub const SHELL_EXE: Option<&[u8]> = None;\n"
+            .to_string(),
+    };
+    fs::write(out_dir.join("wails_shell_asset.rs"), shell_source)?;
     Ok(())
 }
