@@ -186,6 +186,26 @@ def test_convertible_bond_bare_codes_use_shanghai_in_python_and_native(number):
     assert native.data[0] == 1
 
 
+@pytest.mark.parametrize(
+    ('number', 'expected'),
+    [
+        ('510300', 'sh510300'),
+        ('588000', 'sh588000'),
+        ('159915', 'sz159915'),
+        ('160105', 'sz160105'),
+        ('430047', 'bj430047'),
+        ('830799', 'bj830799'),
+        ('920001', 'bj920001'),
+    ],
+)
+def test_bare_etf_and_bse_codes_use_inferred_market_in_python_and_native(number, expected):
+    from etdx.protocol.commands.codec import build_command_frame
+    assert normalize_code(number) == expected
+    market_id = {'sz': 0, 'sh': 1, 'bj': 2}[expected[:2]]
+    native = build_command_frame(0x0FC5, {'code': number, 'count': 1}, 1)
+    assert native.data[0] == market_id
+
+
 @pytest.mark.parametrize('number', ['123288', '127089', '128136'])
 def test_convertible_bond_bare_codes_keep_shenzhen(number):
     from etdx.protocol.commands.codec import build_command_frame

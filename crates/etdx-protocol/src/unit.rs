@@ -12,6 +12,9 @@ const PRICING_ETF_PREFIXES: [&str; 8] = ["15", "16", "50", "51", "52", "53", "56
 const MAX_NORMALIZED_ARGUMENT_BYTES: usize = 64;
 const SH_CONVERTIBLE_PREFIXES: [&str; 3] = ["110", "113", "118"];
 const SZ_CONVERTIBLE_PREFIXES: [&str; 3] = ["123", "127", "128"];
+const SH_BOND_PREFIXES: [&str; 9] = [
+    "010", "019", "110", "113", "120", "122", "124", "126", "130",
+];
 
 static SECURITY_DECIMALS: OnceLock<RwLock<HashMap<String, u8>>> = OnceLock::new();
 
@@ -115,25 +118,29 @@ impl NormalizedCode {
 
         let normalized_market = match market {
             Some(explicit) => explicit,
-            None => match number.as_bytes().first().copied() {
-                Some(b'9') if number.starts_with("92") => Market::Beijing,
-                Some(b'1')
-                    if SH_CONVERTIBLE_PREFIXES
+            None => {
+                if number.starts_with("92") {
+                    Market::Beijing
+                } else if number.starts_with(['5', '6', '9'])
+                    || SH_CONVERTIBLE_PREFIXES
                         .iter()
-                        .any(|p| number.starts_with(p)) =>
+                        .any(|prefix| number.starts_with(prefix))
+                    || SH_BOND_PREFIXES
+                        .iter()
+                        .any(|prefix| number.starts_with(prefix))
                 {
                     Market::Shanghai
-                }
-                Some(b'6' | b'9') => Market::Shanghai,
-                Some(b'0' | b'1' | b'2' | b'3') => Market::Shenzhen,
-                Some(b'8') => Market::Beijing,
-                _ => {
+                } else if number.starts_with(['0', '1', '2', '3']) {
+                    Market::Shenzhen
+                } else if number.starts_with(['4', '8']) {
+                    Market::Beijing
+                } else {
                     return Err(ProtocolError::invalid_argument(
                         "code",
                         format!("unable to infer market for code: {value:?}"),
                     ));
                 }
-            },
+            }
         };
 
         Ok(Self {
@@ -878,6 +885,29 @@ mod tests {
             NormalizedCode::parse("sz400001").map(|code| code.full_code()),
             Ok("sz400001".to_owned())
         );
+    }
+
+    #[test]
+    fn bare_codes_infer_etf_and_bse_markets_like_python() -> Result<(), ProtocolError> {
+        for (code, expected) in [
+            ("510300", "sh510300"),
+            ("511360", "sh511360"),
+            ("588000", "sh588000"),
+            ("580000", "sh580000"),
+            ("159915", "sz159915"),
+            ("160105", "sz160105"),
+            ("430047", "bj430047"),
+            ("830799", "bj830799"),
+            ("871981", "bj871981"),
+            ("920001", "bj920001"),
+            ("019547", "sh019547"),
+            ("122000", "sh122000"),
+            ("128043", "sz128043"),
+        ] {
+            assert_eq!(NormalizedCode::parse(code)?.full_code(), expected);
+        }
+        assert!(NormalizedCode::parse("700000").is_err());
+        Ok(())
     }
 
     #[test]
