@@ -130,20 +130,7 @@ def _source_record(path: str, raw: bytes) -> dict:
 
 
 def _git_source(revision: str, path: str) -> bytes:
-    candidates = [path]
-    if path.startswith("src/etdx/"):
-        candidates.append("src/eltdx/" + path[len("src/etdx/"):])
-    for index, candidate in enumerate(candidates):
-        try:
-            raw = subprocess.check_output(("git", "show", f"{revision}:{candidate}"), cwd=ROOT)
-        except subprocess.CalledProcessError:
-            continue
-        if index:
-            text = raw.decode("utf-8")
-            text = text.replace("eltdx", "etdx").replace("ELTDX", "ETDX").replace("Eltdx", "Etdx")
-            raw = text.encode("utf-8")
-        return raw
-    raise RuntimeError(f"cannot read {path!r} at revision {revision}")
+    return subprocess.check_output(("git", "show", f"{revision}:{path}"), cwd=ROOT)
 
 
 def _contract_target_exists(root: Path, reference: str) -> bool:
@@ -634,13 +621,13 @@ def test_python_module_evidence_requires_source_association(tmp_path: Path) -> N
 
 def test_static_python_baseline_matches_authoritative_source_revision() -> None:
     baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
-    assert baseline["source_revision"] == "af471f1adf38757f6aa0188968db8110eb23f6ad"
+    assert baseline["source_revision"] == "53a2106fd7a1322d1163a481bbc528b92a7ea983"
     expected = {}
     for module in baseline["modules"]:
         raw = _git_source(baseline["source_revision"], module["path"])
         expected[module["path"]] = _source_record(module["path"], raw)
         assert _canonical_ast_snapshot(module) == _canonical_ast_snapshot(expected[module["path"]])
-    assert baseline["summary"] == {"modules": 134, "classes": 231, "module_functions": 247, "methods": 724, "annotated_class_fields": 1220}
+    assert baseline["summary"] == {"modules": 134, "classes": 231, "module_functions": 256, "methods": 764, "annotated_class_fields": 1224}
 
 
 def _without_locations(value):
@@ -751,20 +738,67 @@ def test_current_worktree_ast_contract_matches_frozen_snapshot() -> None:
 
 
 def test_sdk_ast_additions_do_not_allow_existing_api_drift() -> None:
-    baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
-    artifact = json.loads(SDK_ADDITIONS.read_text(encoding="utf-8"))
-    module = next(item for item in baseline["modules"] if item["path"] == "src/etdx/api/base.py")
-    current = _source_record(module["path"], (ROOT / module["path"]).read_bytes())
-    approved = artifact["modules"][module["path"]]
-    changed = json.loads(json.dumps(current))
-    constructor = changed["classes"][0]["methods"][0]
-    constructor["parameters"][-1]["default_expr"] = "True"
-    with pytest.raises(AssertionError):
-        _legacy_ast_projection(changed, approved)
-    for mutation in ("import", "function", "alias", "export", "signature"):
+    baseline_module = {
+        "path": "src/etdx/synthetic_additions.py",
+        "imports": [],
+        "functions": [],
+        "classes": [{
+            "name": "Api",
+            "fields": [],
+            "methods": [{
+                "name": "compute",
+                "async": False,
+                "signature": "compute(self, value: int = 1) -> int",
+                "parameters": [
+                    {"name": "self", "kind": "positional_or_keyword", "annotation": None,
+                     "has_default": False, "default_expr": None},
+                    {"name": "value", "kind": "positional_or_keyword", "annotation": "int",
+                     "has_default": True, "default_expr": "1"},
+                ],
+                "returns": "int",
+                "decorators": [],
+            }],
+        }],
+        "aliases": [],
+        "all": None,
+    }
+    added_function = {
+        "name": "added_helper",
+        "async": False,
+        "signature": "added_helper() -> None",
+        "parameters": [],
+        "returns": "None",
+        "decorators": [],
+    }
+    added_method = {
+        "name": "added_method",
+        "async": False,
+        "signature": "added_method(self) -> None",
+        "parameters": [{"name": "self", "kind": "positional_or_keyword", "annotation": None,
+                        "has_default": False, "default_expr": None}],
+        "returns": "None",
+        "decorators": [],
+    }
+    approved = {
+        "imports": [{"source": "sys", "level": 0, "name": "modules", "asname": "_MODULES"}],
+        "functions": [added_function],
+        "methods": {"Api": [added_method]},
+        "all": {"before": None, "after": {"expression": "[\"compute\"]", "literal_names": ["compute"]}},
+    }
+    current = json.loads(json.dumps(baseline_module))
+    current["imports"] = [{"from": "sys", "level": 0, "names": [{"name": "modules", "asname": "_MODULES"}]}]
+    current["functions"] = [dict(added_function)]
+    current["classes"][0]["methods"].append(dict(added_method))
+    current["all"] = {"expression": "[\"compute\"]", "literal_names": ["compute"]}
+
+    assert _legacy_ast_projection(current, approved) == baseline_module
+
+    # Drift in existing bindings/signatures or unapproved public additions is
+    # never hidden by the reviewed-additions projection.
+    for mutation in ("signature", "import", "function", "alias", "export"):
         changed = json.loads(json.dumps(current))
         if mutation == "import":
-            changed["imports"] = changed["imports"][1:]
+            changed["imports"] = []
         elif mutation == "function":
             changed["functions"].append({"name": "unexpected_public_function"})
         elif mutation == "alias":
@@ -773,11 +807,38 @@ def test_sdk_ast_additions_do_not_allow_existing_api_drift() -> None:
             changed["all"] = {"expression": "[]", "literal_names": []}
         else:
             changed["classes"][0]["methods"][0]["returns"] = "object"
-        # Exercise the real projection and comparison: approved additions must
-        # never exempt a module from checking its legacy bindings or API.
         with pytest.raises(AssertionError):
-            assert _legacy_ast_projection(changed, approved) == _legacy_ast_projection(module, {})
+            assert _legacy_ast_projection(changed, approved) == baseline_module
 
+    # The sole approved constructor extension remains an optional trailing
+    # keyword argument; changing its default is rejected.
+    base = json.loads(json.dumps(baseline_module))
+    base["classes"][0]["methods"].append({
+        "name": "__init__",
+        "async": False,
+        "signature": "__init__(self, value: int = 1)",
+        "parameters": [
+            {"name": "self", "kind": "positional_or_keyword", "annotation": None,
+             "has_default": False, "default_expr": None},
+            {"name": "value", "kind": "positional_or_keyword", "annotation": "int",
+             "has_default": True, "default_expr": "1"},
+        ],
+        "returns": None,
+        "decorators": [],
+    })
+    after = json.loads(json.dumps(base["classes"][0]["methods"][-1]))
+    after["parameters"].append({"name": "native_services", "kind": "keyword_only",
+                                "annotation": "bool", "has_default": True, "default_expr": "False"})
+    after["signature"] = "__init__(self, value: int = 1, *, native_services: bool = False)"
+    constructor_current = json.loads(json.dumps(base))
+    constructor_current["classes"][0]["methods"][-1] = json.loads(json.dumps(after))
+    constructor_approved = {"constructors": {"Api": {"before": base["classes"][0]["methods"][-1], "after": after}}}
+    assert _legacy_ast_projection(constructor_current, constructor_approved) == base
+    mutated_after = json.loads(json.dumps(after))
+    mutated_after["parameters"][-1]["default_expr"] = "True"
+    constructor_current["classes"][0]["methods"][-1] = mutated_after
+    with pytest.raises(AssertionError):
+        _legacy_ast_projection(constructor_current, constructor_approved)
 
 def test_runtime_reflection_matches_versioned_artifact() -> None:
     artifact = json.loads(RUNTIME_BASELINE.read_text(encoding="utf-8"))

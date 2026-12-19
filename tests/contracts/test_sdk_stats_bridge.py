@@ -54,14 +54,20 @@ def test_native_stats_line_splitting_gbk_ignore_and_extra_columns_match_original
     assert stats.parse_tdx_stats_archive(payload) == _legacy(payload, monkeypatch)
 
 
-def test_native_stats_duplicate_errors_keep_original_message_and_five_key_limit(monkeypatch):
-    rows = b"\n".join(_line(35, code=str(code)).encode() for code in range(6) for _ in range(2))
-    payload = _zip(rows, _line(21).encode())
-    with pytest.raises(ResourceFormatError) as expected:
-        _legacy(payload, monkeypatch)
-    with pytest.raises(ResourceFormatError) as actual:
-        stats.parse_tdx_stats_archive(payload)
-    assert str(actual.value) == str(expected.value)
+def test_native_stats_duplicate_rows_deduplicate_identical_and_isolate_conflicts():
+    identical = b"\n".join(_line(35, code=str(code)).encode() for code in range(6) for _ in range(2))
+    payload = _zip(identical, _line(21).encode())
+    result = stats.parse_tdx_stats_archive(payload)
+    assert len(result.stat) == 6
+    assert all(row.diagnostic is None for row in result.stat.values())
+    first = _line(35, code="600001", value="1.0")
+    second = _line(35, code="600001", value="2.0")
+    payload = _zip((first + "\n" + second).encode(), _line(21).encode())
+    result = stats.parse_tdx_stats_archive(payload)
+    row = result.stat[(1, "600001")]
+    assert row.diagnostic is not None and "conflicting duplicate rows" in row.diagnostic
+    assert row.beta_60d is None
+    assert result.diagnostics_for(1, "600001") == (row.diagnostic,)
 
 
 def test_native_stats_empty_table_error_precedes_duplicate_errors(monkeypatch):

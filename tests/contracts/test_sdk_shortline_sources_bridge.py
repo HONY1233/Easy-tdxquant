@@ -145,7 +145,7 @@ def test_shortline_indicator_uses_native_composition_with_original_numeric_hooks
     quote = SimpleNamespace(last_price=11.0, open_price=10.0, pre_close_price=10.0,
                             open_amount_yuan=20000.0, amount=100000.0,
                             buy_levels=[SimpleNamespace(price=11.0, volume=1000)])
-    stats = SimpleNamespace(row=lambda *args: (stat, stat2))
+    stats = SimpleNamespace(row=lambda *args: (stat, stat2), diagnostics_for=lambda *args: ())
     monkeypatch.setattr(shortline, "_limit_status", lambda *args: "sealed")
     row = shortline._build_indicator(CODE, quote=quote, security=None,
         recent_daily_bars=[SimpleNamespace(volume_lots=240)] * 5, finance=None,

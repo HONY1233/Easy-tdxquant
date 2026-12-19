@@ -147,7 +147,10 @@ def test_by_code_supports_mapping_and_ignores_none_identity():
 def test_daily_shares_keeps_stats_date_units_sources_and_duplicates(monkeypatch):
     day = date(2024, 6, 3)
     finance = SimpleNamespace(total_shares=100.0, circulating_shares=50.0, updated_date="updated")
-    stats = SimpleNamespace(row=lambda market, code: (SimpleNamespace(free_float_shares_10k=1.23456789), None))
+    stats = SimpleNamespace(
+        row=lambda market, code: (SimpleNamespace(free_float_shares_10k=1.23456789), None),
+        diagnostics_for=lambda market, code: (),
+    )
     client = Client()
     helper = core.HelperApi(client)
     monkeypatch.setattr(core, "_resolve_market_date_context", lambda client:
@@ -173,7 +176,7 @@ def test_daily_shares_explicit_empty_still_resolves_stats_and_all_selection(monk
                         calls.append("context") or SimpleNamespace(target_trade_date=day, previous_trade_date=day))
     monkeypatch.setattr(core, "_validate_stats_resource_dates", lambda *args, **kwargs:
                         calls.append("validate") or day)
-    stats = SimpleNamespace(row=lambda *args: (None, None))
+    stats = SimpleNamespace(row=lambda *args: (None, None), diagnostics_for=lambda *args: ())
     helper._shortline._stats_resource = lambda *args, **kwargs: (calls.append("stats") or stats, False)
     helper._finance_map = lambda codes: calls.append(("finance", tuple(codes))) or {}
     assert helper.daily_share_capital([]).rows == ()
@@ -199,7 +202,9 @@ def test_daily_shares_preserves_numeric_hook_and_second_property_read(monkeypatc
     monkeypatch.setattr(core, "_resolve_market_date_context", lambda client:
                         SimpleNamespace(target_trade_date=day, previous_trade_date=day))
     monkeypatch.setattr(core, "_validate_stats_resource_dates", lambda *args, **kwargs: day)
-    helper._shortline._stats_resource = lambda *args, **kwargs: (SimpleNamespace(row=lambda *args: (Stat(), None)), False)
+    helper._shortline._stats_resource = lambda *args, **kwargs: (
+        SimpleNamespace(row=lambda *args: (Stat(), None), diagnostics_for=lambda *args: ()), False
+    )
     helper._finance_map = lambda codes: {}
     monkeypatch.setattr(core, "_float", lambda value: "hook")
     result = helper.daily_share_capital([CODE])
