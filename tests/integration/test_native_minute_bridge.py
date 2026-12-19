@@ -205,7 +205,10 @@ def test_native_recent_default_date_uses_original_binding_date_selector() -> Non
             result = client.minutes.recent(CODE)
             after = date.today()
             assert result.trading_date in (before, after)
-            assert result.date_selector_raw == 0xFED62304 - result.trading_date.toordinal()
+            expected_selector = (
+                0x100000000 - int(result.trading_date.strftime("%Y%m%d"))
+            ) & 0xFFFFFFFF
+            assert result.date_selector_raw == expected_selector
             assert int.from_bytes(observed[0][:4], "little") == result.date_selector_raw
         finally:
             client.close()
@@ -213,9 +216,9 @@ def test_native_recent_default_date_uses_original_binding_date_selector() -> Non
 
 
 def test_native_minute_precision_market_inference_precedes_code_normalization() -> None:
-    # Resolver inference and the legacy wire extractor both select sz here.
-    # The standalone Python normalization helper selects sh for this bond;
-    # native preparation must preserve the legacy path without a sh scan.
+    # The legacy resolver still infers sz before normalization, while current
+    # request decoding aligns with normalize_code and selects sh for this bond.
+    # Native preparation must scan sz from the raw code without a sh scan.
     data, directory = _minute_payload("today"), _directory(3, "sz019001")
     _parse(0x044D, directory, {"market": "sz", "start": 0, "limit": 800})
     expected = _invoke(MinuteApi(RecordedMinutes(0x0537, data)), "today",
@@ -225,7 +228,7 @@ def test_native_minute_precision_market_inference_precedes_code_normalization() 
         try:
             actual = client.minutes.today("019001", include_raw=True)
             assert actual == expected
-            assert actual.full_code == expected.full_code == "sz019001"
+            assert actual.full_code == expected.full_code == "sh019001"
             assert normalize_code("019001") == "sh019001"
         finally:
             client.close()

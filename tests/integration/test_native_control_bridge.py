@@ -139,7 +139,8 @@ def test_native_company_matches_original_gbk_byte_ranges_and_explicit_market(tra
             if method == "content":
                 assert actual == "深市"
             else:
-                assert actual[0].name == "AB"
+                # Fixed-width GBK fields stop at the first NUL byte.
+                assert actual[0].name == "A"
                 assert actual[0].start == 0xFFFFFFFF and actual[0].length == 3
                 assert actual[1].name == "深市"
         finally:
