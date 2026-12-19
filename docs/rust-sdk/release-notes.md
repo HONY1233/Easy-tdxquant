@@ -1,6 +1,6 @@
 # Rust SDK 候选能力说明
 
-本页描述候选能力和已知限制。当前 Python 与 Rust 统一测试版见 [v3.4.0-beta.1 发布说明](../releases/v3.4.0-beta.1.md)。历史验证记录按候选提交保存在 [统一验证](unified-validation.md)。
+本页描述当前能力和已知限制。当前 Python 与 Rust 统一版本见 [v3.3.8 发布说明](../releases/v3.3.8.md)。历史验证记录按候选提交保存在 [统一验证](unified-validation.md)。
 
 ## 新增独立 Rust 产品
 

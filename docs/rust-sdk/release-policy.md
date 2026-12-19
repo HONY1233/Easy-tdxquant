@@ -1,13 +1,13 @@
 # Rust SDK 与 Python 版本、打包及发布政策
 
-etdx 每次用同一个 Git 标签发布 Rust 与 Python 包。`v3.4.0-beta.1` 对应 Cargo 的 `3.4.0-beta.1` 和 PyPI 的 `3.4.0b1`；正式版本号直接一致。本仓库为自用分支，默认只把制品发布到 GitHub Release，公开注册表发布需显式开启（见下文）。原 `0.1.0` Rust 源码测试版和 `3.3.5` wheel 候选的历史记录见[统一验证](unified-validation.md)。
+etdx 每次用同一个 Git 标签发布 Rust 与 Python 包。当前版本 `v3.3.8` 对应 Cargo 的 `3.3.8` 和 PyPI 的 `3.3.8`；预发布时仍按 PEP 440 映射版本号。本仓库为自用分支，默认只把制品发布到 GitHub Release，公开注册表发布需显式开启（见下文）。原 `0.1.0` Rust 源码测试版和 `3.3.5` wheel 候选的历史记录见[统一验证](unified-validation.md)。
 
 | 产品或组件 | 候选版本 | 依赖关系与安装 |
 | --- | --- | --- |
-| Rust 业务 SDK `etdx` | `3.4.0-beta.1` | 用户通过 Cargo 消费；不依赖 Python |
-| `etdx-protocol` / `etdx-runtime` | `3.4.0-beta.1` | Cargo 自动解析 SDK 精确依赖的下层包 |
-| Python wheel/sdist `etdx` | `3.4.0b1` | 已编译的共享 Rust 核心封入 wheel |
-| `etdx-python` Cargo 绑定包 | `3.4.0-beta.1`，`publish=false` | 仅用于 maturin 构建 Python 包 |
+| Rust 业务 SDK `etdx` | `3.3.8` | 用户通过 Cargo 消费；不依赖 Python |
+| `etdx-protocol` / `etdx-runtime` | `3.3.8` | Cargo 自动解析 SDK 精确依赖的下层包 |
+| Python wheel/sdist `easy-tdxquant` | `3.3.8` | 已编译的共享 Rust 核心封入 wheel |
+| `etdx-python` Cargo 绑定包 | `3.3.8`，`publish=false` | 仅用于 maturin 构建 Python 包 |
 
 内部依赖同时写 path 和精确 version：path 用于开发，归档使用注册表版本。主项目版本由 Cargo workspace 管理；升版同步更新精确依赖和锁文件。测试版是用户主动选装的版本。Python 的公开用法按原兼容合同维护，`__python_compat` 是绑定实现细节。
 

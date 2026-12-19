@@ -82,6 +82,8 @@ exclude = [
   { path = "**/__pycache__/**", format = ["sdist", "wheel"] },
   { path = "**/*.pyc", format = ["sdist", "wheel"] },
   { path = "**/*.pyo", format = ["sdist", "wheel"] },
+  { path = "crates/etdx-console/web-src/node_modules/**", format = "sdist" },
+  { path = "crates/etdx-console/web-src/dist/**", format = "sdist" },
 ]
 
 [tool.pytest.ini_options]

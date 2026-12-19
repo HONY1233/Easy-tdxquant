@@ -23,3 +23,12 @@ def test_release_archives_reject_sdist_and_wheel_bytecode() -> None:
     assert '"__pycache__" in member.parts' in wheels
     assert 'member.suffix in {".pyc", ".pyo"}' in wheels
     assert "importlib.metadata.files" not in installed
+
+def test_maturin_excludes_frontend_build_artifacts_from_sdist() -> None:
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    for pattern in (
+        "crates/etdx-console/web-src/node_modules/**",
+        "crates/etdx-console/web-src/dist/**",
+    ):
+        assert f'{{ path = "{pattern}", format = "sdist" }}' in pyproject
+

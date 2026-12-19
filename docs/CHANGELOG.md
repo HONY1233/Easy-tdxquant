@@ -1,5 +1,7 @@
 # 变更记录
 
+> 说明：v3.4.0–v3.6.0 为本分支早期本地开发版本记录；当前发布版本线已统一锁定为 v3.3.8（与上游主分支同步）。
+
 ## v3.3.8
 
 - 项目更名：Python 分发包改为 `easy-tdxquant`，导入名改为 `etdx`，Rust crate 与命令行入口统一使用 `etdx` 前缀；仓库与文档站地址同步更新。
@@ -12,6 +14,7 @@
 - 修复取消与 Slot 迟到状态转换竞态：取消登记后精确匹配终态退休 wire 的迟到 Transition/首次 wire 发布前取消不再升级为引擎 fatal，转由正常终态退休清理。
 - 修复裸 ETF/LOF 与北交所代码在 native 单代码路径无法推断市场的问题，Rust 归一化规则与 Python 对齐（5xxxxx 沪市基金、4xxxxx 北交所、沪市债券段优先）。
 - 同步上游 Rust API 逐接口文档与 Python/Rust 接口目录切换，补齐 v3.3.6 / v3.3.7 发布说明，并同步发布 CI 优化与赞助方信息。
+- 打包修复：sdist 排除 `crates/etdx-console/web-src/node_modules/**` 与 `dist/**`，避免前端开发依赖被打入源码包。
 
 ## v3.6.0
 
