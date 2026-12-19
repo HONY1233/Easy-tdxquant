@@ -1,6 +1,6 @@
 # etdx Windows 桌面（Wails v3）优化落地计划
 
-> 状态：实施中（W0、W1、W2、W3.1、W3.2、W5.1、W5.2、W5.5、W6.1、W6.2、W6.5 已完成并验证；W4/W5.3–W5.4/W6.3–W6.4 待实施或决策）
+> 状态：实施中（W0、W1、W2、W3.1、W3.2、W4、W5.1、W5.2、W5.5、W6.1、W6.2、W6.5 已完成并验证；W5.3–W5.4/W6.3–W6.4 待实施或决策）
 > 日期：2026-12-19
 > 基线：分支 `feat/easy-tdxquant-3.3.8`，提交 `498bd03`
 > 范围：Windows 单文件 EXE、Wails v3 Go 外壳、内嵌 WebView2 运行时、启动与进程生命周期、缓存与安全、Windows CI/发布工程
@@ -14,7 +14,8 @@
 - 2026-12-19：新增冒烟观察点：冷启动 WebView2 环境创建耗时可达约 11 秒，Go 冒烟探针超时从 12 秒调整为 25 秒（Rust 探针上限仍为 45 秒）；W2.2 stdin 管道在 Rust `Child::wait` 前保持打开的回归修复见 `70266b1`。最新 `publish.yml` dry-run run `50452856371` success，内嵌运行时 `158.0.4370.61-full` 冒烟仍通过，单文件 EXE 462,608,896 字节（比此前 +1.46 MB，主要追溯到 Wails 事件监听/窗口事件引用；Go 外壳当前 11,975,168 字节，console UI 501.4 KB）。
 - 2026-12-19：W5.2 增加 Go 外壳构建/测试命令一致性测试约束；W6.1/W6.2/W6.5 基线完成：完整 EXE `462,608,896` 字节、非内嵌 WebView2 版本 `39,311,872` 字节、WebView2 payload `787.0 MB` raw -> `376.4 MB` zip（`394,714,829` 字节，61 entries，deflate level 6）、Wails 外壳 `11,975,168` 字节、console UI `501.4 KB`；启动实测窗口显示 `685ms` vs 控制台就绪 `8722ms`。压缩试验：deflate level 9 为 `393,594,558` 字节（仅省 1.1 MB，耗时 54.6s），决定保留 level 6。
 - 2026-12-19：W5.5 完成：本地打包脚本在嵌入前校验 payload zip CRC 与条目数并输出 `payload sha256=...`，`publish.yml` 同步输出 PowerShell `Get-FileHash` SHA-256；评估决定保留官方 Action major tag（避免无自动化更新的长期过期风险，采购/审计约束变化时再统一固定 SHA）。`publish.yml` dry-run run `50455388659`（提交 `3e2bafd`）success：记录 `staged 158.0.4370.61: 818.2 MB raw -> 403.6 MB zip`、`payload sha256=86591256ff9f431e220ebb16a34ab5d10afd2b7ce58d9ebaa385d63d45eb7062`、`WEBVIEW2_CAPS pdf=1 widevine=1`、`GUI_SMOKE_OK`，产物 `462,608,896` 字节；release/registry jobs skipped。
-- 尚未执行：W4 单实例激活（可选）、W5.3 缓存（`actions/setup-go@v5` 已启用 Go 模块/构建缓存；Rust 缓存需新增第三方 Action，待授权）、W5.4 代码签名（需证书）、W6.3 Rust profile（本机无 cargo-xwin，暂不修改默认 profile）、W6.4 官方 Lite 发行物（待产品决策）。
+- 2026-12-19：W4 单实例窗口激活完成（提交 `2f70b5f`）：采用 Wails v3 内置 `SingleInstance`（按数据目录哈希隔离 `UniqueID`，第二实例通知后退出，首实例 `Show`/`Restore`/`Focus` 已有窗口；`--smoke` 不参与锁）。`windows-unified-exe.yml` run `50458537913` success，新增双开检查记录 `single-instance: GUI_TIMING shell_activated=9671ms`，第二次启动退出码 0，且 `etdx-wails-shell` 始终只有 1 个。
+- 尚未执行：W5.3 缓存（`actions/setup-go@v5` 已启用 Go 模块/构建缓存；Rust 缓存需新增第三方 Action，待授权）、W5.4 代码签名（需证书）、W6.3 Rust profile（本机无 cargo-xwin，暂不修改默认 profile）、W6.4 官方 Lite 发行物（待产品决策）。
 
 ## 1. 背景与现状
 
