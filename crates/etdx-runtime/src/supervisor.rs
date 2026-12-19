@@ -890,6 +890,17 @@ impl Supervisor {
         true
     }
 
+    /// A cancellation can linearize before a Slot publishes its next wire
+    /// transition. Only an exact terminal-retiring wire may report that late
+    /// boundary; retry retirements and foreign wires remain stale errors.
+    pub(crate) fn accepts_late_terminal_transition(&self, identity: RequestWireIdentity) -> bool {
+        self.state == EngineState::Running
+            && !self
+                .lifecycle_retirements
+                .contains_key(&identity.request_id)
+            && self.requests.validate_terminal_retirement(identity)
+    }
+
     pub fn finish_retry_retirement(
         &mut self,
         acknowledgement: ReconnectAck,

@@ -4172,6 +4172,11 @@ impl RuntimeCore {
                 wire,
                 reply,
             } => {
+                let cancellation_pending = self.cancel_confirmations.contains_key(&request_id);
+                let was_unbound = self
+                    .pending
+                    .get(&request_id)
+                    .is_some_and(|pending| pending.wire.is_none());
                 let result = self
                     .supervisor
                     .transition_request(request_id, state, Some(wire));
@@ -4179,9 +4184,46 @@ impl RuntimeCore {
                     if let Some(pending) = self.pending.get_mut(&request_id) {
                         pending.wire = Some(wire);
                     }
+                    if cancellation_pending && was_unbound {
+                        // Cancellation was linearized before this first wire
+                        // identity was published. Adopt the late transition
+                        // into a terminal retirement for the exact wire and
+                        // interrupt the Slot instead of escalating to fatal.
+                        let error = RuntimeError::connection_closed("request cancelled by caller")
+                            .with_context("request_id", request_id.get().to_string());
+                        if !self.supervisor.cancel_retiring_request(wire) {
+                            return Err(RuntimeError::internal(
+                                "late cancelled transition retirement was stale",
+                            ));
+                        }
+                        let plan = match self
+                            .pending
+                            .get(&request_id)
+                            .and_then(|pending| pending.pin)
+                        {
+                            Some(pin) => RetirementPlan::PinnedTerminal {
+                                pin,
+                                kind: TerminalKind::Cancelled,
+                                error,
+                            },
+                            None => RetirementPlan::Terminal {
+                                kind: TerminalKind::Cancelled,
+                                error,
+                            },
+                        };
+                        self.retirements.insert(request_id, plan);
+                        let _ = reply.send(Err(RuntimeError::connection_closed(
+                            "request cancelled before wire boundary",
+                        )));
+                        return Ok(());
+                    }
                 }
                 let _ = reply.send(result.clone());
-                if self.closing && result.is_err() {
+                if result.is_ok()
+                    || self.closing
+                    || (self.retirements.contains_key(&request_id)
+                        && self.supervisor.accepts_late_terminal_transition(wire))
+                {
                     Ok(())
                 } else {
                     result
@@ -7554,6 +7596,212 @@ mod tests {
             assert!(core.retirements.is_empty());
             assert!(!core.closing);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn late_transition_after_cancel_retirement_is_not_fatal() -> Result<(), RuntimeError> {
+        for exact in [true, false] {
+            let request_id = RequestId::new(240)?;
+            let (mut core, runtime, _reservation_result) = pin_reservation_runtime(request_id)?;
+            let reserved = core
+                .pin_reservations
+                .remove(&request_id)
+                .expect("reservation");
+            let admission = reserved.admission;
+            let receiver = track_operation_request(&mut core, admission, None);
+            let now = std::time::Instant::now();
+            let attempt = core.supervisor.begin_request_attempt(request_id, now)?;
+            let generation = crate::slot::GenerationId::new(1)?;
+            let wire = crate::request::RequestWireIdentity {
+                engine_epoch: attempt.engine_epoch,
+                request_id,
+                lease_id: attempt.lease_id,
+                slot_id: attempt.slot_id,
+                generation: Some(generation),
+                message: Some(crate::slot::MessageIdentity::new(1, 0x044e)?),
+            };
+            core.supervisor.transition_request(
+                request_id,
+                crate::request::RequestState::Sending,
+                Some(wire),
+            )?;
+            core.pending.get_mut(&request_id).expect("pending").wire = Some(wire);
+            let root = RuntimeError::connection_closed("cancel winner");
+            assert!(matches!(
+                core.supervisor.begin_retry(wire, root.clone(), false, now),
+                Some(crate::request::RetryDecision::RetireThenTerminal(_))
+            ));
+            core.retirements.insert(
+                request_id,
+                super::RetirementPlan::Terminal {
+                    kind: crate::request::TerminalKind::Cancelled,
+                    error: root,
+                },
+            );
+            let reported = if exact {
+                wire
+            } else {
+                crate::request::RequestWireIdentity {
+                    generation: Some(crate::slot::GenerationId::new(9)?),
+                    ..wire
+                }
+            };
+            let (reply, received) = tokio::sync::oneshot::channel();
+            let handled = runtime.block_on(core.handle_slot_event(super::SlotEvent::Transition {
+                request_id,
+                state: crate::request::RequestState::WaitingResponse,
+                wire: reported,
+                reply,
+            }));
+            let replied = runtime.block_on(received).expect("transition reply");
+            if exact {
+                handled?;
+                assert!(replied.is_err(), "Slot must still interrupt and retire");
+            } else {
+                assert!(handled.is_err(), "foreign wire must stay fatal");
+                assert!(replied.is_err());
+            }
+            runtime.block_on(core.handle_retired(crate::slot::ReconnectAck {
+                engine_epoch: wire.engine_epoch,
+                slot_id: wire.slot_id,
+                request_id,
+                retired_generation: generation,
+                next_generation: crate::slot::GenerationId::new(2)?,
+                next_endpoint_index: 0,
+                endpoints_remaining_in_attempt: 1,
+            }))?;
+            let error = receiver
+                .try_recv()
+                .expect("cancelled request terminal")
+                .expect_err("cancel wins");
+            assert!(error.to_string().contains("cancel winner"));
+            assert!(core.pending.is_empty());
+            assert!(core.retirements.is_empty());
+            assert!(!core.closing);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cancellation_before_first_transition_adopts_late_wire_retirement() -> Result<(), RuntimeError>
+    {
+        let request_id = RequestId::new(250)?;
+        let (mut core, runtime, _reservation_result) = pin_reservation_runtime(request_id)?;
+        let reserved = core
+            .pin_reservations
+            .remove(&request_id)
+            .expect("reservation");
+        let admission = reserved.admission;
+        let receiver = track_operation_request(&mut core, admission, None);
+        core.pending
+            .get_mut(&request_id)
+            .expect("pending")
+            .dispatched = true;
+        let confirmation = Arc::new(super::Completion::new());
+        core.cancel_confirmations
+            .insert(request_id, Arc::clone(&confirmation));
+        let now = std::time::Instant::now();
+        let attempt = core.supervisor.begin_request_attempt(request_id, now)?;
+        let generation = crate::slot::GenerationId::new(1)?;
+        let wire = crate::request::RequestWireIdentity {
+            engine_epoch: attempt.engine_epoch,
+            request_id,
+            lease_id: attempt.lease_id,
+            slot_id: attempt.slot_id,
+            generation: Some(generation),
+            message: Some(crate::slot::MessageIdentity::new(1, 0x044e)?),
+        };
+        let (reply, received) = tokio::sync::oneshot::channel();
+        runtime.block_on(core.handle_slot_event(super::SlotEvent::Transition {
+            request_id,
+            state: crate::request::RequestState::Sending,
+            wire,
+            reply,
+        }))?;
+        let replied = runtime.block_on(received).expect("transition reply");
+        assert!(replied.is_err(), "Slot must interrupt instead of sending");
+        assert!(matches!(
+            core.retirements.get(&request_id),
+            Some(super::RetirementPlan::Terminal {
+                kind: crate::request::TerminalKind::Cancelled,
+                ..
+            })
+        ));
+        assert!(confirmation.wait(Duration::ZERO)?.is_none());
+        runtime.block_on(core.handle_retired(crate::slot::ReconnectAck {
+            engine_epoch: wire.engine_epoch,
+            slot_id: wire.slot_id,
+            request_id,
+            retired_generation: generation,
+            next_generation: crate::slot::GenerationId::new(2)?,
+            next_endpoint_index: 0,
+            endpoints_remaining_in_attempt: 1,
+        }))?;
+        let error = receiver
+            .try_recv()
+            .expect("cancelled request terminal")
+            .expect_err("cancel wins");
+        assert!(error.to_string().contains("cancelled by caller"));
+        assert_eq!(confirmation.wait(Duration::ZERO)?, Some(Ok(())));
+        assert!(core.pending.is_empty());
+        assert!(core.retirements.is_empty());
+        assert!(!core.closing);
+        Ok(())
+    }
+
+    #[test]
+    fn late_transition_during_retry_retirement_remains_fatal() -> Result<(), RuntimeError> {
+        let request_id = RequestId::new(260)?;
+        let (mut core, runtime, _reservation_result) = pin_reservation_runtime(request_id)?;
+        let reserved = core
+            .pin_reservations
+            .remove(&request_id)
+            .expect("reservation");
+        let admission = reserved.admission;
+        let _receiver = track_operation_request(&mut core, admission, None);
+        let now = std::time::Instant::now();
+        let attempt = core.supervisor.begin_request_attempt(request_id, now)?;
+        let wire = crate::request::RequestWireIdentity {
+            engine_epoch: attempt.engine_epoch,
+            request_id,
+            lease_id: attempt.lease_id,
+            slot_id: attempt.slot_id,
+            generation: Some(crate::slot::GenerationId::new(1)?),
+            message: Some(crate::slot::MessageIdentity::new(1, 0x044e)?),
+        };
+        core.supervisor.transition_request(
+            request_id,
+            crate::request::RequestState::Sending,
+            Some(wire),
+        )?;
+        core.pending.get_mut(&request_id).expect("pending").wire = Some(wire);
+        assert!(matches!(
+            core.supervisor.begin_retry(
+                wire,
+                RuntimeError::connection_closed("retryable failure"),
+                true,
+                now
+            ),
+            Some(crate::request::RetryDecision::Retire(_))
+        ));
+        core.retirements
+            .insert(request_id, super::RetirementPlan::Retry);
+        let (reply, received) = tokio::sync::oneshot::channel();
+        let handled = runtime.block_on(core.handle_slot_event(super::SlotEvent::Transition {
+            request_id,
+            state: crate::request::RequestState::WaitingResponse,
+            wire,
+            reply,
+        }));
+        assert!(
+            handled.is_err(),
+            "retry retirement must not accept late wire"
+        );
+        assert!(runtime
+            .block_on(received)
+            .expect("transition reply")
+            .is_err());
         Ok(())
     }
 
