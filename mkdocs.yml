@@ -191,6 +191,7 @@ nav:
   - 工程参考:
       - 架构: ARCHITECTURE.md
       - 线程层扩容方案: THREADING_SCALE_PLAN.md
+      - Windows 桌面（Wails v3）优化落地计划: WINDOWS_DESKTOP_OPTIMIZATION_PLAN.md
       - 架构决策记录:
           - 总览: adr/README.md
           - 0001 扩展 Native Engine 到 160 条以上 TCP 连接: adr/0001-scale-native-engine.md
