@@ -52,12 +52,11 @@ pub fn run() -> io::Result<()> {
     let _ = consolex::detach();
 
     let db_path = data_dir().join("console.db");
-    let (port, ready) = match pick_port(&db_path) {
+    let smoke = std::env::var_os("ETDX_GUI_SMOKE").is_some();
+    let (port, reused) = match pick_port(&db_path) {
         Startup::Start(port) => {
             start_console(port);
-            let ready = wait_for_health(port);
-            timing.mark("console_ready");
-            (port, ready)
+            (port, false)
         }
         Startup::Reuse(port) => {
             // Another process already serves this data directory. A second
@@ -71,7 +70,22 @@ pub fn run() -> io::Result<()> {
         }
     };
     let url = format!("http://127.0.0.1:{port}/");
-    let smoke = std::env::var_os("ETDX_GUI_SMOKE").is_some();
+    let wait_for_console = !smoke && !reused;
+    // Smoke must know the console is ready before spawning so the probe
+    // contract stays unchanged. A normal window opens immediately and lets the
+    // Wails shell show a loading page while the console warms its gateway pool
+    // and binds the listener.
+    let ready = if smoke && !reused {
+        let ready = wait_for_health(port);
+        timing.mark(if ready {
+            "console_ready"
+        } else {
+            "console_timeout"
+        });
+        ready
+    } else {
+        true
+    };
 
     // Prefer the runtime packed into this executable so a clean Windows install
     // needs nothing else. Falls back to the system runtime for developer builds.
@@ -114,6 +128,9 @@ pub fn run() -> io::Result<()> {
     }
     if smoke {
         command.arg("--smoke");
+    }
+    if wait_for_console {
+        command.arg("--wait");
     }
     if !ready {
         command.arg("--error");

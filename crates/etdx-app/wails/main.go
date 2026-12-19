@@ -9,11 +9,33 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
+
+const (
+	consoleStartupTimeout = 30 * time.Second
+	consolePollInterval   = 200 * time.Millisecond
+)
+
+const loadingConsoleHTML = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>etdx 控制台</title>
+<style>
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f5f6f8;color:#1f2329;margin:0;padding:48px}
+main{max-width:640px;margin:0 auto;background:#fff;border:1px solid #e5e6eb;border-radius:12px;padding:32px;text-align:center}
+h1{font-size:20px;margin:0 0 12px}
+p{line-height:1.7;margin:8px 0;color:#4e5969}
+.spinner{width:28px;height:28px;margin:24px auto 0;border:3px solid #e5e6eb;border-top-color:#1664ff;border-radius:50%;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+</style></head>
+<body><main>
+<h1>正在启动 etdx 控制台</h1>
+<p>首次启动会解压运行时并预热行情连接，请稍候…</p>
+<div class="spinner"></div>
+</main></body></html>`
 
 const failedConsoleHTML = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>etdx 控制台</title>
@@ -108,10 +130,55 @@ func timingEnabled() bool {
 	return os.Getenv("ETDX_GUI_TIMING") != ""
 }
 
+func healthEndpoint(targetURL string) string {
+	return strings.TrimRight(targetURL, "/") + "/api/health"
+}
+
+func consoleHealthy(client *http.Client, endpoint string) bool {
+	response, err := client.Get(endpoint)
+	if err != nil {
+		return false
+	}
+	_, _ = io.Copy(io.Discard, response.Body)
+	_ = response.Body.Close()
+	return response.StatusCode == http.StatusOK
+}
+
+func waitForConsoleReady(
+	stop <-chan struct{},
+	client *http.Client,
+	endpoint string,
+	timeout time.Duration,
+	interval time.Duration,
+) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		select {
+		case <-stop:
+			return false
+		default:
+		}
+		if consoleHealthy(client, endpoint) {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-stop:
+			timer.Stop()
+			return false
+		case <-timer.C:
+		}
+	}
+}
+
 func main() {
 	started := time.Now()
 	targetURL := flag.String("url", "", "console URL to display")
 	smoke := flag.Bool("smoke", false, "run the embedded capability probe and exit")
+	waitForConsole := flag.Bool("wait", false, "show a loading page until the console URL is healthy")
 	errorMode := flag.Bool("error", false, "show the failed-console page")
 	flag.Parse()
 
@@ -119,6 +186,12 @@ func main() {
 	userDataPath := webviewUserDataDir()
 	if userDataPath != "" {
 		_ = os.MkdirAll(userDataPath, 0o755)
+	}
+
+	stop := make(chan struct{})
+	var stopOnce sync.Once
+	stopPolling := func() {
+		stopOnce.Do(func() { close(stop) })
 	}
 
 	app := application.New(application.Options{
@@ -132,7 +205,10 @@ func main() {
 			Handler: smokeAssetHandler(*smoke),
 		},
 	})
-	watchParent(os.Stdin, os.Getenv("ETDX_PARENT_WATCH") != "", app.Quit)
+	watchParent(os.Stdin, os.Getenv("ETDX_PARENT_WATCH") != "", func() {
+		stopPolling()
+		app.Quit()
+	})
 
 	windowOptions := application.WebviewWindowOptions{
 		Title:     "etdx 控制台",
@@ -168,14 +244,52 @@ func main() {
 		if *targetURL == "" {
 			log.Fatal("--url is required")
 		}
-		windowOptions.URL = *targetURL
+		if *waitForConsole {
+			windowOptions.HTML = loadingConsoleHTML
+		} else {
+			windowOptions.URL = *targetURL
+		}
 	}
 
 	window := app.Window.NewWithOptions(windowOptions)
-	if timingEnabled() {
+	window.OnWindowEvent(events.Common.WindowClosing, func(_ *application.WindowEvent) {
+		stopPolling()
+	})
+	timing := timingEnabled()
+	if timing {
 		window.OnWindowEvent(events.Common.WindowShow, func(_ *application.WindowEvent) {
 			fmt.Printf("GUI_TIMING shell_window_show=%dms\n", time.Since(started).Milliseconds())
 		})
+	}
+	if *waitForConsole && !*smoke && !*errorMode {
+		go func() {
+			ready := waitForConsoleReady(
+				stop,
+				&http.Client{Timeout: 2 * time.Second},
+				healthEndpoint(*targetURL),
+				consoleStartupTimeout,
+				consolePollInterval,
+			)
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if ready {
+				if timing {
+					fmt.Printf("GUI_TIMING shell_console_ready=%dms\n", time.Since(started).Milliseconds())
+				}
+				window.SetURL(*targetURL)
+				if timing {
+					fmt.Printf("GUI_TIMING shell_navigated=%dms\n", time.Since(started).Milliseconds())
+				}
+				return
+			}
+			if timing {
+				fmt.Printf("GUI_TIMING shell_console_timeout=%dms\n", time.Since(started).Milliseconds())
+			}
+			window.SetHTML(failedConsoleHTML)
+		}()
 	}
 
 	if err := app.Run(); err != nil {

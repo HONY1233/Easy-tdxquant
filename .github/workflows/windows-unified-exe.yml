@@ -123,6 +123,47 @@ jobs:
           }
           "GUI smoke: $($out.Trim())"
 
+      - name: Smoke early window startup and parent watchdog
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD "target\x86_64-pc-windows-msvc\release\etdx.exe"
+          $dir = Join-Path $env:RUNNER_TEMP 'etdx-early-window'
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          $out = Join-Path $dir 'stdout.log'
+          $err = Join-Path $dir 'stderr.log'
+          Remove-Item $out, $err -ErrorAction SilentlyContinue
+          $env:ETDX_DATA_DIR = $dir
+          $env:ETDX_GUI_TIMING = '1'
+          $proc = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err
+          try {
+            $deadline = (Get-Date).AddSeconds(60)
+            $stdout = ''
+            do {
+              Start-Sleep -Milliseconds 500
+              if (Test-Path $out) { try { $stdout = Get-Content -Raw $out } catch {} }
+            } until ((($stdout -match 'GUI_TIMING shell_console_ready=') -and ($stdout -match 'GUI_TIMING shell_window_show=')) -or ((Get-Date) -gt $deadline) -or $proc.HasExited)
+            $stderr = if (Test-Path $err) { Get-Content -Raw $err } else { '' }
+            if ($stdout -notmatch 'GUI_TIMING shell_window_show=' -or $stdout -notmatch 'GUI_TIMING shell_console_ready=') {
+              throw "early window timing missing: stdout=$stdout stderr=$stderr"
+            }
+            $stdout -split "`r?`n" | Where-Object { $_ -match 'GUI_TIMING' } | ForEach-Object { "GUI timing: $_" }
+            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+            $deadline = (Get-Date).AddSeconds(10)
+            while ((Get-Date) -lt $deadline) {
+              if (-not (Get-Process -Name etdx-wails-shell -ErrorAction SilentlyContinue)) { break }
+              Start-Sleep -Milliseconds 250
+            }
+            if (Get-Process -Name etdx-wails-shell -ErrorAction SilentlyContinue) {
+              throw "Wails shell did not exit after the parent process was killed"
+            }
+          }
+          finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+            Get-Process -Name etdx-wails-shell -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Remove-Item Env:\ETDX_DATA_DIR -ErrorAction SilentlyContinue
+            Remove-Item Env:\ETDX_GUI_TIMING -ErrorAction SilentlyContinue
+          }
+
       # Portable mode and the backup/restore endpoints only exist inside the
       # packaged EXE, so they are exercised here against the real console
       # server rather than in a unit test.

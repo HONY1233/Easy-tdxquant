@@ -256,6 +256,9 @@ def test_windows_build_embeds_the_wails_v3_shell() -> None:
     assert "go test" in workflow and "go test" in publish
     assert "Get-Process -Name etdx-wails-shell" in workflow
     assert "Get-Process -Name etdx-wails-shell" in publish
+    assert "Smoke early window startup and parent watchdog" in workflow
+    assert "GUI_TIMING shell_window_show=" in workflow
+    assert "GUI_TIMING shell_console_ready=" in workflow
     assert "actions/setup-go" in workflow and "actions/setup-go" in publish
     assert "ETDX_WAILS_SHELL_EXE" in workflow and "ETDX_WAILS_SHELL_EXE" in publish
     assert "Command::new(&shell)" in rust_gui

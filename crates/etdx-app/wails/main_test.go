@@ -77,6 +77,58 @@ func TestSmokeAssetHandler(t *testing.T) {
 	}
 }
 
+func TestHealthEndpoint(t *testing.T) {
+	if got := healthEndpoint("http://127.0.0.1:8787/"); got != "http://127.0.0.1:8787/api/health" {
+		t.Fatalf("healthEndpoint() = %q", got)
+	}
+	if got := healthEndpoint("http://127.0.0.1:8787"); got != "http://127.0.0.1:8787/api/health" {
+		t.Fatalf("healthEndpoint() = %q", got)
+	}
+}
+
+func TestWaitForConsoleReadySucceedsWhenHealthy(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/health" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	client := &http.Client{Timeout: time.Second}
+	if !waitForConsoleReady(make(chan struct{}), client, healthEndpoint(server.URL), time.Second, 10*time.Millisecond) {
+		t.Fatal("waitForConsoleReady() = false, want true")
+	}
+}
+
+func TestWaitForConsoleReadyTimesOut(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	client := &http.Client{Timeout: time.Second}
+	if waitForConsoleReady(make(chan struct{}), client, healthEndpoint(server.URL), 60*time.Millisecond, 10*time.Millisecond) {
+		t.Fatal("waitForConsoleReady() = true, want timeout")
+	}
+}
+
+func TestWaitForConsoleReadyStopsOnSignal(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	stop := make(chan struct{})
+	close(stop)
+	client := &http.Client{Timeout: time.Second}
+	start := time.Now()
+	if waitForConsoleReady(stop, client, healthEndpoint(server.URL), time.Second, 10*time.Millisecond) {
+		t.Fatal("waitForConsoleReady() = true, want stopped")
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("waitForConsoleReady() took %v after stop signal", elapsed)
+	}
+}
+
 func TestWatchParentQuitsOnEOF(t *testing.T) {
 	reader, writer := io.Pipe()
 	done := make(chan struct{})
