@@ -32,6 +32,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: "1.26.x"
+          cache: true
           cache-dependency-path: crates/etdx-app/wails/go.sum
 
       - name: Validate release tag version
@@ -54,6 +55,12 @@ jobs:
           rustup toolchain install 1.89.0 --profile minimal --component clippy,rustfmt
           rustup default 1.89.0
           rustup target add x86_64-pc-windows-msvc --toolchain 1.89.0
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          shared-key: etdx-windows
 
       - name: Resolve dependency lockfile
         shell: pwsh
@@ -99,11 +106,63 @@ jobs:
           go build -tags production -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o $out .
           if (-not (Test-Path $out)) { throw "Wails shell was not built" }
 
+      - name: Sign Wails desktop shell
+        shell: pwsh
+        env:
+          ETDX_WINDOWS_CERTIFICATE_BASE64: ${{ secrets.ETDX_WINDOWS_CERTIFICATE_BASE64 }}
+          ETDX_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.ETDX_WINDOWS_CERTIFICATE_PASSWORD }}
+          ETDX_WINDOWS_CERT_THUMBPRINT: ${{ vars.ETDX_WINDOWS_CERT_THUMBPRINT }}
+          ETDX_REQUIRE_WINDOWS_SIGNING: "false"
+        run: |
+          & .\scripts\release\sign_windows.ps1 -Paths @("target\wails-shell\etdx-wails-shell.exe")
+
+      - name: Test Windows signing helper with ephemeral certificate
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'etdx-signing-test'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $subject = 'CN=etdx CI signing test'
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $subject -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddHours(1) -KeyExportPolicy Exportable
+          $password = 'etdx-ci-signing-test'
+          $pfx = Join-Path $root 'ci-test.p12'
+          try {
+            $secure = ConvertTo-SecureString -String $password -AsPlainText -Force
+            Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $secure | Out-Null
+            $copy = Join-Path $root 'sign-target.exe'
+            Copy-Item 'target\wails-shell\etdx-wails-shell.exe' $copy
+            $env:ETDX_WINDOWS_CERTIFICATE_BASE64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($pfx))
+            $env:ETDX_WINDOWS_CERTIFICATE_PASSWORD = $password
+            $env:ETDX_WINDOWS_CERT_THUMBPRINT = $cert.Thumbprint
+            & .\scripts\release\sign_windows.ps1 -Paths @($copy) -TimestampUrl '' -AllowUntrusted
+            $sig = Get-AuthenticodeSignature -FilePath $copy
+            if (-not $sig.SignerCertificate -or $sig.SignerCertificate.Subject -ne $subject) {
+              throw "unexpected signer: $($sig.SignerCertificate.Subject) status=$($sig.Status)"
+            }
+            "signing helper test: status=$($sig.Status) subject=$($sig.SignerCertificate.Subject)"
+          }
+          finally {
+            Remove-Item Env:\ETDX_WINDOWS_CERTIFICATE_BASE64, Env:\ETDX_WINDOWS_CERTIFICATE_PASSWORD, Env:\ETDX_WINDOWS_CERT_THUMBPRINT -ErrorAction SilentlyContinue
+            if (Test-Path $pfx) { Remove-Item -Force $pfx }
+            if ($cert) { Remove-Item -Path "Cert:\CurrentUser\My\$($cert.Thumbprint)" -Force -ErrorAction SilentlyContinue }
+            Remove-Item -Path $root -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Build single static EXE
         shell: pwsh
         env:
           ETDX_WAILS_SHELL_EXE: ${{ github.workspace }}/target/wails-shell/etdx-wails-shell.exe
         run: cargo build --locked --release --target x86_64-pc-windows-msvc -p etdx-app --bin etdx
+
+      - name: Sign single static EXE
+        shell: pwsh
+        env:
+          ETDX_WINDOWS_CERTIFICATE_BASE64: ${{ secrets.ETDX_WINDOWS_CERTIFICATE_BASE64 }}
+          ETDX_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.ETDX_WINDOWS_CERTIFICATE_PASSWORD }}
+          ETDX_WINDOWS_CERT_THUMBPRINT: ${{ vars.ETDX_WINDOWS_CERT_THUMBPRINT }}
+          ETDX_REQUIRE_WINDOWS_SIGNING: "false"
+        run: |
+          & .\scripts\release\sign_windows.ps1 -Paths @("target\x86_64-pc-windows-msvc\release\etdx.exe")
 
       - name: Smoke test embedded console, WebView2 and media support
         shell: pwsh

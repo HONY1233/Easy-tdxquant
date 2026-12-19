@@ -276,3 +276,32 @@ def test_windows_build_embeds_the_wails_v3_shell() -> None:
     assert "ETDX_WAILS_SHELL_EXE" in workflow and "ETDX_WAILS_SHELL_EXE" in publish
     assert "Command::new(&shell)" in rust_gui
     assert "tao =" not in cargo and "wry =" not in cargo
+
+
+def test_windows_signing_and_cache_pipeline() -> None:
+    workflow = (ROOT / ".github/workflows/windows-unified-exe.yml").read_text(
+        encoding="utf-8"
+    )
+    publish = (ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8")
+    signer = (ROOT / "scripts/release/sign_windows.ps1").read_text(encoding="utf-8")
+
+    for text in (workflow, publish):
+        assert "Swatinem/rust-cache@v2" in text
+        assert "cache: true" in text
+        assert "ETDX_WINDOWS_CERTIFICATE_BASE64" in text
+        assert "ETDX_WINDOWS_CERTIFICATE_PASSWORD" in text
+        assert "sign_windows.ps1" in text
+        shell_build = text.index("Build Wails desktop shell")
+        sign_shell = text.index("Sign Wails desktop shell")
+        exe_build = text.index("Build single static EXE")
+        sign_exe = text.index("Sign single static EXE")
+        assert shell_build < sign_shell < exe_build < sign_exe
+
+    assert "startsWith(github.ref, 'refs/tags/v') && 'true'" in publish
+    assert "signtool" in signer
+    assert "Get-AuthenticodeSignature" in signer
+    assert "ETDX_WINDOWS_CERT_THUMBPRINT" in signer
+    assert "ETDX_REQUIRE_WINDOWS_SIGNING" in signer
+    assert "Test Windows signing helper with ephemeral certificate" in workflow
+    assert "New-SelfSignedCertificate" in workflow
+    assert "-AllowUntrusted" in workflow

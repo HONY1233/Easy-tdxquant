@@ -206,11 +206,13 @@
 
 - [x] W5.1 为 `crates/etdx-app/wails` 增加 Go 单元测试（覆盖参数解析、用户数据目录回退、探针 HTML/能力字符串、错误模式、看护退出逻辑等）；在本地以 `GOOS=windows` 构建与 Linux `purego` 方式运行测试。
 - [x] W5.2 抽取 Windows 工作流中重复的 Go 外壳构建步骤（`windows-unified-exe.yml` 与 `publish.yml`），或增加测试约束两处命令/参数一致，避免后续漂移。
-- [ ] W5.3 评估并实施 Rust/Go 依赖缓存或构建缓存；记录缓存命中后的耗时变化，避免缓存失效策略引入错误产物。（已评估：`actions/setup-go@v5` 按 `go.sum` 启用 Go 模块/构建缓存；Rust 缓存需新增第三方 Action，按当前依赖约束待授权后实施。）
+- [ ] W5.3 评估并实施 Rust/Go 依赖缓存或构建缓存；记录缓存命中后的耗时变化，避免缓存失效策略引入错误产物。（已实施：`actions/setup-go@v5` 显式 `cache: true`；Windows 工作流新增 `Swatinem/rust-cache@v2`，分别使用 `etdx-windows` / `etdx-windows-publish` shared-key；待 Windows CI 两次运行记录命中前后耗时。）
 - [ ] W5.4 Windows EXE 代码签名（需用户提供证书/签名服务与授权后实施）：
-  - 决定是否同时签名 `etdx-wails-shell.exe`（建议签名后再嵌入，确保两个可执行文件都有发布者身份）；
-  - 签名步骤放在产物校验前，校验签名与 SHA-256；
-  - 若暂无证书，保留流程文档和占位步骤，不提交自签名/测试证书。
+  - [x] 决定同时签名 `etdx-wails-shell.exe`：先签名外壳再嵌入 `etdx.exe`，两个可执行文件都有发布者身份；
+  - [x] 签名步骤放在产物校验前，签名后校验 Authenticode 状态与 SHA-256，再执行冒烟/打包；
+  - [x] 新增 `scripts/release/sign_windows.ps1`：支持 `ETDX_WINDOWS_CERTIFICATE_BASE64`、`ETDX_WINDOWS_CERTIFICATE_PASSWORD`、可选 `vars.ETDX_WINDOWS_CERT_THUMBPRINT`，tag 发布设置 `ETDX_REQUIRE_WINDOWS_SIGNING=true` 强制签名；dry-run/开发缺省跳过并输出 `UNSIGNED`；
+  - [x] CI 使用临时自签名证书验证签名调用链与指纹校验（证书仅运行时生成、不提交），不提交自签名/测试证书；
+  - [ ] 配置真实受信任证书 secrets 后生成可信签名发布物（外部依赖；无证书时不能伪称产物已受信任）。
 - [x] W5.5 评估是否将第三方 GitHub Actions 固定到 commit SHA，并补充内嵌 WebView2 payload 的校验和验证。（保留官方 Action major tag；已补充 zip CRC/条目校验与 payload SHA-256 输出。）
 
 验收：
