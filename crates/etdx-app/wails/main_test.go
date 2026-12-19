@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 func TestWebviewUserDataDirPrefersExplicitOverride(t *testing.T) {
@@ -36,6 +38,43 @@ func TestBrowserPathFromEnvFallbacks(t *testing.T) {
 	t.Setenv("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", "/system/runtime")
 	if got := browserPathFromEnv(); got != "/system/runtime" {
 		t.Fatalf("browserPathFromEnv() = %q, want WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", got)
+	}
+}
+
+func TestInstanceIDIsStableAndScopedToPath(t *testing.T) {
+	root := t.TempDir()
+	base := filepath.Join(root, "etdx", "webview2-data")
+	equivalent := base + string(filepath.Separator) + ".." + string(filepath.Separator) + "webview2-data"
+	first := instanceID(base)
+	if !strings.HasPrefix(first, "etdx-") || len(first) != len("etdx-")+32 {
+		t.Fatalf("instanceID() = %q, want etdx- plus 32 hex chars", first)
+	}
+	if got := instanceID(base); got != first {
+		t.Fatalf("instanceID() not stable: %q then %q", first, got)
+	}
+	if got := instanceID(equivalent); got != first {
+		t.Fatalf("instanceID() differs for equivalent path: %q vs %q", got, first)
+	}
+	if other := instanceID(filepath.Join(root, "other", "webview2-data")); other == first {
+		t.Fatalf("instanceID() collided across data directories: %q", other)
+	}
+	if empty := instanceID(""); empty != instanceID("") || !strings.HasPrefix(empty, "etdx-") {
+		t.Fatalf("instanceID(\"\") = %q, want stable fallback", empty)
+	}
+}
+
+func TestSingleInstanceOptionsNotifyCallback(t *testing.T) {
+	called := 0
+	opts := singleInstanceOptionsFor(false, "/tmp/etdx-test-data", func() { called++ })
+	if opts == nil || opts.UniqueID != instanceID("/tmp/etdx-test-data") {
+		t.Fatalf("singleInstanceOptions() returned wrong UniqueID: %#v", opts)
+	}
+	opts.OnSecondInstanceLaunch(application.SecondInstanceData{Args: []string{"etdx.exe"}})
+	if called != 1 {
+		t.Fatalf("OnSecondInstanceLaunch called callback %d times, want 1", called)
+	}
+	if smoke := singleInstanceOptionsFor(true, "/tmp/etdx-test-data", nil); smoke != nil {
+		t.Fatalf("smoke mode must not take the single-instance lock: %#v", smoke)
 	}
 }
 

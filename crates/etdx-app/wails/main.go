@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"io"
@@ -8,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -131,6 +134,45 @@ func timingEnabled() bool {
 	return os.Getenv("ETDX_GUI_TIMING") != ""
 }
 
+// instanceID scopes single-instance activation to one data directory without
+// exposing a path in the Win32 mutex or window class name.
+func instanceID(userDataPath string) string {
+	key := strings.TrimSpace(userDataPath)
+	if key == "" {
+		key = "default"
+	} else if abs, err := filepath.Abs(key); err == nil {
+		key = abs
+	}
+	key = filepath.Clean(key)
+	if runtime.GOOS == "windows" {
+		key = strings.ToLower(strings.ReplaceAll(key, `\`, "/"))
+	}
+	sum := sha256.Sum256([]byte(key))
+	return "etdx-" + hex.EncodeToString(sum[:16])
+}
+
+func singleInstanceOptions(userDataPath string, onActivate func()) *application.SingleInstanceOptions {
+	return &application.SingleInstanceOptions{
+		UniqueID: instanceID(userDataPath),
+		OnSecondInstanceLaunch: func(_ application.SecondInstanceData) {
+			if onActivate != nil {
+				onActivate()
+			}
+		},
+	}
+}
+
+func singleInstanceOptionsFor(
+	smoke bool,
+	userDataPath string,
+	onActivate func(),
+) *application.SingleInstanceOptions {
+	if smoke {
+		return nil
+	}
+	return singleInstanceOptions(userDataPath, onActivate)
+}
+
 func healthEndpoint(targetURL string) string {
 	return strings.TrimRight(targetURL, "/") + "/api/health"
 }
@@ -194,10 +236,32 @@ func main() {
 	stopPolling := func() {
 		stopOnce.Do(func() { close(stop) })
 	}
+	timing := timingEnabled()
+
+	var window *application.WebviewWindow
+	windowReady := make(chan struct{})
+	activateExistingWindow := func() {
+		<-windowReady
+		if window == nil {
+			return
+		}
+		window.Show()
+		window.Restore()
+		window.Focus()
+	}
+	// The capability probe must never be skipped by an already-running app:
+	// smoke builds do not take the single-instance lock.
+	singleInstance := singleInstanceOptionsFor(*smoke, userDataPath, func() {
+		if timing {
+			fmt.Printf("GUI_TIMING shell_activated=%dms\n", time.Since(started).Milliseconds())
+		}
+		activateExistingWindow()
+	})
 
 	app := application.New(application.Options{
-		Name:        "etdx",
-		Description: "etdx 控制台",
+		Name:           "etdx",
+		Description:    "etdx 控制台",
+		SingleInstance: singleInstance,
 		Windows: application.WindowsOptions{
 			WebviewBrowserPath:  browserPath,
 			WebviewUserDataPath: userDataPath,
@@ -252,11 +316,11 @@ func main() {
 		}
 	}
 
-	window := app.Window.NewWithOptions(windowOptions)
+	window = app.Window.NewWithOptions(windowOptions)
+	close(windowReady)
 	window.OnWindowEvent(events.Common.WindowClosing, func(_ *application.WindowEvent) {
 		stopPolling()
 	})
-	timing := timingEnabled()
 	if timing {
 		window.OnWindowEvent(events.Common.WindowShow, func(_ *application.WindowEvent) {
 			fmt.Printf("GUI_TIMING shell_window_show=%dms\n", time.Since(started).Milliseconds())

@@ -164,6 +164,64 @@ jobs:
             Remove-Item Env:\ETDX_GUI_TIMING -ErrorAction SilentlyContinue
           }
 
+      - name: Smoke single-instance activation
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD "target\x86_64-pc-windows-msvc\release\etdx.exe"
+          $dir = Join-Path $env:RUNNER_TEMP 'etdx-single-instance'
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          $out = Join-Path $dir 'stdout.log'
+          $err = Join-Path $dir 'stderr.log'
+          $secondOut = Join-Path $dir 'second.out'
+          $secondErr = Join-Path $dir 'second.err'
+          Remove-Item $out, $err, $secondOut, $secondErr -ErrorAction SilentlyContinue
+          $env:ETDX_DATA_DIR = $dir
+          $env:ETDX_GUI_TIMING = '1'
+          $proc = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err
+          try {
+            $deadline = (Get-Date).AddSeconds(60)
+            $stdout = ''
+            do {
+              Start-Sleep -Milliseconds 500
+              if (Test-Path $out) { try { $stdout = Get-Content -Raw $out } catch {} }
+            } until ((($stdout -match 'GUI_TIMING shell_console_ready=') -and ($stdout -match 'GUI_TIMING shell_window_show=')) -or ((Get-Date) -gt $deadline) -or $proc.HasExited)
+            if ($stdout -notmatch 'GUI_TIMING shell_console_ready=') {
+              throw "first instance did not become ready: stdout=$stdout"
+            }
+            $shells = @(Get-Process -Name etdx-wails-shell -ErrorAction SilentlyContinue)
+            if ($shells.Count -ne 1) {
+              throw "expected one Wails shell before second launch, found $($shells.Count)"
+            }
+            $second = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden -RedirectStandardOutput $secondOut -RedirectStandardError $secondErr
+            if (-not $second.WaitForExit(20000)) {
+              Stop-Process -Id $second.Id -Force -ErrorAction SilentlyContinue
+              throw "second instance did not exit after activation notification"
+            }
+            if ($second.ExitCode -ne 0) {
+              $secondText = if (Test-Path $secondErr) { Get-Content -Raw $secondErr } else { '' }
+              throw "second instance exited with $($second.ExitCode): $secondText"
+            }
+            $deadline = (Get-Date).AddSeconds(15)
+            do {
+              Start-Sleep -Milliseconds 250
+              if (Test-Path $out) { try { $stdout = Get-Content -Raw $out } catch {} }
+            } until (($stdout -match 'GUI_TIMING shell_activated=') -or ((Get-Date) -gt $deadline))
+            if ($stdout -notmatch 'GUI_TIMING shell_activated=') {
+              throw "first instance was not activated: stdout=$stdout"
+            }
+            $shells = @(Get-Process -Name etdx-wails-shell -ErrorAction SilentlyContinue)
+            if ($shells.Count -ne 1) {
+              throw "second launch created another Wails shell: count=$($shells.Count)"
+            }
+            $stdout -split "`r?`n" | Where-Object { $_ -match 'GUI_TIMING shell_activated=' } | ForEach-Object { "single-instance: $_" }
+          }
+          finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+            Get-Process -Name etdx-wails-shell -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Remove-Item Env:\ETDX_DATA_DIR -ErrorAction SilentlyContinue
+            Remove-Item Env:\ETDX_GUI_TIMING -ErrorAction SilentlyContinue
+          }
+
       # Portable mode and the backup/restore endpoints only exist inside the
       # packaged EXE, so they are exercised here against the real console
       # server rather than in a unit test.
