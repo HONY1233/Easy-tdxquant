@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PATH = REPO_ROOT / "docs" / "assets" / "interface-catalog-data.js"
 README_BANNER_RELATIVE = ".github/assets/etdx-readme-banner-v3.3.8.png"
 README_BANNER_PATH = REPO_ROOT / README_BANNER_RELATIVE
-SPONSOR_BANNER_PATH = REPO_ROOT / "docs" / "assets" / "astlane-sponsor.svg"
+SPONSOR_BANNER_PATH = REPO_ROOT / "docs" / "assets" / "nexsi-sponsor.svg"
 
 
 def _catalog() -> dict:
@@ -549,16 +549,16 @@ def test_readme_promotes_the_static_pages_catalog() -> None:
     ) == (1250, 696)
 
 
-def test_readme_shows_the_astlane_sponsor_banner() -> None:
+def test_readme_shows_the_nexsi_sponsor_banner() -> None:
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     sponsor = SPONSOR_BANNER_PATH.read_text(encoding="utf-8")
 
     catalog_position = readme.index(f'src="{README_BANNER_RELATIVE}"')
     license_position = readme.index("## 许可证")
-    sponsor_position = readme.index('src="docs/assets/astlane-sponsor.svg"')
+    sponsor_position = readme.index('src="docs/assets/nexsi-sponsor.svg"')
     assert catalog_position < sponsor_position < license_position
-    assert 'href="https://api.astlane.com/"' in readme
-    assert '<title id="title">Astlane 赞助 etdx token</title>' in sponsor
+    assert 'href="https://nexsi.uk/"' in readme
+    assert '<title id="title">Nexsi 赞助 etdx token</title>' in sponsor
 
 
 def test_current_docs_match_v2_pagination_and_parameter_contracts() -> None:
@@ -867,3 +867,25 @@ def test_transaction_docs_distinguish_server_seconds_and_aggregation() -> None:
     for name in ("7709-当日成交明细.md", "7709-历史成交明细.md"):
         text = (docs / "methods" / name).read_text(encoding="utf-8")
         assert "../extended/mac-get_transactions.md" in text
+
+def test_pages_catalog_exposes_rust_language_and_docs() -> None:
+    page = (REPO_ROOT / "docs" / "index.md").read_text(encoding="utf-8")
+    config = (REPO_ROOT / "mkdocs.yml").read_text(encoding="utf-8")
+    app = (REPO_ROOT / "docs" / "assets" / "interface-catalog.js").read_text(
+        encoding="utf-8"
+    )
+    rust_data = (
+        REPO_ROOT / "docs" / "assets" / "interface-catalog-rust-data.js"
+    ).read_text(encoding="utf-8")
+    rust_docs = list((REPO_ROOT / "docs" / "rust-sdk").glob("*.md"))
+
+    assert 'data-catalog-language="rust"' in page
+    assert 'data-catalog-language-content="rust"' in page
+    assert "assets/interface-catalog-rust-data.js" in config
+    assert "window.ETDX_RUST_CATALOG" in app
+    assert "window.ETDX_RUST_CATALOG" in rust_data
+    assert 'var version = "3.3.8";' in rust_data
+    assert 'docRoot = "rust-api/" + version + "/etdx/"' in rust_data
+    assert len(rust_docs) >= 125
+    assert (REPO_ROOT / "docs" / "rust-sdk" / "index.md").is_file()
+

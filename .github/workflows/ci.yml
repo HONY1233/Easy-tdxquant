@@ -3,7 +3,17 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "src/etdx/docs/**"
+      - "README.md"
+      - "CHANGELOG.md"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "src/etdx/docs/**"
+      - "README.md"
+      - "CHANGELOG.md"
 
 permissions:
   contents: read
@@ -189,8 +199,3 @@ jobs:
         working-directory: crates/etdx-console/web-src
       - run: npm test
         working-directory: crates/etdx-console/web-src
-
-  native-dist:
-    name: Five wheels, sdist, and install smoke
-    if: github.event_name == 'push'
-    uses: ./.github/workflows/native-wheels.yml

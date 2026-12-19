@@ -34,6 +34,15 @@ jobs:
       - name: Build static documentation
         run: python -m mkdocs build --strict
 
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.89.0 --profile minimal
+
+      - name: Build Rust API reference
+        run: |
+          cargo +1.89.0 doc --locked -p etdx --features full --no-deps --target-dir "$RUNNER_TEMP/etdx-rustdoc"
+          mkdir -p site/rust-api/3.3.8
+          cp -R "$RUNNER_TEMP/etdx-rustdoc/doc/." site/rust-api/3.3.8/
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

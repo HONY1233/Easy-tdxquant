@@ -23,8 +23,8 @@
 </a>
 
 <p align="center">
-  <a href="https://api.astlane.com/">
-    <img alt="Astlane token 赞助方" src="docs/assets/astlane-sponsor.svg" width="860">
+  <a href="https://nexsi.uk/">
+    <img alt="Nexsi token 赞助方" src="docs/assets/nexsi-sponsor.svg" width="860">
   </a>
 </p>
 
@@ -41,6 +41,8 @@
 感谢 [injoyai/tdx](https://github.com/injoyai/tdx) 及 [rainx/pytdx](https://github.com/rainx/pytdx) 的启发。
 
 当前版本为 [v3.3.8](docs/releases/v3.3.8.md)，版本号与上游主分支同步；分发包名为 `easy-tdxquant`，Python 导入名为 `etdx`。Python 用户安装 Python 包，Rust 用户添加 Cargo 依赖。
+
+[Rust SDK 与原生工具文档](docs/rust-sdk/index.md)提供 Cargo 依赖、行情查询示例、接口目录和原生工具构建说明。
 
 ## 功能地图
 
