@@ -118,6 +118,9 @@ jobs:
           if ($out -notmatch 'WEBVIEW2_CAPS pdf=1 widevine=1') {
             throw "runtime cannot render PDFs or play Widevine media: $out"
           }
+          if (Get-Process -Name etdx-wails-shell -ErrorAction SilentlyContinue) {
+            throw "Wails shell process was left running after the GUI smoke"
+          }
           "GUI smoke: $($out.Trim())"
 
       # Portable mode and the backup/restore endpoints only exist inside the

@@ -1,6 +1,6 @@
 # etdx Windows 桌面（Wails v3）优化落地计划
 
-> 状态：实施中（W1/W2/W3.1/W5.1 完成本地实现；W0 Windows CI 待 push 授权）
+> 状态：实施中（W0 Windows CI 已通过；W1/W2/W3.1/W5.1 已完成并推送）
 > 日期：2026-12-19
 > 基线：分支 `feat/easy-tdxquant-3.3.8`，提交 `498bd03`
 > 范围：Windows 单文件 EXE、Wails v3 Go 外壳、内嵌 WebView2 运行时、启动与进程生命周期、缓存与安全、Windows CI/发布工程
@@ -8,8 +8,9 @@
 
 ## 实施进度
 
+- 2026-12-19：W0 Windows CI 已完成：推送分支 `feat/easy-tdxquant-3.3.8` 后触发 `windows-unified-exe.yml` run `50444418768`（11m13s，success），以及 `publish.yml` dry-run run `50445558664`（success；release/crates.io/PyPI jobs skipped）。前者记录 `WEBVIEW2_CAPS pdf=1 widevine=1`、`GUI_SMOKE_OK target=http://127.0.0.1:8787/`；后者记录内嵌运行时 `WEBVIEW2_RUNTIME=C:\Users\runneradmin\AppData\Local\etdx\webview2\158.0.4370.61-full`、`WEBVIEW2_COMPONENTS pdf=ok widevine=ok`、`WEBVIEW2_CAPS pdf=1 widevine=1`、`GUI_SMOKE_OK`，单文件 EXE 461,149,696 字节，console UI 501.4 KB。
 - 2026-12-19：W1（外壳 SHA-256 校验与测试）、W2（旧版本缓存清理、stdin 管道父子看护与测试）、W3.1（`ETDX_GUI_TIMING` 分段计时）、W5.1（Go 外壳单元测试并纳入 Windows CI）已完成本地实现；Rust、Go、Python 打包检查和文档检查通过。
-- 尚未执行：W0 Windows CI（需 push 授权）、W3 耗时基线与 W3.2 决策、W4 单实例激活、W5.3–W5.5 发布工程/签名、W6 体积基线。
+- 尚未执行：W3 耗时基线与 W3.2 决策、W4 单实例激活、W5.3–W5.5 发布工程/签名、W6 体积基线。
 
 ## 1. 背景与现状
 
@@ -81,15 +82,15 @@
 任务：
 
 - [x] W0.1 在本地重新执行基线检查，确认分支和工作区状态；保留当前 Linux/Go 检查结果。
-- [ ] W0.2 取得用户授权后 push `feat/easy-tdxquant-3.3.8`，触发 `windows-unified-exe.yml`。
-- [ ] W0.3 收集并归档 Windows CI 日志关键行：
+- [x] W0.2 取得用户授权后 push `feat/easy-tdxquant-3.3.8`，触发 `windows-unified-exe.yml`。
+- [x] W0.3 收集并归档 Windows CI 日志关键行：
   - `WEBVIEW2_RUNTIME=<path>`
   - `WEBVIEW2_COMPONENTS pdf=ok widevine=ok`
   - `WEBVIEW2_CAPS pdf=1 widevine=1`
   - `GUI_SMOKE_OK target=http://...`
   - 便携模式、备份/恢复、CLI/MCP/HTTP/GUI 启动冒烟结果。
-- [ ] W0.4 如 Windows 构建失败，优先修复编译/运行阻塞问题，不以跳过冒烟或改回 `tao`/`wry` 规避。
-- [ ] W0.5 增加或核对发布产物校验：EXE 版本、SHA-256、单文件大小、无额外必须分发文件。
+- [x] W0.4 如 Windows 构建失败，优先修复编译/运行阻塞问题，不以跳过冒烟或改回 `tao`/`wry` 规避。
+- [x] W0.5 增加或核对发布产物校验：EXE 版本、SHA-256、单文件大小、无额外必须分发文件。
 
 验收：
 
