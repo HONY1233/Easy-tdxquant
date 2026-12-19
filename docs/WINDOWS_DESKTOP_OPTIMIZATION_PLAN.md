@@ -8,7 +8,7 @@
 
 ## 实施进度
 
-- 2026-12-19：W0 Windows CI 已完成：推送分支 `feat/easy-tdxquant-3.3.8` 后触发 `windows-unified-exe.yml` run `50444418768`（11m13s，success），以及 `publish.yml` dry-run run `50445558664`（success；release/crates.io/PyPI jobs skipped）。前者记录 `WEBVIEW2_CAPS pdf=1 widevine=1`、`GUI_SMOKE_OK target=http://127.0.0.1:8787/`；后者记录内嵌运行时 `WEBVIEW2_RUNTIME=C:\Users\runneradmin\AppData\Local\etdx\webview2\158.0.4370.61-full`、`WEBVIEW2_COMPONENTS pdf=ok widevine=ok`、`WEBVIEW2_CAPS pdf=1 widevine=1`、`GUI_SMOKE_OK`，单文件 EXE 461,149,696 字节，console UI 501.4 KB。
+- 2026-12-19：W0 Windows CI 已完成：推送分支 `feat/easy-tdxquant-3.3.8` 后触发 `windows-unified-exe.yml` run `50444418768`（11m13s，success），以及 `publish.yml` dry-run run `50445558664`（success；release/crates.io/PyPI jobs skipped）。前者记录 `WEBVIEW2_CAPS pdf=1 widevine=1`、`GUI_SMOKE_OK target=http://127.0.0.1:8787/`；后者记录内嵌运行时 `WEBVIEW2_RUNTIME=C:\Users\runneradmin\AppData\Local\etdx\webview2\158.0.4370.61-full`、`WEBVIEW2_COMPONENTS pdf=ok widevine=ok`、`WEBVIEW2_CAPS pdf=1 widevine=1`、`GUI_SMOKE_OK`，单文件 EXE 461,149,696 字节，console UI 501.4 KB。最新提交 `a55d44a` 的同一组工作流 run `50447111613` / `50447114954` 也均为 success，并在冒烟后增加 `Get-Process -Name etdx-wails-shell` 残留检查。
 - 2026-12-19：W1（外壳 SHA-256 校验与测试）、W2（旧版本缓存清理、stdin 管道父子看护与测试）、W3.1（`ETDX_GUI_TIMING` 分段计时）、W5.1（Go 外壳单元测试并纳入 Windows CI）已完成本地实现；Rust、Go、Python 打包检查和文档检查通过。
 - 尚未执行：W3 耗时基线与 W3.2 决策、W4 单实例激活、W5.3–W5.5 发布工程/签名、W6 体积基线。
 
