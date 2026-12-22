@@ -18,22 +18,25 @@ use crate::model::{
     ClassifyTarget, CollectionMode, CollectionTask, CoverageBar, DatasetExpectation, DatasetState,
     DecisionBrief, DecisionReplay, F10Row, FinancialArchiveRow, FinancialReportRow,
     FinancialSnapshotRow, KlineRow, KlineVersion, MarketDailyFact, McpCallRow, McpToolState,
-    MinuteRow, NewDecisionBrief, NewDecisionReplay, NewPaperPosition, NewResearchBundle, NewTask,
-    NewsArticle, NewsArticleInput, NewsBody, NewsCategory, NewsChannel, PaperPosition,
-    PaperPositionUpdate, PayloadRow, QuoteSnapshotRow, ResearchClaim, ResearchReport, ResearchRun,
-    ResearchStep, ResearchToolCall, RunStart, RunStatus, RunSummary, SymbolDataset, TickRow,
+    MinuteRow, NewDecisionBrief, NewDecisionReplay, NewHighLeaderDailyFact, NewPaperPosition,
+    NewResearchBundle, NewTask, NewsArticle, NewsArticleInput, NewsBody, NewsCategory, NewsChannel,
+    NewsMediaCacheEntry, PaperPosition, PaperPositionUpdate, PayloadRow, QuoteSnapshotRow,
+    ResearchClaim, ResearchReport, ResearchRun, ResearchStep, ResearchToolCall, RunStart,
+    RunStatus, RunSummary, StockLimitDailyFact, SymbolDataset, ThemeDailyFact, TickRow,
 };
 use crate::schema::{
     MIGRATION_1, MIGRATION_10, MIGRATION_11, MIGRATION_11_ADD_COLUMNS, MIGRATION_12, MIGRATION_13,
     MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19,
-    MIGRATION_2, MIGRATION_20, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6,
-    MIGRATION_6_ADD_SHARDS, MIGRATION_7, MIGRATION_7_ADD_COLUMNS, MIGRATION_8, MIGRATION_9,
-    MIGRATION_9_ADD_COLUMNS, SCHEMA_VERSION,
+    MIGRATION_2, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_3, MIGRATION_4,
+    MIGRATION_5, MIGRATION_6, MIGRATION_6_ADD_SHARDS, MIGRATION_7, MIGRATION_7_ADD_COLUMNS,
+    MIGRATION_8, MIGRATION_9, MIGRATION_9_ADD_COLUMNS, SCHEMA_VERSION,
 };
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+const NEWS_MEDIA_CACHE_MAX_ENTRIES: usize = 512;
+const NEWS_MEDIA_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
 const TASK_COLUMNS: &str = "id, name, port, dataset, method, params_json, mode, watermark_type, \
     overlap_days, shard_size, max_pages, max_records, schedule_kind, schedule_expr, enabled, \
     timeout_ms, retry, concurrency, retention_days, created_at, updated_at";
@@ -63,6 +66,61 @@ fn market_fact_from_row(row: &Row<'_>) -> rusqlite::Result<MarketDailyFact> {
         source_run_ids: row.get(17)?,
         available_at: row.get(18)?,
         captured_at: row.get(19)?,
+    })
+}
+
+fn theme_daily_fact_from_row(row: &Row<'_>) -> rusqlite::Result<ThemeDailyFact> {
+    Ok(ThemeDailyFact {
+        trade_date: row.get(0)?,
+        theme_code: row.get(1)?,
+        theme_name: row.get(2)?,
+        member_count: row.get(3)?,
+        limit_up_count: row.get(4)?,
+        lianban_count: row.get(5)?,
+        highest_ladder_level: row.get(6)?,
+        total_seal_amount: row.get(7)?,
+        turnover_wan_yi: row.get(8)?,
+        limit_up_reason: row.get(9)?,
+        data_version: row.get(10)?,
+        source_run_ids: row.get(11)?,
+        available_at: row.get(12)?,
+        captured_at: row.get(13)?,
+    })
+}
+
+fn stock_limit_daily_fact_from_row(row: &Row<'_>) -> rusqlite::Result<StockLimitDailyFact> {
+    Ok(StockLimitDailyFact {
+        trade_date: row.get(0)?,
+        code: row.get(1)?,
+        theme_code: row.get(2)?,
+        limit_status: row.get(3)?,
+        limit_streak: row.get(4)?,
+        ladder_level: row.get(5)?,
+        limit_up_count: row.get(6)?,
+        seal_amount: row.get(7)?,
+        seal_to_float: row.get(8)?,
+        year_limit_up_days: row.get(9)?,
+        alignment: row.get(10)?,
+        data_version: row.get(11)?,
+        source_run_ids: row.get(12)?,
+        available_at: row.get(13)?,
+        captured_at: row.get(14)?,
+    })
+}
+
+fn new_high_leader_daily_fact_from_row(row: &Row<'_>) -> rusqlite::Result<NewHighLeaderDailyFact> {
+    Ok(NewHighLeaderDailyFact {
+        trade_date: row.get(0)?,
+        board_code: row.get(1)?,
+        board_name: row.get(2)?,
+        new_high_member_count: row.get(3)?,
+        turnover_wan_yi: row.get(4)?,
+        leader_code: row.get(5)?,
+        leader_name: row.get(6)?,
+        data_version: row.get(7)?,
+        source_run_ids: row.get(8)?,
+        available_at: row.get(9)?,
+        captured_at: row.get(10)?,
     })
 }
 
@@ -582,6 +640,34 @@ impl Store {
                 params![20],
             )?;
         }
+        if version < 21 {
+            tx.execute_batch(MIGRATION_21)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![21],
+            )?;
+        }
+        if version < 22 {
+            if table_exists(&tx, "stock_limit_daily")?
+                && !column_exists(&tx, "stock_limit_daily", "theme_code")?
+            {
+                tx.execute_batch(MIGRATION_22)?;
+            }
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![22],
+            )?;
+        }
+        if version < 23 {
+            tx.execute_batch(MIGRATION_23)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![23],
+            )?;
+        }
         tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         tx.commit()?;
         Ok(())
@@ -952,6 +1038,195 @@ impl Store {
             facts.push(market_fact_from_row(row)?);
         }
         Ok(facts)
+    }
+
+    pub fn upsert_theme_daily_fact(&self, fact: &ThemeDailyFact) -> Result<()> {
+        let conn = self.conn()?;
+        crate::batch::write_theme_daily_fact(&conn, fact)
+    }
+
+    pub fn upsert_stock_limit_daily_fact(&self, fact: &StockLimitDailyFact) -> Result<()> {
+        let conn = self.conn()?;
+        crate::batch::write_stock_limit_daily_fact(&conn, fact)
+    }
+
+    pub fn upsert_new_high_leader_daily_fact(&self, fact: &NewHighLeaderDailyFact) -> Result<()> {
+        let conn = self.conn()?;
+        crate::batch::write_new_high_leader_daily_fact(&conn, fact)
+    }
+
+    /// T2 theme facts for one trade date, ordered deterministically.
+    pub fn list_theme_daily_facts(&self, trade_date: &str) -> Result<Vec<ThemeDailyFact>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT trade_date, theme_code, theme_name, member_count, limit_up_count,
+                    lianban_count, highest_ladder_level, total_seal_amount, turnover_wan_yi,
+                    limit_up_reason, data_version, source_run_ids, available_at, captured_at
+             FROM theme_daily_fact
+             WHERE trade_date = ?1
+             ORDER BY (limit_up_count IS NULL) ASC, limit_up_count DESC, theme_code ASC",
+        )?;
+        let mut rows = statement.query(params![trade_date])?;
+        let mut facts = Vec::new();
+        while let Some(row) = rows.next()? {
+            facts.push(theme_daily_fact_from_row(row)?);
+        }
+        Ok(facts)
+    }
+
+    /// T3 stock-limit facts for one trade date, ordered by code.
+    pub fn list_stock_limit_daily_facts(
+        &self,
+        trade_date: &str,
+    ) -> Result<Vec<StockLimitDailyFact>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT trade_date, code, theme_code, limit_status, limit_streak, ladder_level,
+                    limit_up_count, seal_amount, seal_to_float, year_limit_up_days,
+                    alignment, data_version, source_run_ids, available_at, captured_at
+             FROM stock_limit_daily
+             WHERE trade_date = ?1
+             ORDER BY code ASC",
+        )?;
+        let mut rows = statement.query(params![trade_date])?;
+        let mut facts = Vec::new();
+        while let Some(row) = rows.next()? {
+            facts.push(stock_limit_daily_fact_from_row(row)?);
+        }
+        Ok(facts)
+    }
+
+    /// T4 new-high leader facts for one trade date, ordered by new-high count.
+    pub fn list_new_high_leader_daily_facts(
+        &self,
+        trade_date: &str,
+    ) -> Result<Vec<NewHighLeaderDailyFact>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT trade_date, board_code, board_name, new_high_member_count,
+                    turnover_wan_yi, leader_code, leader_name, data_version,
+                    source_run_ids, available_at, captured_at
+             FROM new_high_leader_daily
+             WHERE trade_date = ?1
+             ORDER BY (new_high_member_count IS NULL) ASC, new_high_member_count DESC,
+                      board_code ASC",
+        )?;
+        let mut rows = statement.query(params![trade_date])?;
+        let mut facts = Vec::new();
+        while let Some(row) = rows.next()? {
+            facts.push(new_high_leader_daily_fact_from_row(row)?);
+        }
+        Ok(facts)
+    }
+
+    /// T2 theme facts in an optional inclusive date range, oldest first.
+    pub fn list_theme_daily_facts_range(
+        &self,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<Vec<ThemeDailyFact>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT trade_date, theme_code, theme_name, member_count, limit_up_count,
+                    lianban_count, highest_ladder_level, total_seal_amount, turnover_wan_yi,
+                    limit_up_reason, data_version, source_run_ids, available_at, captured_at
+             FROM theme_daily_fact
+             WHERE (?1 IS NULL OR trade_date >= ?1) AND (?2 IS NULL OR trade_date <= ?2)
+             ORDER BY trade_date ASC, theme_code ASC",
+        )?;
+        let mut rows = statement.query(params![from, to])?;
+        let mut facts = Vec::new();
+        while let Some(row) = rows.next()? {
+            facts.push(theme_daily_fact_from_row(row)?);
+        }
+        Ok(facts)
+    }
+
+    /// T3 stock-limit facts in an optional inclusive date range, oldest first.
+    pub fn list_stock_limit_daily_facts_range(
+        &self,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<Vec<StockLimitDailyFact>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT trade_date, code, theme_code, limit_status, limit_streak, ladder_level,
+                    limit_up_count, seal_amount, seal_to_float, year_limit_up_days,
+                    alignment, data_version, source_run_ids, available_at, captured_at
+             FROM stock_limit_daily
+             WHERE (?1 IS NULL OR trade_date >= ?1) AND (?2 IS NULL OR trade_date <= ?2)
+             ORDER BY trade_date ASC, code ASC",
+        )?;
+        let mut rows = statement.query(params![from, to])?;
+        let mut facts = Vec::new();
+        while let Some(row) = rows.next()? {
+            facts.push(stock_limit_daily_fact_from_row(row)?);
+        }
+        Ok(facts)
+    }
+
+    /// T4 new-high leader facts in an optional inclusive date range, oldest first.
+    pub fn list_new_high_leader_daily_facts_range(
+        &self,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<Vec<NewHighLeaderDailyFact>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT trade_date, board_code, board_name, new_high_member_count,
+                    turnover_wan_yi, leader_code, leader_name, data_version,
+                    source_run_ids, available_at, captured_at
+             FROM new_high_leader_daily
+             WHERE (?1 IS NULL OR trade_date >= ?1) AND (?2 IS NULL OR trade_date <= ?2)
+             ORDER BY trade_date ASC,
+                      (new_high_member_count IS NULL) ASC, new_high_member_count DESC,
+                      board_code ASC",
+        )?;
+        let mut rows = statement.query(params![from, to])?;
+        let mut facts = Vec::new();
+        while let Some(row) = rows.next()? {
+            facts.push(new_high_leader_daily_fact_from_row(row)?);
+        }
+        Ok(facts)
+    }
+
+    /// Sorted distinct trade dates present in any T2–T4 layer fact table.
+    pub fn list_layer_fact_dates(
+        &self,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<Vec<String>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT DISTINCT trade_date FROM (
+                SELECT trade_date FROM theme_daily_fact
+                UNION ALL SELECT trade_date FROM stock_limit_daily
+                UNION ALL SELECT trade_date FROM new_high_leader_daily
+             )
+             WHERE (?1 IS NULL OR trade_date >= ?1) AND (?2 IS NULL OR trade_date <= ?2)
+             ORDER BY trade_date ASC",
+        )?;
+        let mut rows = statement.query(params![from, to])?;
+        let mut dates = Vec::new();
+        while let Some(row) = rows.next()? {
+            dates.push(row.get(0)?);
+        }
+        Ok(dates)
+    }
+
+    /// Latest trade date present in any T2–T4 layer fact table.
+    pub fn latest_layer_fact_date(&self) -> Result<Option<String>> {
+        let conn = self.read()?;
+        let value = conn.query_row(
+            "SELECT MAX(trade_date) FROM (
+                SELECT trade_date FROM theme_daily_fact
+                UNION ALL SELECT trade_date FROM stock_limit_daily
+                UNION ALL SELECT trade_date FROM new_high_leader_daily
+            )",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(value)
     }
 
     /// Daily index bars for an index code, oldest first. Used only as an
@@ -3086,6 +3361,117 @@ impl Store {
     pub fn count_news_bodies(&self) -> Result<i64> {
         let conn = self.read()?;
         Ok(conn.query_row("SELECT COUNT(*) FROM news_bodies", [], |row| row.get(0))?)
+    }
+
+    pub fn get_news_media_cache(&self, url_hash: &str) -> Result<Option<NewsMediaCacheEntry>> {
+        let conn = self.read()?;
+        let entry = conn
+            .query_row(
+                "SELECT url_hash, url, content_type, byte_size, data, fetched_at \
+                 FROM news_media_cache WHERE url_hash = ?1",
+                params![url_hash],
+                |row| {
+                    Ok(NewsMediaCacheEntry {
+                        url_hash: row.get(0)?,
+                        url: row.get(1)?,
+                        content_type: row.get(2)?,
+                        byte_size: row.get(3)?,
+                        data: row.get(4)?,
+                        fetched_at: row.get(5)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(entry)
+    }
+
+    /// Store one fetched image unless it is empty or larger than the per-entry
+    /// ceiling. Oldest entries are evicted to keep the cache bounded by both
+    /// entry count and total bytes.
+    pub fn put_news_media_cache(
+        &self,
+        url_hash: &str,
+        url: &str,
+        content_type: &str,
+        data: &[u8],
+    ) -> Result<()> {
+        self.put_news_media_cache_with_limits(
+            url_hash,
+            url,
+            content_type,
+            data,
+            NEWS_MEDIA_CACHE_MAX_ENTRIES,
+            NEWS_MEDIA_CACHE_MAX_BYTES,
+        )
+    }
+
+    pub(crate) fn put_news_media_cache_with_limits(
+        &self,
+        url_hash: &str,
+        url: &str,
+        content_type: &str,
+        data: &[u8],
+        max_entries: usize,
+        max_bytes: usize,
+    ) -> Result<()> {
+        if url_hash.trim().is_empty()
+            || url.trim().is_empty()
+            || content_type.trim().is_empty()
+            || data.is_empty()
+        {
+            return Err(StoreError::Invalid(
+                "news media cache entry requires hash, url, content type and data".to_owned(),
+            ));
+        }
+        let size = i64::try_from(data.len())
+            .map_err(|_| StoreError::Invalid("news media size exceeds i64".to_owned()))?;
+        let max_entries = i64::try_from(max_entries).unwrap_or(i64::MAX);
+        let max_bytes = i64::try_from(max_bytes).unwrap_or(i64::MAX);
+        if max_entries <= 0 || size > max_bytes {
+            return Err(StoreError::Invalid(
+                "news media cache entry exceeds capacity".to_owned(),
+            ));
+        }
+        let mut conn = self.conn()?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            &format!(
+                "INSERT INTO news_media_cache(url_hash, url, content_type, byte_size, data, fetched_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, {NOW}) \
+                 ON CONFLICT(url_hash) DO UPDATE SET url = excluded.url, \
+                 content_type = excluded.content_type, byte_size = excluded.byte_size, \
+                 data = excluded.data, fetched_at = excluded.fetched_at"
+            ),
+            params![url_hash, url, content_type, size, data],
+        )?;
+        let existing: Vec<(String, i64)> = {
+            let mut statement = tx.prepare(
+                "SELECT url_hash, byte_size FROM news_media_cache \
+                 WHERE url_hash <> ?1 ORDER BY fetched_at ASC, url_hash ASC",
+            )?;
+            let rows = statement.query_map(params![url_hash], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut count = i64::try_from(existing.len()).unwrap_or(i64::MAX);
+        count = count.saturating_add(1);
+        let mut total = existing
+            .iter()
+            .fold(size, |acc, (_, old_size)| acc.saturating_add(*old_size));
+        for (old_hash, old_size) in existing {
+            if count <= max_entries && total <= max_bytes {
+                break;
+            }
+            tx.execute(
+                "DELETE FROM news_media_cache WHERE url_hash = ?1",
+                params![old_hash],
+            )?;
+            count = count.saturating_sub(1);
+            total = total.saturating_sub(old_size);
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn prune_news_before(&self, before: &str) -> Result<usize> {

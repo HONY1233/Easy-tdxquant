@@ -204,6 +204,41 @@ describe("TelegraphView", () => {
     expect(screen.getByText(/新 1 条/)).toBeTruthy();
   });
 
+  it("loads telegraph images through the local cache endpoint with direct fallback", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        const shared = common(url);
+        if (shared) return shared;
+        return jsonResponse({
+          category: "",
+          rn: 20,
+          next_last_time: null,
+          items: [
+            item("1", "图片电报", {
+              images: ["https://img.cls.cn/a.png", "/b.png"],
+            }),
+          ],
+        });
+      }),
+    );
+    const view = renderView();
+
+    await screen.findByText("图片电报");
+    const images = Array.from(view.container.querySelectorAll("img"));
+    expect(images).toHaveLength(2);
+    expect(images[0].getAttribute("src")).toBe(
+      `/api/news/media?url=${encodeURIComponent("https://img.cls.cn/a.png")}`,
+    );
+    expect(images[1].getAttribute("src")).toBe(
+      `/api/news/media?url=${encodeURIComponent("https://www.cls.cn/b.png")}`,
+    );
+
+    fireEvent.error(images[0]);
+    expect(images[0].getAttribute("src")).toBe("https://img.cls.cn/a.png");
+  });
+
   it("searches stored telegraphs and opens the full body detail", async () => {
     const calls: string[] = [];
     vi.stubGlobal(

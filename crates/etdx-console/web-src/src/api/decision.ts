@@ -1081,3 +1081,172 @@ export function useBackfillDecisionFacts() {
     onSuccess: () => void client.invalidateQueries({ queryKey: ["decision"] }),
   });
 }
+
+// —— T2–T4 分层事实（本地显式导入、只读展示）与诊断规则 ——
+
+export interface ThemeDailyFact {
+  trade_date: string;
+  theme_code: string;
+  theme_name: string;
+  member_count: number | null;
+  limit_up_count: number | null;
+  lianban_count: number | null;
+  highest_ladder_level: number | null;
+  total_seal_amount: number | null;
+  turnover_wan_yi: number | null;
+  limit_up_reason: string | null;
+  data_version: string;
+  source_run_ids: string | null;
+  available_at: string;
+  captured_at: string;
+}
+
+export interface StockLimitDailyFact {
+  trade_date: string;
+  code: string;
+  theme_code: string | null;
+  limit_status: string;
+  limit_streak: number | null;
+  ladder_level: number | null;
+  limit_up_count: number | null;
+  seal_amount: number | null;
+  seal_to_float: number | null;
+  year_limit_up_days: number | null;
+  alignment: string | null;
+  data_version: string;
+  source_run_ids: string | null;
+  available_at: string;
+  captured_at: string;
+}
+
+export interface NewHighLeaderDailyFact {
+  trade_date: string;
+  board_code: string;
+  board_name: string;
+  new_high_member_count: number | null;
+  turnover_wan_yi: number | null;
+  leader_code: string | null;
+  leader_name: string | null;
+  data_version: string;
+  source_run_ids: string | null;
+  available_at: string;
+  captured_at: string;
+}
+
+export interface LayerFactsResponse {
+  source: string;
+  trade_date: string | null;
+  themes: ThemeDailyFact[];
+  stock_limits: StockLimitDailyFact[];
+  new_high_leaders: NewHighLeaderDailyFact[];
+  counts: {
+    themes: number;
+    stock_limits: number;
+    new_high_leaders: number;
+  };
+  missing_fields: {
+    themes: Record<string, number>;
+    stock_limits: Record<string, number>;
+    new_high_leaders: Record<string, number>;
+  };
+  policy: {
+    local_facts: boolean;
+    affects_rules: boolean;
+    external_model: boolean;
+    orders: boolean;
+    writes: string[];
+    boundary: string;
+  };
+  disclaimer: string;
+}
+
+export interface LayerFactsImportResponse {
+  source: string;
+  themes_imported: number;
+  themes_created: number;
+  themes_updated: number;
+  stock_limits_imported: number;
+  stock_limits_created: number;
+  stock_limits_updated: number;
+  new_high_leaders_imported: number;
+  new_high_leaders_created: number;
+  new_high_leaders_updated: number;
+  trade_dates: string[];
+  missing_fields: {
+    themes: Record<string, number>;
+    stock_limits: Record<string, number>;
+    new_high_leaders: Record<string, number>;
+  };
+  policy: {
+    local_file_import: boolean;
+    affects_rules: boolean;
+    external_model: boolean;
+    orders: boolean;
+    writes: string[];
+    boundary: string;
+  };
+  disclaimer: string;
+}
+
+export function useLayerFacts(date?: string) {
+  const query = date ? `?date=${encodeURIComponent(date)}` : "";
+  return useQuery({
+    queryKey: ["decision", "layers", date ?? "latest"],
+    queryFn: () => get<LayerFactsResponse>(`/api/decision/layers${query}`),
+    staleTime: 10_000,
+  });
+}
+
+export function useImportLayerFacts() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: Record<string, unknown>) =>
+      post<LayerFactsImportResponse>("/api/decision/layers/import", input),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ["decision"] }),
+  });
+}
+
+export interface LayerRuleResult {
+  rule_id: string;
+  name: string;
+  layer: string;
+  status: string;
+  summary: string;
+  output: Record<string, unknown>;
+  missing_inputs: string[];
+  missing_definitions: string[];
+  reasons: string[];
+}
+
+export interface LayerRulesResponse {
+  source: string;
+  trade_date: string;
+  rule_version: string;
+  param_version: string;
+  diagnostic_only: boolean;
+  policy: {
+    diagnostic_only: boolean;
+    affects_rules: boolean;
+    affects_gates: boolean;
+    external_model: boolean;
+    orders: boolean;
+  };
+  inputs: {
+    themes: number;
+    stock_limits: number;
+    new_high_leaders: number;
+    market_context_available: boolean;
+  };
+  rules: LayerRuleResult[];
+  missing_inputs: string[];
+  disclaimer: string;
+}
+
+export function useLayerRules(date?: string) {
+  const query = date ? `?date=${encodeURIComponent(date)}` : "";
+  return useQuery({
+    queryKey: ["decision", "layers", "rules", date ?? "latest"],
+    queryFn: () => get<LayerRulesResponse>(`/api/decision/layers/rules${query}`),
+    staleTime: 10_000,
+  });
+}

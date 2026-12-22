@@ -75,7 +75,7 @@ npm run build          # 产出 dist/index.html（单文件，约 615 KB）
 刷新后新到达的电报会标记「新」，页面顶部展示当前来源的限流/重试/冷却诊断，并可一键启用或暂停对应定时采集。
 「已采集」Tab 支持来源、分类、资讯分类、关键词、日期检索（3 个字符以上关键词走 FTS5 trigram 全文索引，
 更短关键词回落 `LIKE`）、分类结果/重要度展示、正文详情，以及按当前筛选导出 CSV。电报正文直接来自接口，
-不依赖 `f10.detail`。我的数据页选中个股后，也会用该股名称检索已入库新闻/电报并展示「相关快讯与电报」；
+不依赖 `f10.detail`；财联社电报图片通过本地 `GET /api/news/media` 按需缓存后展示（失败回退原图）。我的数据页选中个股后，也会用该股名称检索已入库新闻/电报并展示「相关快讯与电报」；
 决策台「今日」页展示当日本地已落库新闻/电报的只读上下文，不参与规则计算。
 
 ## Windows 单文件版
@@ -133,6 +133,7 @@ npm run build          # 产出 dist/index.html（单文件，约 615 KB）
 | `GET` | `/api/news/sina/status` | 新浪限流/重试/冷却诊断；代理 `news.sina_diagnostics` |
 | `GET` | `/api/news/telegraph/history` | 已采集电报检索：`source`（空/`cls`/`sina`）、`category`、`news_category`（规则分类前缀）、`keyword`（≥3 字符走 FTS5，短词走 `LIKE`）、`from`、`to`、`limit`（1–200，默认 50）、`offset`；返回 `{items,total,limit,offset}`，每条附 `source`、分类结果 `news_category` 与 `importance` |
 | `GET` | `/api/news/telegraph/{id}` | 已采集电报详情：元数据、来源、分类结果与正文（`cls_content` 或 `sina_content`）；不存在返回 404 `telegraph_not_found` |
+| `GET` | `/api/news/media` | 财联社电报图片本地缓存：`url` 必填且仅接受 `https://cls.cn` 或其子域名的绝对地址；命中返回缓存字节，未命中按需拉取并校验栅格图片魔数后写入 `news_media_cache`；响应含 `content-type`、`x-media-cache: hit\|miss`、`nosniff` 与沙箱 CSP；非法 URL 400 `invalid_media_url`，拉取失败 502 `media_fetch_failed`，非图片/超限 502 `unsupported_media_type`/`media_too_large`；不写审计、不调用外部模型 |
 | `GET` | `/api/decision/news` | 决策台只读新闻/电报上下文：`date=YYYY-MM-DD`（缺省为上海当日）、`limit`（1–30，默认 8）；返回当日已落库文章、分类计数、`policy` 与免责声明；不参与规则计算、不调用外部模型、不下单 |
 | `POST` | `/api/news/channels/{source}/{channel_id}/toggle` | 启用或停用渠道 |
 | `DELETE` | `/api/news/channels/{source}/{channel_id}` | 删除渠道 |
@@ -151,6 +152,9 @@ npm run build          # 产出 dist/index.html（单文件，约 615 KB）
 | `POST` | `/api/decision/facts/sync` | 网关汇总 T1 事实（无请求体）：交易日 15:05（Asia/Shanghai）后或非交易时段，从本地网关读取涨跌停明细、上证指数日线、A 股列表/停牌/快照与昨日涨停股日线，按 D27/D36 计算最新收盘交易日事实并单事务写 `market_daily_fact`/`kline_bars` 与 `decision.fact.sync` 审计；缺失/不完整字段留空并返回 `diagnostics`；交易时段 409 `market_session_open`，数据未稳定 409，网关错误 502；不改规则/门控、不调用外部模型、不下单 |
 | `POST` | `/api/decision/facts/backfill` | 历史区间回填 T1 事实：请求体 `{start_date, end_date, skip_existing?: true}`，仅上海今天之前的历史交易日、单次最多 60 个自然日；读取历史指数日线、F10 涨跌停与昨日涨停股历史日线，按 D27/D36 计算并单事务写 `market_daily_fact`/`kline_bars` 与 `decision.fact.backfill` 审计；`big_loss_count` 恒留空并写诊断；`skip_existing` 默认跳过已有事实、`false` 才覆盖；返回逐日结果与诊断；非法日期/区间 400，网关失败 502 且不写库 |
 | `POST` | `/api/decision/facts/import` | 本地导入 T1 市场日事实（`facts`）与/或 `sh000001` 指数日线（`index_bars`）：校验后单事务写 `market_daily_fact`/`kline_bars` 并写 `decision.fact.import` 审计；返回新增/更新、缺失核心字段与 `same_day_unavailable`；不改规则/门控、不调用外部模型、不下单 |
+| `GET` | `/api/decision/layers` | 读取 T2–T4 分层事实（临时列集）：`date=YYYY-MM-DD` 可选，省略取三表最新日；返回题材日事实、个股涨停日事实、百日新高板块日事实、计数与缺失字段汇总；`stock_limits` 含可选 `theme_code`；只读、不写审计、不调用外部模型 |
+| `POST` | `/api/decision/layers/import` | 本地显式导入 T2–T4 分层事实：请求体 `{source?, themes?, stock_limits?, new_high_leaders?}`，至少一类；`stock_limits` 可带可选 `theme_code`；单事务 upsert 三表并写 `decision.layer_facts.import` 审计；非法字段/重复主键/超限 400 且整批不写入；不推导缺失字段/题材归属、不改规则/门控、不调用外部模型、不下单 |
+| `GET` | `/api/decision/layers/rules` | T2–T4 规则诊断草案（只读派生）：`date=YYYY-MM-DD` 可选，省略取三表最新日；按版本化草案参数输出 R-L-01~04、R-T-01~04、R-S-01~02 诊断状态/证据/缺失输入，R-S-03~07 为 `not_enabled`；`diagnostic_only:true`，不参与动作许可/门控/摘要/回放/纸面/问答，不写库/审计、不调用外部模型、不下单；非法日期 400，无事实 404 `layer_facts_no_data` |
 | `POST` `PUT` `DELETE` | `/api/decision/paper/positions` / `/{id}` | 本地纸面仓位草稿 CRUD：`POST {trade_date, code, name?, theme?, weight_pct, note?}`，`PUT` 改 `code/name/theme/weight_pct/note`，`DELETE` 删除；写 `decision_paper_positions` 与 `decision.paper.position.*` 审计，不改事实/规则/门控、不下单；重复代码 409 `paper_position_exists`，不存在 404 `paper_position_not_found`，总权重 >100% 400 |
 | `GET` `POST` | `/api/decision/research` | 研判运行列表（`trade_date`、`limit` 1–50 默认 20）/ 生成本地离线研判稿（`trade_date?`、`provider?` 仅 `local_explainer`、`idempotency_key?` ≤128）；新建 201 并写审计，幂等重放 200 `reused:true` |
 | `GET` | `/api/decision/research/{id}` | 单次研判详情：运行、报告、逐条声明与解析后的引用、步骤与工具轨迹；不存在 404 `research_run_not_found` |
@@ -305,8 +309,8 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
   原文链接并遵守财联社使用条款，不要批量转售或绕过付费内容。
 - **新浪财经 7×24**：`source=sina`，`scope_key=news:sina:all`，`kind=telegraph`；按 `page` 正向分页
   （网关返回 `next_page`），完整 `rich_text` 写入 `news_bodies`（`detail_type=sina_content`），不调用
-  `f10.detail`。`SinaClient` 无请求签名，但与财联社共用同一组限流/重试/冷却/超时/代理设置（独立客户端与
-  限流状态），接口同样为未公开文档的公网 HTTPS，可能限流或变更；请遵守新浪财经使用条款。
+  `f10.detail`。`SinaClient` 无请求签名，但使用独立的新浪限流/重试/冷却/超时/代理设置与独立客户端限流状态，
+  接口同样为未公开文档的公网 HTTPS，可能限流或变更；请遵守新浪财经使用条款。
 - **播种**：`POST /api/news/seed` 为 8 个首页栏目、已启用频道、财联社 7×24 全部分类和新浪 7×24 各建一个
   **停用**任务，已存在的 `scope_key` 跳过；不会在启动时自动外呼。公共新闻任务默认 `schedule_kind=interval`、
   `schedule_expr=5m`、`max_pages=5`，在电报页或任务页手动启用后才按计划增量拉取最新页。任务页「从模板新建」
@@ -325,7 +329,7 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 
 ### 公共新闻限流设置
 
-以下设置可在「设置 → 财联社 7×24」中修改，财联社与新浪 7×24 共用同一组参数，均需重启控制台后生效：
+财联社与新浪 7×24 使用各自独立的限流/重试/超时/代理参数，分别在「设置 → 财联社 7×24」与「设置 → 新浪财经 7×24」中修改，均需重启控制台后生效：
 
 | 键 | 默认 | 范围 | 作用 |
 | --- | --- | --- | --- |
@@ -336,6 +340,13 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 | `news.cls.cooldown_seconds` | 900 | 30–7200 | 签名错误/403/429/重试耗尽后的冷却秒数 |
 | `news.cls.timeout_ms` | 8000 | 1000–60000 | 单次请求连接与读取总超时（毫秒） |
 | `news.cls.proxy` | 空 | ≤512 字符 | 可选 HTTP(S) 代理地址，如 `http://127.0.0.1:7890`；留空直连；保存前校验 URL |
+| `news.sina.min_interval_ms` | 1200 | 800–60000 | 新浪 7×24 独立相邻请求最小间隔（毫秒），与财联社互不共享 |
+| `news.sina.jitter_percent` | 15 | 0–50 | 新浪在最小间隔上增加的随机抖动百分比 |
+| `news.sina.max_retries` | 2 | 0–5 | 新浪超时/连接失败/5xx 最大重试次数 |
+| `news.sina.retry_base_delay_ms` | 2000 | 100–60000 | 新浪指数退避基础延迟（毫秒） |
+| `news.sina.cooldown_seconds` | 900 | 30–7200 | 新浪签名错误/403/429/重试耗尽后的冷却秒数 |
+| `news.sina.timeout_ms` | 8000 | 1000–60000 | 新浪单次请求连接与读取总超时（毫秒） |
+| `news.sina.proxy` | 空 | ≤512 字符 | 新浪独立可选 HTTP(S) 代理地址；留空直连；保存前校验 URL |
 
 当前运行中的限流参数、冷却剩余时间、成功/重试/失败计数与最近错误通过
 `GET /api/news/telegraph/status`（财联社）或 `GET /api/news/sina/status`（新浪）查看，电报页顶部也会展示。
@@ -346,6 +357,27 @@ Schema v20 增加 `news_fts` FTS5 trigram 虚拟表，覆盖标题、摘要与�
 保持索引同步，升级时会回填既有文章。`/api/data/news` 与 `/api/news/telegraph/history` 对 3 个字符及以上的
 关键词使用 FTS5 `MATCH`（中文/英文子串均可），更短关键词继续使用带转义的 `LIKE`；FTS5 不可用时迁移会直接失败
 而不是静默退化为全表扫描。
+
+Schema v21 增加三张只读分层事实表 `theme_daily_fact`、`stock_limit_daily`、
+`new_high_leader_daily`（T2–T4 临时列集）；只存显式事实与 `available_at`，不存规则派生状态，
+由 `GET /api/decision/layers` 读取、`POST /api/decision/layers/import` 本地 JSON 单事务导入并写审计。
+Schema v22 为 `stock_limit_daily` 追加可选 `theme_code`（显式个股→题材归属，不自动推导），并增加
+只读诊断接口 `GET /api/decision/layers/rules`：版本化草案参数计算 `R-L-01~04`、`R-T-01~04`、
+`R-S-01~02`，输出状态/证据/缺失输入（`unknown` 不视为通过），`R-S-03~07` 固定 `not_enabled`；
+诊断结果不接入 P0 动作许可、门控、摘要、回放、纸面或问答，不写库/审计、不调用外部模型、不下单。
+Schema v23 增加财联社电报图片按需缓存表 `news_media_cache`（按 URL SHA-256 主键保存字节、类型、大小与抓取时间；
+最多 512 条/64 MiB，超出按抓取时间淘汰最旧条目）。
+
+### 电报图片缓存
+
+财联社电报实时卡片的图片不直接外链 `img.cls.cn`，而是通过 `GET /api/news/media?url=` 本地端点按需缓存：
+
+- 仅允许 `https://cls.cn` 或其子域名的绝对 URL；拒绝 HTTP、自定义端口、凭据、其他域名、非法/超长 URL（400 `invalid_media_url`）。
+- 只接受栅格图片魔数（JPEG/PNG/GIF/WebP/BMP），拒绝 SVG/HTML 等可执行或非图片响应（502 `unsupported_media_type`）；
+  单张上限 8 MiB，响应带 `X-Content-Type-Options: nosniff` 与 `Content-Security-Policy: default-src 'none'; sandbox`。
+- 未命中时按需拉取，使用 `news.cls.timeout_ms`/`news.cls.proxy` 等客户端传输配置，不跟随重定向；图片 CDN 请求有独立
+  250 ms 最小间隔 + 20% 抖动限速。缓存存入 SQLite `news_media_cache`（最多 512 条/64 MiB，按抓取时间淘汰最旧条目），
+  不批量预下载；前端加载失败时回退为原始图片 URL。
 
 ## 调度语义
 
@@ -403,6 +435,7 @@ Schema v20 增加 `news_fts` FTS5 trigram 虚拟表，覆盖标题、摘要与�
 `quote_snapshots`、`kline_bars`（视图，底层 `kline_bars_v2` + `kline_bars_legacy`）、`minute_bars`、`trade_ticks`、`f10_documents`、
 `financial_snapshots`、`capital_changes`、`financial_reports`、`financial_archives`、
 `news_channels`、`news_articles`、`news_bodies`、`news_categories`、`news_article_tags`、`news_classify_rules`、
+`news_media_cache`、
 `watch_codes`、`change_log`、`mcp_tools`、`mcp_call_log`、`audit_log`、`market_daily_fact`、
 `research_runs`、`research_steps`、`research_reports`、`research_claims`、`research_tool_calls`、
 `decision_replays`、`decision_briefs`、`decision_paper_positions`。
@@ -411,7 +444,7 @@ Schema v20 增加 `news_fts` FTS5 trigram 虚拟表，覆盖标题、摘要与�
 schema v6 迁移会 `DROP TABLE IF EXISTS` 把两者删掉；升级前 `Store` 会在数据库旁写入
 `<库名>.pre-v6.bak`，删除不可撤销时仍有一份可回退的副本。
 
-schema 版本当前为 **19**，迁移只向前。v3–v6 增加财务/股本/索引与运行分片快照；
+schema 版本当前为 **23**，迁移只向前。v3–v6 增加财务/股本/索引与运行分片快照；
 v7 增加数据集尝试与新鲜度字段、`dataset_expectations`；v8 增加 `watch_codes`、行情明细保留策略与索引清理；
 v9 增加资讯分类字典/标签/规则与未分类视图；v10 把 `kline_bars` 重建为双时态表（`kline_bars_v2` + 视图）；
 v11 增加载荷压缩（`payload_enc` / `payload_raw_bytes`）；v12 播种资讯分类开关；
@@ -425,7 +458,11 @@ v17 增加追加式回放登记表 `decision_replays`（事前登记、实际窗
 v18 增加追加式本地简报 `decision_briefs`（盘后复盘/盘前简报，按 kind/日期/决策交易日/版本唯一去重；
 只增不改，无更新/删除接口）。
 v19 增加本地纸面组合草稿表 `decision_paper_positions`（按交易日保存手工假设权重，
-`(trade_date, code)` 唯一；可 CRUD，不参与规则计算）。
+`(trade_date, code)` 唯一；可 CRUD，不参与规则计算）；
+v20 增加新闻 FTS5 全文检索虚拟表 `news_fts` 与同步触发器；
+v21 增加只读分层事实表 `theme_daily_fact` / `stock_limit_daily` / `new_high_leader_daily`（T2–T4 临时列集）；
+v22 为 `stock_limit_daily` 追加可选 `theme_code`（列已存在时跳过，兼容滞后版本号升级）；
+v23 增加财联社电报图片本地缓存表 `news_media_cache`（按 URL 哈希保存字节与元数据，按条数/总字节上限淘汰最旧项）。
 升级前自动写 `<库名>.pre-vN.bak`，已有快照则复用。
 
 财务与股本的单位口径按 [`methods/7709-财务基础信息.md`](methods/7709-财务基础信息.md) 与
@@ -463,6 +500,11 @@ v19 增加本地纸面组合草稿表 `decision_paper_positions`（按交易日�
   研判/回放/简报接口只向 `research_*` / `decision_replays` / `decision_briefs` 追加，`POST /api/decision/ask`
   与 `GET /api/decision/alerts` 只读不写库；纸面组合 `POST/PUT/DELETE /api/decision/paper/positions*`
   只写本地草稿表 `decision_paper_positions` 与审计，不改事实/规则/参数/门控，也不下单。
+  T2–T4 分层事实通过 `POST /api/decision/layers/import` 显式写入三张只读事实表并写
+  `decision.layer_facts.import` 审计，`GET /api/decision/layers` 只读展示；不推导缺失字段/规则状态，
+  schema v22 可选 `theme_code` 仅显式导入。`GET /api/decision/layers/rules` 只读计算 T2–T4
+  诊断草案规则（`diagnostic_only:true`、`affects_rules:false`、`affects_gates:false`），
+  `unknown` 不视为通过，`R-S-03~07` 未启用，结果不参与动作许可/门控/摘要/回放/纸面/问答。
   提醒的浏览器通知仅在页面打开且用户授权时生效，无远程推送/Webhook/系统托盘；简报定时仅跳过周末，
   不含交易所节假日历。完整口径与限制见 [`DECISION_CONSOLE.md`](DECISION_CONSOLE.md)。
 - **无账号体系**：没有用户、角色、会话与登录接口；面向本机单人使用，所有变更在 `audit_log`

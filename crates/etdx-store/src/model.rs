@@ -603,6 +603,16 @@ pub struct NewsBody {
     pub run_id: Option<i64>,
 }
 
+#[derive(Debug, Clone)]
+pub struct NewsMediaCacheEntry {
+    pub url_hash: String,
+    pub url: String,
+    pub content_type: String,
+    pub byte_size: i64,
+    pub data: Vec<u8>,
+    pub fetched_at: String,
+}
+
 /// One day of market-wide facts, the only fact input for the market/effect
 /// rule layer. Derived states never live here.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -675,6 +685,138 @@ impl MarketDailyFact {
         }
         if self.index_pct.is_none() {
             missing.push("index_pct");
+        }
+        missing
+    }
+}
+
+/// One day of T2 theme-layer facts (provisional columns under D13).
+///
+/// Facts only: stage, water-level bucket and theme role are rule outputs and
+/// must not be stored here. Amounts remain NULL when no verified source exists.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThemeDailyFact {
+    pub trade_date: String,
+    pub theme_code: String,
+    pub theme_name: String,
+    pub member_count: Option<i64>,
+    pub limit_up_count: Option<i64>,
+    pub lianban_count: Option<i64>,
+    pub highest_ladder_level: Option<i64>,
+    /// Seal amount in CNY (元).
+    pub total_seal_amount: Option<f64>,
+    /// Theme turnover in trillions of CNY (万亿).
+    pub turnover_wan_yi: Option<f64>,
+    pub limit_up_reason: Option<String>,
+    pub data_version: String,
+    pub source_run_ids: Option<String>,
+    pub available_at: String,
+    pub captured_at: String,
+}
+
+impl ThemeDailyFact {
+    /// Optional numeric/source fields still missing for this row.
+    pub fn missing_fields(&self) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        for (name, present) in [
+            ("member_count", self.member_count.is_some()),
+            ("limit_up_count", self.limit_up_count.is_some()),
+            ("lianban_count", self.lianban_count.is_some()),
+            ("highest_ladder_level", self.highest_ladder_level.is_some()),
+            ("total_seal_amount", self.total_seal_amount.is_some()),
+            ("turnover_wan_yi", self.turnover_wan_yi.is_some()),
+            ("limit_up_reason", self.limit_up_reason.is_some()),
+        ] {
+            if !present {
+                missing.push(name);
+            }
+        }
+        missing
+    }
+}
+
+/// One day of T3 stock-limit facts mapped from ShortlineIndicator fields.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockLimitDailyFact {
+    pub trade_date: String,
+    pub code: String,
+    /// Optional topic linkage for per-theme ladder rules (schema v22).
+    pub theme_code: Option<String>,
+    /// sealed / touched / none / unknown.
+    pub limit_status: String,
+    pub limit_streak: Option<i64>,
+    pub ladder_level: Option<i64>,
+    /// ShortlineIndicator.limit_up_count_in_stat_days.
+    pub limit_up_count: Option<i64>,
+    /// Current best-bid seal amount in CNY (元).
+    pub seal_amount: Option<f64>,
+    /// ShortlineIndicator.seal_to_float raw percentage value.
+    pub seal_to_float: Option<f64>,
+    pub year_limit_up_days: Option<i64>,
+    /// same_day / previous_trading_day / stats_row_missing / stats_date_unaligned.
+    pub alignment: Option<String>,
+    pub data_version: String,
+    pub source_run_ids: Option<String>,
+    pub available_at: String,
+    pub captured_at: String,
+}
+
+impl StockLimitDailyFact {
+    pub fn missing_fields(&self) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        for (name, present) in [
+            ("theme_code", self.theme_code.is_some()),
+            ("limit_streak", self.limit_streak.is_some()),
+            ("ladder_level", self.ladder_level.is_some()),
+            ("limit_up_count", self.limit_up_count.is_some()),
+            ("seal_amount", self.seal_amount.is_some()),
+            ("seal_to_float", self.seal_to_float.is_some()),
+            ("year_limit_up_days", self.year_limit_up_days.is_some()),
+            ("alignment", self.alignment.is_some()),
+        ] {
+            if !present {
+                missing.push(name);
+            }
+        }
+        missing
+    }
+}
+
+/// One day of T4 100-day-new-high leader facts per board (provisional).
+///
+/// The four cluster labels (attack/defensive/etc.) are dynamic rule outputs
+/// and are never persisted in this table.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewHighLeaderDailyFact {
+    pub trade_date: String,
+    pub board_code: String,
+    pub board_name: String,
+    pub new_high_member_count: Option<i64>,
+    /// Board turnover in trillions of CNY (万亿).
+    pub turnover_wan_yi: Option<f64>,
+    pub leader_code: Option<String>,
+    pub leader_name: Option<String>,
+    pub data_version: String,
+    pub source_run_ids: Option<String>,
+    pub available_at: String,
+    pub captured_at: String,
+}
+
+impl NewHighLeaderDailyFact {
+    pub fn missing_fields(&self) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        for (name, present) in [
+            (
+                "new_high_member_count",
+                self.new_high_member_count.is_some(),
+            ),
+            ("turnover_wan_yi", self.turnover_wan_yi.is_some()),
+            ("leader_code", self.leader_code.is_some()),
+            ("leader_name", self.leader_name.is_some()),
+        ] {
+            if !present {
+                missing.push(name);
+            }
         }
         missing
     }

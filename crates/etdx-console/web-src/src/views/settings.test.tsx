@@ -201,4 +201,57 @@ describe("SettingsView", () => {
       expect(restore?.body).toEqual({ file: "auto-2026-01-01.db" });
     });
   });
+
+  it("saves Sina limiter settings independently from CLS", async () => {
+    const calls: { url: string; method: string; body?: unknown }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ url, method, body });
+        if (url.endsWith("/api/health")) {
+          return jsonResponse({
+            service: "etdx-console",
+            version: "3.3.8",
+            schema_version: 21,
+            db: { writable: true, auto_vacuum: 2, path: "/data/console.db", portable: false },
+          });
+        }
+        if (url.endsWith("/api/backups")) return jsonResponse({ directory: "/data/backups", backups: [] });
+        if (url.endsWith("/api/settings") && method === "GET") return jsonResponse(settingsSnapshot);
+        if (url.endsWith("/api/settings") && method === "PUT") {
+          return jsonResponse({
+            applied: ["news.sina.min_interval_ms"],
+            restart_required: ["news.sina.min_interval_ms"],
+          });
+        }
+        if (url.endsWith("/api/maintenance/policy")) return jsonResponse({ policy });
+        if (url.endsWith("/api/security")) {
+          return jsonResponse({
+            remote: false,
+            active_remote: false,
+            token_set: false,
+            port: 8787,
+            requires_restart: false,
+          });
+        }
+        if (url.endsWith("/api/selfcheck")) {
+          return jsonResponse({ ok: true, checked_at: "2026-12-03T00:00:00Z", items: [] });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    renderSettings();
+
+    const select = await screen.findByLabelText("新浪请求最小间隔");
+    fireEvent.change(select, { target: { value: "2000" } });
+
+    await waitFor(() => {
+      const put = calls.find((call) => call.method === "PUT" && call.url.endsWith("/api/settings"));
+      expect(put?.body).toEqual({ items: { "news.sina.min_interval_ms": 2000 } });
+    });
+  });
 });

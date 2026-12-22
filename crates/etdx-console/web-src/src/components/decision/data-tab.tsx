@@ -8,6 +8,8 @@ import { DefinitionRow } from "@/components/decision/shared";
 import { FactsBackfillPanel } from "@/components/decision/facts-backfill-panel";
 import { FactsImportPanel } from "@/components/decision/facts-import-panel";
 import { FactsSyncPanel } from "@/components/decision/facts-sync-panel";
+import { LayerFactsPanel } from "@/components/decision/layer-facts-panel";
+import { LayerRulesPanel } from "@/components/decision/layer-rules-panel";
 
 export function DataTab() {
   const readiness = useDecisionReadiness();
@@ -113,6 +115,10 @@ export function DataTab() {
       <FactsBackfillPanel />
 
       <FactsImportPanel />
+
+      <LayerFactsPanel />
+
+      <LayerRulesPanel />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title="未编码 / 挂起项" hint="明确展示，不伪装已生效">

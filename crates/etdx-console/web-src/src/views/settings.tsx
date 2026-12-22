@@ -592,6 +592,99 @@ export function SettingsView() {
             </div>
           )}
         </Panel>
+        <Panel title="新浪财经 7×24" hint="独立限流配置，修改后需重启控制台生效">
+          {!snapshot ? (
+            <Skeleton className="h-24 w-full" />
+          ) : (
+            <div>
+              <ClsNumberRow
+                label="新浪请求最小间隔"
+                hint="与财联社独立计限；相邻请求至少间隔，抖动只会在此基础上增加"
+                value={Number(settingValue(snapshot, "news.sina.min_interval_ms") ?? 1200)}
+                disabled={update.isPending}
+                options={[
+                  { value: 500, label: "0.5 秒" },
+                  { value: 1000, label: "1.0 秒" },
+                  { value: 1200, label: "1.2 秒（推荐）" },
+                  { value: 2000, label: "2.0 秒" },
+                  { value: 3000, label: "3.0 秒" },
+                ]}
+                onPick={(value) =>
+                  saveSetting("news.sina.min_interval_ms", value, "新浪请求间隔")
+                }
+              />
+              <ClsNumberRow
+                label="新浪随机抖动"
+                hint="在最小间隔上增加 0–N% 的随机延迟，避免固定节奏"
+                value={Number(settingValue(snapshot, "news.sina.jitter_percent") ?? 15)}
+                disabled={update.isPending}
+                options={[
+                  { value: 0, label: "关闭" },
+                  { value: 10, label: "10%" },
+                  { value: 15, label: "15%（推荐）" },
+                  { value: 25, label: "25%" },
+                ]}
+                onPick={(value) =>
+                  saveSetting("news.sina.jitter_percent", value, "新浪请求抖动")
+                }
+              />
+              <ClsNumberRow
+                label="新浪失败重试次数"
+                hint="仅对超时、连接失败和 5xx 重试；429/签名错误直接进入冷却"
+                value={Number(settingValue(snapshot, "news.sina.max_retries") ?? 2)}
+                disabled={update.isPending}
+                options={[
+                  { value: 0, label: "不重试" },
+                  { value: 1, label: "1 次" },
+                  { value: 2, label: "2 次（推荐）" },
+                  { value: 3, label: "3 次" },
+                ]}
+                onPick={(value) =>
+                  saveSetting("news.sina.max_retries", value, "新浪重试次数")
+                }
+              />
+              <ClsNumberRow
+                label="新浪错误冷却时间"
+                hint="签名错误、403、429 或重试耗尽后，该时间内不再请求"
+                value={Number(settingValue(snapshot, "news.sina.cooldown_seconds") ?? 900)}
+                disabled={update.isPending}
+                options={[
+                  { value: 300, label: "5 分钟" },
+                  { value: 600, label: "10 分钟" },
+                  { value: 900, label: "15 分钟（推荐）" },
+                  { value: 1800, label: "30 分钟" },
+                ]}
+                onPick={(value) =>
+                  saveSetting("news.sina.cooldown_seconds", value, "新浪冷却时间")
+                }
+              />
+              <ClsNumberRow
+                label="新浪请求超时"
+                hint="单次请求的连接与读取总超时；超时后按重试策略处理"
+                value={Number(settingValue(snapshot, "news.sina.timeout_ms") ?? 8000)}
+                disabled={update.isPending}
+                options={[
+                  { value: 3000, label: "3 秒" },
+                  { value: 5000, label: "5 秒" },
+                  { value: 8000, label: "8 秒（推荐）" },
+                  { value: 15000, label: "15 秒" },
+                  { value: 30000, label: "30 秒" },
+                ]}
+                onPick={(value) =>
+                  saveSetting("news.sina.timeout_ms", value, "新浪请求超时")
+                }
+              />
+              <ClsTextRow
+                label="新浪 HTTP 代理"
+                hint="可选，如 http://127.0.0.1:7890；留空直连，保存后重启控制台生效"
+                value={String(settingValue(snapshot, "news.sina.proxy") ?? "")}
+                placeholder="留空直连"
+                disabled={update.isPending}
+                onSave={(value) => saveSetting("news.sina.proxy", value, "新浪代理地址")}
+              />
+            </div>
+          )}
+        </Panel>
       </div>
 
       <Panel

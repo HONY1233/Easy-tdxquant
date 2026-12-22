@@ -102,6 +102,25 @@ function sinaToTelegraph(item: SinaLiveItem): TelegraphItem {
   };
 }
 
+function absoluteClsMediaUrl(src: string): string {
+  if (src.startsWith("http://") || src.startsWith("https://")) return src;
+  return `https://www.cls.cn${src.startsWith("/") ? "" : "/"}${src}`;
+}
+
+function cachedMediaUrl(src: string): string {
+  const absolute = absoluteClsMediaUrl(src);
+  try {
+    const url = new URL(absolute);
+    const host = url.hostname.toLowerCase();
+    if (url.protocol === "https:" && (host === "cls.cn" || host.endsWith(".cls.cn"))) {
+      return `/api/news/media?url=${encodeURIComponent(url.toString())}`;
+    }
+  } catch {
+    // 非法地址按原样交给浏览器处理。
+  }
+  return absolute;
+}
+
 function formatUnix(seconds: number | null): string {
   if (!seconds) return "—";
   return formatDateTime(new Date(seconds * 1000).toISOString());
@@ -876,9 +895,15 @@ function TelegraphCard({ item, isNew }: { item: TelegraphItem; isNew: boolean })
           {images.map((src) => (
             <img
               key={src}
-              src={src.startsWith("http") ? src : `https://www.cls.cn${src}`}
+              src={cachedMediaUrl(src)}
               alt=""
               loading="lazy"
+              decoding="async"
+              onError={(event) => {
+                const image = event.currentTarget;
+                const fallback = absoluteClsMediaUrl(src);
+                if (image.src !== fallback) image.src = fallback;
+              }}
               className="h-24 max-w-[220px] rounded-[3px] border border-line-soft object-cover"
             />
           ))}

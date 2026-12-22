@@ -1,6 +1,6 @@
 //! Forward-only SQLite schema for the local console.
 
-pub const SCHEMA_VERSION: i64 = 20;
+pub const SCHEMA_VERSION: i64 = 23;
 
 pub const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -1153,4 +1153,91 @@ AFTER DELETE ON news_bodies BEGIN
        )
      WHERE rowid = OLD.article_id;
 END;
+"#;
+
+/// v21: provisional T2–T4 layer facts (theme / stock limit / new-high leader).
+///
+/// Columns follow `规则引擎-规则到事实字段需求矩阵.md` proposals before the
+/// original T2–T4 definitions were finalized (D13). Only explicit facts are
+/// stored; derived states and cluster roles never live in these tables. All
+/// numeric facts are nullable: missing inputs stay NULL and are never guessed.
+pub const MIGRATION_21: &str = r#"
+CREATE TABLE IF NOT EXISTS theme_daily_fact (
+    trade_date           TEXT NOT NULL,
+    theme_code           TEXT NOT NULL,
+    theme_name           TEXT NOT NULL,
+    member_count         INTEGER CHECK (member_count IS NULL OR member_count >= 0),
+    limit_up_count       INTEGER CHECK (limit_up_count IS NULL OR limit_up_count >= 0),
+    lianban_count        INTEGER CHECK (lianban_count IS NULL OR lianban_count >= 0),
+    highest_ladder_level INTEGER CHECK (highest_ladder_level IS NULL OR highest_ladder_level >= 0),
+    total_seal_amount    REAL CHECK (total_seal_amount IS NULL OR total_seal_amount >= 0),
+    turnover_wan_yi      REAL CHECK (turnover_wan_yi IS NULL OR turnover_wan_yi >= 0),
+    limit_up_reason      TEXT,
+    data_version         TEXT NOT NULL,
+    source_run_ids       TEXT,
+    available_at         TEXT NOT NULL,
+    captured_at          TEXT NOT NULL,
+    PRIMARY KEY (trade_date, theme_code)
+);
+CREATE INDEX IF NOT EXISTS idx_theme_daily_fact_date
+    ON theme_daily_fact(trade_date);
+
+CREATE TABLE IF NOT EXISTS stock_limit_daily (
+    trade_date          TEXT NOT NULL,
+    code                TEXT NOT NULL,
+    limit_status        TEXT NOT NULL CHECK (limit_status IN ('sealed', 'touched', 'none', 'unknown')),
+    limit_streak        INTEGER CHECK (limit_streak IS NULL OR limit_streak >= 0),
+    ladder_level        INTEGER CHECK (ladder_level IS NULL OR ladder_level >= 0),
+    limit_up_count      INTEGER CHECK (limit_up_count IS NULL OR limit_up_count >= 0),
+    seal_amount         REAL CHECK (seal_amount IS NULL OR seal_amount >= 0),
+    seal_to_float       REAL CHECK (seal_to_float IS NULL OR seal_to_float >= 0),
+    year_limit_up_days  INTEGER CHECK (year_limit_up_days IS NULL OR year_limit_up_days >= 0),
+    alignment           TEXT CHECK (alignment IS NULL OR alignment IN ('same_day', 'previous_trading_day', 'stats_row_missing', 'stats_date_unaligned')),
+    data_version        TEXT NOT NULL,
+    source_run_ids      TEXT,
+    available_at        TEXT NOT NULL,
+    captured_at         TEXT NOT NULL,
+    PRIMARY KEY (trade_date, code)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_limit_daily_date
+    ON stock_limit_daily(trade_date);
+
+CREATE TABLE IF NOT EXISTS new_high_leader_daily (
+    trade_date            TEXT NOT NULL,
+    board_code            TEXT NOT NULL,
+    board_name            TEXT NOT NULL,
+    new_high_member_count INTEGER CHECK (new_high_member_count IS NULL OR new_high_member_count >= 0),
+    turnover_wan_yi       REAL CHECK (turnover_wan_yi IS NULL OR turnover_wan_yi >= 0),
+    leader_code           TEXT,
+    leader_name           TEXT,
+    data_version          TEXT NOT NULL,
+    source_run_ids        TEXT,
+    available_at          TEXT NOT NULL,
+    captured_at           TEXT NOT NULL,
+    PRIMARY KEY (trade_date, board_code)
+);
+CREATE INDEX IF NOT EXISTS idx_new_high_leader_daily_date
+    ON new_high_leader_daily(trade_date);
+"#;
+
+/// v22: optional theme linkage for T3 stock-limit facts so theme-level ladder
+/// rules can be evaluated from stored facts without guessing membership.
+pub const MIGRATION_22: &str = r#"
+ALTER TABLE stock_limit_daily ADD COLUMN theme_code TEXT;
+"#;
+
+/// v23: on-demand local cache for Cailianshe telegraph images. Only fetched
+/// image bytes and their metadata live here; the source URL stays on the row
+/// so eviction and diagnostics never need to re-parse the payload.
+pub const MIGRATION_23: &str = r#"
+CREATE TABLE IF NOT EXISTS news_media_cache (
+    url_hash     TEXT PRIMARY KEY,
+    url          TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    byte_size    INTEGER NOT NULL CHECK (byte_size > 0),
+    data         BLOB NOT NULL,
+    fetched_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_news_media_cache_fetched_at
+    ON news_media_cache(fetched_at);
 "#;

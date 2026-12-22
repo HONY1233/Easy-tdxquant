@@ -21,6 +21,12 @@ use crate::{Error, ErrorKind, OperationOptions, Result};
 
 pub const CLS_BASE_URL: &str = "https://www.cls.cn/";
 pub const CLS_TELEGRAPH_PATH: &str = "/v1/roll/get_roll_list";
+/// Maximum size of one cached Cailianshe telegraph image.
+pub const CLS_MEDIA_MAX_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum accepted media URL length.
+pub const CLS_MEDIA_MAX_URL_BYTES: usize = 2048;
+const CLS_MEDIA_MIN_INTERVAL: Duration = Duration::from_millis(250);
+const CLS_MEDIA_JITTER_PERCENT: u8 = 20;
 
 /// Website telegraph categories: `(wire value, display label)`.
 pub const CLS_TELEGRAPH_CATEGORIES: &[(&str, &str)] = &[
@@ -160,8 +166,11 @@ struct ClsState {
 #[derive(Clone, Debug)]
 pub struct ClsClient {
     f10: F10Client,
+    /// Separate transport for image CDN GETs: no redirects and image headers.
+    media_f10: F10Client,
     policy: ClsPolicy,
     rate_limit: Arc<RateLimiter>,
+    media_rate_limit: Arc<RateLimiter>,
     state: Arc<Mutex<ClsState>>,
 }
 
@@ -347,8 +356,40 @@ impl ClsClient {
         self.f10.diagnostics()
     }
 
+    /// Fetch one image referenced by a Cailianshe telegraph.
+    ///
+    /// Only HTTPS URLs on `cls.cn` (or its subdomains) are accepted; redirects
+    /// are disabled so an allowed URL cannot bounce to an internal address.
+    /// Image CDN requests have their own 250 ms minimum interval with jitter so
+    /// they never bypass the polite pacing of the public feed.
+    pub fn fetch_media(&self, raw_url: &str, options: &OperationOptions) -> Result<Vec<u8>> {
+        let url = parse_cls_media_url(raw_url)?;
+        self.fetch_media_url(url, options)
+    }
+
+    fn fetch_media_url(&self, url: Url, options: &OperationOptions) -> Result<Vec<u8>> {
+        self.media_rate_limit.wait()?;
+        let body = self.media_f10.get_bytes(url, options)?;
+        if body.len() > CLS_MEDIA_MAX_BYTES {
+            return Err(Error::new(
+                ErrorKind::LimitExceeded,
+                "Cailianshe media response exceeds size limit",
+            )
+            .with_context("max_bytes", CLS_MEDIA_MAX_BYTES.to_string()));
+        }
+        if body.is_empty() {
+            return Err(Error::new(
+                ErrorKind::Protocol,
+                "Cailianshe media response is empty",
+            ));
+        }
+        Ok(body)
+    }
+
     pub fn close(&self) -> Result<()> {
-        self.f10.close()
+        let api = self.f10.close();
+        let media = self.media_f10.close();
+        api.and(media)
     }
 
     fn state_lock(&self) -> Result<std::sync::MutexGuard<'_, ClsState>> {
@@ -550,6 +591,29 @@ impl ClsClientBuilder {
             cooldown: self.cooldown,
         };
         let rate_limit = Arc::new(RateLimiter::new(self.min_interval, self.jitter_percent));
+        let media_rate_limit = Arc::new(RateLimiter::new(
+            CLS_MEDIA_MIN_INTERVAL,
+            CLS_MEDIA_JITTER_PERCENT,
+        ));
+        let media_headers = vec![
+            Header::new(
+                "Accept",
+                "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            )?,
+            Header::new(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            )?,
+            Header::new("Referer", "https://www.cls.cn/telegraph")?,
+            Header::new("Accept-Language", "zh-CN,zh;q=0.9")?,
+        ];
+        let media_f10 = self
+            .f10
+            .clone()
+            .with_base_url(self.base_url.clone())
+            .with_max_redirects(0)
+            .with_headers(media_headers)
+            .build()?;
         let headers = vec![
             Header::new("Accept", "application/json, text/plain, */*")?,
             Header::new(
@@ -566,11 +630,52 @@ impl ClsClientBuilder {
             .build()?;
         Ok(ClsClient {
             f10,
+            media_f10,
             policy,
             rate_limit,
+            media_rate_limit,
             state: Arc::new(Mutex::new(ClsState::default())),
         })
     }
+}
+
+/// Normalize and validate a Cailianshe media URL.
+///
+/// Returns the canonical absolute URL string, or an `InvalidArgument` error.
+/// Only `https://cls.cn` and its subdomains are allowed.
+pub fn normalize_cls_media_url(raw: &str) -> Result<String> {
+    Ok(parse_cls_media_url(raw)?.to_string())
+}
+
+fn parse_cls_media_url(raw: &str) -> Result<Url> {
+    if raw.is_empty() || raw.len() > CLS_MEDIA_MAX_URL_BYTES {
+        return Err(invalid("Cailianshe media URL is empty or too long"));
+    }
+    if raw.chars().any(char::is_control) {
+        return Err(invalid("Cailianshe media URL contains a control character"));
+    }
+    let mut url = Url::parse(raw.trim())
+        .map_err(|error| invalid("invalid Cailianshe media URL").with_source(error))?;
+    if url.scheme() != "https" {
+        return Err(invalid("Cailianshe media URL must use https"));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(invalid("Cailianshe media URL must not contain credentials"));
+    }
+    if url.port().is_some() {
+        return Err(invalid("Cailianshe media URL must not set a custom port"));
+    }
+    let Some(host) = url.host_str() else {
+        return Err(invalid("Cailianshe media URL is missing a host"));
+    };
+    let host = host.to_ascii_lowercase();
+    if host != "cls.cn" && !host.ends_with(".cls.cn") {
+        return Err(invalid(
+            "Cailianshe media URL must point at cls.cn or a subdomain",
+        ));
+    }
+    url.set_fragment(None);
+    Ok(url)
 }
 
 fn unix_now() -> Option<i64> {
@@ -1911,6 +2016,64 @@ mod tests {
         let diagnostics = client.diagnostics().unwrap();
         assert_eq!(diagnostics.completed_requests, 1);
         assert_eq!(diagnostics.min_interval_ms, 1);
+        server.join().unwrap();
+        client.close().unwrap();
+    }
+
+    #[test]
+    fn media_url_validation_accepts_only_https_cls_hosts() {
+        assert_eq!(
+            normalize_cls_media_url("https://img.cls.cn/a.png#fragment").unwrap(),
+            "https://img.cls.cn/a.png"
+        );
+        assert_eq!(
+            normalize_cls_media_url("https://www.cls.cn/a.png?x=1").unwrap(),
+            "https://www.cls.cn/a.png?x=1"
+        );
+        assert!(normalize_cls_media_url("https://cls.cn/a.png").is_ok());
+        for raw in [
+            "",
+            "http://img.cls.cn/a.png",
+            "https://evil.example/a.png",
+            "https://img.cls.cn.evil.example/a.png",
+            "https://evilcls.cn/a.png",
+            "https://user:pass@img.cls.cn/a.png",
+            "https://img.cls.cn:8443/a.png",
+            "/relative.png",
+            "https://img.cls.cn/a.png\n",
+        ] {
+            let error = normalize_cls_media_url(raw).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidArgument, "raw={raw:?}");
+        }
+    }
+
+    #[test]
+    fn media_transport_fetches_bytes_without_redirects() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_request(&mut stream);
+            assert!(request.starts_with("GET /a.png "));
+            assert!(request.contains("Accept: image/"));
+            send_response(
+                &mut stream,
+                "200 OK",
+                "Content-Type: image/png\r\n",
+                "fake-image-bytes",
+            );
+        });
+        let client = ClsClient::builder()
+            .with_base_url(format!("http://{address}/"))
+            .with_min_interval(Duration::from_millis(1))
+            .with_jitter_percent(0)
+            .build()
+            .unwrap();
+        let url = Url::parse(&format!("http://{address}/a.png")).unwrap();
+        let bytes = client
+            .fetch_media_url(url, &OperationOptions::default())
+            .unwrap();
+        assert_eq!(bytes, b"fake-image-bytes");
         server.join().unwrap();
         client.close().unwrap();
     }

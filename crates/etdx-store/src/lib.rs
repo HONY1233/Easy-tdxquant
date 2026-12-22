@@ -23,11 +23,12 @@ pub use model::{
     ClassifyTarget, CollectionMode, CollectionTask, CoverageBar, DatasetExpectation, DatasetState,
     DecisionBrief, DecisionReplay, F10Row, FinancialArchiveRow, FinancialReportRow,
     FinancialSnapshotRow, KlineRow, KlineVersion, MarketDailyFact, McpCallRow, McpToolState,
-    MinuteRow, NewDecisionBrief, NewDecisionReplay, NewPaperPosition, NewResearchBundle,
-    NewResearchClaim, NewResearchReport, NewResearchRun, NewResearchStep, NewResearchToolCall,
-    NewTask, NewsArticle, NewsArticleInput, NewsBody, NewsChannel, PaperPosition,
-    PaperPositionUpdate, PayloadRow, QuoteSnapshotRow, ResearchClaim, ResearchReport, ResearchRun,
-    ResearchStep, ResearchToolCall, RunStart, RunStatus, RunSummary, SymbolDataset, TickRow,
+    MinuteRow, NewDecisionBrief, NewDecisionReplay, NewHighLeaderDailyFact, NewPaperPosition,
+    NewResearchBundle, NewResearchClaim, NewResearchReport, NewResearchRun, NewResearchStep,
+    NewResearchToolCall, NewTask, NewsArticle, NewsArticleInput, NewsBody, NewsChannel,
+    NewsMediaCacheEntry, PaperPosition, PaperPositionUpdate, PayloadRow, QuoteSnapshotRow,
+    ResearchClaim, ResearchReport, ResearchRun, ResearchStep, ResearchToolCall, RunStart,
+    RunStatus, RunSummary, StockLimitDailyFact, SymbolDataset, ThemeDailyFact, TickRow,
 };
 pub use store::{Result, Store};
 
@@ -1874,6 +1875,136 @@ mod tests {
         assert_eq!(post.len(), 1);
         assert!(store.list_decision_briefs(Some("unknown"), 10)?.is_empty());
         assert!(store.get_decision_brief(99_999)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn layer_facts_v22_theme_code_and_range_queries() -> Result<()> {
+        let store = store();
+        assert_eq!(store.schema_version()?, crate::schema::SCHEMA_VERSION);
+        let stock = StockLimitDailyFact {
+            trade_date: "2026-04-02".to_owned(),
+            code: "sh600001".to_owned(),
+            theme_code: Some("2817".to_owned()),
+            limit_status: "sealed".to_owned(),
+            limit_streak: Some(2),
+            ladder_level: Some(2),
+            limit_up_count: Some(1),
+            seal_amount: Some(1000.0),
+            seal_to_float: Some(1.0),
+            year_limit_up_days: Some(3),
+            alignment: Some("same_day".to_owned()),
+            data_version: "fixture".to_owned(),
+            source_run_ids: None,
+            available_at: "2026-04-02T07:00:00Z".to_owned(),
+            captured_at: "2026-04-02T07:00:00Z".to_owned(),
+        };
+        store.upsert_stock_limit_daily_fact(&stock)?;
+        let listed = store.list_stock_limit_daily_facts("2026-04-01")?;
+        assert!(listed.is_empty());
+        let listed = store.list_stock_limit_daily_facts("2026-04-02")?;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].theme_code.as_deref(), Some("2817"));
+
+        for (date, code) in [
+            ("2026-04-01", "T1"),
+            ("2026-04-02", "T2"),
+            ("2026-04-03", "T1"),
+        ] {
+            store.upsert_theme_daily_fact(&ThemeDailyFact {
+                trade_date: date.to_owned(),
+                theme_code: code.to_owned(),
+                theme_name: format!("题材{code}"),
+                member_count: Some(10),
+                limit_up_count: Some(2),
+                lianban_count: Some(1),
+                highest_ladder_level: Some(2),
+                total_seal_amount: Some(1.0),
+                turnover_wan_yi: Some(0.2),
+                limit_up_reason: None,
+                data_version: "fixture".to_owned(),
+                source_run_ids: None,
+                available_at: format!("{date}T07:00:00Z"),
+                captured_at: format!("{date}T07:00:00Z"),
+            })?;
+        }
+        let range = store.list_theme_daily_facts_range(Some("2026-04-02"), Some("2026-04-02"))?;
+        assert_eq!(range.len(), 1);
+        assert_eq!(range[0].trade_date, "2026-04-02");
+        let dates = store.list_layer_fact_dates(Some("2026-04-01"), Some("2026-04-02"))?;
+        assert_eq!(
+            dates,
+            vec!["2026-04-01".to_owned(), "2026-04-02".to_owned()]
+        );
+        assert_eq!(
+            store.latest_layer_fact_date()?,
+            Some("2026-04-03".to_owned())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn news_media_cache_round_trips_and_evicts_oldest() -> Result<()> {
+        let store = store();
+        store.put_news_media_cache("hash-a", "https://img.cls.cn/a.png", "image/png", b"aaa")?;
+        store.put_news_media_cache("hash-b", "https://img.cls.cn/b.png", "image/jpeg", b"bbbb")?;
+        let hit = store
+            .get_news_media_cache("hash-a")?
+            .ok_or_else(|| StoreError::Invalid("cached media missing".to_owned()))?;
+        assert_eq!(hit.url, "https://img.cls.cn/a.png");
+        assert_eq!(hit.content_type, "image/png");
+        assert_eq!(hit.byte_size, 3);
+        assert_eq!(hit.data, b"aaa");
+        assert!(!hit.fetched_at.is_empty());
+        assert!(store.get_news_media_cache("missing")?.is_none());
+
+        store.put_news_media_cache_with_limits(
+            "hash-c",
+            "https://img.cls.cn/c.png",
+            "image/gif",
+            b"ccccc",
+            2,
+            10,
+        )?;
+        assert!(store.get_news_media_cache("hash-a")?.is_none());
+        assert!(store.get_news_media_cache("hash-b")?.is_some());
+        assert!(store.get_news_media_cache("hash-c")?.is_some());
+
+        // Overwriting a key replaces bytes and does not count twice.
+        store.put_news_media_cache_with_limits(
+            "hash-b",
+            "https://img.cls.cn/b.png",
+            "image/webp",
+            b"b",
+            2,
+            10,
+        )?;
+        let updated = store
+            .get_news_media_cache("hash-b")?
+            .ok_or_else(|| StoreError::Invalid("updated media missing".to_owned()))?;
+        assert_eq!(updated.content_type, "image/webp");
+        assert_eq!(updated.data, b"b");
+
+        assert!(store
+            .put_news_media_cache_with_limits(
+                "empty",
+                "https://img.cls.cn/e.png",
+                "image/png",
+                b"",
+                2,
+                10
+            )
+            .is_err());
+        assert!(store
+            .put_news_media_cache_with_limits(
+                "huge",
+                "https://img.cls.cn/h.png",
+                "image/png",
+                b"12345",
+                2,
+                4
+            )
+            .is_err());
         Ok(())
     }
 

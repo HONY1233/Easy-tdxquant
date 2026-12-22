@@ -22,8 +22,8 @@ use serde_json::Value;
 
 use crate::error::StoreError;
 use crate::model::{
-    CapitalChangeRow, FinancialSnapshotRow, KlineRow, MarketDailyFact, MinuteRow, QuoteSnapshotRow,
-    TickRow,
+    CapitalChangeRow, FinancialSnapshotRow, KlineRow, MarketDailyFact, MinuteRow,
+    NewHighLeaderDailyFact, QuoteSnapshotRow, StockLimitDailyFact, ThemeDailyFact, TickRow,
 };
 use crate::store::Result;
 
@@ -237,6 +237,21 @@ impl<'a> Batch<'a> {
         write_market_daily_fact(self.conn, fact)
     }
 
+    /// Upserts one T2 theme-layer fact inside the batch transaction.
+    pub fn upsert_theme_daily_fact(&self, fact: &ThemeDailyFact) -> Result<()> {
+        write_theme_daily_fact(self.conn, fact)
+    }
+
+    /// Upserts one T3 stock-limit fact inside the batch transaction.
+    pub fn upsert_stock_limit_daily_fact(&self, fact: &StockLimitDailyFact) -> Result<()> {
+        write_stock_limit_daily_fact(self.conn, fact)
+    }
+
+    /// Upserts one T4 new-high leader fact inside the batch transaction.
+    pub fn upsert_new_high_leader_daily_fact(&self, fact: &NewHighLeaderDailyFact) -> Result<()> {
+        write_new_high_leader_daily_fact(self.conn, fact)
+    }
+
     pub fn upsert_minutes(&self, rows: &[MinuteRow], run_id: Option<i64>) -> Result<usize> {
         write_minutes(self.conn, rows, run_id)
     }
@@ -405,6 +420,127 @@ pub(crate) fn write_market_daily_fact(conn: &Connection, fact: &MarketDailyFact)
             fact.heat_synthetic,
             fact.turnover_wan_yi,
             fact.index_pct,
+            fact.data_version,
+            fact.source_run_ids,
+            fact.available_at,
+            fact.captured_at,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_theme_daily_fact(conn: &Connection, fact: &ThemeDailyFact) -> Result<()> {
+    conn.execute(
+        "INSERT INTO theme_daily_fact(
+            trade_date, theme_code, theme_name, member_count, limit_up_count,
+            lianban_count, highest_ladder_level, total_seal_amount, turnover_wan_yi,
+            limit_up_reason, data_version, source_run_ids, available_at, captured_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+        ON CONFLICT(trade_date, theme_code) DO UPDATE SET
+            theme_name = excluded.theme_name,
+            member_count = excluded.member_count,
+            limit_up_count = excluded.limit_up_count,
+            lianban_count = excluded.lianban_count,
+            highest_ladder_level = excluded.highest_ladder_level,
+            total_seal_amount = excluded.total_seal_amount,
+            turnover_wan_yi = excluded.turnover_wan_yi,
+            limit_up_reason = excluded.limit_up_reason,
+            data_version = excluded.data_version,
+            source_run_ids = excluded.source_run_ids,
+            available_at = excluded.available_at,
+            captured_at = excluded.captured_at",
+        params![
+            fact.trade_date,
+            fact.theme_code,
+            fact.theme_name,
+            fact.member_count,
+            fact.limit_up_count,
+            fact.lianban_count,
+            fact.highest_ladder_level,
+            fact.total_seal_amount,
+            fact.turnover_wan_yi,
+            fact.limit_up_reason,
+            fact.data_version,
+            fact.source_run_ids,
+            fact.available_at,
+            fact.captured_at,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_limit_daily_fact(
+    conn: &Connection,
+    fact: &StockLimitDailyFact,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO stock_limit_daily(
+            trade_date, code, theme_code, limit_status, limit_streak, ladder_level,
+            limit_up_count, seal_amount, seal_to_float, year_limit_up_days, alignment,
+            data_version, source_run_ids, available_at, captured_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+        ON CONFLICT(trade_date, code) DO UPDATE SET
+            theme_code = excluded.theme_code,
+            limit_status = excluded.limit_status,
+            limit_streak = excluded.limit_streak,
+            ladder_level = excluded.ladder_level,
+            limit_up_count = excluded.limit_up_count,
+            seal_amount = excluded.seal_amount,
+            seal_to_float = excluded.seal_to_float,
+            year_limit_up_days = excluded.year_limit_up_days,
+            alignment = excluded.alignment,
+            data_version = excluded.data_version,
+            source_run_ids = excluded.source_run_ids,
+            available_at = excluded.available_at,
+            captured_at = excluded.captured_at",
+        params![
+            fact.trade_date,
+            fact.code,
+            fact.theme_code,
+            fact.limit_status,
+            fact.limit_streak,
+            fact.ladder_level,
+            fact.limit_up_count,
+            fact.seal_amount,
+            fact.seal_to_float,
+            fact.year_limit_up_days,
+            fact.alignment,
+            fact.data_version,
+            fact.source_run_ids,
+            fact.available_at,
+            fact.captured_at,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_new_high_leader_daily_fact(
+    conn: &Connection,
+    fact: &NewHighLeaderDailyFact,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO new_high_leader_daily(
+            trade_date, board_code, board_name, new_high_member_count, turnover_wan_yi,
+            leader_code, leader_name, data_version, source_run_ids, available_at, captured_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        ON CONFLICT(trade_date, board_code) DO UPDATE SET
+            board_name = excluded.board_name,
+            new_high_member_count = excluded.new_high_member_count,
+            turnover_wan_yi = excluded.turnover_wan_yi,
+            leader_code = excluded.leader_code,
+            leader_name = excluded.leader_name,
+            data_version = excluded.data_version,
+            source_run_ids = excluded.source_run_ids,
+            available_at = excluded.available_at,
+            captured_at = excluded.captured_at",
+        params![
+            fact.trade_date,
+            fact.board_code,
+            fact.board_name,
+            fact.new_high_member_count,
+            fact.turnover_wan_yi,
+            fact.leader_code,
+            fact.leader_name,
             fact.data_version,
             fact.source_run_ids,
             fact.available_at,

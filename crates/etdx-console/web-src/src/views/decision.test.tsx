@@ -448,6 +448,46 @@ function stubApi(calls: { url: string }[], overrides: { day?: () => Response } =
       if (url.startsWith("/api/decision/history")) return jsonResponse(historyPayload);
       if (url.endsWith("/api/decision/rules")) return jsonResponse(rulesPayload);
       if (url.endsWith("/api/decision/readiness")) return jsonResponse(readinessPayload);
+      if (url.startsWith("/api/decision/layers/rules")) {
+        return jsonResponse({
+          source: "local",
+          trade_date: "2026-04-02",
+          rule_version: "layer-rules-draft-2026-12-22.1",
+          param_version: "layer-params-draft-2026-12-22.1",
+          diagnostic_only: true,
+          policy: {
+            diagnostic_only: true,
+            affects_rules: false,
+            affects_gates: false,
+            external_model: false,
+            orders: false,
+          },
+          inputs: { themes: 0, stock_limits: 0, new_high_leaders: 0, market_context_available: false },
+          rules: [],
+          missing_inputs: [],
+          disclaimer: "T2–T4 规则为诊断草案。",
+        });
+      }
+      if (url.startsWith("/api/decision/layers")) {
+        return jsonResponse({
+          source: "local",
+          trade_date: null,
+          themes: [],
+          stock_limits: [],
+          new_high_leaders: [],
+          counts: { themes: 0, stock_limits: 0, new_high_leaders: 0 },
+          missing_fields: { themes: {}, stock_limits: {}, new_high_leaders: {} },
+          policy: {
+            local_facts: true,
+            affects_rules: false,
+            external_model: false,
+            orders: false,
+            writes: [],
+            boundary: "T2–T4 边界",
+          },
+          disclaimer: "分层事实仅用于确定性规则计算与研究。",
+        });
+      }
       throw new Error(`unexpected ${url}`);
     }),
   );

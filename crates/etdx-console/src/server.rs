@@ -238,6 +238,10 @@ pub struct ConsoleState {
     coverage: crate::api_stocks::CoverageCache,
     /// Industry / concept boards from the gateway's resource files.
     boards: crate::api_boards::BoardService,
+    /// Cailianshe client clone used to fetch telegraph images on demand.
+    news_cls: etdx::news::ClsClient,
+    /// Serializes media cache misses so concurrent cards share one fetch.
+    news_media_lock: tokio::sync::Mutex<()>,
 }
 
 /// Table counters are full scans; the console polls the overview every 15 s.
@@ -287,6 +291,7 @@ impl ConsoleState {
         gateway: GatewayHandle,
         egress: Egress,
         info: RuntimeInfo,
+        news_cls: etdx::news::ClsClient,
     ) -> Self {
         // A subscription pins its sockets for its whole lifetime and never
         // passes through the gate, so the budget collection is allowed to use
@@ -323,6 +328,8 @@ impl ConsoleState {
             stock_index: crate::api_stocks::StockIndex::new(),
             coverage: crate::api_stocks::CoverageCache::new(),
             boards: crate::api_boards::BoardService::new(),
+            news_cls,
+            news_media_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -449,6 +456,14 @@ impl ConsoleState {
         self.gateway.clone()
     }
 
+    pub(crate) fn news_cls(&self) -> &etdx::news::ClsClient {
+        &self.news_cls
+    }
+
+    pub(crate) fn news_media_lock(&self) -> &tokio::sync::Mutex<()> {
+        &self.news_media_lock
+    }
+
     /// Live-quote router, or `None` when no sockets were reserved for it.
     ///
     /// Absent by default: enabling push changes what the process does with the
@@ -548,6 +563,7 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
         .merge(mcp)
         .merge(crate::api_monitor::routes())
         .merge(crate::api_ops::routes())
+        .merge(crate::news_media::routes())
         .merge(crate::api_egress::routes())
         .merge(crate::api_presets::routes())
         .merge(crate::api_security::routes())
@@ -564,6 +580,8 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
         .merge(crate::api_alerts::routes())
         .merge(crate::api_paper::routes())
         .merge(crate::api_facts::routes())
+        .merge(crate::api_layer_facts::routes())
+        .merge(crate::api_layer_rules::routes())
         .merge(crate::facts_sync::routes())
         .merge(crate::facts_backfill::routes());
     // The live-quote router is built by the gateway and has no state type, so
@@ -722,6 +740,9 @@ pub(crate) fn test_console_state(store: Arc<Store>) -> Arc<ConsoleState> {
         .pool_size(1)
         .build()
         .expect("tdx client");
+    let cls = etdx::news::ClsClient::builder()
+        .build()
+        .expect("cls client");
     let egress = Egress::from_store(&store);
     Arc::new(ConsoleState::new(
         store,
@@ -735,6 +756,7 @@ pub(crate) fn test_console_state(store: Arc<Store>) -> Arc<ConsoleState> {
             token: None,
             restart: None,
         },
+        cls,
     ))
 }
 
@@ -856,70 +878,79 @@ async fn warm_pool(rpc: ThrottledRpc, pool_size: usize) {
 }
 
 /// Builds the shared state, binds the listener and serves until shutdown.
-fn cls_client_from_store(store: &Store) -> Result<etdx::news::ClsClient, ConsoleError> {
+struct NewsRateSettings {
+    min_interval_ms: u32,
+    jitter_percent: u8,
+    max_retries: u32,
+    retry_base_delay_ms: u32,
+    cooldown_seconds: u32,
+    timeout_ms: u32,
+    proxy: Option<etdx::f10::ProxyUrl>,
+}
+
+fn news_rate_settings(store: &Store, prefix: &str) -> Result<NewsRateSettings, ConsoleError> {
     let min_interval_ms =
-        crate::api_settings::effective_int(store, "news.cls.min_interval_ms", 1_200);
-    let jitter_percent = crate::api_settings::effective_int(store, "news.cls.jitter_percent", 15);
-    let max_retries = crate::api_settings::effective_int(store, "news.cls.max_retries", 2);
+        crate::api_settings::effective_int(store, &format!("{prefix}.min_interval_ms"), 1_200);
+    let jitter_percent =
+        crate::api_settings::effective_int(store, &format!("{prefix}.jitter_percent"), 15);
+    let max_retries =
+        crate::api_settings::effective_int(store, &format!("{prefix}.max_retries"), 2);
     let retry_base_delay_ms =
-        crate::api_settings::effective_int(store, "news.cls.retry_base_delay_ms", 2_000);
+        crate::api_settings::effective_int(store, &format!("{prefix}.retry_base_delay_ms"), 2_000);
     let cooldown_seconds =
-        crate::api_settings::effective_int(store, "news.cls.cooldown_seconds", 900);
-    let timeout_ms = crate::api_settings::effective_int(store, "news.cls.timeout_ms", 8_000);
-    let proxy = store
-        .get_setting("news.cls.proxy")?
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
-    let proxy = if proxy.is_empty() {
-        None
-    } else {
-        Some(etdx::f10::ProxyUrl::new(&proxy).map_err(|error| {
-            ConsoleError::Invalid(format!("news.cls.proxy is invalid: {error}"))
-        })?)
-    };
+        crate::api_settings::effective_int(store, &format!("{prefix}.cooldown_seconds"), 900);
+    let timeout_ms =
+        crate::api_settings::effective_int(store, &format!("{prefix}.timeout_ms"), 8_000);
+    let proxy_key = format!("{prefix}.proxy");
+    let proxy = store.get_setting(&proxy_key)?.unwrap_or_default();
+    let proxy = proxy.trim();
+    let proxy =
+        if proxy.is_empty() {
+            None
+        } else {
+            Some(etdx::f10::ProxyUrl::new(proxy).map_err(|error| {
+                ConsoleError::Invalid(format!("{proxy_key} is invalid: {error}"))
+            })?)
+        };
+    Ok(NewsRateSettings {
+        min_interval_ms,
+        jitter_percent: u8::try_from(jitter_percent).unwrap_or(15).min(50),
+        max_retries: max_retries.min(5),
+        retry_base_delay_ms,
+        cooldown_seconds,
+        timeout_ms,
+        proxy,
+    })
+}
+
+fn cls_client_from_store(store: &Store) -> Result<etdx::news::ClsClient, ConsoleError> {
+    let settings = news_rate_settings(store, "news.cls")?;
     etdx::news::ClsClient::builder()
-        .with_min_interval(Duration::from_millis(u64::from(min_interval_ms)))
-        .with_jitter_percent(u8::try_from(jitter_percent).unwrap_or(15).min(50))
-        .with_max_retries(max_retries.min(5))
-        .with_retry_base_delay(Duration::from_millis(u64::from(retry_base_delay_ms)))
-        .with_cooldown(Duration::from_secs(u64::from(cooldown_seconds)))
-        .with_timeout(Duration::from_millis(u64::from(timeout_ms)))
-        .with_proxy(proxy)
+        .with_min_interval(Duration::from_millis(u64::from(settings.min_interval_ms)))
+        .with_jitter_percent(settings.jitter_percent)
+        .with_max_retries(settings.max_retries)
+        .with_retry_base_delay(Duration::from_millis(u64::from(
+            settings.retry_base_delay_ms,
+        )))
+        .with_cooldown(Duration::from_secs(u64::from(settings.cooldown_seconds)))
+        .with_timeout(Duration::from_millis(u64::from(settings.timeout_ms)))
+        .with_proxy(settings.proxy)
         .build()
         .map_err(ConsoleError::Client)
 }
 
 fn sina_client_from_store(store: &Store) -> Result<etdx::news::SinaClient, ConsoleError> {
-    let min_interval_ms =
-        crate::api_settings::effective_int(store, "news.cls.min_interval_ms", 1_200);
-    let jitter_percent = crate::api_settings::effective_int(store, "news.cls.jitter_percent", 15);
-    let max_retries = crate::api_settings::effective_int(store, "news.cls.max_retries", 2);
-    let retry_base_delay_ms =
-        crate::api_settings::effective_int(store, "news.cls.retry_base_delay_ms", 2_000);
-    let cooldown_seconds =
-        crate::api_settings::effective_int(store, "news.cls.cooldown_seconds", 900);
-    let timeout_ms = crate::api_settings::effective_int(store, "news.cls.timeout_ms", 8_000);
-    let proxy = store
-        .get_setting("news.cls.proxy")?
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
-    let proxy = if proxy.is_empty() {
-        None
-    } else {
-        Some(etdx::f10::ProxyUrl::new(&proxy).map_err(|error| {
-            ConsoleError::Invalid(format!("news.cls.proxy is invalid: {error}"))
-        })?)
-    };
+    let settings = news_rate_settings(store, "news.sina")?;
     etdx::news::SinaClient::builder()
-        .with_min_interval(Duration::from_millis(u64::from(min_interval_ms)))
-        .with_jitter_percent(u8::try_from(jitter_percent).unwrap_or(15).min(50))
-        .with_max_retries(max_retries.min(5))
-        .with_retry_base_delay(Duration::from_millis(u64::from(retry_base_delay_ms)))
-        .with_cooldown(Duration::from_secs(u64::from(cooldown_seconds)))
-        .with_timeout(Duration::from_millis(u64::from(timeout_ms)))
-        .with_proxy(proxy)
+        .with_min_interval(Duration::from_millis(u64::from(settings.min_interval_ms)))
+        .with_jitter_percent(settings.jitter_percent)
+        .with_max_retries(settings.max_retries)
+        .with_retry_base_delay(Duration::from_millis(u64::from(
+            settings.retry_base_delay_ms,
+        )))
+        .with_cooldown(Duration::from_secs(u64::from(settings.cooldown_seconds)))
+        .with_timeout(Duration::from_millis(u64::from(settings.timeout_ms)))
+        .with_proxy(settings.proxy)
         .build()
         .map_err(ConsoleError::Client)
 }
@@ -961,6 +992,7 @@ pub async fn run(config: ConsoleConfig) -> Result<Served, ConsoleError> {
     };
     let cls = cls_client_from_store(&store)?;
     let sina = sina_client_from_store(&store)?;
+    let media_cls = cls.clone();
     let state = Arc::new(ConsoleState::new(
         store,
         // The subscription limit mirrors the reservation: one group per reserved
@@ -980,6 +1012,7 @@ pub async fn run(config: ConsoleConfig) -> Result<Served, ConsoleError> {
             token: config.token.clone(),
             restart: restart.clone(),
         },
+        media_cls,
     ));
     let app = router(Arc::clone(&state));
     // Before serving: a request that arrives first would otherwise pay the
@@ -2510,6 +2543,9 @@ mod tests {
             .pool_size(1)
             .build()
             .expect("tdx client");
+        let cls = etdx::news::ClsClient::builder()
+            .build()
+            .expect("cls client");
         let egress = Egress::from_store(&store);
         Arc::new(ConsoleState::new(
             Arc::new(store),
@@ -2523,6 +2559,7 @@ mod tests {
                 token: None,
                 restart: None,
             },
+            cls,
         ))
     }
 
@@ -3282,5 +3319,37 @@ mod tests {
         let updated = Egress::from_store(&store);
         assert!(!updated.rest());
         assert!(updated.csv());
+    }
+
+    #[test]
+    fn news_rate_settings_are_independent_and_validate_proxy() {
+        let store = Store::open_in_memory().expect("in-memory store");
+        let sina_default = news_rate_settings(&store, "news.sina").expect("defaults");
+        assert_eq!(sina_default.min_interval_ms, 1_200);
+        assert_eq!(sina_default.jitter_percent, 15);
+        assert_eq!(sina_default.max_retries, 2);
+        assert_eq!(sina_default.timeout_ms, 8_000);
+        assert!(sina_default.proxy.is_none());
+
+        store
+            .set_setting("news.cls.min_interval_ms", "3000")
+            .expect("write cls setting");
+        store
+            .set_setting("news.sina.min_interval_ms", "900")
+            .expect("write sina setting");
+        store
+            .set_setting("news.sina.timeout_ms", "15000")
+            .expect("write sina timeout");
+        let cls = news_rate_settings(&store, "news.cls").expect("cls settings");
+        let sina = news_rate_settings(&store, "news.sina").expect("sina settings");
+        assert_eq!(cls.min_interval_ms, 3_000);
+        assert_eq!(cls.timeout_ms, 8_000);
+        assert_eq!(sina.min_interval_ms, 900);
+        assert_eq!(sina.timeout_ms, 15_000);
+
+        store
+            .set_setting("news.sina.proxy", "not a url")
+            .expect("write invalid proxy");
+        assert!(news_rate_settings(&store, "news.sina").is_err());
     }
 }
