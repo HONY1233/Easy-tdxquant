@@ -1,0 +1,233 @@
+//! P3 Phase A: read-only local Q&A endpoint.
+//!
+//! The endpoint is POST only because the question travels in a JSON body; it
+//! performs no writes, has no model path and never creates orders.
+
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use axum::{Json, Router};
+use serde::Deserialize;
+
+use crate::qa;
+use crate::server::{ApiError, ConsoleState};
+
+pub fn routes() -> Router<Arc<ConsoleState>> {
+    Router::new().route("/api/decision/ask", post(ask))
+}
+
+#[derive(Debug, Deserialize)]
+struct AskRequest {
+    #[serde(default)]
+    question: Option<String>,
+    #[serde(default)]
+    date: Option<String>,
+}
+
+async fn ask(State(state): State<Arc<ConsoleState>>, Json(request): Json<AskRequest>) -> Response {
+    let store = state.store_handle();
+    let question = request.question.unwrap_or_default();
+    let default_date = request.date;
+    match tokio::task::spawn_blocking(move || qa::ask(&store, &question, default_date.as_deref()))
+        .await
+    {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(error)) => error.into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use axum::body::{to_bytes, Body};
+    use axum::http::{Request, StatusCode};
+    use etdx_store::{MarketDailyFact, Store};
+    use serde_json::{json, Value};
+    use tower::ServiceExt;
+
+    use super::*;
+
+    fn fact(date: &str) -> MarketDailyFact {
+        MarketDailyFact {
+            trade_date: date.to_owned(),
+            up_count: Some(3000),
+            down_count: Some(2000),
+            limit_up_count: Some(60),
+            limit_down_count: Some(10),
+            broken_count: Some(20),
+            broken_rate: Some(20.0),
+            promotion_1to2: Some(0.4),
+            promotion_2to3: Some(0.35),
+            prev_limit_premium: Some(1.9),
+            prev_lianban_premium: Some(2.4),
+            max_ladder_height: Some(6),
+            big_loss_count: Some(40),
+            heat_synthetic: Some(65.0),
+            turnover_wan_yi: Some(1.8),
+            index_pct: Some(0.6),
+            data_version: "v-qa-test".to_owned(),
+            source_run_ids: None,
+            available_at: format!("{date}T07:00:00.000Z"),
+            captured_at: format!("{date}T07:01:00.000Z"),
+        }
+    }
+
+    async fn request_json(
+        state: Arc<ConsoleState>,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("host", "127.0.0.1:8787")
+            .header("content-type", "application/json");
+        if body.is_some() {
+            builder = builder.header("origin", "http://127.0.0.1:8787");
+        }
+        let request = builder
+            .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))
+            .unwrap();
+        let response = crate::server::router(state).oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, value)
+    }
+
+    fn state_with_fact() -> Arc<ConsoleState> {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store.upsert_market_daily_fact(&fact("2026-04-02")).unwrap();
+        crate::server::test_console_state(store)
+    }
+
+    #[tokio::test]
+    async fn answer_intents_read_decision_and_rule_catalog_without_writes() {
+        let state = state_with_fact();
+        let questions = [
+            (
+                "2026-04-02 的决策结论是什么？",
+                "decision",
+                "允许动作",
+                "gate:H-HEAT-01",
+            ),
+            ("为什么被否决？", "veto", "方向 Veto", "rule:R-E-04"),
+            ("有哪些证据缺口？", "gaps", "证据缺口", "skipped:R-M-04"),
+            ("硬门状态如何？", "gates", "硬门", "gate:R-M-04"),
+            ("R-M-04 是什么？", "rule", "指数走弱锁", "gate:R-M-04"),
+        ];
+        for (question, intent, fragment, citation) in questions {
+            let (status, body) = request_json(
+                state.clone(),
+                "POST",
+                "/api/decision/ask",
+                Some(json!({"question": question, "date": "2026-04-02"})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{question}: {body}");
+            assert_eq!(body["intent"], intent, "{question}");
+            assert!(
+                body["answer"].as_str().unwrap().contains(fragment),
+                "{body}"
+            );
+            assert_eq!(body["trade_date"], "2026-04-02", "{question}");
+            assert!(body["citations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item == citation));
+            assert_eq!(body["policy"]["read_only"], true);
+            assert_eq!(body["policy"]["external_model"], false);
+            assert_eq!(body["policy"]["orders"], false);
+            assert!(body["decision_digest"]
+                .as_str()
+                .unwrap()
+                .starts_with("sha256:"));
+            assert!(body["disclaimer"]
+                .as_str()
+                .unwrap()
+                .contains("不调用外部模型"));
+        }
+        assert!(state.store().recent_audit(10).unwrap().is_empty());
+
+        let (status, body) = request_json(
+            state,
+            "POST",
+            "/api/decision/ask",
+            Some(json!({"question": "帮我写一首诗"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["intent"], "unsupported");
+        assert_eq!(body["citations"], json!([]));
+        assert_eq!(body["trade_date"], Value::Null);
+        assert!(body["answer"].as_str().unwrap().contains("不会猜测答案"));
+    }
+
+    #[tokio::test]
+    async fn rule_question_falls_back_to_catalog_when_no_decision_data_exists() {
+        let state = crate::server::test_console_state(Arc::new(Store::open_in_memory().unwrap()));
+        let (status, body) = request_json(
+            state,
+            "POST",
+            "/api/decision/ask",
+            Some(json!({"question": "R-E-04 是什么？"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["intent"], "rule");
+        assert_eq!(body["trade_date"], Value::Null);
+        assert!(body["answer"].as_str().unwrap().contains("D38"));
+        assert!(body["answer"]
+            .as_str()
+            .unwrap()
+            .contains("未读取到决策状态"));
+    }
+
+    #[tokio::test]
+    async fn question_and_date_inputs_are_validated() {
+        let state = state_with_fact();
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/ask",
+            Some(json!({"question": "   "})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "invalid_request");
+
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/ask",
+            Some(json!({"question": "2026-13-40 的决策"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/ask",
+            Some(json!({"question": "今天决策是什么", "date": "bad-date"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+        let long = "决".repeat(qa::QUESTION_MAX_CHARS + 1);
+        let (status, body) = request_json(
+            state,
+            "POST",
+            "/api/decision/ask",
+            Some(json!({"question": long})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+}

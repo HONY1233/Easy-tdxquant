@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router";
 import { PageHeader, ErrorLine } from "@/components/panel";
 import { TaskDrawer } from "@/components/task-drawer";
 import { Button } from "@/components/ui/button";
+import { TabBar } from "@/components/tabs";
 import { notify } from "@/components/toast";
 import { TasksTab } from "@/components/collect/tasks-tab";
 import { RunsTab } from "@/components/collect/runs-tab";
@@ -159,30 +160,13 @@ export function CollectView() {
         }
       />
 
-      <div
-        role="tablist"
-        aria-label="采集工作台分区"
-        className="flex flex-wrap items-center gap-1 border-b border-line-soft"
-      >
-        {TABS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            id={`collect-tab-${item.id}`}
-            aria-selected={tab === item.id}
-            aria-controls={`collect-panel-${item.id}`}
-            onClick={() => setTab(item.id)}
-            className={`-mb-px border-b-2 px-3 py-2 text-[12.5px] transition-colors ${
-              tab === item.id
-                ? "border-primary text-fg"
-                : "border-transparent text-muted hover:text-fg"
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+      <TabBar
+        tabs={TABS}
+        value={tab}
+        onChange={setTab}
+        label="采集工作台分区"
+        idPrefix="collect"
+      />
 
       <div
         role="tabpanel"

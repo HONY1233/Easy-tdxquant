@@ -1,0 +1,463 @@
+# 交易决策台（P0 规则 + P1 本地研判 + P2 回放与简报 + P3 本地问答/提醒/纸面组合 + T1 本地导入）
+
+`#/decision` 是控制台的决策页。它把已落库的市场日事实交给确定性规则引擎，输出相位、
+方向、位置、象限、D38 方向否决、硬门检查与允许/禁止动作；P1 Phase A 把这些规则输出
+整理为追加式本地离线解释稿（含声明、引用与校验结果）；P2 Phase A 在历史页提供 D40
+纸面回放（事前登记、确定性重算、双模式/双基准与覆盖审计），Phase B 提供本地确定性
+盘后/盘前简报、回放 JSON/CSV 导出与可选定时生成；P3 Phase A 在今日页提供本地受限
+只读问答（固定意图、规则/决策引用，不是自由对话），Phase B 提供本地规则事件提醒
+（只读派生事件 + 可选浏览器通知），Phase C 提供本地手工纸面仓位与当日规则 action cap 的
+对照检查；数据页支持把显式提供的 T1 市场日事实与 `sh000001` 指数日线以本地 JSON 导入，
+并在写库时记录审计。当前**没有**外部 LLM 调用、模型密钥配置、远程推送/Webhook、行情下单或任何
+自动交易能力。
+
+## 边界
+
+- **规则先算，Agent 只能解释**：P0 的确定性规则是唯一判定来源。P1 研判层只读取规则
+  输出与证据，做研究、解释、反方复核与清单，不能写事实/参数/规则、不能越过硬门、
+  不能给出下单动作，也没有执行/下单路由。
+- **决策只读、研判/回放追加写、纸面组合本地草稿**：`GET /api/decision/*` 只读（含
+  `/api/decision/news` 新闻/电报上下文、`/api/decision/alerts` 规则事件提醒与
+  `/api/decision/paper` 纸面组合查询）；
+  `POST /api/decision/ask` 虽然使用 POST 请求体，但只读取规则目录/决策结果，不写库、不写审计；
+  `POST /api/decision/research` 只向 `research_*` 表追加运行包，`POST /api/decision/replay`
+  只向 `decision_replays` 追加回放登记与结果，`POST /api/decision/briefs` 只向
+  `decision_briefs` 追加简报并在新建时写一条 `audit_log`。纸面组合的
+  `POST/PUT/DELETE /api/decision/paper/positions*` 只写本地草稿表 `decision_paper_positions`
+  与 `decision.paper.position.*` 审计；`POST /api/decision/facts/import` 是唯一显式的 T1 数据写入
+  接口，只写 `market_daily_fact`、`sh000001` 日线（`kline_bars`）与一条 `decision.fact.import`
+  审计，不推导或补造字段；回放、研判与简报没有更新/删除接口；以上都不改 `settings`、规则参数、
+  门控或采集任务。
+- **本地离线优先**：当前唯一启用的研判 provider 是 `local_explainer`，完全确定性、
+  不联网、不调用外部模型；响应显式返回 `external_model:false`。其他 provider 返回
+  `400 research_provider_unavailable`。D40 回放同样在本地用同一规则引擎与历史可用数据重算。
+- **不造数据**：缺失字段保持 `NULL`，规则按 UNKNOWN/skipped 处理；不使用校准 CSV 或模拟值。
+- **无执行**：P0–P3 均不接券商或交易接口。
+
+## 页面结构
+
+- 路由：`#/decision`，六个 Tab：`今日 / 研判 / 历史 / 组合 / 规则 / 数据`。
+- Tab 同步到 URL：`#/decision?tab=research|history|paper|rules|data`；指定交易日：`#/decision?date=2026-04-02`。
+  在历史中点「查看当日」会带上 `date` 跳回今日；研判、组合与今日共享同一 `date`。
+- **今日**：交易日选择（默认最新已落库事实）、本地受限只读问答（固定意图，支持日期/
+  规则编号/决策/Veto/缺口/硬门）、状态链（相位/方向/位置/象限/Veto/动作流）、
+  本地规则提醒（只读派生事件、严重/提醒/事件计数、可选浏览器通知）、允许与禁止动作、
+  阶段与预算、三条轴、硬门检查、描述层提示、证据与事实抽屉。
+- **研判**：选择交易日并点击「生成研判稿」，调用 `POST /api/decision/research` 生成
+  本地离线解释稿；展示历史研判列表、当前报告标题/摘要/正文、逐条声明与判定徽标、
+  引用标签（规则/硬门/字段/跳过/人工红线）、步骤轨迹与工具调用轨迹；页内明确标注
+  “未调用外部模型”。无数据或未到可用时间时显示接口错误，不显示伪造报告。下方附
+  **本地确定性简报**：手动生成盘后复盘/盘前简报、查看正文，并可开关自动复盤/盘前定时
+  生成与选择整点时间。
+- **历史**：按日期区间查询，默认最近 30 条，最新在前；展示相位/band/cap、方向·位置、
+  象限、Veto、允许动作、硬门状态与跳过计数；未到可用时间的交易日不会列出并单独计数。
+  下方附 **D40 纸面回放**：填写起止日期（可选）与必填事前登记后运行，左侧为追加式回放
+  历史，右侧展示双模式/双基准三件套、分年指标、覆盖/触发统计与口径说明，并提供
+  “导出 JSON / 导出 CSV”链接。
+- **组合**：本地手工纸面仓位（代码/名称/题材/权重/备注）按交易日增删改查；展示当日规则
+  上下文（阶段/方向/位置/象限/Veto/允许与禁止动作/action cap）与纸面组合检查（总权重、
+  规则 cap、`over_cap` / `single_stock_cap_exceeded` / `cap_unknown` 提醒、超限说明）；
+  明确标注仅为本地草稿，不改规则、不接券商、不下单。
+- **规则**：展示规则版本、编译参数、规则目录（生效/描述层/挂起/未启用）、阶段预算表、
+  禁用 band（`B3/B4/B5`）、`hi3` 描述标签、人工红线与未启用项。
+- **数据**：展示 `market_daily_fact` 与上证指数日线的就绪情况、缺失核心字段、待接入项和
+  P0 字段口径表；提供「本地导入 T1 事实 JSON」面板（粘贴或选择 JSON 文件，导入事实与
+  `sh000001` 日线，显示新增/更新、缺失核心字段和当日不可用提示），并可跳转采集/我的数据；
+  不自动猜测或补造数据。
+
+## 输入事实
+
+### `market_daily_fact`（schema v15）
+
+每个交易日一行，主键 `trade_date`（`YYYY-MM-DD`）。所有数值可空，缺失不补零：
+
+| 字段 | 单位 | 说明 |
+| --- | --- | --- |
+| `up_count` / `down_count` | 家 | 上涨/下跌家数；广度提示与 R-M-04 亏钱效应泛滥判定 |
+| `limit_up_count` / `limit_down_count` | 家 | 涨停/跌停家数；冰点候选 `≤30`、`zt>30` 与 `dt>zt` |
+| `broken_count` / `broken_rate` | 家 / 百分点 [0,100] | 炸板家数与炸板率；`H-HEAT-01 > 45` 为硬门 |
+| `promotion_1to2` / `promotion_2to3` | 比例 [0,1] | 晋级率；`promotion_2to3 == 0` 仅作描述提示 |
+| `prev_limit_premium` / `prev_lianban_premium` | 百分点（±%） | 昨日涨停/连板溢价，用于 R-E-01 |
+| `max_ladder_height` | 板 | 最高板高度；位置轴与 M4 `hi60` 的分子 |
+| `big_loss_count` | 家 | 大面家数；较前一日下降视为收敛 |
+| `heat_synthetic` | 分 [0,100] | 热度合成，当前仅展示 |
+| `turnover_wan_yi` | 万亿 | 成交额；冰点确认要求当日 > 前 5 日均值 |
+| `index_pct` | 百分点 | 上证涨跌幅，当前仅展示/校验 |
+| `data_version` | 文本 | 事实数据版本，进入摘要与响应 |
+| `source_run_ids` | 文本（可空） | 来源采集运行 |
+| `available_at` | UTC ISO-8601 | 事实可用时间；必须不晚于交易日 `15:00 Asia/Shanghai`（`07:00Z`） |
+| `captured_at` | UTC ISO-8601 | 落库/抓取时间 |
+
+### 指数上下文
+
+`R-M-03`、`R-M-04`、`R-M-05` 的指数分支读取 `kline_bars` 中
+`code='sh000001'`、`period='day'`、`adjust='none'` 的日线 `low`/`close`，按交易日取值。
+该表没有 `available_at`，按交易日收盘后可用处理。缺少指数日线时：
+
+- `R-M-05` 的「修复→冰点（收盘 < KP）」与冰点确认三条件的分支跳过，原因记入 `skipped`；
+- `R-M-04` 为 `skipped`，**不默认通过**；
+- 动作合成遇到任何 skipped 硬门只保留 `持有/卖出`，不新增风险。
+
+## 确定性规则（P0 已编码）
+
+所有阈值集中在 `RuleParams::default()`，版本常量为
+`rules-2026-12-20.1` / `params-2026-12-20.1`；改阈值必须同时升级两处版本。
+
+| 规则 | 口径 |
+| --- | --- |
+| `R-E-01` 方向 | 需前一交易日与当日数据。`s_prem = prev_limit_premium > 0`，`s_lprem = prev_lianban_premium > 0`，`s_dd = big_loss_count(t-1) > big_loss_count(t)`；`s_prem+s_lprem+s_dd >= 2` → 赚钱（PROFIT），否则亏钱（LOSS）。首个交易日或任一输入缺失 → UNKNOWN。 |
+| `R-E-02` 位置 | 锚点 = 最近冰点候选日（`limit_up_count <= 30`，含当日）；`pos_h = max_ladder_height(t) / max(max_ladder_height(anchor..t))`；`>=0.8` → 高位，否则低位；无锚点、高度缺失或峰值 ≤0 且当前高度不可用 → UNKNOWN。 |
+| `R-E-03` 象限 | 方向 × 位置 → 低位赚钱 / 高位赚钱 / 高位亏钱 / 低位亏钱；任一轴 UNKNOWN → UNKNOWN。 |
+| `R-E-04` 约束合成 / D38 Veto | D38：方向=亏钱且 `prev_limit_premium < 0` 且 `big_loss_count(t) >= big_loss_count(t-1)` → 强否决 `{新增,加仓,补仓,接力,持有}`（清仓）；其余亏钱 → 半否决 `{新增,加仓,补仓,接力}`（可持有）；赚钱 → 空；方向 UNKNOWN → 不生成 veto。`卖出` 永不被 veto。 |
+| `R-E-05` 切换留痕 | 记录前一日相位/象限/veto 与 phase/direction/position/quadrant/veto 变化，填入 `transition.axis_flip_evidence`。 |
+| `R-M-03` 冰点簇/KP | 候选日 `limit_up_count <= 30`；相邻候选日间隔 `<=3` 个交易日归同一簇；KP = 簇内指数 `low` 最小值。当前簇只由截至当日已出现的候选日计算；用于 `R-M-04` 的已完成簇要求最后候选日距今 `>=4` 个交易日，避免未来函数。 |
+| `R-M-04` 指数走弱锁 | 用严格已完成簇 KP：指数连续 2 日收盘 `< KP` 且（`down/(up+down) >= 0.8` 或 `limit_down > limit_up`）触发锁定；锁定持续到收盘 `>= KP` 且亏钱效应不再泛滥（即日解除，现实需人工确认）。锁定期间 `cap=0`，仅保留 `卖出`。缺 KP/指数日线/家数 → `skipped`。 |
+| `R-M-05` M4 状态机 | 状态只在 `{PRE, 冰点, 修复, 发酵, 退潮}`。`hi60 = max_ladder_height / max(max_ladder_height 最近60日) >= 0.8`。转移：`PRE→冰点`（候选）；`冰点→修复`（非候选且 `方向UP ∧ zt>30` 或冰点确认三条件成立）；`修复→冰点`（候选或 `方向DOWN ∧ 收盘<KP`）；`修复→发酵`（当日与前一交易日都 `hi60 ∧ 方向UP`）；`发酵→退潮`（方向 DOWN）；`退潮→修复`（当日与前一交易日都 `方向UP ∧ 低位赚钱`）。`高潮/分歧` 不是阶段；`B3/B4/B5` 不启用；`hi3` 仅描述标签。 |
+| `R-M-05` 冰点确认三条件 | 非候选日、`index_low >= KP`、当日成交额 > 前 5 日均值、`prev_limit_premium > 0` 且 `index_close > 前一日 index_close`（前 5 日均值样本不足记 skipped）。 |
+| `H-HEAT-01` | 硬门：`broken_rate > 45` 触发，仅保留风险降低动作（`卖出`）；`<=45` 通过；缺失 → `skipped`。 |
+| `H-HEAT-02` / `H-HEAT-03` | **描述层提示**：`promotion_2to3 == 0` / `(up/(up+down)) < 0.2`。只展示，不作硬门、不改变动作许可（D35）。 |
+| `R-E-06` | 挂起（D39 后 M4 无分歧阶段）。 |
+| `R-M-01` / `R-M-02` | 未启用：环境状态、五步子相位仅保留为文档描述，当前 band 只查 M4 相位表。 |
+| 三红线 | 退潮期、连板断层、题材一日游未编码为判定式，规则页标记「人工核对」，不伪造通过/告警。 |
+
+### 阶段 band 与动作
+
+- 相位固定映射：`PRE → 约束 UNKNOWN（只减不增）`；`冰点 → B0 冻结 cap 0`；
+  `修复 → B1 试错 cap 3`；`发酵 → B2 确认 cap 5`；`退潮 → B6 切换 cap 1`。
+- P0 阶段原始 allow（合取前）：
+  - `PRE`：空（UNKNOWN，不给出许可）
+  - `冰点`：`卖出`
+  - `修复`：`新增 / 持有 / 卖出`
+  - `发酵`：`新增 / 加仓 / 补仓 / 接力 / 持有 / 卖出`
+  - `退潮`：`新增 / 持有 / 卖出`
+- 合取顺序：阶段 allow → 象限 UNKNOWN 时剔除 `新增/加仓/补仓/接力`（只减不增）→
+  剔除方向 veto → `H-HEAT-01` 或 `R-M-04` 触发时仅保留 `卖出` → 任一硬门 `skipped` 时
+  仅保留 `持有/卖出`。`R-M-04` 触发时 `cap=0`。
+- 约束合成是**保守收窄**：任何 veto/硬门都不会扩大许可；`卖出` 不被方向 veto 否决。
+- 单票 30%、单票连板 20%、持仓 3–5 只、同题材不叠加目前只是响应/页面展示常量，尚未接入仓位计算。
+- API 字段名为 `cap_pct`，数值沿用 B 表“成”单位（1 成 = 10%）：例如 B1=3 表示 3 成（30%）。
+  页面/研判稿按“3 成（30%）”展示；D40 回放仓位公式 `cap/10` 即 3/10=0.30。
+
+> **P0 实现口径说明**：上述阶段原始 allow 与「硬门 skipped 只保留持有/卖出」是控制台在文档
+> 未给出完整阶段 allow 表时的保守实现，已写在规则页与本文档，便于审阅调整；它们不影响
+> D38/H-HEAT/D39 已定公式。
+
+## 研判层（P1 Phase A：本地离线解释稿）
+
+研判层独立于规则与事实，只追加记录本次解释过程与产物（schema v16）：
+
+| 表 | 作用 |
+| --- | --- |
+| `research_runs` | 一次研判运行：`trade_date`、`decision_digest`、`facts_digest`、规则/参数版本、`provider`、`status`、可选 `idempotency_key`（UNIQUE）、`error`、时间戳 |
+| `research_steps` | 运行步骤轨迹（序号、`kind`、状态、摘要） |
+| `research_reports` | 报告正文：`title` / `summary` / `body` / `disclaimer`，不设推荐、目标价、止损或下单字段 |
+| `research_claims` | 逐条声明：`claim_type` 仅 `observation / rule_explanation / counter_review / checklist`，`citations_json`，`verdict` 仅 `supported / unsupported / unchecked` |
+| `research_tool_calls` | 只读工具轨迹：工具名、参数 JSON、结果摘要、状态与错误 |
+
+运行包（run + steps + report + claims + tool_calls）在单个 SQLite 事务中写入；
+`research_runs.idempotency_key` 唯一，重放同一键返回已有运行并把 `reused` 置为 `true`，
+不新增记录也不重复写审计。表间以外键 `ON DELETE CASCADE` 关联运行，但当前没有删除接口。
+
+### 本地离线解释器与校验
+
+- `local_explainer` 读取与 `/api/decision/day` 完全相同的确定性 `RuleDecision`，生成
+  标题/摘要/正文/免责声明、步骤与工具轨迹（`decision.read` / `facts.snapshot`），
+  以及观察、规则解释、反方复核（证据缺口/skipped/缺失字段）、人工核对清单等声明。
+- 每条声明必须给出非空引用，引用语法限定为：`rule:<id>`、`gate:<id>`、`hint:<id>`、
+  `skipped:<id>`、`field:<fact_key>`、`manual:red_lines`；引用必须能在本次决策/事实快照中解析。
+- 策略校验拒绝建议/指令式措辞（如“建议买入/卖出/加仓/减仓/清仓”“推荐买入/卖出”
+  “目标价”“止损”“止盈”“下单”“委托买入/卖出”“必涨”“稳赚”）。引用缺失、引用不可解析
+  或命中禁用措辞的声明记为 `unsupported`；合法声明记为 `supported`。
+- 免责声明固定为：仅解释确定性规则输出与证据缺口，不修改规则/参数/门控/事实，
+  不构成投资建议，不提供下单指令。
+- 未来接入模型型 provider 须显式配置（密钥仅放被忽略的 `.env`）并另行授权；仍需遵守
+  同一追加式运行包、引用与策略校验边界，不能通过接口修改规则、事实或下单。
+
+## 纸面回放（P2 Phase A：D40）
+
+纸面回放是独立的历史自洽性检验/研究工具，不写规则事实、不代表策略收益证明。
+
+### `decision_replays`（schema v17）
+
+追加式表，主键 `id`；字段：`from_date` / `to_date`（实际决策窗口）、`pre_registration`
+（事前登记）、`rule_version`、`param_version`、`result_json`（完整聚合结果）、`created_at`。
+没有更新/删除接口；新建时同时写一条 `decision.replay.create` 审计。
+
+### D40 口径
+
+- **事前登记**：`POST` 必须填写 `pre_registration`（trim 后非空、≤2000 字），用于固定本次
+  “预期看到什么、什么算异常”，禁止看完结果再换基准/窗口。
+- **防未来函数**：每个目标交易日只用 `trade_date <= 目标日` 且 `available_at <= 当日
+  07:00Z` 的事实，以及 `trade_date <= 目标日` 的指数日线；目标事实未到可用时间时跳过并计入
+  `unavailable`。目标日决策固定后，才拼接下一交易日指数收盘计算 T+1 收益。
+- **收益口径**：上证指数（`sh000001`）close-to-close，day i 收盘状态 → 下一交易日收益
+  （T+1）；不计成本、滑点、选股。
+- **双模式（分开报，不混算）**：
+  - `cap_tenth`：仓位 = 阶段 `cap/10`（B 表单位为成；B1=3 → 0.30）；
+  - `overlay`：暴露 1.0；方向 veto 激活或 `R-M-04` 指数走弱锁触发时归零（0.0）。
+- **双基准**：`empty`（空仓 0%）与 `index_hold`（上证指数 100% 持有）。
+- **指标三件套**：累计收益（复合）、最大回撤（收盘净值峰谷，负值）、夏普≈
+  （日收益均值 / 样本标准差(n−1) × √242，rf=0）；附分年（按决策日年份分组）、平均暴露、
+  空仓日数。样本不足 2 天或标准差为 0 时夏普为 `null`。
+- **主报审计**：`counts`（区间事实、决策日、有收益日、未到可用时间、缺失指数、无下一交易日）与
+  `summary` 触发频率/覆盖统计：相位分布、象限分布、Veto 分档、Flow、硬门状态、描述提示、
+  允许动作日覆盖、跳过规则计数、数据状态、相位×象限矩阵、切换留痕变化日、Veto 激活日、
+  动作收窄原因日。
+- **正式导出**：`GET /api/decision/replay/{id}/export?format=json|csv`；JSON 保留完整登记与结果，
+  CSV 导出双基准/双模式整体与分年指标（`section,scope,year,days,...`，UTF-8 BOM + CRLF）。
+- **固定措辞**：页面与结果固定展示“纸面回放 / 自洽性检验，不构成策略收益证明”，
+  `disclaimer` 固定写明 D40：不以跑赢指数作为接受标准、不承诺均值 alpha、P1/P2 代理差异
+  不构成规则优劣证据。
+- **错误**：`pre_registration` 缺失/超长、日期非法、`from > to`、`limit` 越界返回 400；
+  事实缺失返回 `404 decision_no_data`；登记不存在返回 `404 decision_replay_not_found`；
+  有决策但无可计算 T+1 收益（缺指数日线/无下一交易日）返回 `409 decision_replay_no_returns`。
+
+## 本地确定性简报（P2 Phase B）
+
+简报是本地追加式、可去重的盘后复盤/盘前简报，只复述规则输出与证据缺口，不调用模型。
+
+### `decision_briefs`（schema v18）
+
+追加式表，主键 `id`；字段：`kind`（仅 `post_close` / `pre_open`）、`brief_date`（简报日期）、
+`decision_trade_date`（使用的基准交易日）、`rule_version`、`param_version`、`title`、`body`、
+`disclaimer`、`source`（固定 `local_deterministic`）、`created_at`。唯一键
+`(kind, brief_date, decision_trade_date, rule_version, param_version)`：
+同一组合重复生成会复用既有记录（HTTP `200`、`reused:true`），不重复追加、不重复写审计。
+没有更新/删除接口。
+
+- **盘后复盘**：`brief_date = decision_trade_date`，正文含规则结论、动作与预算、方向 Veto、
+  硬门、证据缺口、人工核对与数据状态。
+- **盘前简报**：`brief_date = 生成当日（Asia/Shanghai）`，`decision_trade_date` 为最近可用
+  基准交易日；正文明确“仅基于基准交易日收盘规则输出，不预测集合竞价与开盘方向”。
+- **固定免责声明**：本地确定性规则生成、不调用外部模型、不预测行情、不构成投资建议、
+  不提供交易指令；正文不生成建议买入/卖出、目标价、止损或下单动作。
+- **手动生成**：`POST /api/decision/briefs` 请求体 `{kind: "post_close"|"pre_open", date?: "YYYY-MM-DD"}`；
+  `date` 为基准交易日（默认最新可用事实日），沿用决策的 400/404/409 可用性错误；异步入库前
+  先校验 `kind`。新建返回 `201 {brief,reused:false}` 并写 `decision.brief.create` 审计。
+- **定时生成**：调度器每 60 秒检查一次（`Asia/Shanghai` 整点小时后触发）：
+  - `decision.brief.post_close_enabled`（默认 `false`）与 `decision.brief.post_close_hour`（0–23，默认 `16`）：
+    到达时间后仅当最新事实日等于当日才生成盘后复盘（当日事实未落库时后续检查继续重试）；
+  - `decision.brief.pre_open_enabled`（默认 `false`）与 `decision.brief.pre_open_hour`（0–23，默认 `8`）：
+    到达时间后在 `00:00–14:59` 内生成盘前简报，基准日取最近可用事实日；
+  - 仅跳过周六/周日，不含交易所节假日历；去重保证重启或重复检查不会重复追加；
+  - 定时写入使用 `system` actor 审计 `decision.brief.create`（`trigger:"schedule"`）。
+- **导出**：`GET /api/decision/replay/{id}/export?format=json|csv` 返回 `Content-Disposition:
+  attachment` 文件；JSON 为完整 `{run,result}`，CSV 为双基准/双模式的整体与分年指标表
+  （UTF-8 BOM + CRLF）。非法 `format` 400，记录不存在 404 `decision_replay_not_found`。
+
+## 本地受限只读问答（P3 Phase A）
+
+今日页附带一个**本地受限只读问答**面板（`POST /api/decision/ask`）。它不是 LLM、不是自由
+聊天，只解析少量固定意图；不调用外部模型、不联网、不写库、不写审计、不下单。
+
+- **固定意图**：决策摘要（`decision`）、方向 Veto 原因（`veto`）、证据缺口（`gaps`）、
+  硬门状态（`gates`）、规则编号解释（`rule`，如 `R-E-04` / `R-M-04` / `H-HEAT-01`）。
+  其余问题返回 `200` 且 `intent:"unsupported"`、`citations:[]`，明确不猜测。
+- **日期优先级**：问题文本中的合法 `YYYY-MM-DD` > 请求体 `date` > 最新可用交易日。日期非法、
+  问题为空或超过 500 字返回 `400`；决策可用性沿用 `/api/decision/day` 的 400/404/409。
+- **规则解释**：先查规则目录条目；若可读取目标日决策，再附该规则在 gates / skipped /
+  hints / evidence 中的当日状态与引用。没有可用决策数据时仍返回规则目录定义，并明确说明
+  “未读取到决策状态”，不伪造状态。
+- **回答口径**：只复述确定性规则输出与证据缺口；引用 vocabulary 与研判一致
+  （`rule:` / `gate:` / `hint:` / `skipped:` / `field:` / `manual:red_lines`）。
+  响应包含 `policy:{read_only:true,external_model:false,orders:false,boundary}` 与固定
+  `disclaimer`，不使用建议买入/卖出、目标价、止损或下单措辞。
+- **只读边界**：不修改 `market_daily_fact`、规则/参数/门控、设置或采集任务，也不产生
+  `audit_log` 记录；它只帮助解释既有规则输出，不构成投资建议。
+- **P3 其余项**：纸面组合已在 Phase C 实现（见下）；远程/系统级推送仍未实现。不得因本地
+  问答存在而推断已接入模型、推送或交易执行。
+
+## 本地规则提醒（P3 Phase B）
+
+今日页的 **本地规则提醒** 面板由 `GET /api/decision/alerts` 提供，完全只读、由当日确定性
+决策与 `transition` 中的前一交易日信息派生；不新增数据表、不写库、不写审计、不调用外部模型。
+
+- **事件类型**：
+  - `gate_triggered`（`critical`）：硬门触发（`H-HEAT-01` / `R-M-04`）。
+  - `gate_skipped`（`warning`）：硬门 skipped；明确不默认通过。
+  - `veto_active`：方向 Veto 激活（强否决 `critical`，半否决 `warning`）；`veto_released`
+    （`info`）表示前一交易日有 Veto 而当日为空。
+  - `phase_changed` / `quadrant_changed`（`info`）：阶段/象限与前一交易日不同。
+  - `stage_unknown`（`warning`）：阶段约束 UNKNOWN（如 PRE）。
+  - `data_incomplete`（`warning`）：缺失字段或 `data_status != complete`。
+- **排序与计数**：按 `critical → warning → info` 排序；响应 `counts {critical,warning,info,total}`，
+  每条事件带 `code` / `severity` / `title` / `body` / 可选 `rule_id` / `citations`。
+- **只读边界**：响应带 `policy:{read_only:true,external_model:false,orders:false,
+  delivery:"local_page_and_browser_notification",boundary}` 与固定免责声明；事件只复述
+  规则输出与缺口，不是交易指令。
+- **浏览器通知**：默认关闭；用户点击开启且浏览器授予 `Notification` 权限后，仅在页面打开时
+  按 `trade_date:decision_digest` 每个决策摘要最多提示一次（可由本地 `localStorage` 标记
+  去重）。权限被拒绝或环境不支持（如部分 WebView）时保留页面内列表并显示不可用状态；
+  不包含远程推送、Webhook、邮件或系统托盘。
+- **剩余边界**：远程/系统级推送仍未实现；不因提醒存在而推断已接入执行或交易指令。
+
+## 本地纸面组合（P3 Phase C）
+
+「组合」页提供本地手工维护的纸面仓位，只用于人工记录与规则 cap 口径对照，不是真实持仓、
+不是策略收益证明，也不接券商或下单。
+
+### `decision_paper_positions`（schema v19）
+
+按交易日隔离的可编辑草稿表，主键 `id`；字段：`trade_date`、`code`（规范化证券代码）、
+`name`、`theme`、`weight_pct`（占总资金百分比，>0 且 ≤100）、`note`、`created_at`、
+`updated_at`；唯一键 `(trade_date, code)`。没有 `market_daily_fact` 写入，也不参与规则计算。
+
+- **校验**：`code` 走既有证券代码规范化（6 位代码或 `sh`/`sz`/`bj` 前缀）；`name`/`theme`
+  ≤64 字、`note` ≤500 字；同一交易日重复代码返回 `409 paper_position_exists`；同一交易日
+  所有仓位合计不能超过 100%（400）；单票超过 30% 仅产生展示常量提醒，不阻止保存。
+- **规则对照**：`summary` 将总权重与当日确定性 `decision.action.cap_pct`（成 × 10 → %）
+  比较，`status` 为 `empty` / `within_cap` / `over_cap` / `cap_unknown`；`cap_unknown` 不默认
+  通过，`over_cap` 返回 `over_by_pct` 与 `critical` 检查；单票 >30% 返回
+  `single_stock_cap_exceeded` 警告并注明该展示常量尚未接入规则动作许可。
+- **API 行为**：`GET /api/decision/paper?date=` 读取当日规则上下文、仓位与摘要；
+  `POST/PUT/DELETE /api/decision/paper/positions*` 写入纸面草稿表并分别审计
+  `decision.paper.position.create|update|delete`。`GET` 与 `POST` 校验当日决策可用性；
+  仓位不存在 `404 paper_position_not_found`。响应 `policy:{paper_only:true,affects_rules:false,
+  external_model:false,orders:false,boundary}` 与固定 `disclaimer`。
+- **边界**：纸面仓位不会改变 `market_daily_fact`、规则/参数/门控、`decision` 输出、其他决策
+  表或采集任务；不构成投资建议或交易指令。
+
+## 本地 T1 事实导入（本地 JSON）
+
+「数据」页提供本地 JSON 导入，用于把人工核对或外部已验证的 T1 市场日事实与 `sh000001`
+指数日线写入本地库。它只负责显式数据落库，不做网关自动汇总，也不从其他表推导缺失字段。
+
+- **请求**：`POST /api/decision/facts/import`，请求体为 `{source?: string(≤64), facts?: [...],
+  index_bars?: [...]}`，`facts` 与 `index_bars` 至少一项。`facts` 每项必填 `trade_date`
+  （`YYYY-MM-DD`），其余 T1 字段可选（缺失保持 `NULL`）；`data_version` 省略时为
+  `manual-import-v1;import=<source>`，`source_run_ids` 可选（≤256）；`available_at` 省略时
+  为交易日 `07:00:00.000Z`，`captured_at` 省略时为当前 UTC 时间，两者必须是可解析的 UTC
+  ISO 时间且 `captured_at >= available_at`。`index_bars` 每项必填 `trade_date`、`low`、
+  `close`，可带 `open`/`high`/`volume`/`amount`；写入 `kline_bars` 的 `sh000001` 日线
+  （`source=import`、`period=day`、`adjust=none`）。
+- **校验**：单次最多 1000 条 facts、5000 条 index_bars；同一请求内交易日不可重复；计数字段
+  非负整数；`broken_rate` 0–100、`promotion_1to2`/`promotion_2to3` 0–1、`heat_synthetic`
+  0–100、`turnover_wan_yi` 非负；指数价格为正、`high >= low`；未知字段、非法日期/时间/范围
+  返回 400 且整批不写入。
+- **落库与响应**：单个事务写入 `market_daily_fact` 与指数日线，写入一条
+  `decision.fact.import` 审计；返回 `{source, facts_imported, facts_created, facts_updated,
+  trade_dates, missing_core_by_date, same_day_unavailable, index_bars_imported, index_dates,
+  policy, disclaimer}`。`same_day_unavailable` 列出 `available_at` 晚于当日 `07:00Z` 的日期
+  （它们仍会被保存，但不会参与当日决策）；`missing_core_by_date` 列出缺失的决策核心字段，
+  不做任何补零或推导。`policy` 含 `local_file_import:true`、`affects_rules:false`、
+  `external_model:false`、`orders:false`、`writes:["market_daily_fact","sh000001:kline_bars"]`、
+  `boundary`。
+- **边界**：只写上述事实/指数数据与审计；不改规则/参数/门控，不调用外部模型，不接券商，
+  不下单；数据真实性与口径由导入方负责。
+
+## HTTP 接口
+
+### 决策（只读）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/decision/day?date=YYYY-MM-DD` | 指定交易日决策；省略 `date` 取最新事实日。返回 `{decision, index_context:{code,bars,available}, evaluated_rows, excluded_unavailable}`。日期非法 400；无任何事实 `404 decision_no_data`；该日无事实 `404 decision_date_not_found`；目标事实 `available_at` 晚于 `07:00Z` 返回 `409 decision_not_available`。 |
+| `GET` | `/api/decision/history?from=&to=&limit=&offset=` | 历史摘要，最新在前。`limit` 1–200，默认 30；`from/to` 为 `YYYY-MM-DD`；`from>to` 或非法日期 400。返回 `{items,total,offset,limit,unavailable,from,to,rule_version,param_version}`。每个目标日只用当时可用事实重算，未到可用时间的日期跳过并计入 `unavailable`。 |
+| `GET` | `/api/decision/rules` | 版本、参数、规则目录、阶段预算表、禁用 band、人工红线、未启用项、边界说明。 |
+| `GET` | `/api/decision/readiness` | `market_daily_fact` 数量/最新日/核心字段缺失、指数日线可用性、待接入项与 P0 限制。 |
+| `POST` | `/api/decision/ask` | 本地受限只读问答。请求体 `{question: string(≤500), date?: "YYYY-MM-DD"}`；问题内日期优先。返回 `{question,intent,answer,citations,trade_date,rule_ids,rule_version,param_version,decision_digest,policy,disclaimer}`；`intent` 为 `decision`/`veto`/`gaps`/`gates`/`rule`/`unsupported`。只读、不写审计、不调用外部模型；空问题/超长/非法日期 400，决策数据缺失沿用决策接口错误。 |
+| `GET` | `/api/decision/alerts?date=YYYY-MM-DD` | 本地规则事件提醒（只读派生）。`date` 省略取最新事实日；返回 `{trade_date,alerts,counts,rule_version,param_version,decision_digest,policy,disclaimer}`，`alerts[]` 含 `code`/`severity`/`title`/`body`/`rule_id?`/`citations`；错误沿用决策接口（非法日期 400，无事实 404）。不写库/审计、不调用外部模型。 |
+
+### T1 事实导入（本地 JSON）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `POST` | `/api/decision/facts/import` | 本地导入 `facts`（T1 市场日事实）与/或 `index_bars`（`sh000001` 日线）。请求体 `{source?, facts?, index_bars?}`；校验通过后单事务写库并写 `decision.fact.import` 审计，返回新增/更新计数、日期列表、缺失核心字段与 `same_day_unavailable` 提示；非法字段、重复日期/时间等 400。只写事实/指数数据与审计，不改规则/门控、不调用外部模型、不下单。 |
+
+### 研判（追加写）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/decision/research?trade_date=&limit=` | 研判运行列表，最新在前。`limit` 1–50，默认 20；`trade_date` 可选且须为 `YYYY-MM-DD`。返回 `{items:[{run,report:{id,title,summary,disclaimer,created_at}|null,claim_counts}],total,trade_date,limit,provider:"local_explainer",external_model:false}`。 |
+| `GET` | `/api/decision/research/{id}` | 单次研判详情：`run`、`report`、`claims`（`citations` 已解析为数组）、`claim_counts`、`steps`、`tool_calls`（`args` 已解析）、`reused:false`、`policy`；不存在返回 `404 research_run_not_found`。 |
+| `POST` | `/api/decision/research` | 生成研判稿。请求体可选 `{trade_date?: "YYYY-MM-DD", provider?: "local_explainer", idempotency_key?: string(≤128)}`；省略 `trade_date` 取最新事实日。非 `local_explainer` 返回 `400 research_provider_unavailable`；复用同一幂等键返回 `200` 且 `reused:true`（不新增运行、不写审计）；新建返回 `201` 且 `reused:false`，写一条 `decision.research.create` 审计。沿用决策的 400/404/409 可用性校验，不写假数据。 |
+
+### 回放（追加写）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/decision/replay?limit=` | 回放历史列表，最新在前；`limit` 1–50，默认 20。返回 `{items:[{run,metrics}],total,limit,rule_version,param_version,header,disclaimer}`，其中 `metrics` 含决策日/收益日及 `cap_tenth`/`overlay`/`index_hold` 累计收益。 |
+| `GET` | `/api/decision/replay/{id}` | 单次回放详情：`{run,result}`；`result` 含固定页眉/免责声明、`range`、`counts`、`summary`、`evaluation`（`methodology` / `baselines` / `modes`）。不存在返回 `404 decision_replay_not_found`。 |
+| `POST` | `/api/decision/replay` | 登记并运行回放。请求体 `{from?: "YYYY-MM-DD", to?: "YYYY-MM-DD", pre_registration: string(≤2000)}`；`pre_registration` 必填。成功返回 `201 {run,result}` 并写 `decision.replay.create` 审计；直接复用决策引擎与可用性口径，不修改事实/规则/参数/门控。 |
+| `GET` | `/api/decision/replay/{id}/export?format=json\|csv` | 下载回放导出文件；JSON 为完整 `{run,result}`，CSV 为双基准/双模式整体与分年指标表；`format` 仅 `json`/`csv`（默认 json），非法 400，记录不存在 404。 |
+
+### 简报（追加写）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/decision/briefs?kind=&limit=` | 简报列表，最新在前；`limit` 1–50 默认 20；`kind` 仅 `post_close` / `pre_open`。返回 `{items:[brief],total,limit,kind,source:"local_deterministic",external_model:false}`。 |
+| `GET` | `/api/decision/briefs/{id}` | 单条简报 `{brief}`；不存在返回 `404 decision_brief_not_found`。 |
+| `POST` | `/api/decision/briefs` | 手动生成 `{kind:"post_close"\|"pre_open", date?: "YYYY-MM-DD"}`；复用既有组合返回 `200 {brief,reused:true}`，新建返回 `201 {brief,reused:false}` 并写 `decision.brief.create` 审计；沿用决策可用性错误。 |
+
+### 纸面组合（本地草稿 CRUD）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/decision/paper?date=YYYY-MM-DD` | 读取指定/最新交易日的规则上下文、纸面仓位与 `summary`（`empty`/`within_cap`/`over_cap`/`cap_unknown`、`rule_cap_tenth`、`rule_cap_pct`、`over_by_pct`、`checks`）；沿用决策 400/404/409 错误。只读。 |
+| `POST` | `/api/decision/paper/positions` | 新增纸面仓位。请求体 `{trade_date, code, name?, theme?, weight_pct, note?}`；返回 `201 {position}` 并写 `decision.paper.position.create` 审计；重复代码 409 `paper_position_exists`，总权重超 100% 400。 |
+| `PUT` | `/api/decision/paper/positions/{id}` | 更新纸面仓位的 `code/name/theme/weight_pct/note`（不换交易日）；返回 `{position}` 并写 `decision.paper.position.update` 审计；不存在 404，重复代码 409。 |
+| `DELETE` | `/api/decision/paper/positions/{id}` | 删除纸面仓位；返回 `{id,deleted:true}` 并写 `decision.paper.position.delete` 审计；不存在 404。 |
+
+`decision` 字段包含：`trade_date`、`as_of`、`decision_time`、`rule_version`、`param_version`、
+`data_version`、`facts_digest`、`decision_digest`、`data_status`（`complete` / `partial`）、
+`fact`、`phase`、`direction`、`position`、`quadrant`、`veto`、`action`（`allowed`/`forbidden`/
+`stage_allow`/`flow`/`cap_pct`）、`gates`、`hints`、`constraints`、`skipped`、`missing_fields`、
+`unknown_reason`、`evidence`、`transition`、`history_days`。
+
+- `decision_time` = 交易日 `15:00 Asia/Shanghai`（UTC `07:00Z`）；`available_at` 晚于它的行
+  不进入该日及之前的计算。
+- `facts_digest` / `decision_digest` 是 JSON 的 SHA-256，用于证据追溯；不是交易签名。
+- `decision` 中的 `fact` 只含事实原始值；缺失字段用 `null`，不做零值填充。
+
+### 当日新闻/电报联动（只读）
+
+`GET /api/decision/news?date=YYYY-MM-DD&limit=8` 从本地已落库新闻/电报中读取指定交易日（缺省为上海当日）
+的文章，按 `importance` 降序、发布时间降序返回：
+
+- `items`：`id`、`source`（`cls`/`sina`/`tdx`）、`scope_key`、`title`、`published_at`、`summary`、`url`、
+  `category`（财联社分类）、`news_category`（规则分类）、`importance`、`sentiment`、`kind`、`has_body`；
+- `counts.by_category`：当日文章按规则分类的计数（最多 12 组）；
+- `policy`：`read_only: true`、`external_model: false`、`orders: false` 与边界说明；
+- `disclaimer`：新闻摘要仅作信息参考，不构成投资建议或交易指令。
+
+该接口只读，不写库、不调用外部模型、不改变规则/参数/门控；决策页「今日」Tab 的「当日新闻与电报」面板
+仅作上下文展示，不把新闻情绪或摘要作为规则输入。
+
+## 数据写入与后续阶段
+
+- **T1 本地导入（已完成）**：`POST /api/decision/facts/import` 支持显式 JSON 导入
+  `market_daily_fact` 与 `sh000001` 指数日线（单事务写库 + 审计，缺失字段不补造）；
+  网关 `market_stat`/指数 K 线的自动汇总与补全仍未实现，当前事实来源仍是本地导入或测试夹具。
+- P1 Phase A（已完成）：本地离线解释器、`research_*` 五张追加式表、引用/策略校验与研判
+  API/UI；不接外部模型或网络，Agent 不写事实/规则/参数/门控。完整模型型 provider、
+  独立 .env 模型配置与更丰富的反方研究留待后续授权。
+- P2 Phase A/B（已完成）：D40 纸面回放（`decision_replays` schema v17、事前登记、双模式/
+  双基准、分年与覆盖审计、历史页 UI、JSON/CSV 导出）与本地确定性盘后/盘前简报
+  （`decision_briefs` schema v18、手动生成、去重、可选定时调度与页面开关）；P2 新闻/电报联动
+  （已完成）：`GET /api/decision/news` 与今日页只读上下文面板，不参与规则计算。
+- P3 Phase A（已完成）：本地受限只读问答（固定意图 + 规则/决策引用，无外部模型、无写入、
+  无下单）；P3 Phase B（已完成）：本地规则事件提醒（只读派生 + 可选浏览器通知，无远程
+  推送/Webhook/系统托盘）；P3 Phase C（已完成）：本地纸面组合（`decision_paper_positions`
+  schema v19、手工仓位 CRUD、action cap 对照与展示常量提醒）；远程/系统级推送仍未开始，
+  不自动下单。
+- D40 纸面回放是独立验收/研究工具，不混用旧 475 日校准 CSV 作为生产事实。
+
+## 验证
+
+```bash
+# Rust 规则、研判与 API
+cargo test --locked -p etdx-store
+cargo test --locked -p etdx-console decision::tests api_decision::tests research::tests api_research::tests replay::tests api_replay::tests briefs::tests api_briefs::tests qa::tests api_qa::tests alerts::tests api_alerts::tests paper::tests api_paper::tests api_facts::tests
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+
+# 前端
+cd crates/etdx-console/web-src
+npm run check
+npm test
+npm run build
+
+# 文档镜像
+.venv/bin/python scripts/package/sync_docs.py --check
+.venv/bin/python -m mkdocs build --strict
+```

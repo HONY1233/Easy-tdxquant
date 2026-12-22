@@ -16,7 +16,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
-use crate::api_data::{self, DateRange, PageQuery, PayloadQuery, RangeQuery, TypedQuery};
+use crate::api_data::{self, DateRange, NewsQuery, PayloadQuery, RangeQuery, TypedQuery};
 use crate::clock::{civil_from_days, days_from_civil, now_epoch, shanghai_date};
 use crate::server::{ApiError, ConsoleState};
 
@@ -30,6 +30,12 @@ pub(crate) struct ExportQuery {
     trade_date: Option<String>,
     report_date: Option<String>,
     entry: Option<String>,
+    dataset: Option<String>,
+    source: Option<String>,
+    scope_key: Option<String>,
+    category: Option<String>,
+    cls_category: Option<String>,
+    keyword: Option<String>,
     from: Option<String>,
     to: Option<String>,
     limit: Option<i64>,
@@ -278,11 +284,18 @@ async fn render(
             api_data::news(
                 State(Arc::clone(state)),
                 HeaderMap::new(),
-                Query(PageQuery {
+                Query(NewsQuery {
+                    dataset: query.dataset.clone(),
+                    source: query.source.clone(),
+                    scope_key: query.scope_key.clone(),
+                    category: query.category.clone(),
+                    cls_category: query.cls_category.clone(),
+                    keyword: query.keyword.clone(),
+                    from: range.from.clone(),
+                    to: range.to.clone(),
                     limit,
                     offset,
                     format: csv,
-                    range: range.clone(),
                 }),
             )
             .await

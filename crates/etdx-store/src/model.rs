@@ -602,3 +602,306 @@ pub struct NewsBody {
     pub fetched_at: String,
     pub run_id: Option<i64>,
 }
+
+/// One day of market-wide facts, the only fact input for the market/effect
+/// rule layer. Derived states never live here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MarketDailyFact {
+    pub trade_date: String,
+    pub up_count: Option<i64>,
+    pub down_count: Option<i64>,
+    pub limit_up_count: Option<i64>,
+    pub limit_down_count: Option<i64>,
+    pub broken_count: Option<i64>,
+    /// Percentage points in [0, 100].
+    pub broken_rate: Option<f64>,
+    /// Ratios in [0, 1].
+    pub promotion_1to2: Option<f64>,
+    pub promotion_2to3: Option<f64>,
+    /// Percentage points, e.g. 2.36 means +2.36%.
+    pub prev_limit_premium: Option<f64>,
+    pub prev_lianban_premium: Option<f64>,
+    pub max_ladder_height: Option<i64>,
+    pub big_loss_count: Option<i64>,
+    /// Descriptive synthetic heat in [0, 100], not the original "market heat".
+    pub heat_synthetic: Option<f64>,
+    /// Turnover in trillions of CNY (万亿).
+    pub turnover_wan_yi: Option<f64>,
+    /// Shanghai Composite daily change in percentage points.
+    pub index_pct: Option<f64>,
+    pub data_version: String,
+    pub source_run_ids: Option<String>,
+    pub available_at: String,
+    pub captured_at: String,
+}
+
+impl MarketDailyFact {
+    /// Optional numeric fields that are required for a complete market/effect
+    /// decision. Used by the decision layer to report gaps, not to invent data.
+    pub fn missing_core_fields(&self) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        if self.up_count.is_none() {
+            missing.push("up_count");
+        }
+        if self.down_count.is_none() {
+            missing.push("down_count");
+        }
+        if self.limit_up_count.is_none() {
+            missing.push("limit_up_count");
+        }
+        if self.limit_down_count.is_none() {
+            missing.push("limit_down_count");
+        }
+        if self.broken_count.is_none() {
+            missing.push("broken_count");
+        }
+        if self.broken_rate.is_none() {
+            missing.push("broken_rate");
+        }
+        if self.prev_limit_premium.is_none() {
+            missing.push("prev_limit_premium");
+        }
+        if self.prev_lianban_premium.is_none() {
+            missing.push("prev_lianban_premium");
+        }
+        if self.max_ladder_height.is_none() {
+            missing.push("max_ladder_height");
+        }
+        if self.big_loss_count.is_none() {
+            missing.push("big_loss_count");
+        }
+        if self.turnover_wan_yi.is_none() {
+            missing.push("turnover_wan_yi");
+        }
+        if self.index_pct.is_none() {
+            missing.push("index_pct");
+        }
+        missing
+    }
+}
+
+/// One P1 research/explanation run. It reads a deterministic decision; it
+/// never writes facts or rule state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResearchRun {
+    pub id: i64,
+    pub trade_date: String,
+    pub decision_digest: String,
+    pub facts_digest: String,
+    pub rule_version: String,
+    pub param_version: String,
+    pub provider: String,
+    pub status: String,
+    pub idempotency_key: Option<String>,
+    pub error: Option<String>,
+    pub created_at: String,
+    pub finished_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResearchStep {
+    pub id: i64,
+    pub run_id: i64,
+    pub seq: i64,
+    pub kind: String,
+    pub status: String,
+    pub summary: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResearchReport {
+    pub id: i64,
+    pub run_id: i64,
+    pub trade_date: String,
+    pub decision_digest: String,
+    pub title: String,
+    pub summary: String,
+    pub body: String,
+    pub disclaimer: String,
+    pub created_at: String,
+}
+
+/// One explanation claim with explicit citations and validator verdict. Claim
+/// types are deliberately limited to explanation/research categories; there is
+/// no "recommendation", "target price", "stop loss" or "order" type.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResearchClaim {
+    pub id: i64,
+    pub run_id: i64,
+    pub report_id: i64,
+    pub seq: i64,
+    pub claim_type: String,
+    pub text: String,
+    pub citations_json: String,
+    pub verdict: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResearchToolCall {
+    pub id: i64,
+    pub run_id: i64,
+    pub seq: i64,
+    pub tool: String,
+    pub args_json: String,
+    pub result_digest: Option<String>,
+    pub status: String,
+    pub error: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewResearchRun {
+    pub trade_date: String,
+    pub decision_digest: String,
+    pub facts_digest: String,
+    pub rule_version: String,
+    pub param_version: String,
+    pub provider: String,
+    pub status: String,
+    pub idempotency_key: Option<String>,
+    pub error: Option<String>,
+    pub created_at: String,
+    pub finished_at: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewResearchStep {
+    pub seq: i64,
+    pub kind: String,
+    pub status: String,
+    pub summary: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewResearchReport {
+    pub trade_date: String,
+    pub decision_digest: String,
+    pub title: String,
+    pub summary: String,
+    pub body: String,
+    pub disclaimer: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewResearchClaim {
+    pub seq: i64,
+    pub claim_type: String,
+    pub text: String,
+    pub citations_json: String,
+    pub verdict: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewResearchToolCall {
+    pub seq: i64,
+    pub tool: String,
+    pub args_json: String,
+    pub result_digest: Option<String>,
+    pub status: String,
+    pub error: Option<String>,
+    pub created_at: String,
+}
+
+/// Atomic append bundle for one research run.
+#[derive(Debug, Clone)]
+pub struct NewResearchBundle {
+    pub run: NewResearchRun,
+    pub steps: Vec<NewResearchStep>,
+    pub report: NewResearchReport,
+    pub claims: Vec<NewResearchClaim>,
+    pub tool_calls: Vec<NewResearchToolCall>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DecisionReplay {
+    pub id: i64,
+    pub from_date: String,
+    pub to_date: String,
+    pub pre_registration: String,
+    pub rule_version: String,
+    pub param_version: String,
+    pub result_json: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewDecisionReplay {
+    pub from_date: String,
+    pub to_date: String,
+    pub pre_registration: String,
+    pub rule_version: String,
+    pub param_version: String,
+    pub result_json: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DecisionBrief {
+    pub id: i64,
+    pub kind: String,
+    pub brief_date: String,
+    pub decision_trade_date: String,
+    pub rule_version: String,
+    pub param_version: String,
+    pub title: String,
+    pub body: String,
+    pub disclaimer: String,
+    pub source: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewDecisionBrief {
+    pub kind: String,
+    pub brief_date: String,
+    pub decision_trade_date: String,
+    pub rule_version: String,
+    pub param_version: String,
+    pub title: String,
+    pub body: String,
+    pub disclaimer: String,
+    pub source: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PaperPosition {
+    pub id: i64,
+    pub trade_date: String,
+    pub code: String,
+    pub name: String,
+    pub theme: String,
+    pub weight_pct: f64,
+    pub note: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewPaperPosition {
+    pub trade_date: String,
+    pub code: String,
+    pub name: String,
+    pub theme: String,
+    pub weight_pct: f64,
+    pub note: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PaperPositionUpdate {
+    pub id: i64,
+    pub trade_date: String,
+    pub code: String,
+    pub name: String,
+    pub theme: String,
+    pub weight_pct: f64,
+    pub note: String,
+    pub updated_at: String,
+}

@@ -9,7 +9,10 @@ use etdx_store::{NewsArticleInput, Store, StoreError};
 use serde_json::{json, Value};
 use thiserror::Error;
 
-use crate::news::{decide_page, parse_news_page, NewsScope, StopReason, NEWS_SOURCE};
+use crate::news::{
+    cls_content_for, decide_page, parse_cls_page, parse_news_page, parse_sina_page,
+    sina_content_for, NewsScope, StopReason, NEWS_SOURCE,
+};
 
 /// Async RPC boundary so the page loop can be tested without a live gateway.
 ///
@@ -28,6 +31,8 @@ pub struct NewsRunOptions {
     pub page_size: i64,
     pub max_pages: i64,
     pub start_page: i64,
+    /// Cursor for cursor-paginated feeds (Cailianshe `last_time`).
+    pub start_cursor: Option<i64>,
     /// Explicit watermark; when absent the stored dataset watermark is used.
     pub watermark: Option<String>,
     pub run_id: Option<i64>,
@@ -52,6 +57,7 @@ impl Default for NewsRunOptions {
             page_size: 50,
             max_pages: 20,
             start_page: 1,
+            start_cursor: None,
             watermark: None,
             run_id: None,
             advance_watermark: true,
@@ -72,6 +78,7 @@ pub struct NewsRunReport {
     pub inserted: usize,
     pub refreshed: usize,
     pub bodies: usize,
+    pub body_changes: usize,
     pub body_failures: usize,
     pub stop_reason: StopReason,
     pub watermark_after: Option<String>,
@@ -95,6 +102,12 @@ pub async fn collect_news_scope<R: NewsRpc + ?Sized>(
     scope: &NewsScope,
     options: &NewsRunOptions,
 ) -> Result<NewsRunReport, NewsCollectError> {
+    if let NewsScope::ClsTelegraph { category } = scope {
+        return collect_cls_telegraph(store, rpc, scope, category, options).await;
+    }
+    if matches!(scope, NewsScope::SinaLive) {
+        return collect_sina_live(store, rpc, scope, options).await;
+    }
     let scope_key = scope.scope_key();
     let watermark = if scope.watermarkable() {
         match &options.watermark {
@@ -119,6 +132,7 @@ pub async fn collect_news_scope<R: NewsRpc + ?Sized>(
     let mut inserted = 0_usize;
     let mut refreshed = 0_usize;
     let mut bodies = 0_usize;
+    let body_changes = 0_usize;
     let mut body_failures = 0_usize;
     let mut watermark_after = watermark.clone();
     let stop_reason;
@@ -259,6 +273,399 @@ pub async fn collect_news_scope<R: NewsRpc + ?Sized>(
         inserted,
         refreshed,
         bodies,
+        body_changes,
+        body_failures,
+        stop_reason,
+        watermark_after,
+        watermark_advanced,
+    })
+}
+
+/// Cursor-paginated collector for Cailianshe 7×24 telegraphs. `last_time` walks
+/// backwards from the latest page; full `content` is stored as `cls_content`.
+async fn collect_cls_telegraph<R: NewsRpc + ?Sized>(
+    store: &Store,
+    rpc: &R,
+    scope: &NewsScope,
+    category: &str,
+    options: &NewsRunOptions,
+) -> Result<NewsRunReport, NewsCollectError> {
+    let scope_key = scope.scope_key();
+    let watermark = match &options.watermark {
+        Some(value) => Some(value.clone()),
+        None => store
+            .get_dataset_state(scope.dataset(), &scope_key)?
+            .and_then(|state| state.watermark),
+    };
+    let mut existing_keys: HashSet<String> = store
+        .list_news_keys(scope.source(), &scope_key)?
+        .into_iter()
+        .collect();
+    let max_pages = options.max_pages.max(1);
+    let page_size = options.page_size.clamp(1, 50);
+    let mut page = 0_i64;
+    let mut cursor = options.start_cursor;
+    let mut pages = 0_i64;
+    let mut items = 0_usize;
+    let mut skipped = 0_usize;
+    let mut inserted = 0_usize;
+    let mut refreshed = 0_usize;
+    let mut bodies = 0_usize;
+    let mut body_changes = 0_usize;
+    let body_failures = 0_usize;
+    let mut watermark_after = watermark.clone();
+    let stop_reason;
+
+    loop {
+        if options
+            .cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::SeqCst))
+        {
+            stop_reason = StopReason::Cancelled;
+            break;
+        }
+        if options
+            .pause
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::SeqCst))
+        {
+            stop_reason = StopReason::Paused;
+            break;
+        }
+        let mut params = json!({"category": category, "rn": page_size});
+        if let Some(last_time) = cursor {
+            if let Some(object) = params.as_object_mut() {
+                object.insert("last_time".to_owned(), json!(last_time));
+            }
+        }
+        let response = rpc
+            .call(scope.method(), params)
+            .await
+            .map_err(NewsCollectError::Rpc)?;
+        let parsed = parse_cls_page(scope, &response, options.run_id);
+        page += 1;
+        let decision = decide_page(
+            page,
+            max_pages,
+            &parsed.items,
+            &existing_keys,
+            watermark.as_deref(),
+        );
+        let next_cursor = response
+            .get("next_last_time")
+            .and_then(Value::as_i64)
+            .filter(|value| *value > 0);
+        cursor = next_cursor;
+
+        pages += 1;
+        items += parsed.items.len();
+        skipped += parsed.skipped;
+        for article in &parsed.items {
+            let is_new = !existing_keys.contains(&article.article_key);
+            let article_id = store.upsert_news_article(article)?;
+            if let Some(content) = cls_content_for(&response, &article.article_key) {
+                match store.get_news_body(article_id, "cls_content")? {
+                    None => {
+                        store.upsert_news_body(
+                            article_id,
+                            "cls_content",
+                            &content,
+                            None,
+                            options.run_id,
+                        )?;
+                        bodies += 1;
+                    }
+                    Some(existing) if existing.content != content => {
+                        store.upsert_news_body(
+                            article_id,
+                            "cls_content",
+                            &content,
+                            None,
+                            options.run_id,
+                        )?;
+                        body_changes += 1;
+                        let _ = store.append_audit(
+                            "system",
+                            "news.body.changed",
+                            &format!("news_article:{article_id}"),
+                            &json!({
+                                "article_id": article_id,
+                                "rec_id": article.rec_id,
+                                "scope_key": scope_key,
+                                "bytes_before": existing.content.len(),
+                                "bytes_after": content.len(),
+                            }),
+                            None,
+                        );
+                    }
+                    Some(_) => {}
+                }
+            }
+            if is_new {
+                inserted += 1;
+                existing_keys.insert(article.article_key.clone());
+            } else {
+                refreshed += 1;
+            }
+            watermark_after = latest_published(watermark_after, article);
+        }
+
+        if options.save_checkpoints {
+            if let Some(run_id) = options.run_id {
+                store.save_checkpoint(
+                    run_id,
+                    &scope_key,
+                    &json!({ "last_time": cursor, "cursor": cursor, "page": page }),
+                    "running",
+                    items as i64,
+                )?;
+            }
+        }
+
+        if decision.stop {
+            stop_reason = decision.reason;
+            break;
+        }
+        if cursor.is_none() {
+            stop_reason = StopReason::Empty;
+            break;
+        }
+    }
+
+    let mut watermark_advanced = false;
+    if options.advance_watermark
+        && !matches!(
+            stop_reason,
+            StopReason::MaxPages | StopReason::Cancelled | StopReason::Paused
+        )
+        && options.run_id.is_some()
+        && watermark_after.as_deref() != watermark.as_deref()
+    {
+        if let (Some(run_id), Some(value)) = (options.run_id, watermark_after.as_deref()) {
+            store.advance_watermark(scope.dataset(), &scope_key, value, run_id)?;
+            watermark_advanced = true;
+        }
+    }
+
+    if options.save_checkpoints {
+        if let Some(run_id) = options.run_id {
+            let status = match stop_reason {
+                StopReason::Cancelled => "cancelled",
+                StopReason::Paused => "paused",
+                StopReason::MaxPages => "running",
+                _ => "success",
+            };
+            store.save_checkpoint(
+                run_id,
+                &scope_key,
+                &json!({ "last_time": cursor, "cursor": cursor, "page": page, "stop": format!("{stop_reason:?}") }),
+                status,
+                items as i64,
+            )?;
+        }
+    }
+
+    Ok(NewsRunReport {
+        scope_key,
+        pages,
+        items,
+        skipped,
+        inserted,
+        refreshed,
+        bodies,
+        body_changes,
+        body_failures,
+        stop_reason,
+        watermark_after,
+        watermark_advanced,
+    })
+}
+
+/// Page-paginated collector for Sina Finance 7×24 live items. Full rich text
+/// is stored as `sina_content`; the gateway page number advances forwards.
+async fn collect_sina_live<R: NewsRpc + ?Sized>(
+    store: &Store,
+    rpc: &R,
+    scope: &NewsScope,
+    options: &NewsRunOptions,
+) -> Result<NewsRunReport, NewsCollectError> {
+    let scope_key = scope.scope_key();
+    let watermark = match &options.watermark {
+        Some(value) => Some(value.clone()),
+        None => store
+            .get_dataset_state(scope.dataset(), &scope_key)?
+            .and_then(|state| state.watermark),
+    };
+    let mut existing_keys: HashSet<String> = store
+        .list_news_keys(scope.source(), &scope_key)?
+        .into_iter()
+        .collect();
+    let max_pages = options.max_pages.max(1);
+    let page_size = options.page_size.clamp(1, 50);
+    let mut page = options.start_page.max(1);
+    let mut pages = 0_i64;
+    let mut items = 0_usize;
+    let mut skipped = 0_usize;
+    let mut inserted = 0_usize;
+    let mut refreshed = 0_usize;
+    let mut bodies = 0_usize;
+    let mut body_changes = 0_usize;
+    let body_failures = 0_usize;
+    let mut watermark_after = watermark.clone();
+    let stop_reason;
+
+    loop {
+        if options
+            .cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::SeqCst))
+        {
+            stop_reason = StopReason::Cancelled;
+            break;
+        }
+        if options
+            .pause
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::SeqCst))
+        {
+            stop_reason = StopReason::Paused;
+            break;
+        }
+        let response = rpc
+            .call(scope.method(), json!({"page": page, "rn": page_size}))
+            .await
+            .map_err(NewsCollectError::Rpc)?;
+        let parsed = parse_sina_page(scope, &response, options.run_id);
+        let decision = decide_page(
+            page,
+            max_pages,
+            &parsed.items,
+            &existing_keys,
+            watermark.as_deref(),
+        );
+        let next_page = response
+            .get("next_page")
+            .and_then(Value::as_i64)
+            .filter(|value| *value > 0);
+        pages += 1;
+        items += parsed.items.len();
+        skipped += parsed.skipped;
+        for article in &parsed.items {
+            let is_new = !existing_keys.contains(&article.article_key);
+            let article_id = store.upsert_news_article(article)?;
+            if let Some(content) = sina_content_for(&response, &article.article_key) {
+                match store.get_news_body(article_id, "sina_content")? {
+                    None => {
+                        store.upsert_news_body(
+                            article_id,
+                            "sina_content",
+                            &content,
+                            None,
+                            options.run_id,
+                        )?;
+                        bodies += 1;
+                    }
+                    Some(existing) if existing.content != content => {
+                        store.upsert_news_body(
+                            article_id,
+                            "sina_content",
+                            &content,
+                            None,
+                            options.run_id,
+                        )?;
+                        body_changes += 1;
+                        let _ = store.append_audit(
+                            "system",
+                            "news.body.changed",
+                            &format!("news_article:{article_id}"),
+                            &json!({
+                                "article_id": article_id,
+                                "rec_id": article.rec_id,
+                                "scope_key": scope_key,
+                                "bytes_before": existing.content.len(),
+                                "bytes_after": content.len(),
+                            }),
+                            None,
+                        );
+                    }
+                    Some(_) => {}
+                }
+            }
+            if is_new {
+                inserted += 1;
+                existing_keys.insert(article.article_key.clone());
+            } else {
+                refreshed += 1;
+            }
+            watermark_after = latest_published(watermark_after, article);
+        }
+
+        if options.save_checkpoints {
+            if let Some(run_id) = options.run_id {
+                store.save_checkpoint(
+                    run_id,
+                    &scope_key,
+                    &json!({ "page": page, "next_page": next_page }),
+                    "running",
+                    items as i64,
+                )?;
+            }
+        }
+
+        if decision.stop {
+            stop_reason = decision.reason;
+            break;
+        }
+        let Some(next) = next_page else {
+            stop_reason = StopReason::Empty;
+            break;
+        };
+        page = next;
+    }
+
+    let mut watermark_advanced = false;
+    if options.advance_watermark
+        && !matches!(
+            stop_reason,
+            StopReason::MaxPages | StopReason::Cancelled | StopReason::Paused
+        )
+        && options.run_id.is_some()
+        && watermark_after.as_deref() != watermark.as_deref()
+    {
+        if let (Some(run_id), Some(value)) = (options.run_id, watermark_after.as_deref()) {
+            store.advance_watermark(scope.dataset(), &scope_key, value, run_id)?;
+            watermark_advanced = true;
+        }
+    }
+
+    if options.save_checkpoints {
+        if let Some(run_id) = options.run_id {
+            let status = match stop_reason {
+                StopReason::Cancelled => "cancelled",
+                StopReason::Paused => "paused",
+                StopReason::MaxPages => "running",
+                _ => "success",
+            };
+            store.save_checkpoint(
+                run_id,
+                &scope_key,
+                &json!({ "page": page, "stop": format!("{stop_reason:?}") }),
+                status,
+                items as i64,
+            )?;
+        }
+    }
+
+    Ok(NewsRunReport {
+        scope_key,
+        pages,
+        items,
+        skipped,
+        inserted,
+        refreshed,
+        bodies,
+        body_changes,
         body_failures,
         stop_reason,
         watermark_after,
@@ -674,6 +1081,261 @@ mod tests {
         .await?;
         assert_eq!(cancelled.stop_reason, StopReason::Cancelled);
         assert_eq!(cancelled.pages, 0);
+        Ok(())
+    }
+    struct CursorMock {
+        pages: Vec<Value>,
+        calls: Mutex<Vec<(String, Value)>>,
+    }
+
+    impl CursorMock {
+        fn new(pages: Vec<Value>) -> Self {
+            Self {
+                pages,
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl NewsRpc for CursorMock {
+        async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+            let index = {
+                let mut calls = self
+                    .calls
+                    .lock()
+                    .map_err(|_| "mock lock poisoned".to_owned())?;
+                calls.push((method.to_owned(), params));
+                calls.len() - 1
+            };
+            self.pages
+                .get(index)
+                .cloned()
+                .ok_or_else(|| "no more mock pages".to_owned())
+        }
+    }
+
+    fn cls_item(id: &str, published: &str, content: &str) -> Value {
+        json!({
+            "id": id,
+            "title": format!("标题{id}"),
+            "brief": format!("摘要{id}"),
+            "content": content,
+            "published_at": published,
+            "url": format!("https://www.cls.cn/detail/{id}"),
+        })
+    }
+
+    fn sina_item(id: &str, published: &str, content: &str) -> Value {
+        json!({
+            "id": id,
+            "title": format!("新浪标题{id}"),
+            "brief": format!("新浪摘要{id}"),
+            "content": content,
+            "published_at": published,
+            "url": format!("https://finance.sina.com.cn/7x24/{id}.shtml"),
+        })
+    }
+
+    #[tokio::test]
+    async fn cls_telegraph_walks_cursor_dedupes_and_stores_content(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let store = Store::open_in_memory()?;
+        let task = NewTask::new(
+            "cls",
+            443,
+            "news.market",
+            "news.cls_telegraph",
+            json!({}),
+            CollectionMode::Incremental,
+        );
+        let task_id = store.create_task(&task)?;
+        let run_id = store.start_run(&RunStart {
+            task_id,
+            trigger: "test",
+            mode: CollectionMode::Incremental,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        })?;
+        let scope = NewsScope::ClsTelegraph {
+            category: String::new(),
+        };
+        let rpc = CursorMock::new(vec![
+            json!({"items": [cls_item("1", "2026-12-22 10:00:00", "正文1")], "next_last_time": 1000}),
+            json!({"items": [cls_item("2", "2026-12-22 09:00:00", "正文2")], "next_last_time": 900}),
+            json!({"items": [cls_item("2", "2026-12-22 09:00:00", "正文2")], "next_last_time": 800}),
+        ]);
+        let options = NewsRunOptions {
+            run_id: Some(run_id),
+            save_checkpoints: true,
+            ..NewsRunOptions::default()
+        };
+
+        let report = collect_news_scope(&store, &rpc, &scope, &options).await?;
+
+        assert_eq!(report.pages, 3);
+        assert_eq!(report.items, 3);
+        assert_eq!(report.inserted, 2);
+        assert_eq!(report.refreshed, 1);
+        assert_eq!(report.bodies, 2);
+        assert_eq!(report.stop_reason, StopReason::AllSeen);
+        assert!(report.watermark_advanced);
+        assert_eq!(
+            report.watermark_after.as_deref(),
+            Some("2026-12-22 10:00:00")
+        );
+        let calls = rpc.calls.lock().map_err(|_| "mock lock poisoned")?;
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0].0, "news.cls_telegraph");
+        assert_eq!(calls[0].1["category"], "");
+        assert!(calls[0].1.get("last_time").is_none());
+        assert_eq!(calls[1].1["last_time"], 1000);
+        assert_eq!(calls[2].1["last_time"], 900);
+        drop(calls);
+        assert_eq!(store.count_news_articles()?, 2);
+        assert_eq!(store.count_news_bodies()?, 2);
+        let articles = store.list_news(Some("news.market"), Some("news:cls:all"), 10)?;
+        assert_eq!(articles.len(), 2);
+        let article = articles
+            .iter()
+            .find(|article| article.article_key == "1")
+            .ok_or("missing article 1")?;
+        assert_eq!(article.source, "cls");
+        assert_eq!(
+            store
+                .get_news_body(article.id, "cls_content")?
+                .map(|body| body.content),
+            Some("正文1".to_owned())
+        );
+        let checkpoints = store.list_checkpoints(run_id)?;
+        assert_eq!(checkpoints[0].cursor["last_time"], 800);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cls_telegraph_resume_uses_start_cursor() -> Result<(), Box<dyn std::error::Error>> {
+        let store = Store::open_in_memory()?;
+        let scope = NewsScope::ClsTelegraph {
+            category: "red".to_owned(),
+        };
+        let rpc = CursorMock::new(vec![
+            json!({"items": [cls_item("3", "2026-12-22 08:00:00", "正文3")], "next_last_time": 700}),
+            json!({"items": [], "next_last_time": null}),
+        ]);
+        let options = NewsRunOptions {
+            max_pages: 5,
+            start_cursor: Some(800),
+            ..NewsRunOptions::default()
+        };
+        let report = collect_news_scope(&store, &rpc, &scope, &options).await?;
+        assert_eq!(report.pages, 2);
+        assert_eq!(report.inserted, 1);
+        assert_eq!(report.stop_reason, StopReason::Empty);
+        let calls = rpc.calls.lock().map_err(|_| "mock lock poisoned")?;
+        assert_eq!(calls[0].1["category"], "red");
+        assert_eq!(calls[0].1["last_time"], 800);
+        assert_eq!(calls[1].1["last_time"], 700);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cls_telegraph_updates_changed_body_and_audits_it(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let store = Store::open_in_memory()?;
+        let scope = NewsScope::ClsTelegraph {
+            category: String::new(),
+        };
+        let first = CursorMock::new(vec![
+            json!({"items": [cls_item("1", "2026-12-22 10:00:00", "旧正文")], "next_last_time": null}),
+        ]);
+        let first_report =
+            collect_news_scope(&store, &first, &scope, &NewsRunOptions::default()).await?;
+        assert_eq!(first_report.bodies, 1);
+        assert_eq!(first_report.body_changes, 0);
+
+        let second = CursorMock::new(vec![
+            json!({"items": [cls_item("1", "2026-12-22 10:00:00", "新正文")], "next_last_time": null}),
+        ]);
+        let second_report =
+            collect_news_scope(&store, &second, &scope, &NewsRunOptions::default()).await?;
+        assert_eq!(second_report.bodies, 0);
+        assert_eq!(second_report.body_changes, 1);
+        let article = store
+            .list_news(Some("news.market"), Some("news:cls:all"), 10)?
+            .into_iter()
+            .next()
+            .ok_or("missing article")?;
+        assert_eq!(
+            store
+                .get_news_body(article.id, "cls_content")?
+                .map(|body| body.content),
+            Some("新正文".to_owned())
+        );
+        let audit = store.recent_audit(20)?;
+        assert!(audit.iter().any(|entry| {
+            entry.action == "news.body.changed"
+                && entry.target == format!("news_article:{}", article.id)
+        }));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sina_live_walks_pages_and_stores_content() -> Result<(), Box<dyn std::error::Error>> {
+        let store = Store::open_in_memory()?;
+        let task = NewTask::new(
+            "sina",
+            443,
+            "news.market",
+            "news.sina_7x24",
+            json!({}),
+            CollectionMode::Incremental,
+        );
+        let task_id = store.create_task(&task)?;
+        let run_id = store.start_run(&RunStart {
+            task_id,
+            trigger: "test",
+            mode: CollectionMode::Incremental,
+            range_start: None,
+            range_end: None,
+            watermark_before: None,
+            resumed_from: None,
+        })?;
+        let scope = NewsScope::SinaLive;
+        let rpc = CursorMock::new(vec![
+            json!({"page": 1, "rn": 20, "next_page": 2, "items": [sina_item("1", "2026-12-22 10:00:00", "正文1")]}),
+            json!({"page": 2, "rn": 20, "next_page": null, "items": [sina_item("2", "2026-12-22 09:00:00", "正文2")]}),
+        ]);
+        let options = NewsRunOptions {
+            run_id: Some(run_id),
+            save_checkpoints: true,
+            ..NewsRunOptions::default()
+        };
+        let report = collect_news_scope(&store, &rpc, &scope, &options).await?;
+        assert_eq!(report.pages, 2);
+        assert_eq!(report.items, 2);
+        assert_eq!(report.inserted, 2);
+        assert_eq!(report.bodies, 2);
+        assert_eq!(report.stop_reason, StopReason::Empty);
+        assert!(report.watermark_advanced);
+        let calls = rpc.calls.lock().map_err(|_| "mock lock poisoned")?;
+        assert_eq!(calls[0].0, "news.sina_7x24");
+        assert_eq!(calls[0].1["page"], 1);
+        assert_eq!(calls[1].1["page"], 2);
+        drop(calls);
+        let articles = store.list_news(Some("news.market"), Some("news:sina:all"), 10)?;
+        assert_eq!(articles.len(), 2);
+        let article = articles
+            .iter()
+            .find(|article| article.article_key == "1")
+            .ok_or("missing article 1")?;
+        assert_eq!(article.source, "sina");
+        assert_eq!(
+            store
+                .get_news_body(article.id, "sina_content")?
+                .map(|body| body.content),
+            Some("正文1".to_owned())
+        );
         Ok(())
     }
 }

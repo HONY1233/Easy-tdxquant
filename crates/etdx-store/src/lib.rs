@@ -21,10 +21,13 @@ pub use maintenance::{CompressProgress, PageStats, PayloadStats, TableFootprint}
 pub use model::{
     AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, Classification, ClassifyRule,
     ClassifyTarget, CollectionMode, CollectionTask, CoverageBar, DatasetExpectation, DatasetState,
-    F10Row, FinancialArchiveRow, FinancialReportRow, FinancialSnapshotRow, KlineRow, KlineVersion,
-    McpCallRow, McpToolState, MinuteRow, NewTask, NewsArticle, NewsArticleInput, NewsBody,
-    NewsChannel, PayloadRow, QuoteSnapshotRow, RunStart, RunStatus, RunSummary, SymbolDataset,
-    TickRow,
+    DecisionBrief, DecisionReplay, F10Row, FinancialArchiveRow, FinancialReportRow,
+    FinancialSnapshotRow, KlineRow, KlineVersion, MarketDailyFact, McpCallRow, McpToolState,
+    MinuteRow, NewDecisionBrief, NewDecisionReplay, NewPaperPosition, NewResearchBundle,
+    NewResearchClaim, NewResearchReport, NewResearchRun, NewResearchStep, NewResearchToolCall,
+    NewTask, NewsArticle, NewsArticleInput, NewsBody, NewsChannel, PaperPosition,
+    PaperPositionUpdate, PayloadRow, QuoteSnapshotRow, ResearchClaim, ResearchReport, ResearchRun,
+    ResearchStep, ResearchToolCall, RunStart, RunStatus, RunSummary, SymbolDataset, TickRow,
 };
 pub use store::{Result, Store};
 
@@ -1471,6 +1474,406 @@ mod tests {
         assert_eq!(changes.len(), 2);
         assert_eq!(changes[0].dataset, "quote.snapshot");
         assert_eq!(changes[1].seq, changes[0].seq + 1);
+        Ok(())
+    }
+
+    fn sample_fact(trade_date: &str) -> MarketDailyFact {
+        MarketDailyFact {
+            trade_date: trade_date.to_owned(),
+            up_count: Some(1052),
+            down_count: Some(4378),
+            limit_up_count: Some(32),
+            limit_down_count: Some(16),
+            broken_count: Some(21),
+            broken_rate: Some(39.62),
+            promotion_1to2: Some(0.326),
+            promotion_2to3: Some(0.2),
+            prev_limit_premium: Some(1.48),
+            prev_lianban_premium: Some(2.1),
+            max_ladder_height: Some(4),
+            big_loss_count: Some(160),
+            heat_synthetic: Some(27.0),
+            turnover_wan_yi: Some(1.8),
+            index_pct: Some(-0.74),
+            data_version: "v-test".to_owned(),
+            source_run_ids: Some("7".to_owned()),
+            available_at: "2026-04-02T07:00:00.000Z".to_owned(),
+            captured_at: "2026-04-02T07:05:00.000Z".to_owned(),
+        }
+    }
+
+    #[test]
+    fn market_daily_fact_round_trips_and_is_migrated_with_schema() -> Result<()> {
+        let store = store();
+        assert_eq!(store.schema_version()?, crate::schema::SCHEMA_VERSION);
+        assert!(store.list_market_daily_facts(None, None)?.is_empty());
+
+        store.upsert_market_daily_fact(&sample_fact("2026-04-02"))?;
+        store.upsert_market_daily_fact(&sample_fact("2026-04-01"))?;
+        store.upsert_market_daily_fact(&MarketDailyFact {
+            trade_date: "2026-04-02".to_owned(),
+            broken_rate: Some(40.0),
+            ..sample_fact("2026-04-02")
+        })?;
+        let row = store
+            .get_market_daily_fact("2026-04-02")?
+            .ok_or_else(|| StoreError::Invalid("row missing".to_owned()))?;
+        assert_eq!(row.broken_rate, Some(40.0));
+        assert_eq!(row.max_ladder_height, Some(4));
+        assert_eq!(row.data_version, "v-test");
+        let dates: Vec<_> = store
+            .list_market_daily_facts(None, None)?
+            .into_iter()
+            .map(|fact| fact.trade_date)
+            .collect();
+        assert_eq!(dates, vec!["2026-04-01", "2026-04-02"]);
+        let ranged = store.list_market_daily_facts(Some("2026-04-02"), Some("2026-04-02"))?;
+        assert_eq!(ranged.len(), 1);
+        assert_eq!(ranged[0].trade_date, "2026-04-02");
+        Ok(())
+    }
+
+    #[test]
+    fn market_daily_fact_check_constraints_reject_out_of_range_ratios() -> Result<()> {
+        let store = store();
+        assert!(store
+            .upsert_market_daily_fact(&MarketDailyFact {
+                broken_rate: Some(100.1),
+                ..sample_fact("2026-04-03")
+            })
+            .is_err());
+        assert!(store
+            .upsert_market_daily_fact(&MarketDailyFact {
+                promotion_1to2: Some(1.2),
+                ..sample_fact("2026-04-03")
+            })
+            .is_err());
+        assert_eq!(store.get_market_daily_fact("2026-04-03")?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn index_daily_bars_filter_code_period_adjust_and_dedupe_by_date() -> Result<()> {
+        let store = store();
+        for (source, date, low, close) in [
+            ("b", "2026-04-01", 9999.0, 9999.0),
+            ("a", "2026-04-01", 3000.0, 3050.0),
+            ("a", "2026-04-02", 3010.0, 3060.0),
+        ] {
+            store.upsert_kline(
+                "sh000001",
+                source,
+                "day",
+                "none",
+                date,
+                Some(3005.0),
+                Some(3080.0),
+                Some(low),
+                Some(close),
+                Some(1.0),
+                Some(2.0),
+                None,
+            )?;
+        }
+        // Wrong period, wrong adjust and wrong code must not appear.
+        store.upsert_kline(
+            "sh000001",
+            "a",
+            "week",
+            "none",
+            "2026-04-03",
+            None,
+            None,
+            Some(1.0),
+            Some(2.0),
+            None,
+            None,
+            None,
+        )?;
+        store.upsert_kline(
+            "sh000001",
+            "a",
+            "day",
+            "qfq",
+            "2026-04-03",
+            None,
+            None,
+            Some(1.0),
+            Some(2.0),
+            None,
+            None,
+            None,
+        )?;
+        store.upsert_kline(
+            "sz000001",
+            "a",
+            "day",
+            "none",
+            "2026-04-03",
+            None,
+            None,
+            Some(1.0),
+            Some(2.0),
+            None,
+            None,
+            None,
+        )?;
+        let bars = store.list_index_daily_bars("sh000001")?;
+        assert_eq!(bars.len(), 2);
+        assert_eq!(bars[0].trade_date, "2026-04-01");
+        assert_eq!(bars[0].low, Some(3000.0));
+        assert_eq!(bars[0].close, Some(3050.0));
+        assert_eq!(bars[1].trade_date, "2026-04-02");
+        Ok(())
+    }
+
+    fn sample_research_bundle(
+        trade_date: &str,
+        idempotency_key: Option<&str>,
+    ) -> NewResearchBundle {
+        let now = "2026-04-02T07:10:00.000Z".to_owned();
+        NewResearchBundle {
+            run: NewResearchRun {
+                trade_date: trade_date.to_owned(),
+                decision_digest: "sha256:decision".to_owned(),
+                facts_digest: "sha256:facts".to_owned(),
+                rule_version: "rules-2026-12-20.1".to_owned(),
+                param_version: "params-2026-12-20.1".to_owned(),
+                provider: "local_explainer".to_owned(),
+                status: "succeeded".to_owned(),
+                idempotency_key: idempotency_key.map(str::to_owned),
+                error: None,
+                created_at: now.clone(),
+                finished_at: Some(now.clone()),
+            },
+            steps: vec![NewResearchStep {
+                seq: 1,
+                kind: "load_decision".to_owned(),
+                status: "succeeded".to_owned(),
+                summary: "读取决策".to_owned(),
+                created_at: now.clone(),
+            }],
+            report: NewResearchReport {
+                trade_date: trade_date.to_owned(),
+                decision_digest: "sha256:decision".to_owned(),
+                title: "规则解释稿".to_owned(),
+                summary: "修复阶段".to_owned(),
+                body: "正文".to_owned(),
+                disclaimer: "只解释规则，不下单".to_owned(),
+                created_at: now.clone(),
+            },
+            claims: vec![NewResearchClaim {
+                seq: 1,
+                claim_type: "observation".to_owned(),
+                text: "当前处于修复阶段".to_owned(),
+                citations_json: r#"["rule:R-M-05"]"#.to_owned(),
+                verdict: "supported".to_owned(),
+                created_at: now.clone(),
+            }],
+            tool_calls: vec![NewResearchToolCall {
+                seq: 1,
+                tool: "decision.read".to_owned(),
+                args_json: r#"{"trade_date":"2026-04-02"}"#.to_owned(),
+                result_digest: Some("sha256:decision".to_owned()),
+                status: "succeeded".to_owned(),
+                error: None,
+                created_at: now,
+            }],
+        }
+    }
+
+    #[test]
+    fn research_bundle_is_append_only_and_idempotent() -> Result<()> {
+        let store = store();
+        assert_eq!(store.schema_version()?, crate::schema::SCHEMA_VERSION);
+        let first_id =
+            store.insert_research_bundle(&sample_research_bundle("2026-04-02", Some("req-1")))?;
+        assert!(store
+            .insert_research_bundle(&sample_research_bundle("2026-04-02", Some("req-1")))
+            .is_err());
+        let second_id =
+            store.insert_research_bundle(&sample_research_bundle("2026-04-02", None))?;
+        assert!(second_id > first_id);
+
+        let run = store
+            .get_research_run(first_id)?
+            .ok_or_else(|| StoreError::Invalid("run missing".to_owned()))?;
+        assert_eq!(run.trade_date, "2026-04-02");
+        assert_eq!(run.provider, "local_explainer");
+        assert_eq!(run.status, "succeeded");
+        assert_eq!(run.idempotency_key.as_deref(), Some("req-1"));
+        assert_eq!(
+            store
+                .get_research_run_by_idempotency_key("req-1")?
+                .map(|row| row.id),
+            Some(first_id)
+        );
+        let report = store
+            .get_research_report(first_id)?
+            .ok_or_else(|| StoreError::Invalid("report missing".to_owned()))?;
+        assert_eq!(report.summary, "修复阶段");
+        assert_eq!(store.list_research_steps(first_id)?.len(), 1);
+        assert_eq!(store.list_research_claims(first_id)?.len(), 1);
+        assert_eq!(store.list_research_tool_calls(first_id)?.len(), 1);
+        let runs = store.list_research_runs(Some("2026-04-02"), 10)?;
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].id, second_id);
+        assert_eq!(runs[1].id, first_id);
+        assert!(store.list_research_runs(Some("2026-04-03"), 10)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn decision_replays_are_append_only_and_listed_newest_first() -> Result<()> {
+        let store = store();
+        assert_eq!(store.schema_version()?, crate::schema::SCHEMA_VERSION);
+        let first = store.insert_decision_replay(&NewDecisionReplay {
+            from_date: "2026-04-01".to_owned(),
+            to_date: "2026-04-02".to_owned(),
+            pre_registration: "预期看到修复阶段占优；异常=出现未来函数或收益口径混算".to_owned(),
+            rule_version: "rules-2026-12-20.1".to_owned(),
+            param_version: "params-2026-12-20.1".to_owned(),
+            result_json: r#"{"header":"纸面回放 / 自洽性检验，不构成策略收益证明"}"#.to_owned(),
+            created_at: "2026-04-03T00:00:00.000Z".to_owned(),
+        })?;
+        let second = store.insert_decision_replay(&NewDecisionReplay {
+            from_date: "2026-04-01".to_owned(),
+            to_date: "2026-04-01".to_owned(),
+            pre_registration: "样本更短的敏感性检查".to_owned(),
+            rule_version: "rules-2026-12-20.1".to_owned(),
+            param_version: "params-2026-12-20.1".to_owned(),
+            result_json: "{}".to_owned(),
+            created_at: "2026-04-03T00:01:00.000Z".to_owned(),
+        })?;
+        assert!(second > first);
+        let row = store
+            .get_decision_replay(first)?
+            .ok_or_else(|| StoreError::Invalid("replay missing".to_owned()))?;
+        assert_eq!(
+            row.pre_registration,
+            "预期看到修复阶段占优；异常=出现未来函数或收益口径混算"
+        );
+        let rows = store.list_decision_replays(10)?;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, second);
+        assert_eq!(rows[1].id, first);
+        assert_eq!(store.list_decision_replays(1)?.len(), 1);
+        assert!(store.get_decision_replay(99_999)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn paper_positions_round_trip_by_trade_date_and_reject_duplicates() -> Result<()> {
+        let store = store();
+        assert_eq!(store.schema_version()?, crate::schema::SCHEMA_VERSION);
+        let first = NewPaperPosition {
+            trade_date: "2026-04-02".to_owned(),
+            code: "sh600519".to_owned(),
+            name: "贵州茅台".to_owned(),
+            theme: "白酒".to_owned(),
+            weight_pct: 20.0,
+            note: "示例".to_owned(),
+            created_at: "2026-04-02T08:00:00.000Z".to_owned(),
+            updated_at: "2026-04-02T08:00:00.000Z".to_owned(),
+        };
+        let first_id = store.insert_paper_position(&first)?.ok_or_else(|| {
+            crate::StoreError::Invalid("first paper position not inserted".to_owned())
+        })?;
+        let second = NewPaperPosition {
+            trade_date: "2026-04-02".to_owned(),
+            code: "sz000001".to_owned(),
+            name: "平安银行".to_owned(),
+            theme: "银行".to_owned(),
+            weight_pct: 35.0,
+            note: String::new(),
+            created_at: "2026-04-02T08:01:00.000Z".to_owned(),
+            updated_at: "2026-04-02T08:01:00.000Z".to_owned(),
+        };
+        let second_id = store.insert_paper_position(&second)?.ok_or_else(|| {
+            crate::StoreError::Invalid("second paper position not inserted".to_owned())
+        })?;
+        assert!(store.insert_paper_position(&first)?.is_none());
+        assert!(store
+            .insert_paper_position(&NewPaperPosition {
+                trade_date: "2026-04-03".to_owned(),
+                ..first.clone()
+            })?
+            .is_some());
+
+        let rows = store.list_paper_positions("2026-04-02")?;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].code, "sz000001");
+        assert_eq!(rows[1].code, "sh600519");
+
+        let updated = PaperPositionUpdate {
+            id: first_id,
+            trade_date: "2026-04-02".to_owned(),
+            code: "sh600519".to_owned(),
+            name: "贵州茅台".to_owned(),
+            theme: "消费".to_owned(),
+            weight_pct: 40.0,
+            note: "调高".to_owned(),
+            updated_at: "2026-04-02T09:00:00.000Z".to_owned(),
+        };
+        assert!(store.update_paper_position(&updated)?);
+        let loaded = store
+            .get_paper_position(first_id)?
+            .ok_or_else(|| crate::StoreError::Invalid("paper position missing".to_owned()))?;
+        assert_eq!(loaded.weight_pct, 40.0);
+        assert_eq!(loaded.theme, "消费");
+        assert!(!store.update_paper_position(&PaperPositionUpdate {
+            code: "sz000001".to_owned(),
+            ..updated
+        })?);
+        assert!(store.delete_paper_position(second_id)?);
+        assert!(!store.delete_paper_position(second_id)?);
+        assert_eq!(store.list_paper_positions("2026-04-02")?.len(), 1);
+        assert!(store.get_paper_position(second_id)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn decision_briefs_deduplicate_by_kind_date_and_versions() -> Result<()> {
+        let store = store();
+        assert_eq!(store.schema_version()?, crate::schema::SCHEMA_VERSION);
+        let brief = NewDecisionBrief {
+            kind: "post_close".to_owned(),
+            brief_date: "2026-04-02".to_owned(),
+            decision_trade_date: "2026-04-02".to_owned(),
+            rule_version: "rules-2026-12-20.1".to_owned(),
+            param_version: "params-2026-12-20.1".to_owned(),
+            title: "2026-04-02 盘后复盘简报（本地确定性）".to_owned(),
+            body: "只复述规则输出".to_owned(),
+            disclaimer: "不构成投资建议".to_owned(),
+            source: "local_deterministic".to_owned(),
+            created_at: "2026-04-02T16:00:00.000Z".to_owned(),
+        };
+        let (first, created) = store.insert_decision_brief(&brief)?;
+        assert!(created);
+        let (again, created_again) = store.insert_decision_brief(&brief)?;
+        assert_eq!(again, first);
+        assert!(!created_again);
+        let pre_open = NewDecisionBrief {
+            kind: "pre_open".to_owned(),
+            brief_date: "2026-04-03".to_owned(),
+            decision_trade_date: "2026-04-02".to_owned(),
+            title: "2026-04-03 盘前简报（本地确定性）".to_owned(),
+            created_at: "2026-04-03T00:00:00.000Z".to_owned(),
+            ..brief.clone()
+        };
+        let (second, created_second) = store.insert_decision_brief(&pre_open)?;
+        assert!(created_second && second > first);
+        let row = store
+            .get_decision_brief(first)?
+            .ok_or_else(|| StoreError::Invalid("brief missing".to_owned()))?;
+        assert_eq!(row.kind, "post_close");
+        let all = store.list_decision_briefs(None, 10)?;
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].id, second);
+        let post = store.list_decision_briefs(Some("post_close"), 10)?;
+        assert_eq!(post.len(), 1);
+        assert!(store.list_decision_briefs(Some("unknown"), 10)?.is_empty());
+        assert!(store.get_decision_brief(99_999)?.is_none());
         Ok(())
     }
 

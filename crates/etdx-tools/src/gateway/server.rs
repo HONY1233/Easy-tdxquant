@@ -4,6 +4,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use etdx::news::{ClsClient, SinaClient};
 use etdx::TdxClient;
 use serde_json::{json, Value};
 use tokio::sync::watch;
@@ -20,6 +21,8 @@ const WS_ONLY: [&str; 2] = ["quotes.subscribe", "quotes.unsubscribe"];
 struct App {
     client: TdxClient,
     collections: rpc::CollectionCache,
+    cls: Option<ClsClient>,
+    sina: Option<SinaClient>,
     shutdown: watch::Receiver<bool>,
     subscriptions: ws::Subscriptions,
     /// Ceiling on live subscriptions, counted in connection groups (one group
@@ -48,6 +51,8 @@ impl GatewayHandle {
             app: App {
                 client,
                 collections: rpc::CollectionCache::default(),
+                cls: ClsClient::builder().build().ok(),
+                sina: SinaClient::builder().build().ok(),
                 shutdown: receiver,
                 subscriptions: ws::Subscriptions::default(),
                 max_subscription_groups: usize::MAX,
@@ -63,6 +68,19 @@ impl GatewayHandle {
     /// silently starves the embedder's own requests.
     pub fn with_subscription_groups(mut self, groups: usize) -> Self {
         self.app.max_subscription_groups = groups;
+        self
+    }
+
+    /// Replace the default Cailianshe telegraph client (for example with a
+    /// custom proxy, timeout or local test endpoint).
+    pub fn with_cls_client(mut self, cls: ClsClient) -> Self {
+        self.app.cls = Some(cls);
+        self
+    }
+
+    /// Replace the default Sina 7×24 live-feed client.
+    pub fn with_sina_client(mut self, sina: SinaClient) -> Self {
+        self.app.sina = Some(sina);
         self
     }
 
@@ -127,9 +145,18 @@ impl GatewayHandle {
     pub async fn call(&self, method: &str, params: Value) -> rpc::Result<Value> {
         let client = self.app.client.clone();
         let collections = self.app.collections.clone();
+        let cls = self.app.cls.clone();
+        let sina = self.app.sina.clone();
         let method = method.to_owned();
         tokio::task::spawn_blocking(move || {
-            rpc::call_with_cache(&client, &collections, &method, params)
+            rpc::call_with_cache_and_clients(
+                &client,
+                &collections,
+                cls.as_ref(),
+                sina.as_ref(),
+                &method,
+                params,
+            )
         })
         .await
         .unwrap_or_else(|error| Err(rpc::RpcError::internal(format!("{error}"))))
@@ -211,11 +238,22 @@ async fn dispatch(app: App, body: Value, peer: Option<&ws::Peer>) -> (StatusCode
         Ok((method, params)) => match (peer, method.as_str()) {
             (Some(peer), "quotes.subscribe") => ws::subscribe(&app, peer, params).await,
             (Some(_), "quotes.unsubscribe") => ws::unsubscribe(&app, params),
-            _ => tokio::task::spawn_blocking(move || {
-                rpc::call_with_cache(&app.client, &app.collections, &method, params)
-            })
-            .await
-            .unwrap_or_else(|error| Err(rpc::RpcError::internal(format!("{error}")))),
+            _ => {
+                let cls = app.cls.clone();
+                let sina = app.sina.clone();
+                tokio::task::spawn_blocking(move || {
+                    rpc::call_with_cache_and_clients(
+                        &app.client,
+                        &app.collections,
+                        cls.as_ref(),
+                        sina.as_ref(),
+                        &method,
+                        params,
+                    )
+                })
+                .await
+                .unwrap_or_else(|error| Err(rpc::RpcError::internal(format!("{error}"))))
+            }
         },
         Err(error) => Err(error),
     };

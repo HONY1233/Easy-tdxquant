@@ -74,6 +74,8 @@ fn entry(
 fn rpc_entry(method: &str) -> CatalogEntry {
     let port = if method.starts_with("f10.") || method == "money_flow.history" {
         "7615"
+    } else if method.starts_with("news.") {
+        "443"
     } else {
         "7709"
     };
@@ -99,6 +101,8 @@ fn rpc_entry(method: &str) -> CatalogEntry {
     let note = match method {
         "quotes.subscribe" => Some("网关 WS；需 --stream-conns>0"),
         "quotes.poll_push" | "quotes.drain_pushes" => Some("读取订阅推送缓存，需先订阅"),
+        "news.cls_telegraph" => Some("财联社 7×24 电报；公网 HTTPS，需联网"),
+        "news.sina_7x24" => Some("新浪财经 7×24 直播；公网 HTTPS，需联网"),
         _ => None,
     };
     entry(
@@ -205,6 +209,51 @@ fn console_entries() -> Vec<CatalogEntry> {
             STATUS_AVAILABLE,
             &["rest"],
             Some("由 etdx-mcp 进程写入"),
+        ),
+        entry(
+            "GET /api/news/telegraph",
+            "rest",
+            "local",
+            "news",
+            STATUS_AVAILABLE,
+            &["rest"],
+            Some("财联社 7×24 电报实时页，代理 news.cls_telegraph"),
+        ),
+        entry(
+            "GET /api/news/telegraph/status",
+            "rest",
+            "local",
+            "news",
+            STATUS_AVAILABLE,
+            &["rest"],
+            Some("财联社限流/重试/冷却诊断"),
+        ),
+        entry(
+            "GET /api/news/sina",
+            "rest",
+            "local",
+            "news",
+            STATUS_AVAILABLE,
+            &["rest"],
+            Some("新浪财经 7×24 直播实时页，代理 news.sina_7x24"),
+        ),
+        entry(
+            "GET /api/news/telegraph/history",
+            "rest",
+            "local",
+            "news",
+            STATUS_AVAILABLE,
+            &["rest"],
+            Some("已采集财联社电报检索（分类/关键词/日期）"),
+        ),
+        entry(
+            "GET /api/news/telegraph/{id}",
+            "rest",
+            "local",
+            "news",
+            STATUS_AVAILABLE,
+            &["rest"],
+            Some("已采集财联社电报正文详情"),
         ),
         entry(
             "GET /api/catalog",

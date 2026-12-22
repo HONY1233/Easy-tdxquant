@@ -22,11 +22,12 @@ use axum::routing::{get, post};
 use axum::Router;
 use etdx_store::{CollectionMode, NewTask, Store, StoreError};
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::news::{channel_scopes, home_scopes, scope_from_params, NewsScope};
+use crate::news_search::NewsKeywordFilter;
 use crate::server::{audit, require_actor, ApiError, ConsoleState};
 
 /// Hard ceilings for the SQL explorer. They keep one careless query from
@@ -56,6 +57,13 @@ pub fn routes() -> Router<Arc<ConsoleState>> {
         .route("/api/news/classification", get(classification_stats))
         .route("/api/news/classify", post(classify_news))
         .route("/api/news/seed", post(seed_news_tasks))
+        .route("/api/news/telegraph", get(telegraph))
+        .route("/api/news/telegraph/status", get(telegraph_status))
+        .route("/api/news/telegraph/history", get(telegraph_history))
+        .route("/api/news/telegraph/{id}", get(telegraph_detail))
+        .route("/api/news/sina", get(sina_live))
+        .route("/api/news/sina/status", get(sina_status))
+        .route("/api/decision/news", get(decision_news))
         .route("/api/backup", post(create_backup))
         .route("/api/backups", get(list_backups))
         .route("/api/restore", post(restore_backup))
@@ -70,6 +78,537 @@ fn scope_json(scope: &NewsScope) -> Value {
         NewsScope::Company { code, kind } => {
             json!({"kind": "company", "code": code, "section": kind})
         }
+        NewsScope::ClsTelegraph { category } => {
+            json!({"kind": "telegraph", "category": category})
+        }
+        NewsScope::SinaLive => json!({"kind": "sina"}),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct TelegraphQuery {
+    category: Option<String>,
+    last_time: Option<i64>,
+    rn: Option<u32>,
+}
+
+async fn telegraph_status(State(state): State<Arc<ConsoleState>>, _headers: HeaderMap) -> Response {
+    match state
+        .gateway()
+        .call("news.cls_diagnostics", json!({}))
+        .await
+    {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => (error.status, Json(json!({"error": error.detail()}))).into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct SinaQuery {
+    page: Option<u32>,
+    rn: Option<u32>,
+}
+
+async fn sina_live(
+    State(state): State<Arc<ConsoleState>>,
+    _headers: HeaderMap,
+    Query(query): Query<SinaQuery>,
+) -> Response {
+    let params = json!({
+        "page": query.page.unwrap_or(1),
+        "rn": query.rn.unwrap_or(20),
+    });
+    match state.gateway().call("news.sina_7x24", params).await {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => (error.status, Json(json!({"error": error.detail()}))).into_response(),
+    }
+}
+
+async fn sina_status(State(state): State<Arc<ConsoleState>>, _headers: HeaderMap) -> Response {
+    match state
+        .gateway()
+        .call("news.sina_diagnostics", json!({}))
+        .await
+    {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => (error.status, Json(json!({"error": error.detail()}))).into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct TelegraphHistoryQuery {
+    source: Option<String>,
+    category: Option<String>,
+    news_category: Option<String>,
+    keyword: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+}
+
+fn escape_like(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        if matches!(character, '%' | '_' | '\\') {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped
+}
+
+fn telegraph_category_from_scope(scope_key: &str) -> String {
+    match scope_key.strip_prefix("news:cls:") {
+        Some("all") | None => String::new(),
+        Some(value) => value.to_owned(),
+    }
+}
+
+fn readonly_db(path: &std::path::Path) -> Result<Connection, String> {
+    Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|error| error.to_string())
+}
+
+async fn telegraph_history(
+    State(state): State<Arc<ConsoleState>>,
+    _headers: HeaderMap,
+    Query(query): Query<TelegraphHistoryQuery>,
+) -> Response {
+    let category = query
+        .category
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    if !etdx::news::CLS_TELEGRAPH_CATEGORIES
+        .iter()
+        .any(|(value, _)| *value == category)
+    {
+        return ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_category",
+            format!("unknown Cailianshe telegraph category: {category}"),
+        )
+        .into_response();
+    }
+    let from = query
+        .from
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let to = query
+        .to
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let source = query
+        .source
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty());
+    if let Some(value) = source.as_deref() {
+        if !matches!(value, "cls" | "sina") {
+            return ApiError::bad_request(format!("unknown telegraph source: {value}"))
+                .into_response();
+        }
+    }
+    let scope_key = if category.is_empty() {
+        None
+    } else {
+        Some(format!("news:cls:{category}"))
+    };
+    let keyword = NewsKeywordFilter::from_keyword(query.keyword.as_deref());
+    let keyword_value = keyword.as_ref().map(|filter| filter.value().to_owned());
+    let keyword_clause = keyword
+        .as_ref()
+        .map(|filter| filter.clause("a", "?4"))
+        .unwrap_or_else(|| "0".to_owned());
+    let category_pattern = query
+        .news_category
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .map(|value| format!("{}%", escape_like(&value)));
+    let path = state.store_handle().path().to_path_buf();
+    let outcome = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let conn = readonly_db(&path)?;
+        let where_sql = format!(
+            "WHERE a.kind = 'telegraph' AND a.source IN ('cls', 'sina') \
+             AND (?1 IS NULL OR a.scope_key = ?1) \
+             AND (?2 IS NULL OR substr(a.published_at, 1, 10) >= ?2) \
+             AND (?3 IS NULL OR substr(a.published_at, 1, 10) <= ?3) \
+             AND (?4 IS NULL OR {keyword_clause}) \
+             AND (?5 IS NULL OR a.category LIKE ?5 ESCAPE '\\') \
+             AND (?6 IS NULL OR a.source = ?6)"
+        );
+        let body_join = "LEFT JOIN news_bodies b ON b.article_id = a.id \
+             AND b.detail_type = CASE WHEN a.source = 'sina' THEN 'sina_content' ELSE 'cls_content' END";
+        let total: i64 = conn
+            .query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM news_articles a {body_join} {where_sql}"
+                ),
+                rusqlite::params![
+                    &scope_key,
+                    &from,
+                    &to,
+                    &keyword_value,
+                    &category_pattern,
+                    &source
+                ],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        let sql = format!(
+            "SELECT a.id, a.rec_id, a.scope_key, a.title, a.published_at, a.summary, a.url, \
+                    a.first_seen_at, a.last_seen_at, (b.content IS NOT NULL), \
+                    a.category, a.importance, a.source \
+             FROM news_articles a {body_join} {where_sql} \
+             ORDER BY COALESCE(a.published_at, a.first_seen_at) DESC, a.id DESC \
+             LIMIT ?7 OFFSET ?8"
+        );
+        let mut statement = conn.prepare(&sql).map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(
+                rusqlite::params![
+                    &scope_key,
+                    &from,
+                    &to,
+                    &keyword_value,
+                    &category_pattern,
+                    &source,
+                    limit,
+                    offset,
+                ],
+                |row| {
+                    let id: i64 = row.get(0)?;
+                    let rec_id: String = row.get(1)?;
+                    let scope_key: String = row.get(2)?;
+                    let title: String = row.get(3)?;
+                    let published_at: Option<String> = row.get(4)?;
+                    let summary: Option<String> = row.get(5)?;
+                    let url: Option<String> = row.get(6)?;
+                    let first_seen_at: String = row.get(7)?;
+                    let last_seen_at: String = row.get(8)?;
+                    let has_body: i64 = row.get(9)?;
+                    let news_category: Option<String> = row.get(10)?;
+                    let importance: i64 = row.get(11)?;
+                    let source: String = row.get(12)?;
+                    Ok(json!({
+                        "id": id,
+                        "rec_id": rec_id,
+                        "source": source,
+                        "category": telegraph_category_from_scope(&scope_key),
+                        "news_category": news_category,
+                        "importance": importance,
+                        "title": title,
+                        "published_at": published_at,
+                        "summary": summary,
+                        "url": url,
+                        "first_seen_at": first_seen_at,
+                        "last_seen_at": last_seen_at,
+                        "has_body": has_body != 0,
+                    }))
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row.map_err(|error| error.to_string())?);
+        }
+        Ok(json!({
+            "items": items,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }))
+    })
+    .await;
+    match outcome {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(error)) => ApiError::internal(error).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn telegraph_detail(
+    State(state): State<Arc<ConsoleState>>,
+    _headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    let article_id = match id.trim().parse::<i64>() {
+        Ok(value) if value > 0 => value,
+        _ => {
+            return ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_article_id",
+                "telegraph article id must be a positive integer",
+            )
+            .into_response()
+        }
+    };
+    let path = state.store_handle().path().to_path_buf();
+    let outcome = tokio::task::spawn_blocking(move || -> Result<Option<Value>, String> {
+        let conn = readonly_db(&path)?;
+        conn.query_row(
+            "SELECT a.id, a.rec_id, a.scope_key, a.title, a.published_at, a.summary, a.url, \
+                    a.first_seen_at, a.last_seen_at, b.content, b.fetched_at, \
+                    a.category, a.importance, a.source \
+             FROM news_articles a \
+             LEFT JOIN news_bodies b ON b.article_id = a.id \
+                  AND b.detail_type = CASE WHEN a.source = 'sina' THEN 'sina_content' ELSE 'cls_content' END \
+             WHERE a.id = ?1 AND a.kind = 'telegraph' AND a.source IN ('cls', 'sina')",
+            rusqlite::params![article_id],
+            |row| {
+                let id: i64 = row.get(0)?;
+                let rec_id: String = row.get(1)?;
+                let scope_key: String = row.get(2)?;
+                let title: String = row.get(3)?;
+                let published_at: Option<String> = row.get(4)?;
+                let summary: Option<String> = row.get(5)?;
+                let url: Option<String> = row.get(6)?;
+                let first_seen_at: String = row.get(7)?;
+                let last_seen_at: String = row.get(8)?;
+                let content: Option<String> = row.get(9)?;
+                let body_fetched_at: Option<String> = row.get(10)?;
+                let news_category: Option<String> = row.get(11)?;
+                let importance: i64 = row.get(12)?;
+                let source: String = row.get(13)?;
+                Ok(json!({
+                    "id": id,
+                    "rec_id": rec_id,
+                    "source": source,
+                    "category": telegraph_category_from_scope(&scope_key),
+                    "news_category": news_category,
+                    "importance": importance,
+                    "title": title,
+                    "published_at": published_at,
+                    "summary": summary,
+                    "content": content,
+                    "url": url,
+                    "first_seen_at": first_seen_at,
+                    "last_seen_at": last_seen_at,
+                    "body_fetched_at": body_fetched_at,
+                }))
+            },
+        )
+        .optional()
+        .map_err(|error| error.to_string())
+    })
+    .await;
+    match outcome {
+        Ok(Ok(Some(value))) => Json(value).into_response(),
+        Ok(Ok(None)) => ApiError::new(
+            StatusCode::NOT_FOUND,
+            "telegraph_not_found",
+            format!("telegraph article {article_id} was not found"),
+        )
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+/// Read-only news/telegraph context for one decision trade date.
+///
+/// The decision rules never read this endpoint; it only links the operator
+/// from the deterministic decision to news already stored locally. No external
+/// model, no writes and no order path are involved.
+#[derive(Debug, Deserialize)]
+struct DecisionNewsQuery {
+    date: Option<String>,
+    limit: Option<i64>,
+}
+
+async fn decision_news(
+    State(state): State<Arc<ConsoleState>>,
+    Query(query): Query<DecisionNewsQuery>,
+) -> Response {
+    let date = match query
+        .date
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(raw) => match crate::api_decision::valid_date(raw) {
+            Ok(value) => value,
+            Err(error) => return error.into_response(),
+        },
+        None => crate::clock::shanghai_date(crate::clock::now_epoch()),
+    };
+    let limit = query.limit.unwrap_or(8).clamp(1, 30);
+    let store = state.store_handle();
+    let path = store.path().to_path_buf();
+    if path == std::path::Path::new(":memory:") {
+        let date_for_rows = date.clone();
+        let rows = tokio::task::spawn_blocking(move || {
+            store.list_news_page_range(
+                None,
+                None,
+                Some(&date_for_rows),
+                Some(&date_for_rows),
+                limit,
+                0,
+            )
+        })
+        .await;
+        return match rows {
+            Ok(Ok(rows)) => {
+                let items: Vec<Value> = rows
+                    .into_iter()
+                    .map(|row| {
+                        json!({
+                            "id": row.id,
+                            "source": row.source,
+                            "scope_key": row.scope_key,
+                            "title": row.title,
+                            "published_at": row.published_at,
+                            "summary": row.summary,
+                            "url": row.url,
+                            "category": "",
+                            "news_category": null,
+                            "importance": 0,
+                            "sentiment": null,
+                            "kind": row.kind,
+                            "has_body": false,
+                        })
+                    })
+                    .collect();
+                Json(json!({
+                    "trade_date": date,
+                    "items": items,
+                    "total": items.len(),
+                    "returned": items.len(),
+                    "counts": { "by_category": [] },
+                    "policy": {
+                        "read_only": true,
+                        "external_model": false,
+                        "orders": false,
+                        "note": "新闻/电报仅作为本地只读上下文展示，不参与规则计算、不改参数、不下单。",
+                    },
+                    "disclaimer": "新闻摘要来自本地已落库数据，仅作信息参考，不构成投资建议或交易指令。",
+                }))
+                .into_response()
+            }
+            Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+            Err(error) => ApiError::internal(error.to_string()).into_response(),
+        };
+    }
+    let date_for_query = date.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let conn = readonly_db(&path)?;
+        let day = "substr(COALESCE(a.published_at, a.first_seen_at), 1, 10)";
+        let total: i64 = conn
+            .query_row(
+                &format!("SELECT COUNT(*) FROM news_articles a WHERE {day} = ?1"),
+                rusqlite::params![&date_for_query],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        let sql = format!(
+            "SELECT a.id, a.source, a.scope_key, a.title, a.published_at, a.summary, a.url, \
+                    a.category, a.importance, a.sentiment, a.kind, \
+                    EXISTS (SELECT 1 FROM news_bodies b WHERE b.article_id = a.id) \
+             FROM news_articles a \
+             WHERE {day} = ?1 \
+             ORDER BY a.importance DESC, \
+                      COALESCE(a.published_at, a.first_seen_at) DESC, a.id DESC \
+             LIMIT ?2"
+        );
+        let mut statement = conn.prepare(&sql).map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(rusqlite::params![&date_for_query, limit], |row| {
+                let source: String = row.get(1)?;
+                let scope_key: String = row.get(2)?;
+                let category: Option<String> = row.get(7)?;
+                let importance: i64 = row.get(8)?;
+                let sentiment: Option<i64> = row.get(9)?;
+                let has_body: i64 = row.get(11)?;
+                let cls_category = if source == "cls" {
+                    telegraph_category_from_scope(&scope_key)
+                } else {
+                    String::new()
+                };
+                Ok(json!({
+                    "id": row.get::<_, i64>(0)?,
+                    "source": source,
+                    "scope_key": scope_key,
+                    "title": row.get::<_, String>(3)?,
+                    "published_at": row.get::<_, Option<String>>(4)?,
+                    "summary": row.get::<_, Option<String>>(5)?,
+                    "url": row.get::<_, Option<String>>(6)?,
+                    "category": cls_category,
+                    "news_category": category,
+                    "importance": importance,
+                    "sentiment": sentiment,
+                    "kind": row.get::<_, String>(10)?,
+                    "has_body": has_body != 0,
+                }))
+            })
+            .map_err(|error| error.to_string())?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row.map_err(|error| error.to_string())?);
+        }
+        let mut count_statement = conn
+            .prepare(&format!(
+                "SELECT COALESCE(a.category, '未分类'), COUNT(*) \
+                 FROM news_articles a WHERE {day} = ?1 \
+                 GROUP BY 1 ORDER BY 2 DESC, 1 ASC LIMIT 12"
+            ))
+            .map_err(|error| error.to_string())?;
+        let counts = count_statement
+            .query_map(rusqlite::params![&date_for_query], |row| {
+                Ok(json!({
+                    "category": row.get::<_, String>(0)?,
+                    "count": row.get::<_, i64>(1)?,
+                }))
+            })
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        Ok(json!({
+            "trade_date": date_for_query,
+            "items": items,
+            "total": total,
+            "returned": items.len(),
+            "counts": { "by_category": counts },
+            "policy": {
+                "read_only": true,
+                "external_model": false,
+                "orders": false,
+                "note": "新闻/电报仅作为本地只读上下文展示，不参与规则计算、不改参数、不下单。",
+            },
+            "disclaimer": "新闻摘要来自本地已落库数据，仅作信息参考，不构成投资建议或交易指令。",
+        }))
+    })
+    .await;
+    match outcome {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(error)) => ApiError::internal(error).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+/// Live Cailianshe 7×24 telegraph page proxied through the embedded gateway.
+async fn telegraph(
+    State(state): State<Arc<ConsoleState>>,
+    _headers: HeaderMap,
+    Query(query): Query<TelegraphQuery>,
+) -> Response {
+    let mut params = json!({
+        "category": query.category.unwrap_or_default(),
+        "rn": query.rn.unwrap_or(20),
+    });
+    if let Some(last_time) = query.last_time {
+        if let Some(object) = params.as_object_mut() {
+            object.insert("last_time".to_owned(), json!(last_time));
+        }
+    }
+    match state.gateway().call("news.cls_telegraph", params).await {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => (error.status, Json(json!({"error": error.detail()}))).into_response(),
     }
 }
 
@@ -86,6 +625,10 @@ async fn seed_news_tasks(State(state): State<Arc<ConsoleState>>, _headers: Heade
         scopes.extend(channel_scopes(
             channels.iter().map(|channel| channel.channel_id),
         ));
+        scopes.push(NewsScope::ClsTelegraph {
+            category: String::new(),
+        });
+        scopes.push(NewsScope::SinaLive);
         let tasks = store.list_tasks()?;
         let existing: HashSet<String> = tasks
             .iter()
@@ -104,16 +647,25 @@ async fn seed_news_tasks(State(state): State<Arc<ConsoleState>>, _headers: Heade
                 skipped.push(key);
                 continue;
             }
+            let is_public_news =
+                matches!(scope, NewsScope::ClsTelegraph { .. } | NewsScope::SinaLive);
+            let port = if is_public_news { 443 } else { 7615 };
             let mut task = NewTask::new(
                 format!("news {key}"),
-                7615,
+                port,
                 scope.dataset(),
                 scope.method(),
                 json!({"news_scope": scope_json(&scope)}),
                 CollectionMode::Incremental,
             );
-            task.max_pages = Some(20);
-            task.schedule_kind = "manual".to_owned();
+            if is_public_news {
+                task.max_pages = Some(5);
+                task.schedule_kind = "interval".to_owned();
+                task.schedule_expr = Some("5m".to_owned());
+            } else {
+                task.max_pages = Some(20);
+                task.schedule_kind = "manual".to_owned();
+            }
             let id = store.create_task(&task)?;
             store.set_task_enabled(id, false)?;
             created.push(json!({"id": id, "scope_key": key}));
@@ -904,5 +1456,105 @@ mod tests {
         for bad in ["", "  ", "../etc/passwd", "a/b", "a\\b", ".hidden", "a b"] {
             assert!(backup_file_name(bad).is_err(), "{bad}");
         }
+    }
+
+    #[tokio::test]
+    async fn decision_news_links_same_day_articles_read_only() {
+        use axum::body::{to_bytes, Body};
+        use axum::http::Request;
+        use etdx_store::{Classification, NewsArticleInput};
+        use tower::ServiceExt;
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "etdx-console-decision-news-{}-{nanos}.db",
+            std::process::id()
+        ));
+        let store = Arc::new(Store::open(&path).unwrap());
+        let mut telegraph = NewsArticleInput::new(
+            "news.market",
+            "cls",
+            "telegraph",
+            "news:cls:red",
+            "telegraph",
+            "2569001",
+            "2569001",
+            "半导体产业链电报",
+        );
+        telegraph.published_at = Some("2026-12-22 10:00:00".to_owned());
+        telegraph.summary = Some("摘要".to_owned());
+        let first = store.upsert_news_article(&telegraph).unwrap();
+        let mut tdx = NewsArticleInput::new(
+            "news.home",
+            "tdx",
+            "home",
+            "news:home:1",
+            "news",
+            "home-1",
+            "home-1",
+            "普通快讯",
+        );
+        tdx.published_at = Some("2026-12-22 09:00:00".to_owned());
+        let second = store.upsert_news_article(&tdx).unwrap();
+        store
+            .apply_classification(
+                &Classification {
+                    article_id: first,
+                    category: "news.macro.data".to_owned(),
+                    importance: 2,
+                    sentiment: None,
+                    confidence: 0.9,
+                    tags: vec![],
+                },
+                "rule:v1",
+            )
+            .unwrap();
+        let state = crate::server::test_console_state(Arc::clone(&store));
+
+        let request = Request::builder()
+            .method("GET")
+            .uri("/api/decision/news?date=2026-12-22&limit=8")
+            .header("host", "127.0.0.1:8787")
+            .body(Body::empty())
+            .unwrap();
+        let response = crate::server::router(state).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let payload: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(payload["trade_date"], "2026-12-22");
+        assert_eq!(payload["total"], 2);
+        assert_eq!(payload["items"][0]["id"], first);
+        assert_eq!(payload["items"][0]["category"], "red");
+        assert_eq!(payload["items"][0]["news_category"], "news.macro.data");
+        assert_eq!(payload["items"][0]["importance"], 2);
+        assert_eq!(payload["items"][1]["id"], second);
+        assert_eq!(payload["policy"]["read_only"], true);
+        assert_eq!(payload["policy"]["external_model"], false);
+        assert_eq!(payload["policy"]["orders"], false);
+        assert!(payload["counts"]["by_category"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["category"] == "news.macro.data" && item["count"] == 1));
+
+        let bad = Request::builder()
+            .method("GET")
+            .uri("/api/decision/news?date=2026-02-30")
+            .header("host", "127.0.0.1:8787")
+            .body(Body::empty())
+            .unwrap();
+        let response = crate::server::router(crate::server::test_console_state(Arc::clone(&store)))
+            .oneshot(bad)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+        drop(store);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
     }
 }

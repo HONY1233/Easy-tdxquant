@@ -11,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use etdx_store::StoreError;
+use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -107,10 +108,23 @@ async fn catalog() -> Response {
 #[derive(Debug, Deserialize)]
 pub(crate) struct PageQuery {
     pub(crate) limit: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct NewsQuery {
+    pub(crate) dataset: Option<String>,
+    pub(crate) source: Option<String>,
+    pub(crate) scope_key: Option<String>,
+    /// Classification category prefix, e.g. `news` or `news.macro.data`.
+    pub(crate) category: Option<String>,
+    /// Cailianshe telegraph category (`red`, `announcement`, ...).
+    pub(crate) cls_category: Option<String>,
+    pub(crate) keyword: Option<String>,
+    pub(crate) from: Option<String>,
+    pub(crate) to: Option<String>,
+    pub(crate) limit: Option<i64>,
     pub(crate) offset: Option<i64>,
     pub(crate) format: Option<String>,
-    #[serde(skip)]
-    pub(crate) range: DateRange,
 }
 
 #[derive(Debug, Deserialize)]
@@ -947,22 +961,279 @@ async fn financial_sync(
     }
 }
 
+fn escape_like(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        if matches!(character, '%' | '_' | '\\') {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped
+}
+
+fn readonly_db(path: &std::path::Path) -> Result<Connection, String> {
+    Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct NewsRow {
+    id: i64,
+    dataset: String,
+    source: String,
+    scope_type: String,
+    scope_key: String,
+    code: Option<String>,
+    channel_id: Option<i64>,
+    kind: String,
+    rec_id: String,
+    article_key: String,
+    title: String,
+    published_at: Option<String>,
+    summary: Option<String>,
+    info_src: Option<String>,
+    url: Option<String>,
+    attach_file: Option<String>,
+    is_research: bool,
+    content_hash: Option<String>,
+    first_seen_at: String,
+    last_seen_at: String,
+    run_id: Option<i64>,
+    category: Option<String>,
+    importance: i64,
+    sentiment: Option<i64>,
+    classified_at: Option<String>,
+    classify_source: Option<String>,
+    classify_conf: Option<f64>,
+    has_body: bool,
+}
+
 pub(crate) async fn news(
     State(state): State<Arc<ConsoleState>>,
     _headers: HeaderMap,
-    Query(query): Query<PageQuery>,
+    Query(query): Query<NewsQuery>,
 ) -> Response {
     let limit = limit_of(query.limit, 50, 1000);
     let offset = query.offset.unwrap_or(0).max(0);
-    let from = query.range.from.clone();
-    let to = query.range.to.clone();
+    let range = match crate::api_export::date_range(query.from.as_deref(), query.to.as_deref()) {
+        Ok(range) => range,
+        Err(error) => return error.into_response(),
+    };
+    let cls_category = query
+        .cls_category
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    if !etdx::news::CLS_TELEGRAPH_CATEGORIES
+        .iter()
+        .any(|(value, _)| *value == cls_category)
+    {
+        return ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_category",
+            format!("unknown Cailianshe telegraph category: {cls_category}"),
+        )
+        .into_response();
+    }
+    let dataset = query
+        .dataset
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let source = query
+        .source
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let scope_key = if cls_category.is_empty() {
+        query
+            .scope_key
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    } else {
+        Some(format!("news:cls:{cls_category}"))
+    };
+    let category_pattern = query
+        .category
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .map(|value| format!("{}%", escape_like(&value)));
+    let keyword = crate::news_search::NewsKeywordFilter::from_keyword(query.keyword.as_deref());
+    let keyword_value = keyword.as_ref().map(|filter| filter.value().to_owned());
+    let keyword_clause = keyword
+        .as_ref()
+        .map(|filter| filter.clause("a", "?5"))
+        .unwrap_or_else(|| "0".to_owned());
     let store = state.store_handle();
-    let rows = tokio::task::spawn_blocking(move || {
-        store.list_news_page_range(None, None, from.as_deref(), to.as_deref(), limit, offset)
+    let path = store.path().to_path_buf();
+    // In-memory stores cannot be opened by a second read-only connection; the
+    // test harness uses one, while every served console uses a real file.
+    if path == std::path::Path::new(":memory:") {
+        let from = range.from.clone();
+        let to = range.to.clone();
+        let dataset_filter = dataset.clone();
+        let source_filter = source.clone();
+        let scope_filter = scope_key.clone();
+        let rows = tokio::task::spawn_blocking(move || {
+            let rows = store.list_news_page_range(
+                dataset_filter.as_deref(),
+                scope_filter.as_deref(),
+                from.as_deref(),
+                to.as_deref(),
+                limit,
+                offset,
+            )?;
+            Ok::<_, StoreError>(
+                rows.into_iter()
+                    .filter(|row| {
+                        source_filter
+                            .as_deref()
+                            .is_none_or(|source| row.source == source)
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .await;
+        return match rows {
+            Ok(Ok(rows)) => {
+                if wants_csv(&query.format) {
+                    let body = to_csv(
+                        &[
+                            "id",
+                            "published_at",
+                            "source",
+                            "scope_key",
+                            "kind",
+                            "title",
+                            "url",
+                        ],
+                        &rows
+                            .iter()
+                            .map(|row| {
+                                vec![
+                                    row.id.to_string(),
+                                    cell(row.published_at.clone()),
+                                    row.source.clone(),
+                                    row.scope_key.clone(),
+                                    row.kind.clone(),
+                                    row.title.clone(),
+                                    cell(row.url.clone()),
+                                ]
+                            })
+                            .collect::<Vec<_>>(),
+                    );
+                    return csv_response("news.csv", body);
+                }
+                Json(json!({
+                    "items": rows,
+                    "total": rows.len(),
+                    "limit": limit,
+                    "offset": offset,
+                }))
+                .into_response()
+            }
+            Ok(Err(error)) => store_error(error),
+            Err(error) => ApiError::internal(error.to_string()).into_response(),
+        };
+    }
+    let outcome = tokio::task::spawn_blocking(move || -> Result<(Vec<NewsRow>, i64), String> {
+        let conn = readonly_db(&path)?;
+        let day = "CASE WHEN date(substr(a.published_at, 1, 10)) IS NOT NULL \
+                   THEN substr(a.published_at, 1, 10) ELSE substr(a.first_seen_at, 1, 10) END";
+        let where_sql = format!(
+            "WHERE (?1 IS NULL OR a.dataset = ?1) \
+             AND (?2 IS NULL OR a.source = ?2) \
+             AND (?3 IS NULL OR a.scope_key = ?3) \
+             AND (?4 IS NULL OR a.category LIKE ?4 ESCAPE '\\') \
+             AND (?5 IS NULL OR {keyword_clause}) \
+             AND (?6 IS NULL OR {day} >= ?6) \
+             AND (?7 IS NULL OR {day} <= ?7)"
+        );
+        let total: i64 = conn
+            .query_row(
+                &format!("SELECT COUNT(*) FROM news_articles a {where_sql}"),
+                rusqlite::params![
+                    &dataset,
+                    &source,
+                    &scope_key,
+                    &category_pattern,
+                    &keyword_value,
+                    &range.from,
+                    &range.to,
+                ],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        let sql = format!(
+            "SELECT a.id, a.dataset, a.source, a.scope_type, a.scope_key, a.code, \
+                    a.channel_id, a.kind, a.rec_id, a.article_key, a.title, a.published_at, \
+                    a.summary, a.info_src, a.url, a.attach_file, a.is_research, a.content_hash, \
+                    a.first_seen_at, a.last_seen_at, a.run_id, a.category, a.importance, \
+                    a.sentiment, a.classified_at, a.classify_source, a.classify_conf, \
+                    (EXISTS (SELECT 1 FROM news_bodies b WHERE b.article_id = a.id)) AS has_body \
+             FROM news_articles a {where_sql} \
+             ORDER BY COALESCE(a.published_at, a.first_seen_at) DESC, a.id DESC \
+             LIMIT ?8 OFFSET ?9"
+        );
+        let mut statement = conn.prepare(&sql).map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(
+                rusqlite::params![
+                    &dataset,
+                    &source,
+                    &scope_key,
+                    &category_pattern,
+                    &keyword_value,
+                    &range.from,
+                    &range.to,
+                    limit,
+                    offset,
+                ],
+                |row| {
+                    Ok(NewsRow {
+                        id: row.get(0)?,
+                        dataset: row.get(1)?,
+                        source: row.get(2)?,
+                        scope_type: row.get(3)?,
+                        scope_key: row.get(4)?,
+                        code: row.get(5)?,
+                        channel_id: row.get(6)?,
+                        kind: row.get(7)?,
+                        rec_id: row.get(8)?,
+                        article_key: row.get(9)?,
+                        title: row.get(10)?,
+                        published_at: row.get(11)?,
+                        summary: row.get(12)?,
+                        info_src: row.get(13)?,
+                        url: row.get(14)?,
+                        attach_file: row.get(15)?,
+                        is_research: row.get::<_, i64>(16)? != 0,
+                        content_hash: row.get(17)?,
+                        first_seen_at: row.get(18)?,
+                        last_seen_at: row.get(19)?,
+                        run_id: row.get(20)?,
+                        category: row.get(21)?,
+                        importance: row.get(22)?,
+                        sentiment: row.get(23)?,
+                        classified_at: row.get(24)?,
+                        classify_source: row.get(25)?,
+                        classify_conf: row.get(26)?,
+                        has_body: row.get::<_, i64>(27)? != 0,
+                    })
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row.map_err(|error| error.to_string())?);
+        }
+        Ok((items, total))
     })
     .await;
-    match rows {
-        Ok(Ok(rows)) => {
+    match outcome {
+        Ok(Ok((rows, total))) => {
             if wants_csv(&query.format) {
                 let body = to_csv(
                     &[
@@ -973,6 +1244,10 @@ pub(crate) async fn news(
                         "kind",
                         "title",
                         "url",
+                        "category",
+                        "importance",
+                        "dataset",
+                        "summary",
                     ],
                     &rows
                         .iter()
@@ -985,15 +1260,25 @@ pub(crate) async fn news(
                                 row.kind.clone(),
                                 row.title.clone(),
                                 cell(row.url.clone()),
+                                cell(row.category.clone()),
+                                row.importance.to_string(),
+                                row.dataset.clone(),
+                                cell(row.summary.clone()),
                             ]
                         })
                         .collect::<Vec<_>>(),
                 );
                 return csv_response("news.csv", body);
             }
-            Json(json!({ "items": rows, "limit": limit, "offset": offset })).into_response()
+            Json(json!({
+                "items": rows,
+                "total": total,
+                "limit": limit,
+                "offset": offset,
+            }))
+            .into_response()
         }
-        Ok(Err(error)) => store_error(error),
+        Ok(Err(error)) => ApiError::internal(error).into_response(),
         Err(error) => ApiError::internal(error.to_string()).into_response(),
     }
 }
@@ -1092,5 +1377,247 @@ async fn mcp_calls(
         Ok(Ok(calls)) => Json(json!({ "items": calls })).into_response(),
         Ok(Err(error)) => store_error(error),
         Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use axum::body::{to_bytes, Body};
+    use axum::http::Request;
+    use etdx_store::{Classification, NewsArticleInput, Store};
+    use tower::ServiceExt;
+
+    use super::*;
+
+    fn temp_db_path() -> std::path::PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "etdx-console-news-{}-{nanos}.db",
+            std::process::id()
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn article(
+        dataset: &str,
+        source: &str,
+        scope_type: &str,
+        scope_key: &str,
+        kind: &str,
+        key: &str,
+        title: &str,
+        published_at: &str,
+    ) -> NewsArticleInput {
+        let mut item = NewsArticleInput::new(
+            dataset, source, scope_type, scope_key, kind, key, key, title,
+        );
+        item.published_at = Some(published_at.to_owned());
+        item.summary = Some(format!("{title}摘要"));
+        item.url = Some(format!("https://example.test/{key}"));
+        item
+    }
+
+    async fn get_raw(state: Arc<ConsoleState>, uri: &str) -> (StatusCode, HeaderMap, String) {
+        let request = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header("host", "127.0.0.1:8787")
+            .body(Body::empty())
+            .unwrap();
+        let response = crate::server::router(state).oneshot(request).await.unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (
+            status,
+            headers,
+            String::from_utf8_lossy(&bytes).into_owned(),
+        )
+    }
+
+    #[tokio::test]
+    async fn news_filters_and_csv_export_share_the_same_query() {
+        let path = temp_db_path();
+        let store = Arc::new(Store::open(&path).unwrap());
+        let red = store
+            .upsert_news_article(&article(
+                "news.market",
+                "cls",
+                "telegraph",
+                "news:cls:red",
+                "telegraph",
+                "2568465",
+                "半导体加红电报",
+                "2026-12-22 10:00:00",
+            ))
+            .unwrap();
+        let _watch = store
+            .upsert_news_article(&article(
+                "news.market",
+                "cls",
+                "telegraph",
+                "news:cls:watch",
+                "telegraph",
+                "2568464",
+                "看盘电报",
+                "2026-12-21 10:00:00",
+            ))
+            .unwrap();
+        let _tdx = store
+            .upsert_news_article(&article(
+                "news.home",
+                "tdx",
+                "home",
+                "news:home:1",
+                "news",
+                "home-1",
+                "普通快讯",
+                "2026-12-22 09:00:00",
+            ))
+            .unwrap();
+        store
+            .upsert_news_body(red, "cls_content", "完整正文包含芯片产业链", None, None)
+            .unwrap();
+        store
+            .apply_classification(
+                &Classification {
+                    article_id: red,
+                    category: "news.macro.data".to_owned(),
+                    importance: 2,
+                    sentiment: None,
+                    confidence: 0.9,
+                    tags: vec![],
+                },
+                "rule:v1",
+            )
+            .unwrap();
+        let state = crate::server::test_console_state(Arc::clone(&store));
+
+        let (status, _headers, body) = get_raw(
+            state.clone(),
+            "/api/data/news?source=cls&cls_category=red&keyword=%E8%8A%AF%E7%89%87",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let payload: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(payload["total"], 1);
+        assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["items"][0]["id"], red);
+        assert_eq!(payload["items"][0]["category"], "news.macro.data");
+        assert_eq!(payload["items"][0]["has_body"], true);
+
+        // 3+ characters use the FTS5 trigram index, including body-only hits.
+        let (status, _headers, body) = get_raw(
+            state.clone(),
+            "/api/data/news?source=cls&keyword=%E4%BA%A7%E4%B8%9A%E9%93%BE",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let payload: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(payload["total"], 1);
+        assert_eq!(payload["items"][0]["id"], red);
+
+        let (status, _headers, body) = get_raw(
+            state.clone(),
+            "/api/news/telegraph/history?keyword=%E5%8D%8A%E5%AF%BC%E4%BD%93%E5%8A%A0%E7%BA%A2",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let payload: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(payload["total"], 1);
+
+        store
+            .upsert_news_body(red, "cls_content", "完整正文更新为新能源电池", None, None)
+            .unwrap();
+        let (status, _headers, body) = get_raw(
+            state.clone(),
+            "/api/data/news?source=cls&keyword=%E4%BA%A7%E4%B8%9A%E9%93%BE",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let payload: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(payload["total"], 0);
+
+        let (status, _headers, body) = get_raw(
+            state.clone(),
+            "/api/news/telegraph/history?keyword=%E6%96%B0%E8%83%BD%E6%BA%90",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let payload: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(payload["total"], 1);
+
+        let (status, _headers, body) =
+            get_raw(state.clone(), "/api/data/news?category=news.macro").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let payload: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(payload["total"], 1);
+        assert_eq!(payload["items"][0]["id"], red);
+
+        let (status, _headers, body) = get_raw(
+            state.clone(),
+            "/api/news/telegraph/history?news_category=news.macro",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let payload: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(payload["total"], 1);
+        assert_eq!(payload["items"][0]["id"], red);
+        assert_eq!(payload["items"][0]["news_category"], "news.macro.data");
+
+        let (status, _headers, body) = get_raw(
+            state.clone(),
+            "/api/data/news?from=2026-12-22&to=2026-12-22&source=tdx",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let payload: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(payload["total"], 1);
+        assert_eq!(payload["items"][0]["title"], "普通快讯");
+
+        let (status, _headers, body) =
+            get_raw(state.clone(), "/api/data/news?cls_category=bogus").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.contains("invalid_category"));
+
+        let (status, headers, body) =
+            get_raw(state.clone(), "/api/data/news?source=cls&format=csv").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(headers
+            .get(header::CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("text/csv"));
+        assert!(body.contains(
+            "id,published_at,source,scope_key,kind,title,url,category,importance,dataset,summary"
+        ));
+        assert!(body.contains("半导体加红电报"));
+        assert!(body.contains("news.macro.data"));
+
+        let (status, headers, body) =
+            get_raw(state.clone(), "/api/export/news?cls_category=red").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(headers
+            .get(header::CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains(".csv"));
+        assert!(body.contains("半导体加红电报"));
+        assert!(!body.contains("看盘电报"));
+
+        drop(state);
+        drop(store);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
     }
 }

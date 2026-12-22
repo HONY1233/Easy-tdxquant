@@ -29,6 +29,7 @@ enum Kind {
     Bool,
     Int { min: i64, max: i64 },
     Enum(&'static [&'static str]),
+    Text { max_len: usize },
 }
 
 struct Spec {
@@ -111,6 +112,81 @@ const SPECS: &[Spec] = &[
         restart_required: false,
     },
     Spec {
+        key: "news.cls.min_interval_ms",
+        kind: Kind::Int {
+            min: 800,
+            max: 60_000,
+        },
+        default: "1200",
+        restart_required: true,
+    },
+    Spec {
+        key: "news.cls.jitter_percent",
+        kind: Kind::Int { min: 0, max: 50 },
+        default: "15",
+        restart_required: true,
+    },
+    Spec {
+        key: "news.cls.max_retries",
+        kind: Kind::Int { min: 0, max: 5 },
+        default: "2",
+        restart_required: true,
+    },
+    Spec {
+        key: "news.cls.retry_base_delay_ms",
+        kind: Kind::Int {
+            min: 100,
+            max: 60_000,
+        },
+        default: "2000",
+        restart_required: true,
+    },
+    Spec {
+        key: "news.cls.cooldown_seconds",
+        kind: Kind::Int { min: 30, max: 7200 },
+        default: "900",
+        restart_required: true,
+    },
+    Spec {
+        key: "news.cls.timeout_ms",
+        kind: Kind::Int {
+            min: 1_000,
+            max: 60_000,
+        },
+        default: "8000",
+        restart_required: true,
+    },
+    Spec {
+        key: "news.cls.proxy",
+        kind: Kind::Text { max_len: 512 },
+        default: "",
+        restart_required: true,
+    },
+    Spec {
+        key: "decision.brief.post_close_enabled",
+        kind: Kind::Bool,
+        default: "false",
+        restart_required: false,
+    },
+    Spec {
+        key: "decision.brief.post_close_hour",
+        kind: Kind::Int { min: 0, max: 23 },
+        default: "16",
+        restart_required: false,
+    },
+    Spec {
+        key: "decision.brief.pre_open_enabled",
+        kind: Kind::Bool,
+        default: "false",
+        restart_required: false,
+    },
+    Spec {
+        key: "decision.brief.pre_open_hour",
+        kind: Kind::Int { min: 0, max: 23 },
+        default: "8",
+        restart_required: false,
+    },
+    Spec {
         key: "backup.enabled",
         kind: Kind::Bool,
         default: "false",
@@ -157,6 +233,7 @@ fn type_name(kind: Kind) -> &'static str {
         Kind::Bool => "bool",
         Kind::Int { .. } => "int",
         Kind::Enum(_) => "enum",
+        Kind::Text { .. } => "string",
     }
 }
 
@@ -185,6 +262,14 @@ fn normalize(spec: &Spec, value: &Value) -> Result<String, String> {
             }
             Ok(text.to_string())
         }
+        Kind::Text { max_len } => {
+            let text = value.as_str().ok_or_else(|| "需要字符串".to_string())?;
+            let trimmed = text.trim();
+            if trimmed.chars().count() > max_len {
+                return Err(format!("长度不能超过 {max_len} 个字符"));
+            }
+            Ok(trimmed.to_owned())
+        }
     }
 }
 
@@ -193,6 +278,7 @@ fn typed(spec: &Spec, stored: &str) -> Value {
         Kind::Bool => json!(stored == "true"),
         Kind::Int { .. } => stored.parse::<i64>().map_or(Value::Null, |n| json!(n)),
         Kind::Enum(_) => json!(stored),
+        Kind::Text { .. } => json!(stored),
     }
 }
 
@@ -349,7 +435,15 @@ async fn update(
         match spec(key) {
             None => errors.push((key.clone(), "未知的设置项".to_string())),
             Some(entry) => match normalize(entry, value) {
-                Ok(text) => accepted.push((key.clone(), text, entry.restart_required)),
+                Ok(text) => {
+                    if key == "news.cls.proxy" && !text.is_empty() {
+                        if let Err(error) = etdx::f10::ProxyUrl::new(&text) {
+                            errors.push((key.clone(), format!("代理地址无效：{error}")));
+                            continue;
+                        }
+                    }
+                    accepted.push((key.clone(), text, entry.restart_required));
+                }
                 Err(message) => errors.push((key.clone(), message)),
             },
         }
@@ -461,6 +555,14 @@ mod tests {
             Some("dark")
         );
         assert!(normalized("ui.theme", json!("blue")).is_err());
+        assert_eq!(
+            normalized("news.cls.proxy", json!("  http://127.0.0.1:7890  "))
+                .ok()
+                .as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        assert!(normalized("news.cls.proxy", json!(7890)).is_err());
+        assert!(normalized("news.cls.proxy", json!("x".repeat(513))).is_err());
     }
 
     #[test]
@@ -503,6 +605,7 @@ mod tests {
                     Err(_) => panic!("default for {} is not numeric", spec.key),
                 },
                 Kind::Enum(_) => json!(spec.default),
+                Kind::Text { .. } => json!(spec.default),
             };
             assert_eq!(
                 normalize(spec, &parsed).ok().as_deref(),

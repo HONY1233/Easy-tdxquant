@@ -268,12 +268,61 @@ pub(crate) async fn post(
     retain_payload: bool,
     retain_wire: bool,
 ) -> Result<WireReply> {
+    request_with_redirects(
+        config,
+        initial,
+        hyper::Method::POST,
+        Some(body),
+        authorization,
+        control,
+        retain_payload,
+        retain_wire,
+    )
+    .await
+}
+
+pub(crate) async fn get(
+    config: &F10Config,
+    initial: Url,
+    authorization: Arc<dyn AttemptAuthorization>,
+    control: &Control,
+    retain_payload: bool,
+    retain_wire: bool,
+) -> Result<WireReply> {
+    request_with_redirects(
+        config,
+        initial,
+        hyper::Method::GET,
+        None,
+        authorization,
+        control,
+        retain_payload,
+        retain_wire,
+    )
+    .await
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the checked operation context, request method and source provenance explicit."
+)]
+async fn request_with_redirects(
+    config: &F10Config,
+    initial: Url,
+    method: hyper::Method,
+    body: Option<Bytes>,
+    authorization: Arc<dyn AttemptAuthorization>,
+    control: &Control,
+    retain_payload: bool,
+    retain_wire: bool,
+) -> Result<WireReply> {
     let mut url = initial;
     let mut attempt = 0_u32;
     for redirects in 0..=config.max_redirects {
-        let reply = post_once(
+        let reply = request_once(
             config,
             &url,
+            method.clone(),
             body.clone(),
             Arc::clone(&authorization),
             &mut attempt,
@@ -293,10 +342,12 @@ pub(crate) async fn post(
                 }
                 // Preserve POST semantics only for redirects which explicitly
                 // preserve the method/body. Never silently turn a query into GET.
-                if !matches!(
-                    status,
-                    StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
-                ) {
+                if method == hyper::Method::POST
+                    && !matches!(
+                        status,
+                        StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
+                    )
+                {
                     return Err(header_error(
                         "F10 redirect does not preserve POST semantics",
                     ));
@@ -331,10 +382,11 @@ enum HttpResult {
     clippy::too_many_arguments,
     reason = "Keep the checked operation context, query and source provenance explicit."
 )]
-async fn post_once(
+async fn request_once(
     config: &F10Config,
     url: &Url,
-    body: Bytes,
+    method: hyper::Method,
+    body: Option<Bytes>,
     authorization: Arc<dyn AttemptAuthorization>,
     attempt: &mut u32,
     control: &Control,
@@ -351,7 +403,15 @@ async fn post_once(
         }
         value
     };
-    let request_headers = ordered_headers(config, &uri, url, body.len())?;
+    let body = body.unwrap_or_default();
+    let has_body = method != hyper::Method::GET;
+    let request_headers = ordered_headers(
+        config,
+        method.as_str(),
+        &uri,
+        url,
+        has_body.then_some(body.len()),
+    )?;
     let (stream, endpoint) = open(config, url, &authorization, attempt, control).await?;
     let overhead = config
         .max_header_bytes
@@ -394,7 +454,7 @@ async fn post_once(
         .await?;
     let driver = tokio::spawn(connection);
     let result = async {
-        let mut request = Request::builder().method("POST").uri(uri);
+        let mut request = Request::builder().method(method.clone()).uri(uri);
         // Hyper owns framing. These headers cannot conflict with a fixed body
         // length or turn a verified request into another host's message.
         for header in &config.headers {
@@ -412,8 +472,10 @@ async fn post_once(
         }
         request = request
             .header("Host", authority(url)?)
-            .header("Content-Length", body.len())
             .header("Connection", "close");
+        if has_body {
+            request = request.header("Content-Length", body.len());
+        }
         if !config
             .headers
             .iter()
@@ -444,8 +506,16 @@ async fn post_once(
             return Ok(HttpResult::Redirect(status, location));
         }
         if !status.is_success() {
-            return Err(Error::new(ErrorKind::Connection, "F10 HTTP status failure")
-                .with_context("http_status", status.as_u16().to_string()));
+            let mut error = Error::new(ErrorKind::Connection, "F10 HTTP status failure")
+                .with_context("http_status", status.as_u16().to_string());
+            if let Some(retry_after) = response
+                .headers()
+                .get("retry-after")
+                .and_then(|value| value.to_str().ok())
+            {
+                error = error.with_context("retry_after", retry_after.to_owned());
+            }
+            return Err(error);
         }
         let encodings = response.headers().get_all("content-encoding");
         let mut encodings = encodings.iter();
@@ -543,8 +613,14 @@ async fn post_once(
     result
 }
 
-fn ordered_headers(config: &F10Config, uri: &str, url: &Url, length: usize) -> Result<Vec<u8>> {
-    let mut output = format!("POST {uri} HTTP/1.1\r\nHost: {}\r\n", authority(url)?);
+fn ordered_headers(
+    config: &F10Config,
+    method: &str,
+    uri: &str,
+    url: &Url,
+    length: Option<usize>,
+) -> Result<Vec<u8>> {
+    let mut output = format!("{method} {uri} HTTP/1.1\r\nHost: {}\r\n", authority(url)?);
     for header in &config.headers {
         output.push_str(header.name());
         output.push_str(": ");
@@ -558,9 +634,10 @@ fn ordered_headers(config: &F10Config, uri: &str, url: &Url, length: usize) -> R
     {
         output.push_str("Accept-Encoding: gzip, deflate\r\n");
     }
-    output.push_str(&format!(
-        "Content-Length: {length}\r\nConnection: close\r\n\r\n"
-    ));
+    if let Some(length) = length {
+        output.push_str(&format!("Content-Length: {length}\r\n"));
+    }
+    output.push_str("Connection: close\r\n\r\n");
     if output.len() > config.max_header_bytes.get() {
         return Err(Error::new(
             ErrorKind::LimitExceeded,

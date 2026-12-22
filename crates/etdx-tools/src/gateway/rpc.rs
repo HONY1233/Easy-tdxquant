@@ -1,4 +1,5 @@
 use axum::http::StatusCode;
+use etdx::news::{ClsClient, SinaClient};
 use etdx::{ErrorKind, HqMarket, SecurityId, TdxClient, TradingDate};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Map, Value};
@@ -11,6 +12,8 @@ mod finance;
 mod helpers;
 #[path = "hq.rs"]
 mod hq;
+#[path = "news.rs"]
+mod news;
 #[path = "quote.rs"]
 pub mod quote;
 
@@ -119,6 +122,7 @@ pub fn methods() -> Vec<String> {
         .chain(helpers::METHODS)
         .map(|method| (*method).to_owned())
         .chain(f10::methods().map(|name| format!("f10.{name}")))
+        .chain(news::methods().map(|name| format!("news.{name}")))
         .collect::<Vec<_>>();
     methods.push("quotes.subscribe".to_owned());
     methods.sort_unstable();
@@ -135,8 +139,35 @@ pub fn call_with_cache(
     method: &str,
     params: Value,
 ) -> Result<Value> {
+    call_with_cache_and_cls(client, collections, None, method, params)
+}
+
+/// Shared dispatcher with an optional Cailianshe client. Existing embedders
+/// keep [`call_with_cache`]; the gateway and console pass a configured client.
+pub fn call_with_cache_and_cls(
+    client: &TdxClient,
+    collections: &CollectionCache,
+    cls: Option<&ClsClient>,
+    method: &str,
+    params: Value,
+) -> Result<Value> {
+    call_with_cache_and_clients(client, collections, cls, None, method, params)
+}
+
+/// Shared dispatcher with optional public-news clients.
+pub fn call_with_cache_and_clients(
+    client: &TdxClient,
+    collections: &CollectionCache,
+    cls: Option<&ClsClient>,
+    sina: Option<&SinaClient>,
+    method: &str,
+    params: Value,
+) -> Result<Value> {
     if let Some(name) = method.strip_prefix("f10.") {
         return f10::call(client, name, params);
+    }
+    if let Some(name) = method.strip_prefix("news.") {
+        return news::call(cls, sina, name, params);
     }
     if matches!(method, "quotes.subscribe" | "quotes.subscribe_hq") {
         let _ = Arguments::bind(

@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use url::Url;
+
 use super::config::{checked_url, INTERNATIONAL_URL, LADDER_URL, STATIC_URL};
 use super::{
     CallQuery, F10Config, Header, ParamsQuery, ProxyUrl, ResolverPolicy, Response, Route, TlsPolicy,
@@ -363,6 +365,41 @@ impl F10Client {
         context.finish()?;
         Ok(response)
     }
+    /// Crate-internal GET transport used by sibling HTTP APIs (for example
+    /// Cailianshe telegraphs) which reuse F10 TLS, DNS, proxy and timeout policy.
+    pub(crate) fn get_bytes(&self, url: Url, options: &OperationOptions) -> Result<Vec<u8>> {
+        use crate::operation::ChildPurpose;
+        let context = self.context(Instant::now(), "http.get", options)?;
+        let result = (|| {
+            context.check_boundary(crate::TimeoutPhase::Send)?;
+            let slot = self.inner.gate.acquire(&context)?;
+            let authorization = context
+                .begin_child(ChildPurpose::Required, None)?
+                .into_transport_authorization();
+            let reply = super::worker::Job::execute(
+                self.inner.config.clone(),
+                super::worker::Work::Get {
+                    url,
+                    retain_payload: false,
+                    retain_wire: false,
+                },
+                authorization,
+                &context,
+                slot,
+            )?;
+            context.check_boundary(crate::TimeoutPhase::Decode)?;
+            self.record_endpoint(reply.url)?;
+            Ok(reply.body)
+        })();
+        let body = result.map_err(|error| {
+            context
+                .annotate(error, crate::TimeoutPhase::Response, None)
+                .with_context("domain", "http")
+        })?;
+        context.finish()?;
+        Ok(body)
+    }
+
     /// T20 convenience endpoints use this seam so prerequisites and all pages
     /// share the original entry clock, owner admission and request counters.
     pub(crate) fn call_in_context(

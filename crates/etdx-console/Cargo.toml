@@ -18,7 +18,7 @@ name = "etdx-maintain"
 path = "src/maintain.rs"
 
 [dependencies]
-etdx = { path = "../etdx" }
+etdx = { path = "../etdx", features = ["news"] }
 etdx-store = { path = "../etdx-store" }
 etdx-tools = { path = "../etdx-tools" }
 axum = { version = "=0.8.9", features = ["json", "ws"] }

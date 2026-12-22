@@ -16,14 +16,17 @@ use crate::maintenance::{CompressProgress, PageStats, PayloadStats, TableFootpri
 use crate::model::{
     AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, Classification, ClassifyRule,
     ClassifyTarget, CollectionMode, CollectionTask, CoverageBar, DatasetExpectation, DatasetState,
-    F10Row, FinancialArchiveRow, FinancialReportRow, FinancialSnapshotRow, KlineRow, KlineVersion,
-    McpCallRow, McpToolState, MinuteRow, NewTask, NewsArticle, NewsArticleInput, NewsBody,
-    NewsCategory, NewsChannel, PayloadRow, QuoteSnapshotRow, RunStart, RunStatus, RunSummary,
-    SymbolDataset, TickRow,
+    DecisionBrief, DecisionReplay, F10Row, FinancialArchiveRow, FinancialReportRow,
+    FinancialSnapshotRow, KlineRow, KlineVersion, MarketDailyFact, McpCallRow, McpToolState,
+    MinuteRow, NewDecisionBrief, NewDecisionReplay, NewPaperPosition, NewResearchBundle, NewTask,
+    NewsArticle, NewsArticleInput, NewsBody, NewsCategory, NewsChannel, PaperPosition,
+    PaperPositionUpdate, PayloadRow, QuoteSnapshotRow, ResearchClaim, ResearchReport, ResearchRun,
+    ResearchStep, ResearchToolCall, RunStart, RunStatus, RunSummary, SymbolDataset, TickRow,
 };
 use crate::schema::{
     MIGRATION_1, MIGRATION_10, MIGRATION_11, MIGRATION_11_ADD_COLUMNS, MIGRATION_12, MIGRATION_13,
-    MIGRATION_14, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6,
+    MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19,
+    MIGRATION_2, MIGRATION_20, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6,
     MIGRATION_6_ADD_SHARDS, MIGRATION_7, MIGRATION_7_ADD_COLUMNS, MIGRATION_8, MIGRATION_9,
     MIGRATION_9_ADD_COLUMNS, SCHEMA_VERSION,
 };
@@ -37,6 +40,157 @@ const TASK_COLUMNS: &str = "id, name, port, dataset, method, params_json, mode, 
 const NEWS_COLUMNS: &str = "id, dataset, source, scope_type, scope_key, code, channel_id, kind, \
     rec_id, article_key, title, published_at, summary, info_src, url, attach_file, is_research, \
     content_hash, first_seen_at, last_seen_at, run_id";
+
+fn market_fact_from_row(row: &Row<'_>) -> rusqlite::Result<MarketDailyFact> {
+    Ok(MarketDailyFact {
+        trade_date: row.get(0)?,
+        up_count: row.get(1)?,
+        down_count: row.get(2)?,
+        limit_up_count: row.get(3)?,
+        limit_down_count: row.get(4)?,
+        broken_count: row.get(5)?,
+        broken_rate: row.get(6)?,
+        promotion_1to2: row.get(7)?,
+        promotion_2to3: row.get(8)?,
+        prev_limit_premium: row.get(9)?,
+        prev_lianban_premium: row.get(10)?,
+        max_ladder_height: row.get(11)?,
+        big_loss_count: row.get(12)?,
+        heat_synthetic: row.get(13)?,
+        turnover_wan_yi: row.get(14)?,
+        index_pct: row.get(15)?,
+        data_version: row.get(16)?,
+        source_run_ids: row.get(17)?,
+        available_at: row.get(18)?,
+        captured_at: row.get(19)?,
+    })
+}
+
+const RESEARCH_RUN_COLUMNS: &str = "id, trade_date, decision_digest, facts_digest, rule_version, \
+    param_version, provider, status, idempotency_key, error, created_at, finished_at";
+
+fn research_run_from_row(row: &Row<'_>) -> rusqlite::Result<ResearchRun> {
+    Ok(ResearchRun {
+        id: row.get(0)?,
+        trade_date: row.get(1)?,
+        decision_digest: row.get(2)?,
+        facts_digest: row.get(3)?,
+        rule_version: row.get(4)?,
+        param_version: row.get(5)?,
+        provider: row.get(6)?,
+        status: row.get(7)?,
+        idempotency_key: row.get(8)?,
+        error: row.get(9)?,
+        created_at: row.get(10)?,
+        finished_at: row.get(11)?,
+    })
+}
+
+fn research_step_from_row(row: &Row<'_>) -> rusqlite::Result<ResearchStep> {
+    Ok(ResearchStep {
+        id: row.get(0)?,
+        run_id: row.get(1)?,
+        seq: row.get(2)?,
+        kind: row.get(3)?,
+        status: row.get(4)?,
+        summary: row.get(5)?,
+        created_at: row.get(6)?,
+    })
+}
+
+fn research_report_from_row(row: &Row<'_>) -> rusqlite::Result<ResearchReport> {
+    Ok(ResearchReport {
+        id: row.get(0)?,
+        run_id: row.get(1)?,
+        trade_date: row.get(2)?,
+        decision_digest: row.get(3)?,
+        title: row.get(4)?,
+        summary: row.get(5)?,
+        body: row.get(6)?,
+        disclaimer: row.get(7)?,
+        created_at: row.get(8)?,
+    })
+}
+
+fn research_claim_from_row(row: &Row<'_>) -> rusqlite::Result<ResearchClaim> {
+    Ok(ResearchClaim {
+        id: row.get(0)?,
+        run_id: row.get(1)?,
+        report_id: row.get(2)?,
+        seq: row.get(3)?,
+        claim_type: row.get(4)?,
+        text: row.get(5)?,
+        citations_json: row.get(6)?,
+        verdict: row.get(7)?,
+        created_at: row.get(8)?,
+    })
+}
+
+fn research_tool_call_from_row(row: &Row<'_>) -> rusqlite::Result<ResearchToolCall> {
+    Ok(ResearchToolCall {
+        id: row.get(0)?,
+        run_id: row.get(1)?,
+        seq: row.get(2)?,
+        tool: row.get(3)?,
+        args_json: row.get(4)?,
+        result_digest: row.get(5)?,
+        status: row.get(6)?,
+        error: row.get(7)?,
+        created_at: row.get(8)?,
+    })
+}
+
+const DECISION_REPLAY_COLUMNS: &str =
+    "id, from_date, to_date, pre_registration, rule_version, param_version, result_json, created_at";
+
+fn decision_replay_from_row(row: &Row<'_>) -> rusqlite::Result<DecisionReplay> {
+    Ok(DecisionReplay {
+        id: row.get(0)?,
+        from_date: row.get(1)?,
+        to_date: row.get(2)?,
+        pre_registration: row.get(3)?,
+        rule_version: row.get(4)?,
+        param_version: row.get(5)?,
+        result_json: row.get(6)?,
+        created_at: row.get(7)?,
+    })
+}
+
+const DECISION_BRIEF_COLUMNS: &str = "id, kind, brief_date, decision_trade_date, rule_version, \
+    param_version, title, body, disclaimer, source, created_at";
+
+fn decision_brief_from_row(row: &Row<'_>) -> rusqlite::Result<DecisionBrief> {
+    Ok(DecisionBrief {
+        id: row.get(0)?,
+        kind: row.get(1)?,
+        brief_date: row.get(2)?,
+        decision_trade_date: row.get(3)?,
+        rule_version: row.get(4)?,
+        param_version: row.get(5)?,
+        title: row.get(6)?,
+        body: row.get(7)?,
+        disclaimer: row.get(8)?,
+        source: row.get(9)?,
+        created_at: row.get(10)?,
+    })
+}
+
+const PAPER_POSITION_COLUMNS: &str =
+    "id, trade_date, code, name, theme, weight_pct, note, created_at, updated_at";
+
+fn paper_position_from_row(row: &Row<'_>) -> rusqlite::Result<PaperPosition> {
+    Ok(PaperPosition {
+        id: row.get(0)?,
+        trade_date: row.get(1)?,
+        code: row.get(2)?,
+        name: row.get(3)?,
+        theme: row.get(4)?,
+        weight_pct: row.get(5)?,
+        note: row.get(6)?,
+        created_at: row.get(7)?,
+        updated_at: row.get(8)?,
+    })
+}
 
 pub struct Store {
     path: PathBuf,
@@ -380,6 +534,54 @@ impl Store {
                 params![14],
             )?;
         }
+        if version < 15 {
+            tx.execute_batch(MIGRATION_15)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![15],
+            )?;
+        }
+        if version < 16 {
+            tx.execute_batch(MIGRATION_16)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![16],
+            )?;
+        }
+        if version < 17 {
+            tx.execute_batch(MIGRATION_17)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![17],
+            )?;
+        }
+        if version < 18 {
+            tx.execute_batch(MIGRATION_18)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![18],
+            )?;
+        }
+        if version < 19 {
+            tx.execute_batch(MIGRATION_19)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![19],
+            )?;
+        }
+        if version < 20 {
+            tx.execute_batch(MIGRATION_20)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![20],
+            )?;
+        }
         tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         tx.commit()?;
         Ok(())
@@ -701,6 +903,471 @@ impl Store {
                 |row| row.get(0),
             )
             .optional()?)
+    }
+
+    /// Insert or replace one daily market fact row. Corrections are explicit
+    /// and replace the row for that trade date; derived states are never stored.
+    pub fn upsert_market_daily_fact(&self, fact: &MarketDailyFact) -> Result<()> {
+        let conn = self.conn()?;
+        crate::batch::write_market_daily_fact(&conn, fact)
+    }
+
+    pub fn get_market_daily_fact(&self, trade_date: &str) -> Result<Option<MarketDailyFact>> {
+        let conn = self.read()?;
+        let row = conn
+            .query_row(
+                "SELECT trade_date, up_count, down_count, limit_up_count, limit_down_count,
+                        broken_count, broken_rate, promotion_1to2, promotion_2to3,
+                        prev_limit_premium, prev_lianban_premium, max_ladder_height,
+                        big_loss_count, heat_synthetic, turnover_wan_yi, index_pct,
+                        data_version, source_run_ids, available_at, captured_at
+                 FROM market_daily_fact WHERE trade_date = ?1",
+                params![trade_date],
+                market_fact_from_row,
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    /// Facts ordered oldest to newest; both bounds are inclusive.
+    pub fn list_market_daily_facts(
+        &self,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<Vec<MarketDailyFact>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT trade_date, up_count, down_count, limit_up_count, limit_down_count,
+                    broken_count, broken_rate, promotion_1to2, promotion_2to3,
+                    prev_limit_premium, prev_lianban_premium, max_ladder_height,
+                    big_loss_count, heat_synthetic, turnover_wan_yi, index_pct,
+                    data_version, source_run_ids, available_at, captured_at
+             FROM market_daily_fact
+             WHERE (?1 IS NULL OR trade_date >= ?1) AND (?2 IS NULL OR trade_date <= ?2)
+             ORDER BY trade_date ASC",
+        )?;
+        let mut rows = statement.query(params![from, to])?;
+        let mut facts = Vec::new();
+        while let Some(row) = rows.next()? {
+            facts.push(market_fact_from_row(row)?);
+        }
+        Ok(facts)
+    }
+
+    /// Daily index bars for an index code, oldest first. Used only as an
+    /// optional inputs for the market rule layer; no index data means rules
+    /// that require it are reported as skipped, never approximated.
+    pub fn list_index_daily_bars(&self, code: &str) -> Result<Vec<KlineRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT trade_date, high, low, close
+             FROM kline_bars
+             WHERE code = ?1 AND period = 'day' AND adjust = 'none'
+             ORDER BY trade_date ASC, source ASC",
+        )?;
+        let mut rows = statement.query(params![code])?;
+        let mut bars = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        while let Some(row) = rows.next()? {
+            let trade_date: String = row.get(0)?;
+            if !seen.insert(trade_date.clone()) {
+                continue;
+            }
+            bars.push(KlineRow {
+                code: code.to_owned(),
+                source: "index".to_owned(),
+                period: "day".to_owned(),
+                adjust: "none".to_owned(),
+                trade_date,
+                open: None,
+                high: row.get(1)?,
+                low: row.get(2)?,
+                close: row.get(3)?,
+                volume: None,
+                amount: None,
+            });
+        }
+        Ok(bars)
+    }
+
+    /// Append one research run with its steps, report, claims and tool trace
+    /// in a single transaction. Reports/claims/tool calls are never updated.
+    pub fn insert_research_bundle(&self, bundle: &NewResearchBundle) -> Result<i64> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO research_runs(
+                trade_date, decision_digest, facts_digest, rule_version, param_version,
+                provider, status, idempotency_key, error, created_at, finished_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                bundle.run.trade_date,
+                bundle.run.decision_digest,
+                bundle.run.facts_digest,
+                bundle.run.rule_version,
+                bundle.run.param_version,
+                bundle.run.provider,
+                bundle.run.status,
+                bundle.run.idempotency_key,
+                bundle.run.error,
+                bundle.run.created_at,
+                bundle.run.finished_at,
+            ],
+        )?;
+        let run_id = tx.last_insert_rowid();
+        for step in &bundle.steps {
+            tx.execute(
+                "INSERT INTO research_steps(run_id, seq, kind, status, summary, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    run_id,
+                    step.seq,
+                    step.kind,
+                    step.status,
+                    step.summary,
+                    step.created_at
+                ],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO research_reports(
+                run_id, trade_date, decision_digest, title, summary, body, disclaimer, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                run_id,
+                bundle.report.trade_date,
+                bundle.report.decision_digest,
+                bundle.report.title,
+                bundle.report.summary,
+                bundle.report.body,
+                bundle.report.disclaimer,
+                bundle.report.created_at,
+            ],
+        )?;
+        let report_id = tx.last_insert_rowid();
+        for claim in &bundle.claims {
+            tx.execute(
+                "INSERT INTO research_claims(
+                    run_id, report_id, seq, claim_type, text, citations_json, verdict, created_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    run_id,
+                    report_id,
+                    claim.seq,
+                    claim.claim_type,
+                    claim.text,
+                    claim.citations_json,
+                    claim.verdict,
+                    claim.created_at,
+                ],
+            )?;
+        }
+        for call in &bundle.tool_calls {
+            tx.execute(
+                "INSERT INTO research_tool_calls(
+                    run_id, seq, tool, args_json, result_digest, status, error, created_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    run_id,
+                    call.seq,
+                    call.tool,
+                    call.args_json,
+                    call.result_digest,
+                    call.status,
+                    call.error,
+                    call.created_at,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(run_id)
+    }
+
+    pub fn get_research_run(&self, id: i64) -> Result<Option<ResearchRun>> {
+        let conn = self.read()?;
+        let sql = format!("SELECT {RESEARCH_RUN_COLUMNS} FROM research_runs WHERE id = ?1");
+        Ok(conn
+            .query_row(&sql, params![id], research_run_from_row)
+            .optional()?)
+    }
+
+    pub fn get_research_run_by_idempotency_key(&self, key: &str) -> Result<Option<ResearchRun>> {
+        let conn = self.read()?;
+        let sql =
+            format!("SELECT {RESEARCH_RUN_COLUMNS} FROM research_runs WHERE idempotency_key = ?1");
+        Ok(conn
+            .query_row(&sql, params![key], research_run_from_row)
+            .optional()?)
+    }
+
+    pub fn list_research_runs(
+        &self,
+        trade_date: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ResearchRun>> {
+        let conn = self.read()?;
+        let sql = format!(
+            "SELECT {RESEARCH_RUN_COLUMNS} FROM research_runs
+             WHERE (?1 IS NULL OR trade_date = ?1)
+             ORDER BY id DESC LIMIT ?2"
+        );
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut statement = conn.prepare(&sql)?;
+        let rows = statement.query_map(params![trade_date, limit], research_run_from_row)?;
+        let mut runs = Vec::new();
+        for row in rows {
+            runs.push(row?);
+        }
+        Ok(runs)
+    }
+
+    pub fn get_research_report(&self, run_id: i64) -> Result<Option<ResearchReport>> {
+        let conn = self.read()?;
+        Ok(conn
+            .query_row(
+                "SELECT id, run_id, trade_date, decision_digest, title, summary, body,
+                        disclaimer, created_at
+                 FROM research_reports WHERE run_id = ?1 ORDER BY id DESC LIMIT 1",
+                params![run_id],
+                research_report_from_row,
+            )
+            .optional()?)
+    }
+
+    pub fn list_research_steps(&self, run_id: i64) -> Result<Vec<ResearchStep>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT id, run_id, seq, kind, status, summary, created_at
+             FROM research_steps WHERE run_id = ?1 ORDER BY seq ASC, id ASC",
+        )?;
+        let rows = statement.query_map(params![run_id], research_step_from_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_research_claims(&self, run_id: i64) -> Result<Vec<ResearchClaim>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT id, run_id, report_id, seq, claim_type, text, citations_json, verdict, created_at
+             FROM research_claims WHERE run_id = ?1 ORDER BY seq ASC, id ASC",
+        )?;
+        let rows = statement.query_map(params![run_id], research_claim_from_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_research_tool_calls(&self, run_id: i64) -> Result<Vec<ResearchToolCall>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT id, run_id, seq, tool, args_json, result_digest, status, error, created_at
+             FROM research_tool_calls WHERE run_id = ?1 ORDER BY seq ASC, id ASC",
+        )?;
+        let rows = statement.query_map(params![run_id], research_tool_call_from_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn insert_decision_replay(&self, replay: &NewDecisionReplay) -> Result<i64> {
+        let conn = self.conn()?;
+        conn.execute(
+            "INSERT INTO decision_replays
+             (from_date, to_date, pre_registration, rule_version, param_version, result_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                replay.from_date,
+                replay.to_date,
+                replay.pre_registration,
+                replay.rule_version,
+                replay.param_version,
+                replay.result_json,
+                replay.created_at,
+            ],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Inserts a deterministic brief, or returns the existing row id when the
+    /// same `(kind, brief_date, decision_trade_date, versions)` was already
+    /// recorded. The bool is `true` only for a newly appended row.
+    pub fn insert_decision_brief(&self, brief: &NewDecisionBrief) -> Result<(i64, bool)> {
+        let conn = self.conn()?;
+        let changed = conn.execute(
+            "INSERT OR IGNORE INTO decision_briefs
+             (kind, brief_date, decision_trade_date, rule_version, param_version,
+              title, body, disclaimer, source, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                brief.kind,
+                brief.brief_date,
+                brief.decision_trade_date,
+                brief.rule_version,
+                brief.param_version,
+                brief.title,
+                brief.body,
+                brief.disclaimer,
+                brief.source,
+                brief.created_at,
+            ],
+        )?;
+        if changed > 0 {
+            return Ok((conn.last_insert_rowid(), true));
+        }
+        let id = conn.query_row(
+            "SELECT id FROM decision_briefs
+             WHERE kind = ?1 AND brief_date = ?2 AND decision_trade_date = ?3
+               AND rule_version = ?4 AND param_version = ?5",
+            params![
+                brief.kind,
+                brief.brief_date,
+                brief.decision_trade_date,
+                brief.rule_version,
+                brief.param_version,
+            ],
+            |row| row.get(0),
+        )?;
+        Ok((id, false))
+    }
+
+    pub fn get_decision_brief(&self, id: i64) -> Result<Option<DecisionBrief>> {
+        let conn = self.read()?;
+        let sql = format!("SELECT {DECISION_BRIEF_COLUMNS} FROM decision_briefs WHERE id = ?1");
+        Ok(conn
+            .query_row(&sql, params![id], decision_brief_from_row)
+            .optional()?)
+    }
+
+    pub fn list_decision_briefs(
+        &self,
+        kind: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<DecisionBrief>> {
+        let conn = self.read()?;
+        let sql = format!(
+            "SELECT {DECISION_BRIEF_COLUMNS} FROM decision_briefs
+             WHERE (?1 IS NULL OR kind = ?1)
+             ORDER BY id DESC LIMIT ?2"
+        );
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut statement = conn.prepare(&sql)?;
+        let rows = statement.query_map(params![kind, limit], decision_brief_from_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_paper_positions(&self, trade_date: &str) -> Result<Vec<PaperPosition>> {
+        let conn = self.read()?;
+        let sql = format!(
+            "SELECT {PAPER_POSITION_COLUMNS} FROM decision_paper_positions
+             WHERE trade_date = ?1
+             ORDER BY weight_pct DESC, code ASC"
+        );
+        let mut statement = conn.prepare(&sql)?;
+        let rows = statement.query_map(params![trade_date], paper_position_from_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_paper_position(&self, id: i64) -> Result<Option<PaperPosition>> {
+        let conn = self.read()?;
+        let sql =
+            format!("SELECT {PAPER_POSITION_COLUMNS} FROM decision_paper_positions WHERE id = ?1");
+        Ok(conn
+            .query_row(&sql, params![id], paper_position_from_row)
+            .optional()?)
+    }
+
+    pub fn insert_paper_position(&self, position: &NewPaperPosition) -> Result<Option<i64>> {
+        let conn = self.conn()?;
+        let changed = conn.execute(
+            "INSERT OR IGNORE INTO decision_paper_positions
+             (trade_date, code, name, theme, weight_pct, note, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                position.trade_date,
+                position.code,
+                position.name,
+                position.theme,
+                position.weight_pct,
+                position.note,
+                position.created_at,
+                position.updated_at,
+            ],
+        )?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        Ok(Some(conn.last_insert_rowid()))
+    }
+
+    pub fn update_paper_position(&self, position: &PaperPositionUpdate) -> Result<bool> {
+        let conn = self.conn()?;
+        let changed = conn.execute(
+            "UPDATE decision_paper_positions
+             SET code = ?1, name = ?2, theme = ?3, weight_pct = ?4, note = ?5, updated_at = ?6
+             WHERE id = ?7
+               AND NOT EXISTS (
+                   SELECT 1 FROM decision_paper_positions
+                   WHERE trade_date = ?8 AND code = ?1 AND id <> ?7
+               )",
+            params![
+                position.code,
+                position.name,
+                position.theme,
+                position.weight_pct,
+                position.note,
+                position.updated_at,
+                position.id,
+                position.trade_date,
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn delete_paper_position(&self, id: i64) -> Result<bool> {
+        let conn = self.conn()?;
+        let changed = conn.execute(
+            "DELETE FROM decision_paper_positions WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn get_decision_replay(&self, id: i64) -> Result<Option<DecisionReplay>> {
+        let conn = self.read()?;
+        let sql = format!("SELECT {DECISION_REPLAY_COLUMNS} FROM decision_replays WHERE id = ?1");
+        Ok(conn
+            .query_row(&sql, params![id], decision_replay_from_row)
+            .optional()?)
+    }
+
+    pub fn list_decision_replays(&self, limit: usize) -> Result<Vec<DecisionReplay>> {
+        let conn = self.read()?;
+        let sql = format!(
+            "SELECT {DECISION_REPLAY_COLUMNS} FROM decision_replays ORDER BY id DESC LIMIT ?1"
+        );
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut statement = conn.prepare(&sql)?;
+        let rows = statement.query_map(params![limit], decision_replay_from_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 
     #[allow(clippy::too_many_arguments)]

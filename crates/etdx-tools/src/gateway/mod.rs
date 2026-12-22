@@ -21,7 +21,15 @@ mod tests {
             Some(methods) => methods,
             None => panic!("methods must be an array"),
         };
-        assert_eq!(methods.len(), 272);
+        assert_eq!(methods.len(), 276);
+        assert!(methods.iter().any(|method| method == "news.cls_telegraph"));
+        assert!(methods
+            .iter()
+            .any(|method| method == "news.cls_diagnostics"));
+        assert!(methods.iter().any(|method| method == "news.sina_7x24"));
+        assert!(methods
+            .iter()
+            .any(|method| method == "news.sina_diagnostics"));
         assert_eq!(
             payload["websocket_only"],
             json!(["quotes.subscribe", "quotes.unsubscribe"])

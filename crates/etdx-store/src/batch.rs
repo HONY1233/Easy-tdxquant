@@ -22,7 +22,8 @@ use serde_json::Value;
 
 use crate::error::StoreError;
 use crate::model::{
-    CapitalChangeRow, FinancialSnapshotRow, KlineRow, MinuteRow, QuoteSnapshotRow, TickRow,
+    CapitalChangeRow, FinancialSnapshotRow, KlineRow, MarketDailyFact, MinuteRow, QuoteSnapshotRow,
+    TickRow,
 };
 use crate::store::Result;
 
@@ -231,6 +232,11 @@ impl<'a> Batch<'a> {
         write_klines(self.conn, rows, run_id)
     }
 
+    /// Upserts one T1 daily market fact inside the batch transaction.
+    pub fn upsert_market_daily_fact(&self, fact: &MarketDailyFact) -> Result<()> {
+        write_market_daily_fact(self.conn, fact)
+    }
+
     pub fn upsert_minutes(&self, rows: &[MinuteRow], run_id: Option<i64>) -> Result<usize> {
         write_minutes(self.conn, rows, run_id)
     }
@@ -351,6 +357,61 @@ impl<'a> From<&'a FinancialSnapshotRow> for FinancialSnapshot<'a> {
             industry_code: row.industry_code,
         }
     }
+}
+
+pub(crate) fn write_market_daily_fact(conn: &Connection, fact: &MarketDailyFact) -> Result<()> {
+    conn.execute(
+        "INSERT INTO market_daily_fact(
+            trade_date, up_count, down_count, limit_up_count, limit_down_count,
+            broken_count, broken_rate, promotion_1to2, promotion_2to3,
+            prev_limit_premium, prev_lianban_premium, max_ladder_height,
+            big_loss_count, heat_synthetic, turnover_wan_yi, index_pct,
+            data_version, source_run_ids, available_at, captured_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+        ON CONFLICT(trade_date) DO UPDATE SET
+            up_count = excluded.up_count,
+            down_count = excluded.down_count,
+            limit_up_count = excluded.limit_up_count,
+            limit_down_count = excluded.limit_down_count,
+            broken_count = excluded.broken_count,
+            broken_rate = excluded.broken_rate,
+            promotion_1to2 = excluded.promotion_1to2,
+            promotion_2to3 = excluded.promotion_2to3,
+            prev_limit_premium = excluded.prev_limit_premium,
+            prev_lianban_premium = excluded.prev_lianban_premium,
+            max_ladder_height = excluded.max_ladder_height,
+            big_loss_count = excluded.big_loss_count,
+            heat_synthetic = excluded.heat_synthetic,
+            turnover_wan_yi = excluded.turnover_wan_yi,
+            index_pct = excluded.index_pct,
+            data_version = excluded.data_version,
+            source_run_ids = excluded.source_run_ids,
+            available_at = excluded.available_at,
+            captured_at = excluded.captured_at",
+        params![
+            fact.trade_date,
+            fact.up_count,
+            fact.down_count,
+            fact.limit_up_count,
+            fact.limit_down_count,
+            fact.broken_count,
+            fact.broken_rate,
+            fact.promotion_1to2,
+            fact.promotion_2to3,
+            fact.prev_limit_premium,
+            fact.prev_lianban_premium,
+            fact.max_ladder_height,
+            fact.big_loss_count,
+            fact.heat_synthetic,
+            fact.turnover_wan_yi,
+            fact.index_pct,
+            fact.data_version,
+            fact.source_run_ids,
+            fact.available_at,
+            fact.captured_at,
+        ],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn write_klines(

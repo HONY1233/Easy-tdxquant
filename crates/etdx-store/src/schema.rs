@@ -1,6 +1,6 @@
 //! Forward-only SQLite schema for the local console.
 
-pub const SCHEMA_VERSION: i64 = 14;
+pub const SCHEMA_VERSION: i64 = 20;
 
 pub const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -926,4 +926,231 @@ END;
 /// rewriting MIGRATION_2's seed.
 pub const MIGRATION_14: &str = r#"
 DELETE FROM settings WHERE key = 'data.retention.news_body_days';
+"#;
+
+/// v15: read-only daily market facts consumed by the deterministic rule engine.
+///
+/// Facts only: derived states (direction/position/quadrant/band/veto) are not
+/// stored here. Every row carries its own availability timestamp so replay can
+/// enforce `available_at <= decision_time` without joining collection runs.
+pub const MIGRATION_15: &str = r#"
+CREATE TABLE IF NOT EXISTS market_daily_fact (
+    trade_date           TEXT PRIMARY KEY,
+    up_count             INTEGER,
+    down_count           INTEGER,
+    limit_up_count       INTEGER,
+    limit_down_count     INTEGER,
+    broken_count         INTEGER,
+    broken_rate          REAL CHECK (broken_rate IS NULL OR (broken_rate >= 0 AND broken_rate <= 100)),
+    promotion_1to2       REAL CHECK (promotion_1to2 IS NULL OR (promotion_1to2 >= 0 AND promotion_1to2 <= 1)),
+    promotion_2to3       REAL CHECK (promotion_2to3 IS NULL OR (promotion_2to3 >= 0 AND promotion_2to3 <= 1)),
+    prev_limit_premium   REAL,
+    prev_lianban_premium REAL,
+    max_ladder_height    INTEGER,
+    big_loss_count       INTEGER,
+    heat_synthetic       REAL CHECK (heat_synthetic IS NULL OR (heat_synthetic >= 0 AND heat_synthetic <= 100)),
+    turnover_wan_yi      REAL,
+    index_pct            REAL,
+    data_version         TEXT NOT NULL,
+    source_run_ids       TEXT,
+    available_at         TEXT NOT NULL,
+    captured_at          TEXT NOT NULL
+);
+"#;
+
+/// v16: append-only research/explanation layer (P1 Phase A).
+///
+/// Reports, claims and tool traces are insert-only; they never hold rule
+/// state, facts or execution orders. `research_runs.idempotency_key` makes a
+/// retried create return the existing run instead of a duplicate report.
+pub const MIGRATION_16: &str = r#"
+CREATE TABLE IF NOT EXISTS research_runs (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    trade_date        TEXT NOT NULL,
+    decision_digest   TEXT NOT NULL,
+    facts_digest      TEXT NOT NULL,
+    rule_version      TEXT NOT NULL,
+    param_version     TEXT NOT NULL,
+    provider          TEXT NOT NULL,
+    status            TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'failed', 'cancelled')),
+    idempotency_key   TEXT UNIQUE,
+    error             TEXT,
+    created_at        TEXT NOT NULL,
+    finished_at       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_research_runs_date ON research_runs(trade_date, id DESC);
+
+CREATE TABLE IF NOT EXISTS research_steps (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id      INTEGER NOT NULL REFERENCES research_runs(id) ON DELETE CASCADE,
+    seq         INTEGER NOT NULL,
+    kind        TEXT NOT NULL,
+    status      TEXT NOT NULL,
+    summary     TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_research_steps_run ON research_steps(run_id, seq);
+
+CREATE TABLE IF NOT EXISTS research_reports (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id           INTEGER NOT NULL REFERENCES research_runs(id) ON DELETE CASCADE,
+    trade_date       TEXT NOT NULL,
+    decision_digest  TEXT NOT NULL,
+    title            TEXT NOT NULL,
+    summary          TEXT NOT NULL,
+    body             TEXT NOT NULL,
+    disclaimer       TEXT NOT NULL,
+    created_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_research_reports_run ON research_reports(run_id);
+
+CREATE TABLE IF NOT EXISTS research_claims (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id          INTEGER NOT NULL REFERENCES research_runs(id) ON DELETE CASCADE,
+    report_id       INTEGER NOT NULL REFERENCES research_reports(id) ON DELETE CASCADE,
+    seq             INTEGER NOT NULL,
+    claim_type      TEXT NOT NULL CHECK (claim_type IN ('observation', 'rule_explanation', 'counter_review', 'checklist')),
+    text            TEXT NOT NULL,
+    citations_json  TEXT NOT NULL,
+    verdict         TEXT NOT NULL CHECK (verdict IN ('supported', 'unsupported', 'unchecked')),
+    created_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_research_claims_run ON research_claims(run_id, seq);
+
+CREATE TABLE IF NOT EXISTS research_tool_calls (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id         INTEGER NOT NULL REFERENCES research_runs(id) ON DELETE CASCADE,
+    seq            INTEGER NOT NULL,
+    tool           TEXT NOT NULL,
+    args_json      TEXT NOT NULL,
+    result_digest  TEXT,
+    status         TEXT NOT NULL,
+    error          TEXT,
+    created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_research_tool_calls_run ON research_tool_calls(run_id, seq);
+"#;
+
+/// v17: append-only D40 paper-replay registrations and results (P2 Phase A).
+pub const MIGRATION_17: &str = r#"
+CREATE TABLE IF NOT EXISTS decision_replays (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_date        TEXT NOT NULL,
+    to_date          TEXT NOT NULL,
+    pre_registration TEXT NOT NULL,
+    rule_version     TEXT NOT NULL,
+    param_version    TEXT NOT NULL,
+    result_json      TEXT NOT NULL,
+    created_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_decision_replays_range
+    ON decision_replays(from_date, to_date, id DESC);
+"#;
+
+/// v18: append-only local deterministic pre-open/post-close briefs (P2 Phase B).
+pub const MIGRATION_18: &str = r#"
+CREATE TABLE IF NOT EXISTS decision_briefs (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind                TEXT NOT NULL CHECK (kind IN ('post_close', 'pre_open')),
+    brief_date          TEXT NOT NULL,
+    decision_trade_date TEXT NOT NULL,
+    rule_version        TEXT NOT NULL,
+    param_version       TEXT NOT NULL,
+    title               TEXT NOT NULL,
+    body                TEXT NOT NULL,
+    disclaimer          TEXT NOT NULL,
+    source              TEXT NOT NULL,
+    created_at          TEXT NOT NULL,
+    UNIQUE(kind, brief_date, decision_trade_date, rule_version, param_version)
+);
+CREATE INDEX IF NOT EXISTS idx_decision_briefs_date
+    ON decision_briefs(brief_date DESC, id DESC);
+"#;
+
+/// v19: local manual paper portfolio positions (P3 Phase C).
+pub const MIGRATION_19: &str = r#"
+CREATE TABLE IF NOT EXISTS decision_paper_positions (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    trade_date TEXT NOT NULL,
+    code       TEXT NOT NULL,
+    name       TEXT NOT NULL DEFAULT '',
+    theme      TEXT NOT NULL DEFAULT '',
+    weight_pct REAL NOT NULL CHECK (weight_pct > 0 AND weight_pct <= 100),
+    note       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(trade_date, code)
+);
+CREATE INDEX IF NOT EXISTS idx_decision_paper_positions_date
+    ON decision_paper_positions(trade_date, weight_pct DESC, code ASC);
+"#;
+
+/// v20: FTS5 trigram index over stored news titles, summaries and bodies.
+///
+/// Trigram tokenization supports substring matching for CJK and ASCII queries
+/// of three or more characters; callers fall back to `LIKE` for shorter terms.
+/// Triggers keep the index in sync for the existing store write paths, and the
+/// initial backfill indexes rows collected before this migration.
+pub const MIGRATION_20: &str = r#"
+CREATE VIRTUAL TABLE IF NOT EXISTS news_fts USING fts5(
+    title,
+    summary,
+    content,
+    tokenize = 'trigram'
+);
+
+DELETE FROM news_fts;
+INSERT INTO news_fts(rowid, title, summary, content)
+SELECT a.id,
+       a.title,
+       COALESCE(a.summary, ''),
+       COALESCE(
+           (SELECT b.content FROM news_bodies b
+            WHERE b.article_id = a.id
+            ORDER BY b.fetched_at DESC, b.detail_type ASC
+            LIMIT 1),
+           ''
+       )
+FROM news_articles a;
+
+CREATE TRIGGER IF NOT EXISTS news_articles_fts_ai
+AFTER INSERT ON news_articles BEGIN
+    INSERT INTO news_fts(rowid, title, summary, content)
+    VALUES (NEW.id, NEW.title, COALESCE(NEW.summary, ''), '');
+END;
+
+CREATE TRIGGER IF NOT EXISTS news_articles_fts_au
+AFTER UPDATE OF title, summary ON news_articles BEGIN
+    UPDATE news_fts
+       SET title = NEW.title, summary = COALESCE(NEW.summary, '')
+     WHERE rowid = NEW.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS news_articles_fts_ad
+AFTER DELETE ON news_articles BEGIN
+    DELETE FROM news_fts WHERE rowid = OLD.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS news_bodies_fts_ai
+AFTER INSERT ON news_bodies BEGIN
+    UPDATE news_fts SET content = NEW.content WHERE rowid = NEW.article_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS news_bodies_fts_au
+AFTER UPDATE OF content ON news_bodies BEGIN
+    UPDATE news_fts SET content = NEW.content WHERE rowid = NEW.article_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS news_bodies_fts_ad
+AFTER DELETE ON news_bodies BEGIN
+    UPDATE news_fts
+       SET content = COALESCE(
+           (SELECT content FROM news_bodies
+            WHERE article_id = OLD.article_id
+            ORDER BY fetched_at DESC, detail_type ASC
+            LIMIT 1),
+           ''
+       )
+     WHERE rowid = OLD.article_id;
+END;
 "#;

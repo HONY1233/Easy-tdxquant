@@ -42,6 +42,31 @@ export function useStockSummary(code: string | null) {
   });
 }
 
+export interface RelatedNewsItem {
+  id: number;
+  title: string;
+  published_at: string | null;
+  source: string;
+  category: string | null;
+  url: string | null;
+  summary: string | null;
+}
+
+export function useRelatedNews(keyword: string | null, limit = 5) {
+  const q = keyword?.trim() ?? "";
+  return useQuery({
+    queryKey: ["related-news", q, limit],
+    queryFn: async () =>
+      (
+        await get<{ items: RelatedNewsItem[] }>(
+          `/api/data/news?keyword=${encodeURIComponent(q)}&limit=${limit}`,
+        )
+      ).items,
+    enabled: q.length > 0,
+    staleTime: 60_000,
+  });
+}
+
 export interface CoverageBar {
   key: string;
   label: string;

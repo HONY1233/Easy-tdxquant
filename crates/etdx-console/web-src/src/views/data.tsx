@@ -11,6 +11,7 @@ import { notify } from "@/components/toast";
 import { useTaskActions, useTasks } from "@/api/collect";
 import {
   useMarketCoverage,
+  useRelatedNews,
   useStockSearch,
   useStockSummary,
   type StockHit,
@@ -67,6 +68,8 @@ export function DataView() {
   const coverage = useMarketCoverage();
   const tasks = useTasks(true);
   const actions = useTaskActions();
+  const relatedKeyword = selected ? (selected.name ?? summary.data?.name ?? selected.code) : null;
+  const relatedNews = useRelatedNews(relatedKeyword);
 
   const hits = useMemo(() => {
     if (!open || query.trim().length < 2) return [];
@@ -357,6 +360,51 @@ export function DataView() {
               {summary.isLoading && (
                 <p className="px-3.5 py-6 text-center text-[12.5px] text-muted">读取中…</p>
               )}
+            </div>
+          </Panel>
+
+          <Panel
+            title="相关快讯与电报"
+            hint={
+              relatedKeyword
+                ? `已入库新闻中搜索「${relatedKeyword}」最近 ${formatCount(relatedNews.data?.length ?? 0)} 条`
+                : undefined
+            }
+            bodyClassName="p-0"
+          >
+            <ErrorLine error={relatedNews.isError ? relatedNews.error : null} />
+            {relatedNews.isLoading && (
+              <p className="px-3.5 py-4 text-[12px] text-muted">正在检索已入库新闻…</p>
+            )}
+            {!relatedNews.isLoading && !relatedNews.isError && relatedNews.data?.length === 0 && (
+              <p className="px-3.5 py-4 text-[12px] text-muted">
+                没有找到相关快讯；可先到「采集」启用新闻/财联社任务。
+              </p>
+            )}
+            <div className="divide-y divide-line-soft/60">
+              {(relatedNews.data ?? []).map((item) => (
+                <div key={item.id} className="px-3.5 py-2">
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-faint">
+                    <span>{item.published_at ?? "—"}</span>
+                    <Badge>{item.source === "cls" ? "财联社" : item.source}</Badge>
+                    {item.category && <Badge tone="run">{item.category}</Badge>}
+                    {item.url && (
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="ml-auto hover:text-primary"
+                      >
+                        原文 ↗
+                      </a>
+                    )}
+                  </div>
+                  <p className="mt-1 text-[12.5px] font-medium text-fg">{item.title}</p>
+                  {item.summary && (
+                    <p className="mt-0.5 line-clamp-2 text-[11.5px] text-muted">{item.summary}</p>
+                  )}
+                </div>
+              ))}
             </div>
           </Panel>
 

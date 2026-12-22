@@ -6,31 +6,47 @@
 //! plane over HTTP: loopback-bound only, no login layer, every mutation
 //! attributed to a local actor in the audit log.
 
+pub mod alerts;
+pub mod api_alerts;
 pub mod api_boards;
+pub mod api_briefs;
 pub mod api_data;
+pub mod api_decision;
 pub mod api_egress;
 pub mod api_events;
 pub mod api_export;
+pub mod api_facts;
 pub mod api_monitor;
 pub mod api_ops;
+pub mod api_paper;
 pub mod api_presets;
+pub mod api_qa;
+pub mod api_replay;
+pub mod api_research;
 pub mod api_security;
 pub mod api_selfcheck;
 pub mod api_settings;
 pub mod api_stocks;
 pub mod api_watchlist;
 pub mod auth;
+pub mod briefs;
 pub mod call_stats;
 pub mod classify;
 pub mod clock;
 pub mod collect;
 pub mod datasets;
+pub mod decision;
 pub mod export;
 pub mod financial_sync;
 pub mod news;
 pub mod news_collect;
 pub mod news_gateway;
+pub mod news_search;
+pub mod paper;
+pub mod qa;
 pub mod rate_limit;
+pub mod replay;
+pub mod research;
 pub mod retention;
 pub mod rpc;
 pub mod runs;

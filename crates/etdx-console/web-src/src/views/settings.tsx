@@ -1,10 +1,10 @@
 // 设置：只放真正会生效的项。每个控件都对应一个已实现的端点，
 // 不展示"看起来能改、其实没接上"的开关。
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PageHeader, Panel, ErrorLine } from "@/components/panel";
 import { Badge, Skeleton } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/input";
+import { Input, Select } from "@/components/ui/input";
 import { StatusSwitch } from "@/components/status";
 import { notify } from "@/components/toast";
 import { useHealth } from "@/api/session";
@@ -127,6 +127,92 @@ function ChoiceRow({
   );
 }
 
+function ClsNumberRow({
+  label,
+  hint,
+  value,
+  options,
+  onPick,
+  disabled,
+}: {
+  label: string;
+  hint: string;
+  value: number;
+  options: { value: number; label: string }[];
+  onPick: (value: number) => void;
+  disabled: boolean;
+}) {
+  const merged = options.some((option) => option.value === value)
+    ? options
+    : [...options, { value, label: `${value}` }].sort((left, right) => left.value - right.value);
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-line-soft py-2 last:border-b-0">
+      <div className="min-w-0 flex-1">
+        <p className="text-[12.5px] text-fg">{label}</p>
+        <p className="text-[11px] text-faint">{hint}</p>
+      </div>
+      <Select
+        value={String(value)}
+        disabled={disabled}
+        aria-label={label}
+        className="h-7 text-[12px]"
+        onChange={(event) => onPick(Number(event.target.value))}
+      >
+        {merged.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </Select>
+    </div>
+  );
+}
+
+function ClsTextRow({
+  label,
+  hint,
+  value,
+  placeholder,
+  onSave,
+  disabled,
+}: {
+  label: string;
+  hint: string;
+  value: string;
+  placeholder: string;
+  onSave: (value: string) => void;
+  disabled: boolean;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => {
+    setDraft(value);
+  }, [value]);
+  const commit = () => {
+    const next = draft.trim();
+    if (next !== value) onSave(next);
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-line-soft py-2 last:border-b-0">
+      <div className="min-w-0 flex-1">
+        <p className="text-[12.5px] text-fg">{label}</p>
+        <p className="text-[11px] text-faint">{hint}</p>
+      </div>
+      <Input
+        aria-label={label}
+        value={draft}
+        placeholder={placeholder}
+        disabled={disabled}
+        className="h-7 w-[240px] font-mono text-[12px]"
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") commit();
+        }}
+      />
+    </div>
+  );
+}
+
 export function SettingsView() {
   const health = useHealth();
   const backups = useBackups();
@@ -205,7 +291,7 @@ export function SettingsView() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="05 / 设置"
+        eyebrow="07 / 设置"
         title="设置"
         note="全部点选，不用手填。改完即时生效，标注“重启”的除外。"
         actions={
@@ -418,6 +504,91 @@ export function SettingsView() {
               <p className="text-[11px] text-faint">
                 局域网模式通过 etdx console 启动生效；桌面窗口仍只监听本机。
               </p>
+            </div>
+          )}
+        </Panel>
+        <Panel title="财联社 7×24" hint="公网接口限流，修改后需重启控制台生效">
+          {!snapshot ? (
+            <Skeleton className="h-24 w-full" />
+          ) : (
+            <div>
+              <ClsNumberRow
+                label="请求最小间隔"
+                hint="相邻请求至少间隔；抖动只会在此基础上增加，不会缩短"
+                value={Number(settingValue(snapshot, "news.cls.min_interval_ms") ?? 1200)}
+                disabled={update.isPending}
+                options={[
+                  { value: 1000, label: "1.0 秒" },
+                  { value: 1200, label: "1.2 秒（推荐）" },
+                  { value: 1500, label: "1.5 秒" },
+                  { value: 2000, label: "2.0 秒" },
+                  { value: 3000, label: "3.0 秒" },
+                ]}
+                onPick={(value) => saveSetting("news.cls.min_interval_ms", value, "电报请求间隔")}
+              />
+              <ClsNumberRow
+                label="随机抖动"
+                hint="在最小间隔上增加 0–N% 的随机延迟，避免固定节奏"
+                value={Number(settingValue(snapshot, "news.cls.jitter_percent") ?? 15)}
+                disabled={update.isPending}
+                options={[
+                  { value: 0, label: "关闭" },
+                  { value: 10, label: "10%" },
+                  { value: 15, label: "15%（推荐）" },
+                  { value: 25, label: "25%" },
+                ]}
+                onPick={(value) => saveSetting("news.cls.jitter_percent", value, "电报请求抖动")}
+              />
+              <ClsNumberRow
+                label="失败重试次数"
+                hint="仅对超时、连接失败和 5xx 重试；429/签名错误直接进入冷却"
+                value={Number(settingValue(snapshot, "news.cls.max_retries") ?? 2)}
+                disabled={update.isPending}
+                options={[
+                  { value: 0, label: "不重试" },
+                  { value: 1, label: "1 次" },
+                  { value: 2, label: "2 次（推荐）" },
+                  { value: 3, label: "3 次" },
+                ]}
+                onPick={(value) => saveSetting("news.cls.max_retries", value, "电报重试次数")}
+              />
+              <ClsNumberRow
+                label="错误冷却时间"
+                hint="签名错误、403、429 或重试耗尽后，该时间内不再请求"
+                value={Number(settingValue(snapshot, "news.cls.cooldown_seconds") ?? 900)}
+                disabled={update.isPending}
+                options={[
+                  { value: 300, label: "5 分钟" },
+                  { value: 600, label: "10 分钟" },
+                  { value: 900, label: "15 分钟（推荐）" },
+                  { value: 1800, label: "30 分钟" },
+                ]}
+                onPick={(value) =>
+                  saveSetting("news.cls.cooldown_seconds", value, "电报冷却时间")
+                }
+              />
+              <ClsNumberRow
+                label="请求超时"
+                hint="单次请求的连接与读取总超时；超时后按重试策略处理"
+                value={Number(settingValue(snapshot, "news.cls.timeout_ms") ?? 8000)}
+                disabled={update.isPending}
+                options={[
+                  { value: 3000, label: "3 秒" },
+                  { value: 5000, label: "5 秒" },
+                  { value: 8000, label: "8 秒（推荐）" },
+                  { value: 15000, label: "15 秒" },
+                  { value: 30000, label: "30 秒" },
+                ]}
+                onPick={(value) => saveSetting("news.cls.timeout_ms", value, "电报请求超时")}
+              />
+              <ClsTextRow
+                label="HTTP 代理"
+                hint="可选，如 http://127.0.0.1:7890；留空直连，保存后重启控制台生效"
+                value={String(settingValue(snapshot, "news.cls.proxy") ?? "")}
+                placeholder="留空直连"
+                disabled={update.isPending}
+                onSave={(value) => saveSetting("news.cls.proxy", value, "电报代理地址")}
+              />
             </div>
           )}
         </Panel>

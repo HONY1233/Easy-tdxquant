@@ -32,12 +32,17 @@ pub enum NewsScope {
     Home { tab: i64 },
     Channel { channel_id: i64 },
     Company { code: String, kind: String },
+    ClsTelegraph { category: String },
+    SinaLive,
 }
 
 impl NewsScope {
     pub fn dataset(&self) -> &'static str {
         match self {
-            Self::Home { .. } | Self::Channel { .. } => "news.market",
+            Self::Home { .. }
+            | Self::Channel { .. }
+            | Self::ClsTelegraph { .. }
+            | Self::SinaLive => "news.market",
             Self::Company { kind, .. } => match normalized_company_kind(kind) {
                 "announcement" => "news.announcement",
                 "roadshow" => "news.roadshow",
@@ -51,6 +56,7 @@ impl NewsScope {
             Self::Home { .. } => "home",
             Self::Channel { .. } => "channel",
             Self::Company { .. } => "company",
+            Self::ClsTelegraph { .. } | Self::SinaLive => "telegraph",
         }
     }
 
@@ -61,6 +67,9 @@ impl NewsScope {
             Self::Company { code, kind } => {
                 format!("news:code:{code}:{}", normalized_company_kind(kind))
             }
+            Self::ClsTelegraph { category } if category.is_empty() => "news:cls:all".to_owned(),
+            Self::ClsTelegraph { category } => format!("news:cls:{category}"),
+            Self::SinaLive => "news:sina:all".to_owned(),
         }
     }
 
@@ -74,6 +83,8 @@ impl NewsScope {
                 "digest" => "f10.digest",
                 _ => "f10.company_news",
             },
+            Self::ClsTelegraph { .. } => "news.cls_telegraph",
+            Self::SinaLive => "news.sina_7x24",
         }
     }
 
@@ -81,6 +92,16 @@ impl NewsScope {
         match self {
             Self::Home { .. } | Self::Channel { .. } => "news",
             Self::Company { kind, .. } => normalized_company_kind(kind),
+            Self::ClsTelegraph { .. } | Self::SinaLive => "telegraph",
+        }
+    }
+
+    /// Article source key stored in `news_articles.source`.
+    pub fn source(&self) -> &'static str {
+        match self {
+            Self::ClsTelegraph { .. } => "cls",
+            Self::SinaLive => "sina",
+            _ => NEWS_SOURCE,
         }
     }
 
@@ -101,7 +122,10 @@ impl NewsScope {
     /// Company feeds other than research reports are returned in one full page.
     pub fn paginated(&self) -> bool {
         match self {
-            Self::Home { .. } | Self::Channel { .. } => true,
+            Self::Home { .. }
+            | Self::Channel { .. }
+            | Self::ClsTelegraph { .. }
+            | Self::SinaLive => true,
             Self::Company { kind, .. } => normalized_company_kind(kind) == "news",
         }
     }
@@ -120,7 +144,7 @@ impl NewsScope {
     pub fn result_set_index(&self) -> usize {
         match self {
             Self::Home { .. } | Self::Channel { .. } => 1,
-            Self::Company { .. } => 0,
+            Self::Company { .. } | Self::ClsTelegraph { .. } | Self::SinaLive => 0,
         }
     }
 
@@ -145,6 +169,14 @@ impl NewsScope {
                 "digest" => json!({"code": code, "section": "news"}),
                 _ => json!({"code": code}),
             },
+            Self::ClsTelegraph { category } => json!({
+                "category": category,
+                "rn": page_size,
+            }),
+            Self::SinaLive => json!({
+                "page": page,
+                "rn": page_size,
+            }),
         }
     }
 }
@@ -155,6 +187,19 @@ fn normalized_company_kind(kind: &str) -> &'static str {
         "ly" | "roadshow" | "roadshows" => "roadshow",
         "digest" => "digest",
         _ => "news",
+    }
+}
+
+fn validate_cls_category(category: &str) -> Result<(), String> {
+    if etdx::news::CLS_TELEGRAPH_CATEGORIES
+        .iter()
+        .any(|(value, _)| *value == category)
+    {
+        Ok(())
+    } else {
+        Err(format!(
+            "unknown Cailianshe telegraph category {category:?}"
+        ))
     }
 }
 
@@ -209,6 +254,17 @@ pub fn scope_from_params(
                     kind: section.to_owned(),
                 }))
             }
+            "telegraph" | "cls_telegraph" => {
+                let category = object
+                    .get("category")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                validate_cls_category(&category)?;
+                Ok(Some(NewsScope::ClsTelegraph { category }))
+            }
+            "sina" | "sina_live" | "sina_7x24" => Ok(Some(NewsScope::SinaLive)),
             other => Err(format!("unknown params.news_scope.kind {other:?}")),
         };
     }
@@ -253,6 +309,17 @@ pub fn scope_from_params(
             code: code()?,
             kind: "digest".to_owned(),
         })),
+        "news.cls_telegraph" => {
+            let category = params
+                .get("category")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            validate_cls_category(&category)?;
+            Ok(Some(NewsScope::ClsTelegraph { category }))
+        }
+        "news.sina_7x24" => Ok(Some(NewsScope::SinaLive)),
         "" => Err("news task needs params.news_scope or a news method".to_owned()),
         other => Err(format!("unknown news method {other:?}")),
     }
@@ -274,6 +341,12 @@ impl NewsPage {
 /// cache/digest/research feeds use the first. Malformed rows are counted in
 /// `skipped` instead of failing the whole page.
 pub fn parse_news_page(scope: &NewsScope, response: &Value, run_id: Option<i64>) -> NewsPage {
+    if matches!(scope, NewsScope::ClsTelegraph { .. }) {
+        return parse_cls_page(scope, response, run_id);
+    }
+    if matches!(scope, NewsScope::SinaLive) {
+        return parse_sina_page(scope, response, run_id);
+    }
     let rows = response
         .get("result_sets")
         .and_then(Value::as_array)
@@ -293,6 +366,172 @@ pub fn parse_news_page(scope: &NewsScope, response: &Value, run_id: Option<i64>)
         }
     }
     page
+}
+
+/// Parse a normalized gateway `news.cls_telegraph` response into articles.
+pub fn parse_cls_page(scope: &NewsScope, response: &Value, run_id: Option<i64>) -> NewsPage {
+    let mut page = NewsPage {
+        items: Vec::new(),
+        skipped: 0,
+    };
+    let Some(rows) = response.get("items").and_then(Value::as_array) else {
+        return page;
+    };
+    for row in rows {
+        match article_from_cls_item(scope, row, run_id) {
+            Some(item) => page.items.push(item),
+            None => page.skipped += 1,
+        }
+    }
+    page
+}
+
+/// Parse a normalized gateway `news.sina_7x24` response into articles.
+pub fn parse_sina_page(scope: &NewsScope, response: &Value, run_id: Option<i64>) -> NewsPage {
+    let mut page = NewsPage {
+        items: Vec::new(),
+        skipped: 0,
+    };
+    let Some(rows) = response.get("items").and_then(Value::as_array) else {
+        return page;
+    };
+    for row in rows {
+        match article_from_sina_item(scope, row, run_id) {
+            Some(item) => page.items.push(item),
+            None => page.skipped += 1,
+        }
+    }
+    page
+}
+
+fn article_from_sina_item(
+    scope: &NewsScope,
+    row: &Value,
+    run_id: Option<i64>,
+) -> Option<NewsArticleInput> {
+    let row = row.as_object()?;
+    let id = text(row.get("id"))?;
+    let content = text(row.get("content"));
+    let brief = text(row.get("brief"));
+    let title = text(row.get("title"))
+        .or_else(|| brief.as_deref().map(cls_title_fallback))
+        .or_else(|| content.as_deref().map(cls_title_fallback))?;
+    if title.is_empty() {
+        return None;
+    }
+    let published_at = text(row.get("published_at"));
+    let url = text(row.get("url"));
+    let summary = brief.or_else(|| {
+        content.map(|value| {
+            let mut summary = value.chars().take(300).collect::<String>();
+            if value.chars().count() > 300 {
+                summary.push('…');
+            }
+            summary
+        })
+    });
+    let mut article = NewsArticleInput::new(
+        scope.dataset(),
+        scope.source(),
+        scope.scope_type(),
+        scope.scope_key(),
+        scope.kind(),
+        id.clone(),
+        id,
+        title,
+    );
+    article.published_at = published_at;
+    article.summary = summary;
+    article.info_src = Some("新浪财经".to_owned());
+    article.url = url;
+    article.is_research = false;
+    article.run_id = run_id;
+    Some(article)
+}
+
+/// Full Sina live body for an article id in a gateway page response.
+pub fn sina_content_for(response: &Value, article_key: &str) -> Option<String> {
+    response
+        .get("items")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|item| text(item.get("id")).as_deref() == Some(article_key))
+        .and_then(|item| text(item.get("content")).or_else(|| text(item.get("brief"))))
+}
+
+fn article_from_cls_item(
+    scope: &NewsScope,
+    row: &Value,
+    run_id: Option<i64>,
+) -> Option<NewsArticleInput> {
+    let row = row.as_object()?;
+    let id = text(row.get("id"))?;
+    let brief = text(row.get("brief"));
+    let content = text(row.get("content"));
+    let title = text(row.get("title"))
+        .or_else(|| brief.as_deref().map(cls_title_fallback))
+        .or_else(|| content.as_deref().map(cls_title_fallback))?;
+    if title.is_empty() {
+        return None;
+    }
+    let published_at = text(row.get("published_at"));
+    let url = text(row.get("url"))
+        .or_else(|| text(row.get("share_url")))
+        .or_else(|| Some(format!("https://www.cls.cn/detail/{id}")));
+    let summary = brief.or_else(|| {
+        content.map(|value| {
+            let mut summary = value.chars().take(300).collect::<String>();
+            if value.chars().count() > 300 {
+                summary.push('…');
+            }
+            summary
+        })
+    });
+    let mut article = NewsArticleInput::new(
+        scope.dataset(),
+        scope.source(),
+        scope.scope_type(),
+        scope.scope_key(),
+        scope.kind(),
+        id.clone(),
+        id,
+        title,
+    );
+    article.published_at = published_at;
+    article.summary = summary;
+    article.info_src = Some("财联社".to_owned());
+    article.url = url;
+    article.is_research = false;
+    article.run_id = run_id;
+    Some(article)
+}
+
+fn cls_title_fallback(text: &str) -> String {
+    let trimmed = text.trim();
+    if let Some(rest) = trimmed.strip_prefix('【') {
+        if let Some(index) = rest.find('】') {
+            let title = rest[..index].trim();
+            if !title.is_empty() {
+                return title.to_owned();
+            }
+        }
+    }
+    let line = trimmed.lines().next().unwrap_or("").trim();
+    let mut title = line.chars().take(80).collect::<String>();
+    if line.chars().count() > 80 {
+        title.push('…');
+    }
+    title
+}
+
+/// Full telegraph body for an article id in a gateway page response.
+pub fn cls_content_for(response: &Value, article_key: &str) -> Option<String> {
+    response
+        .get("items")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|item| text(item.get("id")).as_deref() == Some(article_key))
+        .and_then(|item| text(item.get("content")).or_else(|| text(item.get("brief"))))
 }
 
 struct RowFields {
@@ -318,6 +557,7 @@ fn article_fields(scope: &NewsScope, row: &Map<String, Value>) -> Option<RowFiel
             rec_id: text(field(row, &["rec_id", "Rec_id", "record_id"])),
             is_research: truthy(field(row, &["bProc", "is_research"])),
         }),
+        NewsScope::ClsTelegraph { .. } | NewsScope::SinaLive => None,
         NewsScope::Company { kind, .. } => match normalized_company_kind(kind) {
             "announcement" => Some(RowFields {
                 title: text(field(row, &["title", "Title"]))?,
@@ -387,7 +627,7 @@ fn article_from_row(
 
     let mut article = NewsArticleInput::new(
         scope.dataset(),
-        NEWS_SOURCE,
+        scope.source(),
         scope.scope_type(),
         scope.scope_key(),
         scope.kind(),
@@ -865,6 +1105,121 @@ mod tests {
         assert_eq!(
             scope_from_params("kline.day", "bars.get", &json!({})),
             Ok(None)
+        );
+    }
+    #[test]
+    fn cls_telegraph_scope_parses_and_normalizes_gateway_items() {
+        let scope = NewsScope::ClsTelegraph {
+            category: String::new(),
+        };
+        assert_eq!(scope.dataset(), "news.market");
+        assert_eq!(scope.scope_type(), "telegraph");
+        assert_eq!(scope.scope_key(), "news:cls:all");
+        assert_eq!(scope.method(), "news.cls_telegraph");
+        assert_eq!(scope.source(), "cls");
+        assert_eq!(scope.kind(), "telegraph");
+        assert!(scope.paginated());
+        assert!(scope.watermarkable());
+        assert_eq!(scope.params(1, 20), json!({"category": "", "rn": 20}));
+
+        assert_eq!(
+            scope_from_params(
+                "news.market",
+                "news.cls_telegraph",
+                &json!({"category": "red"})
+            ),
+            Ok(Some(NewsScope::ClsTelegraph {
+                category: "red".to_owned(),
+            }))
+        );
+        assert_eq!(
+            scope_from_params(
+                "news.market",
+                "",
+                &json!({"news_scope": {"kind": "telegraph", "category": "fund"}})
+            ),
+            Ok(Some(NewsScope::ClsTelegraph {
+                category: "fund".to_owned(),
+            }))
+        );
+        assert!(scope_from_params(
+            "news.market",
+            "news.cls_telegraph",
+            &json!({"category": "unknown"})
+        )
+        .is_err());
+
+        let response = json!({"items": [{
+            "id": "2568465",
+            "title": "半导体板块拉升",
+            "brief": "摘要",
+            "content": "完整正文",
+            "published_at": "2026-12-22 09:30:00",
+            "url": "https://www.cls.cn/detail/2568465"
+        }, {"title": "缺少 id"}]});
+        let page = parse_cls_page(&scope, &response, Some(9));
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.skipped, 1);
+        let article = &page.items[0];
+        assert_eq!(article.source, "cls");
+        assert_eq!(article.dataset, "news.market");
+        assert_eq!(article.scope_type, "telegraph");
+        assert_eq!(article.scope_key, "news:cls:all");
+        assert_eq!(article.kind, "telegraph");
+        assert_eq!(article.rec_id, "2568465");
+        assert_eq!(article.article_key, "2568465");
+        assert_eq!(article.title, "半导体板块拉升");
+        assert_eq!(article.info_src.as_deref(), Some("财联社"));
+        assert_eq!(article.run_id, Some(9));
+        assert_eq!(
+            cls_content_for(&response, "2568465").as_deref(),
+            Some("完整正文")
+        );
+    }
+
+    #[test]
+    fn sina_scope_parses_and_normalizes_gateway_items() {
+        let scope = NewsScope::SinaLive;
+        assert_eq!(scope.dataset(), "news.market");
+        assert_eq!(scope.scope_type(), "telegraph");
+        assert_eq!(scope.scope_key(), "news:sina:all");
+        assert_eq!(scope.method(), "news.sina_7x24");
+        assert_eq!(scope.source(), "sina");
+        assert_eq!(scope.kind(), "telegraph");
+        assert!(scope.paginated());
+        assert!(scope.watermarkable());
+        assert_eq!(scope.params(2, 20), json!({"page": 2, "rn": 20}));
+
+        assert_eq!(
+            scope_from_params("news.market", "news.sina_7x24", &json!({})),
+            Ok(Some(NewsScope::SinaLive))
+        );
+        assert_eq!(
+            scope_from_params("news.market", "", &json!({"news_scope": {"kind": "sina"}})),
+            Ok(Some(NewsScope::SinaLive))
+        );
+
+        let response = json!({"items": [{
+            "id": "5295554",
+            "title": "测试标题",
+            "brief": "摘要",
+            "content": "完整正文",
+            "published_at": "2026-12-22 11:57:50",
+            "url": "https://finance.sina.com.cn/7x24/doc-1.shtml"
+        }, {"title": "缺少 id"}]});
+        let page = parse_sina_page(&scope, &response, Some(9));
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.skipped, 1);
+        let article = &page.items[0];
+        assert_eq!(article.source, "sina");
+        assert_eq!(article.scope_key, "news:sina:all");
+        assert_eq!(article.kind, "telegraph");
+        assert_eq!(article.article_key, "5295554");
+        assert_eq!(article.title, "测试标题");
+        assert_eq!(article.info_src.as_deref(), Some("新浪财经"));
+        assert_eq!(
+            sina_content_for(&response, "5295554").as_deref(),
+            Some("完整正文")
         );
     }
 }

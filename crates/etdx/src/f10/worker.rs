@@ -16,6 +16,11 @@ use crate::{Error, ErrorKind, Result, TimeoutPhase};
 
 pub(crate) enum Work {
     Connect(Url),
+    Get {
+        url: Url,
+        retain_payload: bool,
+        retain_wire: bool,
+    },
     Post {
         url: Url,
         body: Bytes,
@@ -88,6 +93,21 @@ impl Job {
                         match work {
                             Work::Connect(url) => {
                                 super::http::connect(&config, &url, authorization, &control).await
+                            }
+                            Work::Get {
+                                url,
+                                retain_payload,
+                                retain_wire,
+                            } => {
+                                super::http::get(
+                                    &config,
+                                    url,
+                                    authorization,
+                                    &control,
+                                    retain_payload,
+                                    retain_wire,
+                                )
+                                .await
                             }
                             Work::Post {
                                 url,

@@ -64,6 +64,7 @@ nav:
   - 接口目录: index.md
   - Rust 文档: rust-sdk/index.md
   - 本地控制台: CONSOLE.md
+  - 交易决策台: DECISION_CONSOLE.md
   - Android APK: ANDROID.md
   - v3.6.0 验收记录: acceptance/v3.6.0.md
   - 使用指南:

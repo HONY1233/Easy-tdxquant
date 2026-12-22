@@ -57,6 +57,24 @@ describe("DataView export date range", () => {
         if (url.endsWith("/api/stocks/sh600519")) return jsonResponse(summary);
         if (url.includes("/api/coverage")) return jsonResponse({ items: [] });
         if (url.includes("/api/tasks")) return jsonResponse({ items: [], tasks: [] });
+        if (url.includes("/api/data/news")) {
+          return jsonResponse({
+            items: [
+              {
+                id: 1,
+                title: "贵州茅台相关电报",
+                published_at: "2026-12-22 10:00:00",
+                source: "cls",
+                category: "news.company",
+                url: "https://www.cls.cn/detail/1",
+                summary: "相关摘要",
+              },
+            ],
+            total: 1,
+            limit: 5,
+            offset: 0,
+          });
+        }
         throw new Error(`unexpected ${url}`);
       }),
     );
@@ -66,6 +84,7 @@ describe("DataView export date range", () => {
     fireEvent.change(input, { target: { value: "600519" } });
     fireEvent.click(await screen.findByRole("button", { name: /贵州茅台/ }));
     expect(await screen.findByText("日K线")).toBeTruthy();
+    expect(await screen.findByText("贵州茅台相关电报")).toBeTruthy();
 
     const from = screen.getByLabelText("导出开始日期") as HTMLInputElement;
     const to = screen.getByLabelText("导出结束日期") as HTMLInputElement;

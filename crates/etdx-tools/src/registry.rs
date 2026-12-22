@@ -30,12 +30,20 @@ mod tests {
     #[test]
     fn gateway_methods_keep_their_baseline_contract() {
         let methods = gateway_methods();
-        assert_eq!(methods.len(), 272);
+        assert_eq!(methods.len(), 276);
         assert!(methods.windows(2).all(|pair| pair[0] <= pair[1]));
         assert!(methods
             .iter()
             .any(|method| method == "quotes.get_snapshots"));
         assert!(methods.iter().any(|method| method == "f10.company_profile"));
+        assert!(methods.iter().any(|method| method == "news.cls_telegraph"));
+        assert!(methods
+            .iter()
+            .any(|method| method == "news.cls_diagnostics"));
+        assert!(methods.iter().any(|method| method == "news.sina_7x24"));
+        assert!(methods
+            .iter()
+            .any(|method| method == "news.sina_diagnostics"));
         assert!(methods.iter().any(|method| method == "quotes.subscribe"));
     }
 

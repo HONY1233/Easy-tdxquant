@@ -610,6 +610,7 @@ async fn execute_news_run<R: Rpc + Clone + 'static>(
     let started = Instant::now();
     let scope_key = scope.scope_key();
     let dataset = scope.dataset().to_owned();
+    let is_telegraph = matches!(scope, NewsScope::ClsTelegraph { .. } | NewsScope::SinaLive);
 
     let settings_store = Arc::clone(&store);
     let (body_enabled, detail_type) = tokio::task::spawn_blocking(move || {
@@ -636,6 +637,7 @@ async fn execute_news_run<R: Rpc + Clone + 'static>(
         .and_then(Value::as_i64)
         .unwrap_or(1)
         .max(1);
+    let mut start_cursor = None;
     if let Some(previous) = resume_from {
         let checkpoint_store = Arc::clone(&store);
         let key = scope_key.clone();
@@ -650,25 +652,37 @@ async fn execute_news_run<R: Rpc + Clone + 'static>(
             if let Some(page) = checkpoint.cursor.get("page").and_then(Value::as_i64) {
                 start_page = page + 1;
             }
+            start_cursor = checkpoint
+                .cursor
+                .get("last_time")
+                .or_else(|| checkpoint.cursor.get("cursor"))
+                .and_then(Value::as_i64)
+                .filter(|value| *value > 0);
         }
     }
 
-    let body = body_enabled
+    let body = (!is_telegraph && body_enabled)
         .then_some(NewsBodyOptions {
             detail_type: detail_type.clone(),
         })
         .filter(|body| !body.detail_type.trim().is_empty());
-    let body_unknown = body_enabled && body.is_none();
+    let body_unknown = !is_telegraph && body_enabled && body.is_none();
+    let raw_page_size = task
+        .params
+        .get("page_size")
+        .and_then(Value::as_i64)
+        .unwrap_or(50);
+    let page_size = if is_telegraph {
+        raw_page_size.clamp(1, 50)
+    } else {
+        raw_page_size.clamp(1, 200)
+    };
 
     let options = NewsRunOptions {
-        page_size: task
-            .params
-            .get("page_size")
-            .and_then(Value::as_i64)
-            .unwrap_or(50)
-            .clamp(1, 200),
+        page_size,
         max_pages: task.max_pages.unwrap_or(20).clamp(1, 1000),
         start_page,
+        start_cursor,
         watermark: None,
         run_id: Some(run_id),
         advance_watermark: true,
@@ -735,6 +749,7 @@ async fn execute_news_run<R: Rpc + Clone + 'static>(
         "refreshed": report.refreshed,
         "skipped": report.skipped,
         "bodies": report.bodies,
+        "body_changes": report.body_changes,
         "body_failures": report.body_failures,
         "stop_reason": format!("{:?}", report.stop_reason),
         "watermark_after": report.watermark_after,

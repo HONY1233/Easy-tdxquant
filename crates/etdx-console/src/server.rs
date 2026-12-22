@@ -542,7 +542,15 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
         .merge(crate::api_stocks::routes())
         .merge(crate::api_boards::routes())
         .merge(crate::api_selfcheck::routes())
-        .merge(crate::api_watchlist::routes());
+        .merge(crate::api_watchlist::routes())
+        .merge(crate::api_decision::routes())
+        .merge(crate::api_research::routes())
+        .merge(crate::api_replay::routes())
+        .merge(crate::api_briefs::routes())
+        .merge(crate::api_qa::routes())
+        .merge(crate::api_alerts::routes())
+        .merge(crate::api_paper::routes())
+        .merge(crate::api_facts::routes());
     // The live-quote router is built by the gateway and has no state type, so
     // it gets a closure gate instead of `from_fn_with_state`.
     let quotes = stream.map(|router| {
@@ -692,6 +700,29 @@ fn client_ip(request: &Request) -> Option<IpAddr> {
         .map(|ConnectInfo(address)| address.ip())
 }
 
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+pub(crate) fn test_console_state(store: Arc<Store>) -> Arc<ConsoleState> {
+    let client = TdxClient::builder()
+        .pool_size(1)
+        .build()
+        .expect("tdx client");
+    let egress = Egress::from_store(&store);
+    Arc::new(ConsoleState::new(
+        store,
+        GatewayHandle::new(client),
+        egress,
+        RuntimeInfo {
+            pool_size: 1,
+            stream_conns: 0,
+            port: 8787,
+            remote_bind: false,
+            token: None,
+            restart: None,
+        },
+    ))
+}
+
 pub(crate) fn query_param(query: Option<&str>, name: &str) -> Option<String> {
     query?.split('&').find_map(|pair| {
         let (key, value) = pair.split_once('=')?;
@@ -810,6 +841,74 @@ async fn warm_pool(rpc: ThrottledRpc, pool_size: usize) {
 }
 
 /// Builds the shared state, binds the listener and serves until shutdown.
+fn cls_client_from_store(store: &Store) -> Result<etdx::news::ClsClient, ConsoleError> {
+    let min_interval_ms =
+        crate::api_settings::effective_int(store, "news.cls.min_interval_ms", 1_200);
+    let jitter_percent = crate::api_settings::effective_int(store, "news.cls.jitter_percent", 15);
+    let max_retries = crate::api_settings::effective_int(store, "news.cls.max_retries", 2);
+    let retry_base_delay_ms =
+        crate::api_settings::effective_int(store, "news.cls.retry_base_delay_ms", 2_000);
+    let cooldown_seconds =
+        crate::api_settings::effective_int(store, "news.cls.cooldown_seconds", 900);
+    let timeout_ms = crate::api_settings::effective_int(store, "news.cls.timeout_ms", 8_000);
+    let proxy = store
+        .get_setting("news.cls.proxy")?
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let proxy = if proxy.is_empty() {
+        None
+    } else {
+        Some(etdx::f10::ProxyUrl::new(&proxy).map_err(|error| {
+            ConsoleError::Invalid(format!("news.cls.proxy is invalid: {error}"))
+        })?)
+    };
+    etdx::news::ClsClient::builder()
+        .with_min_interval(Duration::from_millis(u64::from(min_interval_ms)))
+        .with_jitter_percent(u8::try_from(jitter_percent).unwrap_or(15).min(50))
+        .with_max_retries(max_retries.min(5))
+        .with_retry_base_delay(Duration::from_millis(u64::from(retry_base_delay_ms)))
+        .with_cooldown(Duration::from_secs(u64::from(cooldown_seconds)))
+        .with_timeout(Duration::from_millis(u64::from(timeout_ms)))
+        .with_proxy(proxy)
+        .build()
+        .map_err(ConsoleError::Client)
+}
+
+fn sina_client_from_store(store: &Store) -> Result<etdx::news::SinaClient, ConsoleError> {
+    let min_interval_ms =
+        crate::api_settings::effective_int(store, "news.cls.min_interval_ms", 1_200);
+    let jitter_percent = crate::api_settings::effective_int(store, "news.cls.jitter_percent", 15);
+    let max_retries = crate::api_settings::effective_int(store, "news.cls.max_retries", 2);
+    let retry_base_delay_ms =
+        crate::api_settings::effective_int(store, "news.cls.retry_base_delay_ms", 2_000);
+    let cooldown_seconds =
+        crate::api_settings::effective_int(store, "news.cls.cooldown_seconds", 900);
+    let timeout_ms = crate::api_settings::effective_int(store, "news.cls.timeout_ms", 8_000);
+    let proxy = store
+        .get_setting("news.cls.proxy")?
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let proxy = if proxy.is_empty() {
+        None
+    } else {
+        Some(etdx::f10::ProxyUrl::new(&proxy).map_err(|error| {
+            ConsoleError::Invalid(format!("news.cls.proxy is invalid: {error}"))
+        })?)
+    };
+    etdx::news::SinaClient::builder()
+        .with_min_interval(Duration::from_millis(u64::from(min_interval_ms)))
+        .with_jitter_percent(u8::try_from(jitter_percent).unwrap_or(15).min(50))
+        .with_max_retries(max_retries.min(5))
+        .with_retry_base_delay(Duration::from_millis(u64::from(retry_base_delay_ms)))
+        .with_cooldown(Duration::from_secs(u64::from(cooldown_seconds)))
+        .with_timeout(Duration::from_millis(u64::from(timeout_ms)))
+        .with_proxy(proxy)
+        .build()
+        .map_err(ConsoleError::Client)
+}
+
 pub async fn run(config: ConsoleConfig) -> Result<Served, ConsoleError> {
     let store = Arc::new(Store::open(&config.db_path)?);
     // Seed the block only when it is missing or unusable. A valid stored port
@@ -845,13 +944,18 @@ pub async fn run(config: ConsoleConfig) -> Result<Served, ConsoleError> {
     } else {
         (None, None)
     };
+    let cls = cls_client_from_store(&store)?;
+    let sina = sina_client_from_store(&store)?;
     let state = Arc::new(ConsoleState::new(
         store,
         // The subscription limit mirrors the reservation: one group per reserved
         // socket. Without it a subscriber could pin more sockets than were set
         // aside and starve collection, which is exactly the failure the gate
         // exists to prevent.
-        GatewayHandle::new(client).with_subscription_groups(config.stream_conns),
+        GatewayHandle::new(client)
+            .with_subscription_groups(config.stream_conns)
+            .with_cls_client(cls)
+            .with_sina_client(sina),
         egress,
         RuntimeInfo {
             pool_size: config.pool_size,
@@ -2339,6 +2443,10 @@ impl ApiError {
 
     pub(crate) fn internal(message: impl Into<String>) -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", message)
+    }
+
+    pub(crate) fn message(&self) -> &str {
+        &self.message
     }
 }
 
