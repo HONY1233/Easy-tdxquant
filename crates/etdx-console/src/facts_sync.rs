@@ -89,6 +89,7 @@ pub(crate) struct SyncInputs {
     pub(crate) suspended: BTreeSet<String>,
     pub(crate) snapshots: BTreeMap<String, QuoteRow>,
     pub(crate) yizi: BTreeMap<String, Option<bool>>,
+    pub(crate) summary_source: &'static str,
     pub(crate) diagnostics: Vec<String>,
 }
 
@@ -698,6 +699,36 @@ async fn fetch_stock_list<R: Rpc>(rpc: &R) -> Result<Vec<StockInfo>, ApiError> {
     Err(gateway_error("codes.latest_stock_list", &last))
 }
 
+struct MarketStatSummary {
+    up_count: i64,
+    down_count: i64,
+    today_amount: f64,
+}
+
+fn parse_market_stat_summary(value: &Value) -> Result<MarketStatSummary, ApiError> {
+    let up_count = i64_field(value.get("up_count"), "market_stat up_count")?;
+    let down_count = i64_field(value.get("down_count"), "market_stat down_count")?;
+    let today_amount = f64_field(value.get("total_amount"), "market_stat total_amount")?;
+    match (up_count, down_count, today_amount) {
+        (Some(up), Some(down), Some(amount)) if up >= 0 && down >= 0 && amount >= 0.0 => {
+            Ok(MarketStatSummary {
+                up_count: up,
+                down_count: down,
+                today_amount: amount,
+            })
+        }
+        (Some(up), Some(down), Some(amount)) if up >= 0 && down >= 0 && amount < 0.0 => {
+            Err(invalid("market_stat total_amount 为负数"))
+        }
+        (Some(up), Some(down), _) if up >= 0 && down >= 0 => {
+            Err(invalid("helpers.market_stat 缺少 total_amount"))
+        }
+        _ => Err(invalid(
+            "helpers.market_stat 缺少或包含非法 up_count/down_count",
+        )),
+    }
+}
+
 async fn fetch_index_pair<R: Rpc>(rpc: &R) -> Result<(KlineRow, KlineRow), ApiError> {
     let index_value = call_gateway(
         rpc,
@@ -752,7 +783,7 @@ async fn fetch_inputs_with_index<R: Rpc>(
         }),
     )
     .await?;
-    let ladder = parse_f10(&f10_value)?;
+    let mut ladder = parse_f10(&f10_value)?;
     if let Some(max_date) = ladder.max_date.as_deref() {
         if max_date > target_date.as_str() {
             return Err(ApiError::new(
@@ -761,6 +792,60 @@ async fn fetch_inputs_with_index<R: Rpc>(
                 format!("指数日线最新交易日为 {target_date}，但涨跌停数据已到 {max_date}"),
             )
             .with_hint("等待指数日线更新后重试；本次未写入任何数据"));
+        }
+    }
+
+    let mut diagnostics = Vec::new();
+    let has_f10_summary = ladder.summaries.contains_key(&target_date);
+    let missing_summary_fields = ladder.summaries.get(&target_date).is_none_or(|row| {
+        row.up_count.is_none() || row.down_count.is_none() || row.today_amount.is_none()
+    });
+    let mut summary_source = "f10";
+    if missing_summary_fields {
+        match rpc.call("helpers.market_stat", json!({})).await {
+            Ok(value) => match parse_market_stat_summary(&value) {
+                Ok(fallback) => {
+                    let entry = ladder
+                        .summaries
+                        .entry(target_date.clone())
+                        .or_insert(SummaryRow {
+                            up_count: None,
+                            down_count: None,
+                            today_amount: None,
+                        });
+                    let mut filled = false;
+                    if entry.up_count.is_none() {
+                        entry.up_count = Some(fallback.up_count);
+                        filled = true;
+                    }
+                    if entry.down_count.is_none() {
+                        entry.down_count = Some(fallback.down_count);
+                        filled = true;
+                    }
+                    if entry.today_amount.is_none() {
+                        entry.today_amount = Some(fallback.today_amount);
+                        filled = true;
+                    }
+                    if filled {
+                        summary_source = if has_f10_summary {
+                            "f10+market_stat"
+                        } else {
+                            "market_stat"
+                        };
+                        diagnostics.push(
+                            "F10 市场概况缺失或不完整，已用 helpers.market_stat 自动补全 up_count/down_count/turnover_wan_yi".to_owned(),
+                        );
+                    }
+                }
+                Err(error) => diagnostics.push(format!(
+                    "helpers.market_stat 自动补全数据无效：{}",
+                    error.message()
+                )),
+            },
+            Err(error) => diagnostics.push(format!(
+                "helpers.market_stat 自动补全失败：{}",
+                clip(&error, 160)
+            )),
         }
     }
     if !ladder.summaries.contains_key(&target_date) {
@@ -794,7 +879,6 @@ async fn fetch_inputs_with_index<R: Rpc>(
         parse_snapshots_into(&value, &mut snapshots)?;
     }
 
-    let mut diagnostics = Vec::new();
     let mut yizi = BTreeMap::new();
     let yesterday_candidates: Vec<String> = ladder
         .rows_by_date
@@ -852,6 +936,7 @@ async fn fetch_inputs_with_index<R: Rpc>(
         suspended,
         snapshots,
         yizi,
+        summary_source,
         diagnostics,
     })
 }
@@ -1278,6 +1363,7 @@ fn compute_fact_with_mode(
             "yesterday_lianban_sample": lianban_sample.len(),
         },
         "universe": universe_summary,
+        "summary_source": inputs.summary_source,
     });
 
     Ok(ComputedSync {
@@ -1581,6 +1667,21 @@ mod tests {
         })
     }
 
+    fn fixture_market_stat_response() -> Value {
+        json!({
+            "up_count": 3100,
+            "down_count": 1900,
+            "neutral_count": 100,
+            "suspended_count": 10,
+            "total_count": 5110,
+            "total_amount": 1.9e12,
+            "total_volume": 1000.0,
+            "total_market_cap": 5.0e13,
+            "limit_up_count": 4,
+            "limit_down_count": 1
+        })
+    }
+
     fn fixture_stock_list_response() -> Value {
         json!([
             stock("sz", "000001", "甲科技"),
@@ -1751,6 +1852,7 @@ mod tests {
             suspended,
             snapshots,
             yizi,
+            summary_source: "f10",
             diagnostics: Vec::new(),
         }
     }
@@ -2000,6 +2102,7 @@ mod tests {
                 Ok(fixture_legacy_quotes_response(&codes))
             }
             "quotes.get_snapshots" => Ok(fixture_snapshots_response()),
+            "helpers.market_stat" => Ok(fixture_market_stat_response()),
             other => Err(format!("unexpected method: {other}")),
         }
     }
@@ -2142,6 +2245,8 @@ mod tests {
                     {"N001": "20260401", "N002": 2800, "N003": 2200, "N007": 1.6e12}
                 ]);
                 Ok(value)
+            } else if method == "helpers.market_stat" {
+                Err("market stat unavailable".to_owned())
             } else {
                 fixture_gateway(method, params)
             }
@@ -2165,6 +2270,100 @@ mod tests {
             .unwrap()
             .iter()
             .all(|entry| { entry.action != "decision.fact.sync" }));
+    }
+
+    #[tokio::test]
+    async fn sync_auto_completes_missing_summary_with_market_stat() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let state = crate::server::test_console_state(Arc::clone(&store));
+        let partial = mock_rpc(|method, params| {
+            if method == "f10.limit_up_down_list" {
+                let mut value = fixture_f10_response();
+                value["summary"] = json!([
+                    {"N001": "20260401", "N002": 2800, "N003": 2200, "N007": 1.6e12},
+                    {"N001": "20260402", "N002": 3000}
+                ]);
+                Ok(value)
+            } else {
+                fixture_gateway(method, params)
+            }
+        });
+        let payload = sync_with(&state, &partial, now_epoch()).await.unwrap();
+        assert_eq!(payload["fact"]["up_count"], 3000);
+        assert_eq!(payload["fact"]["down_count"], 1900);
+        assert_eq!(payload["fact"]["turnover_wan_yi"], 1.9);
+        assert_eq!(payload["inputs"]["summary_source"], "f10+market_stat");
+        assert!(payload["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line
+                .as_str()
+                .is_some_and(|text| text.contains("helpers.market_stat 自动补全"))));
+        assert!(partial
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(method, _)| method == "helpers.market_stat"));
+
+        let missing_store = Arc::new(Store::open_in_memory().unwrap());
+        let missing_state = crate::server::test_console_state(Arc::clone(&missing_store));
+        let missing = mock_rpc(|method, params| {
+            if method == "f10.limit_up_down_list" {
+                let mut value = fixture_f10_response();
+                value["summary"] = json!([
+                    {"N001": "20260401", "N002": 2800, "N003": 2200, "N007": 1.6e12}
+                ]);
+                Ok(value)
+            } else {
+                fixture_gateway(method, params)
+            }
+        });
+        let payload = sync_with(&missing_state, &missing, now_epoch())
+            .await
+            .unwrap();
+        assert_eq!(payload["fact"]["up_count"], 3100);
+        assert_eq!(payload["fact"]["down_count"], 1900);
+        assert_eq!(payload["fact"]["turnover_wan_yi"], 1.9);
+        assert_eq!(payload["inputs"]["summary_source"], "market_stat");
+        let stored = missing_store
+            .get_market_daily_fact(TARGET)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.up_count, Some(3100));
+        assert_eq!(stored.down_count, Some(1900));
+    }
+
+    #[tokio::test]
+    async fn sync_rejects_missing_summary_when_market_stat_unavailable() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let state = crate::server::test_console_state(Arc::clone(&store));
+        let rpc = mock_rpc(|method, params| {
+            if method == "f10.limit_up_down_list" {
+                let mut value = fixture_f10_response();
+                value["summary"] = json!([
+                    {"N001": "20260401", "N002": 2800, "N003": 2200, "N007": 1.6e12}
+                ]);
+                Ok(value)
+            } else if method == "helpers.market_stat" {
+                Err("market stat unavailable".to_owned())
+            } else {
+                fixture_gateway(method, params)
+            }
+        });
+        let error = sync_with(&state, &rpc, now_epoch()).await.unwrap_err();
+        assert_eq!(error.code(), "gateway_data_not_settled");
+        assert!(store
+            .list_market_daily_facts(None, None)
+            .unwrap()
+            .is_empty());
+        assert!(store.list_index_daily_bars(INDEX_CODE).unwrap().is_empty());
+        assert!(store
+            .recent_audit(20)
+            .unwrap()
+            .iter()
+            .all(|entry| entry.action != "decision.fact.sync"));
     }
 
     #[tokio::test]

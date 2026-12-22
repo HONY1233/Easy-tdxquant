@@ -1,0 +1,67 @@
+name: Android Native
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - "crates/**"
+      - "android/**"
+      - "scripts/android/**"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - "crates/**"
+      - "android/**"
+      - "scripts/android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android:
+    name: Rust bridge, Kotlin tests, lint and debug APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: android/**/*.gradle*
+
+      - name: Install Rust toolchain and Android targets
+        run: |
+          rustup toolchain install 1.89.0 --profile minimal --component rustfmt,clippy
+          rustup +1.89.0 target add aarch64-linux-android x86_64-linux-android
+
+      - name: Install Android SDK packages
+        run: |
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "${SDKMANAGER}" --licenses >/dev/null || true
+          "${SDKMANAGER}" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+
+      - name: Test Android Rust bridge on host
+        run: cargo +1.89.0 test --locked -p etdx-android
+
+      - name: Build Android native libraries
+        run: ./scripts/android/build_native.sh debug
+
+      - name: Run Kotlin tests, lint, instrumented-test compile, and debug APK build
+        working-directory: android
+        run: |
+          ./gradlew --no-daemon testDebugUnitTest lintDebug compileDebugAndroidTestKotlin assembleDebug

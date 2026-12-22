@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use etdx::f10::{F10Client, ResolverPolicy};
+use etdx::f10::{F10Client, ResolverPolicy, TlsPolicy};
 use etdx::{OperationOptions, TdxClient};
 use etdx_tools::rpc::{self, CollectionCache, RpcError};
 use jni::objects::{JClass, JString};
@@ -27,6 +27,9 @@ const DEFAULT_CLOSE_TIMEOUT_MS: u64 = 1_000;
 const DEFAULT_CLEANUP_TIMEOUT_MS: u64 = 1_000;
 const DEFAULT_HEARTBEAT_INTERVAL_MS: u64 = 30_000;
 const MAX_POOL_SIZE: usize = 8;
+const MAX_CA_CERTIFICATES: usize = 256;
+const MAX_CA_CERTIFICATE_BYTES: usize = 64 * 1024;
+const MAX_CA_CERTIFICATE_TOTAL_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,6 +52,10 @@ struct OpenConfig {
     /// that hickory can read, so the app passes `ConnectivityManager` DNS IPs.
     #[serde(default)]
     dns_servers: Vec<String>,
+    /// Hex-encoded DER roots from Android's system CA store. When non-empty,
+    /// F10 TLS uses `TlsPolicy::CustomRoots` instead of native system loading.
+    #[serde(default)]
+    ca_certificates: Vec<String>,
 }
 
 fn default_timeout_ms() -> u64 {
@@ -86,6 +93,7 @@ impl Default for OpenConfig {
             heartbeat_interval_ms: Some(DEFAULT_HEARTBEAT_INTERVAL_MS),
             connect: true,
             dns_servers: Vec::new(),
+            ca_certificates: Vec::new(),
         }
     }
 }
@@ -184,17 +192,82 @@ fn parse_dns_servers(raw: &[String]) -> Result<Vec<SocketAddr>, String> {
     Ok(servers)
 }
 
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn parse_ca_certificates(raw: &[String]) -> Result<Vec<Vec<u8>>, String> {
+    if raw.len() > MAX_CA_CERTIFICATES {
+        return Err(format!(
+            "caCertificates supports at most {MAX_CA_CERTIFICATES} certificates"
+        ));
+    }
+    let mut certificates = Vec::new();
+    let mut total_bytes = 0_usize;
+    for (index, candidate) in raw.iter().enumerate() {
+        let text = candidate.trim();
+        if text.is_empty() {
+            continue;
+        }
+        if text.len() % 2 != 0 {
+            return Err(format!(
+                "invalid caCertificates entry {index}: hex length must be even"
+            ));
+        }
+        let mut der = Vec::with_capacity(text.len() / 2);
+        for (pair_index, pair) in text.as_bytes().chunks_exact(2).enumerate() {
+            let high = hex_digit(pair[0]).ok_or_else(|| {
+                format!("invalid caCertificates entry {index}: non-hex byte at {pair_index}")
+            })?;
+            let low = hex_digit(pair[1]).ok_or_else(|| {
+                format!("invalid caCertificates entry {index}: non-hex byte at {pair_index}")
+            })?;
+            der.push((high << 4) | low);
+        }
+        if der.is_empty() {
+            return Err(format!("invalid caCertificates entry {index}: empty DER"));
+        }
+        if der.len() > MAX_CA_CERTIFICATE_BYTES {
+            return Err(format!(
+                "caCertificates entry {index} exceeds {MAX_CA_CERTIFICATE_BYTES} bytes"
+            ));
+        }
+        if certificates.iter().any(|existing| existing == &der) {
+            continue;
+        }
+        total_bytes = total_bytes
+            .checked_add(der.len())
+            .ok_or_else(|| "caCertificates total size overflows usize".to_owned())?;
+        if total_bytes > MAX_CA_CERTIFICATE_TOTAL_BYTES {
+            return Err(format!(
+                "caCertificates total size exceeds {MAX_CA_CERTIFICATE_TOTAL_BYTES} bytes"
+            ));
+        }
+        certificates.push(der);
+    }
+    Ok(certificates)
+}
+
 fn build_client(config: &OpenConfig) -> Result<TdxClient, String> {
     let timeout = Duration::from_millis(config.timeout_ms);
     let close_timeout = Duration::from_millis(config.close_timeout_ms);
     let cleanup_timeout = Duration::from_millis(config.cleanup_timeout_ms);
     let dns_servers = parse_dns_servers(&config.dns_servers)?;
+    let ca_certificates = parse_ca_certificates(&config.ca_certificates)?;
     let mut f10 = F10Client::builder()
         .with_timeout(timeout)
         .with_close_timeout(close_timeout)
         .with_cleanup_timeout(cleanup_timeout);
     if !dns_servers.is_empty() {
         f10 = f10.with_resolver(ResolverPolicy::Nameservers(dns_servers));
+    }
+    if !ca_certificates.is_empty() {
+        f10 = f10.with_tls(TlsPolicy::CustomRoots(ca_certificates));
     }
     let mut builder = TdxClient::builder()
         .request_timeout(timeout)
@@ -457,6 +530,7 @@ mod tests {
         assert_eq!(config.pool_size, DEFAULT_POOL_SIZE);
         assert!(config.connect);
         assert!(config.dns_servers.is_empty());
+        assert!(config.ca_certificates.is_empty());
         assert!(parse_config(r#"{"timeoutMs":0}"#).is_err());
         assert!(parse_config(r#"{"poolSize":0}"#).is_err());
         assert!(parse_config(r#"{"poolSize":9}"#).is_err());
@@ -482,6 +556,33 @@ mod tests {
         assert!(
             parse_dns_servers(&(0..9).map(|i| format!("10.0.0.{i}")).collect::<Vec<_>>()).is_err()
         );
+    }
+
+    #[test]
+    fn parses_android_ca_certificates_as_hex_der() {
+        let config = parse_config(
+            r#"{"connect":false,"poolSize":1,"caCertificates":["300102ff","300102FF",""]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parse_ca_certificates(&config.ca_certificates).unwrap(),
+            vec![vec![0x30, 0x01, 0x02, 0xff]]
+        );
+        assert!(parse_ca_certificates(&["0".to_owned()]).is_err());
+        assert!(parse_ca_certificates(&["zz".to_owned()]).is_err());
+        let oversized = vec!["00".repeat(MAX_CA_CERTIFICATE_BYTES + 1)];
+        assert!(parse_ca_certificates(&oversized).is_err());
+        let too_many = vec!["00".to_owned(); MAX_CA_CERTIFICATES + 1];
+        assert!(parse_ca_certificates(&too_many).is_err());
+    }
+
+    #[test]
+    fn builds_offline_client_with_custom_roots() {
+        let config =
+            parse_config(r#"{"connect":false,"poolSize":1,"caCertificates":["300102ff"]}"#)
+                .unwrap();
+        let client = build_client(&config).unwrap();
+        drop(client);
     }
 
     #[test]

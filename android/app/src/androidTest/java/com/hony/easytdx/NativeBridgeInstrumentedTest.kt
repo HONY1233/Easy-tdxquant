@@ -153,6 +153,9 @@ class NativeBridgeInstrumentedTest {
             put("poolSize", 1)
             put("connect", true)
             put("dnsServers", buildJsonArray { dns.forEach { add(JsonPrimitive(it)) } })
+            put("caCertificates", buildJsonArray {
+                AndroidRoots.certificates().forEach { add(JsonPrimitive(it)) }
+            })
         }.toString()
         val handle = RpcCodec.open(NativeBridge.nativeOpen(config))
         try {

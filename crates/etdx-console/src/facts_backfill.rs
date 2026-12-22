@@ -478,6 +478,7 @@ fn historical_inputs(
         suspended: BTreeSet::new(),
         snapshots,
         yizi,
+        summary_source: "f10",
         diagnostics: shared_diagnostics.to_vec(),
     }
 }

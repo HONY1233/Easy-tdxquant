@@ -3,6 +3,8 @@ package com.hony.easytdx
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import java.security.KeyStore
+import java.security.cert.X509Certificate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -35,6 +37,38 @@ object AndroidDns {
     }
 }
 
+object AndroidRoots {
+    private const val MAX_CERTIFICATES = 256
+
+    internal fun hex(bytes: ByteArray): String {
+        val digits = "0123456789abcdef"
+        val out = StringBuilder(bytes.size * 2)
+        for (byte in bytes) {
+            val value = byte.toInt() and 0xff
+            out.append(digits[value ushr 4])
+            out.append(digits[value and 0x0f])
+        }
+        return out.toString()
+    }
+
+    /** System CA roots for Rust `TlsPolicy::CustomRoots`; user-installed CAs are excluded. */
+    fun certificates(): List<String> {
+        val store = runCatching { KeyStore.getInstance("AndroidCAStore") }.getOrNull() ?: return emptyList()
+        runCatching { store.load(null, null) }.onFailure { return emptyList() }
+        val aliases = runCatching { store.aliases() }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<String>()
+        while (aliases.hasMoreElements() && out.size < MAX_CERTIFICATES) {
+            val alias = aliases.nextElement() ?: continue
+            if (!alias.startsWith("system:")) continue
+            val certificate = runCatching { store.getCertificate(alias) as? X509Certificate }
+                .getOrNull() ?: continue
+            val encoded = runCatching { certificate.encoded }.getOrNull() ?: continue
+            if (encoded.isNotEmpty()) out.add(hex(encoded))
+        }
+        return out
+    }
+}
+
 object TdxEngine {
     private val lock = Any()
     private var handle: Long? = null
@@ -58,6 +92,9 @@ object TdxEngine {
         put("connect", true)
         put("dnsServers", buildJsonArray {
             appContext?.let { context -> AndroidDns.servers(context).forEach { add(JsonPrimitive(it)) } }
+        })
+        put("caCertificates", buildJsonArray {
+            AndroidRoots.certificates().forEach { add(JsonPrimitive(it)) }
         })
     }.toString()
 
