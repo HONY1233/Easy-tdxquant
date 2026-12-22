@@ -92,14 +92,14 @@ def test_pages_catalog_has_expected_public_interfaces() -> None:
     items = catalog["items"]
 
     assert catalog["schema_version"] == 16
-    assert len(items) == 124
+    assert len(items) == 125
     assert Counter(item["source"] for item in items) == {
         "7709": 26,
         "F10": 25,
         "Helper": 23,
         "EX": 12,
         "MAC": 24,
-        "MAC-EX": 14,
+        "MAC-EX": 15,
     }
     assert len({item["id"] for item in items}) == len(items)
 
@@ -206,7 +206,7 @@ def test_pages_catalog_has_six_flat_source_menus() -> None:
         "helpers": 23,
         "ex": 12,
         "mac": 24,
-        "macex": 14,
+        "macex": 15,
     }
     expected_counts = {"7709": 26, "7615": 25, "helpers": 23}
     assert all(layer["description"] for layer in ordered_layers)
@@ -279,7 +279,7 @@ def test_pages_catalog_has_complete_function_menus() -> None:
         "common": 7,
         "ex": 12,
         "mac": 24,
-        "macex": 14,
+        "macex": 15,
     }
     assert assigned["f10-stock-info"] == "f10"
     assert assigned["f10-limit-board-ladder"] == "f10"

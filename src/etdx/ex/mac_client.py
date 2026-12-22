@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from sys import modules as _MODULES
 from types import TracebackType
@@ -99,6 +100,10 @@ class MacExClient:
         load_native().extension_client_init(
             "mac_ex", self, (host, port, timeout, hosts), _MODULES[__name__]
         )
+
+    # 以下属性由原生扩展初始化；用于并发批量 K 线创建独立连接。
+    _port: int
+    _timeout: float
 
     @classmethod
     def from_best_host(
@@ -415,6 +420,70 @@ class MacExClient:
         return load_native().extension_single(
             self, "mac_ex", "bars", (market, code, period, start, count, adjust), None, _MODULES[__name__],
         )
+
+    def goods_kline_batch(
+        self,
+        items: Iterable[tuple[int, str]],
+        *,
+        period: Period = Period.DAILY,
+        start: int = 0,
+        count: int = 800,
+        adjust: Adjust = Adjust.NONE,
+        max_workers: int = 4,
+        hosts: list[str] | None = None,
+    ) -> dict[tuple[int, str], list[MacBar]]:
+        """并发批量获取扩展市场 K 线数据（多连接轮询多主机，显著降低串行 RTT 等待）。
+
+        每个工作线程持有独立客户端连接，并按轮转后的主机列表建立连接；
+        ``max_workers=1`` 或仅一个标的时复用当前客户端串行执行。
+        """
+
+        if max_workers < 1:
+            raise ValueError("max_workers must be >= 1")
+        targets = [(int(market), str(code)) for market, code in items]
+        if not targets:
+            return {}
+        if max_workers == 1 or len(targets) == 1:
+            return {
+                (market, code): self.goods_kline(
+                    market, code, period=period, start=start, count=count, adjust=adjust
+                )
+                for market, code in targets
+            }
+
+        worker_count = min(int(max_workers), len(targets))
+        host_pool = list(hosts) if hosts is not None else self._ordered_hosts()
+        if not host_pool:
+            host_pool = list(MAC_EX_HOSTS)
+        buckets: list[list[tuple[int, str]]] = [[] for _ in range(worker_count)]
+        for idx, target in enumerate(targets):
+            buckets[idx % worker_count].append(target)
+
+        def _run_bucket(
+            worker_idx: int, bucket: list[tuple[int, str]]
+        ) -> list[tuple[tuple[int, str], list[MacBar]]]:
+            rotated = host_pool[worker_idx % len(host_pool) :] + host_pool[: worker_idx % len(host_pool)]
+            out: list[tuple[tuple[int, str], list[MacBar]]] = []
+            with type(self)(
+                host=rotated[0],
+                port=self._port,
+                timeout=self._timeout,
+                hosts=rotated,
+            ) as client:
+                for market, code in bucket:
+                    bars = client.goods_kline(
+                        market, code, period=period, start=start, count=count, adjust=adjust
+                    )
+                    out.append(((market, code), bars))
+            return out
+
+        collected: dict[tuple[int, str], list[MacBar]] = {}
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            futures = [pool.submit(_run_bucket, idx, bucket) for idx, bucket in enumerate(buckets)]
+            for fut in futures:
+                for key, bars in fut.result():
+                    collected[key] = bars
+        return {key: collected[key] for key in targets}
 
     # ------------------------------------------------------------------ #
     # 分时

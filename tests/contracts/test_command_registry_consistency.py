@@ -426,7 +426,7 @@ def test_manifest_matches_authoritative_catalog_records() -> None:
     catalog = json.loads(text[text.index("{"):text.rfind(";")])
     expected = {item["id"]: item for item in catalog["items"]}
     records = {record["id"]: record for record in manifest["records"]}
-    assert len(expected) == 124 and set(records) == set(expected)
+    assert len(expected) == 125 and set(records) == set(expected)
     for item_id, item in expected.items():
         record = records[item_id]
         assert record["catalog_source"] == item["source"]
@@ -455,11 +455,11 @@ def test_python_module_coverage_accounts_for_every_current_module() -> None:
 
 def test_manifest_keeps_wire_registry_and_catalog_counts_distinct() -> None:
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    assert manifest["counts"] == {"wire_codes": 26, "python_registry_entries": 25, "catalog_capabilities": 124, "static_fixture_cases": 37}
+    assert manifest["counts"] == {"wire_codes": 26, "python_registry_entries": 25, "catalog_capabilities": 125, "static_fixture_cases": 37}
     records = manifest["records"]
     required = {"id", "source_files", "feature", "stage", "status", "fixtures", "compatibility", "wire_code"}
-    assert len(records) == 124 and all(required <= record.keys() for record in records)
-    assert len({record["id"] for record in records}) == 124
+    assert len(records) == 125 and all(required <= record.keys() for record in records)
+    assert len({record["id"] for record in records}) == 125
     assert any(record["wire_code"] == "0x0ffc" for record in records)
     assert any("category22" in record["compatibility"] for record in records)
 

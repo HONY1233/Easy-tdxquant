@@ -329,7 +329,7 @@ with MacClient() as client:
 
 ## MAC-EX `etdx.ex.MacExClient`
 
-[全部 13 个业务方法](extended/README.md#mac-ex7727) · [连接与主机](extended/macex-连接与主机.md)。
+[全部 14 个业务方法](extended/README.md#mac-ex7727) · [连接与主机](extended/macex-连接与主机.md)。
 
 ```python
 from etdx.ex import MacExClient
@@ -344,6 +344,7 @@ with MacExClient.from_best_host() as c:            # 走 MAC_EX_HOSTS，端口 7
 
     # K 线
     bars = c.goods_kline(33, "016947", period=Period.DAILY, count=100, adjust=Adjust.NONE)
+    batch = c.goods_kline_batch([(33, "016947"), (33, "000001")], count=100, max_workers=2)
 
     # 数量 / 商品列表 / 逐笔 / 分时
     n = c.goods_count(33)
@@ -358,6 +359,7 @@ with MacExClient.from_best_host() as c:            # 走 MAC_EX_HOSTS，端口 7
 | [`goods_quotes(stocks, fields=None)`](extended/macex-goods_quotes.md) | 批量报价/净值，`stocks` 为 `[(market, code)]` |
 | [`goods_quotes_list(market, start=0, count=100, sort_type=SortType.CODE, sort_order=SortOrder.NONE)`](extended/macex-goods_quotes_list.md) | 列表报价（最多 80 项；sort_type / sort_order 当前不生效） |
 | [`goods_kline(market, code, period=DAILY, start=0, count=800, adjust=NONE)`](extended/macex-goods_kline.md) | K 线（支持复权） |
+| [`goods_kline_batch(items, *, period=DAILY, start=0, count=800, adjust=NONE, max_workers=4, hosts=None)`](extended/macex-goods_kline_batch.md) | 并发批量 K 线（多连接轮询主机） |
 | [`goods_count(market=None)`](extended/macex-goods_count.md) | 数量；`market=None` 为全市场总数 |
 | [`goods_list(market, start=0, count=600)`](extended/macex-goods_list.md) | 商品列表（0x2562，返回空时自动退回元数据） |
 | [`goods_tick_chart(market, code, query_date=None)`](extended/macex-goods_tick_chart.md) | 分时 |

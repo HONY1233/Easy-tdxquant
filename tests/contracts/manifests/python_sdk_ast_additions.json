@@ -2,5 +2,85 @@
   "schema_version": 1,
   "source_revision": "53a2106fd7a1322d1163a481bbc528b92a7ea983",
   "review": "Re-frozen after the easy-tdxquant rename and duplicate-statistics fix; previously reviewed legacy additions are now part of the baseline. Future additive changes must be registered here.",
-  "modules": {}
+  "modules": {
+    "src/etdx/ex/mac_client.py": {
+      "imports": [
+        {
+          "source": "concurrent.futures",
+          "level": 0,
+          "name": "ThreadPoolExecutor",
+          "asname": null
+        }
+      ],
+      "methods": {
+        "MacExClient": [
+          {
+            "name": "goods_kline_batch",
+            "async": false,
+            "signature": "goods_kline_batch(self, items: Iterable[tuple[int, str]], *, period: Period=Period.DAILY, start: int=0, count: int=800, adjust: Adjust=Adjust.NONE, max_workers: int=4, hosts: list[str] | None=None) -> dict[tuple[int, str], list[MacBar]]",
+            "parameters": [
+              {
+                "name": "self",
+                "kind": "positional_or_keyword",
+                "annotation": null,
+                "has_default": false,
+                "default_expr": null
+              },
+              {
+                "name": "items",
+                "kind": "positional_or_keyword",
+                "annotation": "Iterable[tuple[int, str]]",
+                "has_default": false,
+                "default_expr": null
+              },
+              {
+                "name": "period",
+                "kind": "keyword_only",
+                "annotation": "Period",
+                "has_default": true,
+                "default_expr": "Period.DAILY"
+              },
+              {
+                "name": "start",
+                "kind": "keyword_only",
+                "annotation": "int",
+                "has_default": true,
+                "default_expr": "0"
+              },
+              {
+                "name": "count",
+                "kind": "keyword_only",
+                "annotation": "int",
+                "has_default": true,
+                "default_expr": "800"
+              },
+              {
+                "name": "adjust",
+                "kind": "keyword_only",
+                "annotation": "Adjust",
+                "has_default": true,
+                "default_expr": "Adjust.NONE"
+              },
+              {
+                "name": "max_workers",
+                "kind": "keyword_only",
+                "annotation": "int",
+                "has_default": true,
+                "default_expr": "4"
+              },
+              {
+                "name": "hosts",
+                "kind": "keyword_only",
+                "annotation": "list[str] | None",
+                "has_default": true,
+                "default_expr": "None"
+              }
+            ],
+            "returns": "dict[tuple[int, str], list[MacBar]]",
+            "decorators": []
+          }
+        ]
+      }
+    }
+  }
 }

@@ -4,7 +4,7 @@
   "counts": {
     "wire_codes": 26,
     "python_registry_entries": 25,
-    "catalog_capabilities": 124,
+    "catalog_capabilities": 125,
     "static_fixture_cases": 37
   },
   "consumer_sources": {
@@ -6743,6 +6743,28 @@
         "validation": "Authored source only. No compile/test/collection/consumer execution. Production login and optional-frame association remain separate evidence requirements.",
         "shared_source_hashes": "extension_source_inventory.shared_source_sha256"
       }
+    },
+    {
+      "id": "macex-goods-kline-batch",
+      "source_files": [
+        "docs/extended/macex-goods_kline_batch.md",
+        "src/etdx/ex/mac_client.py",
+        "tests/test_ex_mac.py"
+      ],
+      "feature": "mac_ex",
+      "stage": "P4",
+      "status": "planned",
+      "fixtures": [],
+      "compatibility": "Python-only multi-host batch helper over goods_kline; supplemental orchestration outside the authoritative Rust migration inventory.",
+      "wire_code": "0x122e / 7727",
+      "api": "MacExClient.goods_kline_batch(...)",
+      "kind": "同步客户端 / 协议接口",
+      "catalog_source": "MAC-EX",
+      "catalog_doc": "extended/macex-goods_kline_batch.md",
+      "catalog_protocol": "0x122E / 7727",
+      "rust_protocol_status": "none",
+      "public_sdk_status": "unimplemented",
+      "sdk_evidence": []
     }
   ],
   "catalog_source_path": "docs/assets/interface-catalog-data.js",

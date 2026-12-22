@@ -246,7 +246,8 @@ window.ETDX_CATALOG = {
           "macex-goods-transaction-all",
           "macex-macro-indicators",
           "macex-macro-quotes",
-          "macex-macro-kline"
+          "macex-macro-kline",
+          "macex-goods-kline-batch"
         ]
       }
     ]
@@ -2388,6 +2389,23 @@ window.ETDX_CATALOG = {
       "summary": "读取基金、外盘、期货等扩展品种的 K 线。",
       "return_model": "list[MacBar]",
       "doc": "extended/macex-goods_kline.md"
+    },
+    {
+      "id": "macex-goods-kline-batch",
+      "title": "MAC-EX 并发批量 K 线",
+      "source": "MAC-EX",
+      "category": "MAC-EX 基金与外盘",
+      "api": "MacExClient.goods_kline_batch(...)",
+      "aliases": [
+        "MacExClient",
+        "0x122E / ThreadPoolExecutor",
+        "goods_kline_batch"
+      ],
+      "protocol": "0x122E / 7727",
+      "kind": "同步客户端 / 协议接口",
+      "summary": "使用多连接并发批量获取扩展市场 K 线，并按主机池轮转连接。",
+      "return_model": "dict[tuple[int, str], list[MacBar]]",
+      "doc": "extended/macex-goods_kline_batch.md"
     },
     {
       "id": "macex-minute",

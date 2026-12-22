@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | HQ 唯一 wire command code | **26**；[request.rs](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/crates/etdx-protocol/src/request.rs) 的 `SUPPORTED_COMMAND_CODES: [u16; 26]`，包含 `0x0FFC` | Rust HQ 请求枚举支持的不同命令号 | 不等于分页、聚合、订阅、元数据和业务服务数量 |
 | Python 命令 registry | **25**；[registry.py](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/etdx/protocol/commands/registry.py) 的 `COMMANDS` | 按名称分派的传统 HQ 命令；没有注册 `0x0FFC` | 不包含通过其他适配路径访问的资金流，也不包含 HTTP F10、EX、MAC |
-| 展示目录的能力条目 | [interface-catalog-data.js](../assets/interface-catalog-data.js) 当前 **124 条**：7709=26、Helper=23、F10=25、EX=12、MAC=24、MAC-EX=14 | 面向用户的分组目录，含组合方法、别名、客户端管理、静态枚举 | 不等于唯一 wire code；一个命令可供多条能力使用，一条能力也可发多个命令 |
+| 展示目录的能力条目 | [interface-catalog-data.js](../assets/interface-catalog-data.js) 当前 **125 条**：7709=26、Helper=23、F10=25、EX=12、MAC=24、MAC-EX=15 | 面向用户的分组目录，含组合方法、别名、客户端管理、静态枚举 | 不等于唯一 wire code；一个命令可供多条能力使用，一条能力也可发多个命令 |
 | 目录中的 release 元数据 | 同一文件 `release.native_commands=25`，但 7709 分组描述和条目数为26 | 暴露历史计数口径差异 | 不应从该数值推断 Rust 实际缺少第26个命令 |
 | 历史资金流 category 22 | [response.rs](https://github.com/HONY1233/Easy-tdxquant/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/crates/etdx-protocol/src/response.rs) 在 `Klines` 分支按 period raw=22 解析 `HistoryFundFlow` | `0x052D` 的一种请求/响应变体 | **不是第27个 wire code**；也不是当前 `MoneyFlowApi.history()` 的公开数据源 |
 
@@ -224,7 +224,7 @@ Rust已有wire结构不等于已经具备Python全部便捷属性。迁移时检
 | C06 市场统计按位置取源 | `helpers/market.py:68`按quotes[0..2]取不同伪指数 | Rust按identity匹配，缺`sh880001`不把`sh880006`错当市值；Python原projection保留；见COMP-027与`sdk/policy/legacy_boundaries.json` |
 | C07 离线注释与行为 | financial ZIP多不同名DAT实际取首个；unknown证券系数fallback；writer实为append | Rust无selector时多DAT报歧义、未知系数保留fallback provenance、writer语义独立明确；Python旧选择/append保持；见COMP-042与`sdk/policy/legacy_boundaries.json` |
 | C08 Rust总预算与Python既有分层预算 | Python逐请求计时，startup/预取边界、缺项恢复、资金流探测、分页与runtime重试各有独立限制 | Rust公共profile使用总deadline和共享尝试预算；Python原8秒per-request、`max_pages=None`、32次恢复等保持；COMP-006–011与`sdk/policy/legacy_boundaries.json`分别记录 |
-| C09 目录/契约与实际测试不完全一致 | 26wire/25registry/124目录；unified_test旧`all_22_commands` nodeid；dataclass清单无消费者 | 本矩阵以源码和行为测试为准；P0更新运行入口及能力清单验证，P5不能凭静态字符串检查声称全部完成 |
+| C09 目录/契约与实际测试不完全一致 | 26wire/25registry/125目录；unified_test旧`all_22_commands` nodeid；dataclass清单无消费者 | 本矩阵以源码和行为测试为准；P0更新运行入口及能力清单验证，P5不能凭静态字符串检查声称全部完成 |
 
 T03策略样本位置：`tests/fixtures/sdk/policy/price_limits.json`、`normalization.json`、`units.json`、`dates.json`冻结公共数据语义；`legacy_boundaries.json`冻结today bulk、多个DAT、市场统计缺项、失败缓存、`max_pages=None`及Rust/Python期限差异。expected是来源审阅后的兼容/设计契约，不冒充线上抓包或监管规则证据。契约测试源码为`tests/contracts/test_sdk_policy_fixtures.py`；按总体验收约束，T01–T30实现完成前不执行。
 

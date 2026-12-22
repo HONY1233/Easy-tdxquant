@@ -17,7 +17,7 @@ Python 绑定经隐藏的 `__python_compat` 桥接同一算法，保留 `PythonL
 | F10 | 157 个 `F10Client` public 方法全部列于第 2 节；其中 156 个可能联网，`news_channels` 纯本地 | 4 个模块辅助函数、13 个模型及 news 枚举/常量 | `f10`；内部 JSON 库不强制公共 `serde` |
 | EX | 11 个业务方法全部列于第 3 节 | 8 个管理/属性、3 个导出配置函数；底层命令只进入受控 advanced 面 | `ex`，与 HQ 独立 |
 | MAC | 23 个业务方法全部列于第 4 节 | 8 个管理/属性、3 个赋值别名、11 个模块辅助函数 | `mac`，隐含 `ex` |
-| MAC-EX | 13 个业务方法全部列于第 5 节 | 6 个管理方法；MAC 命令和模型单一实现 | `mac`，隐含 `ex` |
+| MAC-EX | 14 个业务方法全部列于第 5 节（`goods_kline_batch` 为 Python 多连接编排，Rust 首版未纳入） | 6 个管理方法；MAC 命令和模型单一实现 | `mac`，隐含 `ex` |
 | offline | `offline.__all__` 共 46 项：38 个函数全部列于第 6 节，8 个模型 | ZIP 选取 helper 纳入新受控 archive API | `offline`；包括 EX 本地日线，不要求网络 `ex` |
 | financial | 4 个网络/构造函数全部列于第 7 节 | 复用 offline 的列表、DAT、ZIP 解析 | `offline`，网络依赖默认 HQ 资源服务 |
 
@@ -872,6 +872,7 @@ MAC-EX是独立profile/owner：每个新连接做MAC-EX login，成功才Ready�
 | goods_quotes | `quotes -> Vec<mac::Quote>` | ids:Vec<ExInstrumentId>1..80、fields七字段 |
 | goods_quotes_list | `quote_list -> PageResult<mac::Quote>` | market,start=0,count=100；SourceOrder为默认，实际最多80；另显式sort只能支持已实现的本地完整排序，不能承诺远端排序 |
 | goods_kline | `bars -> Vec<mac::Bar>` | id、period=Daily,start=0,count=800,adjust=None；当前一次wire与MAC自动700分页不是同义，Rust需明确collect分块策略 |
+| goods_kline_batch | 未纳入首版 Rust 迁移（Python 多连接编排） | items、period=Daily,start=0,count=800,adjust=None,max_workers=4,hosts=None；复用goods_kline并发并按主机轮转 |
 | goods_tick_chart | `tick_chart -> mac::TickChart` | id、date:Option<TradingDate>=None |
 | goods_chart_sampling | `chart_sampling -> Vec<WireFloat>` | id |
 | goods_transaction | `transactions -> PageResult<mac::Transaction>` | id、date=None,start=0,count=2000 |
