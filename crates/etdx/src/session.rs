@@ -453,6 +453,7 @@ impl SessionOwner {
     /// reject every future admission. Deferred finalization is performed by
     /// the final SessionOperation, so reentrant Python close never waits on
     /// its own active operation. No external callback is called under a lock.
+    #[allow(dead_code)] // Used by the ex/Python compatibility bridge.
     pub(crate) fn retire_external(self: &Arc<Self>) -> Result<()> {
         let finish = {
             let mut state = self.lock_state()?;
@@ -822,6 +823,7 @@ fn register_engine_locked(state: &mut SessionState, engine: Engine) {
 #[derive(Debug)]
 pub(crate) struct SessionOperation {
     owner: Arc<SessionOwner>,
+    #[allow(dead_code)] // Used by the ex/Python compatibility bridge and cancellation tests.
     cancellation: Arc<OperationCancellation>,
 }
 
@@ -944,6 +946,7 @@ impl OperationCancellation {
 }
 
 impl SessionOperation {
+    #[allow(dead_code)] // Used by the ex/Python compatibility bridge and cancellation tests.
     pub(crate) fn is_cancelled(&self) -> bool {
         self.cancellation.cancelled.load(Ordering::Acquire)
     }

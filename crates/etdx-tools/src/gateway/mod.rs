@@ -21,7 +21,7 @@ mod tests {
             Some(methods) => methods,
             None => panic!("methods must be an array"),
         };
-        assert_eq!(methods.len(), 276);
+        assert_eq!(methods.len(), 305);
         assert!(methods.iter().any(|method| method == "news.cls_telegraph"));
         assert!(methods
             .iter()
@@ -30,6 +30,19 @@ mod tests {
         assert!(methods
             .iter()
             .any(|method| method == "news.sina_diagnostics"));
+        assert!(methods.iter().any(|method| method == "market.emotion"));
+        assert!(methods.iter().any(|method| method == "market.sector_heat"));
+        assert!(methods.iter().any(|method| method == "market.emotion_kph"));
+        assert!(methods.iter().any(|method| method == "market.cls_wind"));
+        assert!(methods.iter().any(|method| method == "market.em_changes"));
+        assert!(methods
+            .iter()
+            .any(|method| method == "market.em_index_quotes"));
+        assert!(methods.iter().any(|method| method == "market.em_sectors"));
+        assert!(methods
+            .iter()
+            .any(|method| method == "market.cls_stock_kline"));
+        assert!(methods.iter().any(|method| method == "market.wencai_query"));
         assert_eq!(
             payload["websocket_only"],
             json!(["quotes.subscribe", "quotes.unsubscribe"])

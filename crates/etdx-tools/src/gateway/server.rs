@@ -4,6 +4,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use etdx::market::MarketClient;
 use etdx::news::{ClsClient, SinaClient};
 use etdx::TdxClient;
 use serde_json::{json, Value};
@@ -23,6 +24,7 @@ struct App {
     collections: rpc::CollectionCache,
     cls: Option<ClsClient>,
     sina: Option<SinaClient>,
+    market: Option<MarketClient>,
     shutdown: watch::Receiver<bool>,
     subscriptions: ws::Subscriptions,
     /// Ceiling on live subscriptions, counted in connection groups (one group
@@ -53,6 +55,7 @@ impl GatewayHandle {
                 collections: rpc::CollectionCache::default(),
                 cls: ClsClient::builder().build().ok(),
                 sina: SinaClient::builder().build().ok(),
+                market: MarketClient::builder().build().ok(),
                 shutdown: receiver,
                 subscriptions: ws::Subscriptions::default(),
                 max_subscription_groups: usize::MAX,
@@ -81,6 +84,12 @@ impl GatewayHandle {
     /// Replace the default Sina 7×24 live-feed client.
     pub fn with_sina_client(mut self, sina: SinaClient) -> Self {
         self.app.sina = Some(sina);
+        self
+    }
+
+    /// Replace the default public market-radar client.
+    pub fn with_market_client(mut self, market: MarketClient) -> Self {
+        self.app.market = Some(market);
         self
     }
 
@@ -147,13 +156,15 @@ impl GatewayHandle {
         let collections = self.app.collections.clone();
         let cls = self.app.cls.clone();
         let sina = self.app.sina.clone();
+        let market = self.app.market.clone();
         let method = method.to_owned();
         tokio::task::spawn_blocking(move || {
-            rpc::call_with_cache_and_clients(
+            rpc::call_with_cache_and_public_clients(
                 &client,
                 &collections,
                 cls.as_ref(),
                 sina.as_ref(),
+                market.as_ref(),
                 &method,
                 params,
             )
@@ -241,12 +252,14 @@ async fn dispatch(app: App, body: Value, peer: Option<&ws::Peer>) -> (StatusCode
             _ => {
                 let cls = app.cls.clone();
                 let sina = app.sina.clone();
+                let market = app.market.clone();
                 tokio::task::spawn_blocking(move || {
-                    rpc::call_with_cache_and_clients(
+                    rpc::call_with_cache_and_public_clients(
                         &app.client,
                         &app.collections,
                         cls.as_ref(),
                         sina.as_ref(),
+                        market.as_ref(),
                         &method,
                         params,
                     )

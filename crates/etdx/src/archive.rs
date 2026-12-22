@@ -35,6 +35,7 @@ impl ArchiveLimits {
         }
     }
 
+    #[allow(dead_code)] // Used by the offline financial reader and stats source tests.
     pub(crate) const fn financial() -> Self {
         Self {
             compressed: 64 * MIB,
@@ -47,6 +48,7 @@ impl ArchiveLimits {
 
     /// Caller limits may only narrow the fixed financial bounds. The selected
     /// DAT bound is independent of the aggregate/all-member expansion bound.
+    #[allow(dead_code)] // Used by the offline financial reader.
     pub(crate) fn financial_with_limits(
         compressed: u64,
         entries: u32,
@@ -89,14 +91,18 @@ pub(crate) struct ArchiveMember {
 pub(crate) struct ArchiveEntryMetadata<'a> {
     pub name: &'a [u8],
     pub index: usize,
+    #[allow(dead_code)] // Read by the offline financial reader.
     pub is_directory: bool,
 }
 
 #[derive(Debug)]
 pub(crate) struct SelectedArchiveMember {
     pub member: ArchiveMember,
+    #[allow(dead_code)] // Read by the offline financial reader.
     pub index: usize,
+    #[allow(dead_code)] // Read by the offline financial reader.
     pub declared_size: u64,
+    #[allow(dead_code)] // Read by the offline financial reader.
     pub actual_size: u64,
 }
 

@@ -214,6 +214,57 @@ const SPECS: &[Spec] = &[
         restart_required: true,
     },
     Spec {
+        key: "market.min_interval_ms",
+        kind: Kind::Int {
+            min: 800,
+            max: 60_000,
+        },
+        default: "1200",
+        restart_required: true,
+    },
+    Spec {
+        key: "market.jitter_percent",
+        kind: Kind::Int { min: 0, max: 50 },
+        default: "15",
+        restart_required: true,
+    },
+    Spec {
+        key: "market.max_retries",
+        kind: Kind::Int { min: 0, max: 5 },
+        default: "2",
+        restart_required: true,
+    },
+    Spec {
+        key: "market.retry_base_delay_ms",
+        kind: Kind::Int {
+            min: 100,
+            max: 60_000,
+        },
+        default: "2000",
+        restart_required: true,
+    },
+    Spec {
+        key: "market.cooldown_seconds",
+        kind: Kind::Int { min: 30, max: 7200 },
+        default: "900",
+        restart_required: true,
+    },
+    Spec {
+        key: "market.timeout_ms",
+        kind: Kind::Int {
+            min: 1_000,
+            max: 60_000,
+        },
+        default: "8000",
+        restart_required: true,
+    },
+    Spec {
+        key: "market.proxy",
+        kind: Kind::Text { max_len: 512 },
+        default: "",
+        restart_required: true,
+    },
+    Spec {
         key: "decision.brief.post_close_enabled",
         kind: Kind::Bool,
         default: "false",
@@ -499,7 +550,7 @@ async fn update(
             None => errors.push((key.clone(), "未知的设置项".to_string())),
             Some(entry) => match normalize(entry, value) {
                 Ok(text) => {
-                    if (key == "news.cls.proxy" || key == "news.sina.proxy") && !text.is_empty() {
+                    if key.ends_with(".proxy") && !text.is_empty() {
                         if let Err(error) = etdx::f10::ProxyUrl::new(&text) {
                             errors.push((key.clone(), format!("代理地址无效：{error}")));
                             continue;
@@ -618,7 +669,7 @@ mod tests {
             Some("dark")
         );
         assert!(normalized("ui.theme", json!("blue")).is_err());
-        for key in ["news.cls.proxy", "news.sina.proxy"] {
+        for key in ["news.cls.proxy", "news.sina.proxy", "market.proxy"] {
             assert_eq!(
                 normalized(key, json!("  http://127.0.0.1:7890  "))
                     .ok()

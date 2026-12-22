@@ -685,6 +685,115 @@ export function SettingsView() {
             </div>
           )}
         </Panel>
+        <Panel title="市场雷达" hint="情绪/板块/涨跌停池/人气榜/开盘啦/财联社风口/东财异动共用同一限流器，修改后需重启控制台生效">
+          {!snapshot ? (
+            <Skeleton className="h-24 w-full" />
+          ) : (
+            <div>
+              <ClsNumberRow
+                label="市场雷达请求最小间隔"
+                hint="财联社、东方财富、同花顺共用；相邻请求至少间隔，抖动只会在此基础上增加"
+                value={Number(settingValue(snapshot, "market.min_interval_ms") ?? 1200)}
+                disabled={update.isPending}
+                options={[
+                  { value: 800, label: "0.8 秒" },
+                  { value: 1000, label: "1.0 秒" },
+                  { value: 1200, label: "1.2 秒（推荐）" },
+                  { value: 1500, label: "1.5 秒" },
+                  { value: 2000, label: "2.0 秒" },
+                  { value: 3000, label: "3.0 秒" },
+                ]}
+                onPick={(value) =>
+                  saveSetting("market.min_interval_ms", value, "市场雷达请求间隔")
+                }
+              />
+              <ClsNumberRow
+                label="市场雷达随机抖动"
+                hint="在最小间隔上增加 0–N% 的随机延迟，避免固定节奏"
+                value={Number(settingValue(snapshot, "market.jitter_percent") ?? 15)}
+                disabled={update.isPending}
+                options={[
+                  { value: 0, label: "关闭" },
+                  { value: 10, label: "10%" },
+                  { value: 15, label: "15%（推荐）" },
+                  { value: 25, label: "25%" },
+                ]}
+                onPick={(value) =>
+                  saveSetting("market.jitter_percent", value, "市场雷达请求抖动")
+                }
+              />
+              <ClsNumberRow
+                label="市场雷达失败重试次数"
+                hint="仅对超时、连接失败和 5xx 重试；429/403 直接进入冷却"
+                value={Number(settingValue(snapshot, "market.max_retries") ?? 2)}
+                disabled={update.isPending}
+                options={[
+                  { value: 0, label: "不重试" },
+                  { value: 1, label: "1 次" },
+                  { value: 2, label: "2 次（推荐）" },
+                  { value: 3, label: "3 次" },
+                ]}
+                onPick={(value) =>
+                  saveSetting("market.max_retries", value, "市场雷达重试次数")
+                }
+              />
+              <ClsNumberRow
+                label="市场雷达重试基础延迟"
+                hint="第 N 次重试等待基础延迟 × 2^N，并叠加限流间隔"
+                value={Number(settingValue(snapshot, "market.retry_base_delay_ms") ?? 2000)}
+                disabled={update.isPending}
+                options={[
+                  { value: 500, label: "0.5 秒" },
+                  { value: 1000, label: "1.0 秒" },
+                  { value: 2000, label: "2.0 秒（推荐）" },
+                  { value: 4000, label: "4.0 秒" },
+                ]}
+                onPick={(value) =>
+                  saveSetting("market.retry_base_delay_ms", value, "市场雷达重试延迟")
+                }
+              />
+              <ClsNumberRow
+                label="市场雷达错误冷却时间"
+                hint="403、429 或重试耗尽后，该时间内不再请求"
+                value={Number(settingValue(snapshot, "market.cooldown_seconds") ?? 900)}
+                disabled={update.isPending}
+                options={[
+                  { value: 300, label: "5 分钟" },
+                  { value: 600, label: "10 分钟" },
+                  { value: 900, label: "15 分钟（推荐）" },
+                  { value: 1800, label: "30 分钟" },
+                ]}
+                onPick={(value) =>
+                  saveSetting("market.cooldown_seconds", value, "市场雷达冷却时间")
+                }
+              />
+              <ClsNumberRow
+                label="市场雷达请求超时"
+                hint="单次请求的连接与读取总超时；超时后按重试策略处理"
+                value={Number(settingValue(snapshot, "market.timeout_ms") ?? 8000)}
+                disabled={update.isPending}
+                options={[
+                  { value: 3000, label: "3 秒" },
+                  { value: 5000, label: "5 秒" },
+                  { value: 8000, label: "8 秒（推荐）" },
+                  { value: 15000, label: "15 秒" },
+                  { value: 30000, label: "30 秒" },
+                ]}
+                onPick={(value) =>
+                  saveSetting("market.timeout_ms", value, "市场雷达请求超时")
+                }
+              />
+              <ClsTextRow
+                label="市场雷达 HTTP 代理"
+                hint="可选，如 http://127.0.0.1:7890；留空直连，保存后重启控制台生效"
+                value={String(settingValue(snapshot, "market.proxy") ?? "")}
+                placeholder="留空直连"
+                disabled={update.isPending}
+                onSave={(value) => saveSetting("market.proxy", value, "市场雷达代理地址")}
+              />
+            </div>
+          )}
+        </Panel>
       </div>
 
       <Panel

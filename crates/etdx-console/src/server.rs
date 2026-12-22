@@ -242,6 +242,8 @@ pub struct ConsoleState {
     news_cls: etdx::news::ClsClient,
     /// Serializes media cache misses so concurrent cards share one fetch.
     news_media_lock: tokio::sync::Mutex<()>,
+    /// Short-lived cache for public market-radar API responses.
+    market_cache: crate::api_market::MarketCache,
 }
 
 /// Table counters are full scans; the console polls the overview every 15 s.
@@ -330,6 +332,7 @@ impl ConsoleState {
             boards: crate::api_boards::BoardService::new(),
             news_cls,
             news_media_lock: tokio::sync::Mutex::new(()),
+            market_cache: crate::api_market::MarketCache::new(),
         }
     }
 
@@ -464,6 +467,10 @@ impl ConsoleState {
         &self.news_media_lock
     }
 
+    pub(crate) fn market_cache(&self) -> &crate::api_market::MarketCache {
+        &self.market_cache
+    }
+
     /// Live-quote router, or `None` when no sockets were reserved for it.
     ///
     /// Absent by default: enabling push changes what the process does with the
@@ -563,6 +570,7 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
         .merge(mcp)
         .merge(crate::api_monitor::routes())
         .merge(crate::api_ops::routes())
+        .merge(crate::api_market::routes())
         .merge(crate::news_media::routes())
         .merge(crate::api_egress::routes())
         .merge(crate::api_presets::routes())
@@ -747,6 +755,36 @@ pub(crate) fn test_console_state(store: Arc<Store>) -> Arc<ConsoleState> {
     Arc::new(ConsoleState::new(
         store,
         GatewayHandle::new(client),
+        egress,
+        RuntimeInfo {
+            pool_size: 1,
+            stream_conns: 0,
+            port: 8787,
+            remote_bind: false,
+            token: None,
+            restart: None,
+        },
+        cls,
+    ))
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+pub(crate) fn test_console_state_with_market(
+    store: Arc<Store>,
+    market: etdx::market::MarketClient,
+) -> Arc<ConsoleState> {
+    let client = TdxClient::builder()
+        .pool_size(1)
+        .build()
+        .expect("tdx client");
+    let cls = etdx::news::ClsClient::builder()
+        .build()
+        .expect("cls client");
+    let egress = Egress::from_store(&store);
+    Arc::new(ConsoleState::new(
+        store,
+        GatewayHandle::new(client).with_market_client(market),
         egress,
         RuntimeInfo {
             pool_size: 1,
@@ -955,6 +993,22 @@ fn sina_client_from_store(store: &Store) -> Result<etdx::news::SinaClient, Conso
         .map_err(ConsoleError::Client)
 }
 
+fn market_client_from_store(store: &Store) -> Result<etdx::market::MarketClient, ConsoleError> {
+    let settings = news_rate_settings(store, "market")?;
+    etdx::market::MarketClient::builder()
+        .with_min_interval(Duration::from_millis(u64::from(settings.min_interval_ms)))
+        .with_jitter_percent(settings.jitter_percent)
+        .with_max_retries(settings.max_retries)
+        .with_retry_base_delay(Duration::from_millis(u64::from(
+            settings.retry_base_delay_ms,
+        )))
+        .with_cooldown(Duration::from_secs(u64::from(settings.cooldown_seconds)))
+        .with_timeout(Duration::from_millis(u64::from(settings.timeout_ms)))
+        .with_proxy(settings.proxy)
+        .build()
+        .map_err(ConsoleError::Client)
+}
+
 pub async fn run(config: ConsoleConfig) -> Result<Served, ConsoleError> {
     let store = Arc::new(Store::open(&config.db_path)?);
     // Seed the block only when it is missing or unusable. A valid stored port
@@ -992,6 +1046,7 @@ pub async fn run(config: ConsoleConfig) -> Result<Served, ConsoleError> {
     };
     let cls = cls_client_from_store(&store)?;
     let sina = sina_client_from_store(&store)?;
+    let market = market_client_from_store(&store)?;
     let media_cls = cls.clone();
     let state = Arc::new(ConsoleState::new(
         store,
@@ -1002,7 +1057,8 @@ pub async fn run(config: ConsoleConfig) -> Result<Served, ConsoleError> {
         GatewayHandle::new(client)
             .with_subscription_groups(config.stream_conns)
             .with_cls_client(cls)
-            .with_sina_client(sina),
+            .with_sina_client(sina)
+            .with_market_client(market),
         egress,
         RuntimeInfo {
             pool_size: config.pool_size,
