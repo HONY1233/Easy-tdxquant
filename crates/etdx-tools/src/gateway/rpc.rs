@@ -1,4 +1,5 @@
 use axum::http::StatusCode;
+use etdx::market::MarketClient;
 use etdx::news::{ClsClient, SinaClient};
 use etdx::{ErrorKind, HqMarket, SecurityId, TdxClient, TradingDate};
 use serde::de::DeserializeOwned;
@@ -12,6 +13,8 @@ mod finance;
 mod helpers;
 #[path = "hq.rs"]
 mod hq;
+#[path = "market.rs"]
+mod market;
 #[path = "news.rs"]
 mod news;
 #[path = "quote.rs"]
@@ -123,6 +126,7 @@ pub fn methods() -> Vec<String> {
         .map(|method| (*method).to_owned())
         .chain(f10::methods().map(|name| format!("f10.{name}")))
         .chain(news::methods().map(|name| format!("news.{name}")))
+        .chain(market::methods().map(|name| format!("market.{name}")))
         .collect::<Vec<_>>();
     methods.push("quotes.subscribe".to_owned());
     methods.sort_unstable();
@@ -163,11 +167,27 @@ pub fn call_with_cache_and_clients(
     method: &str,
     params: Value,
 ) -> Result<Value> {
+    call_with_cache_and_public_clients(client, collections, cls, sina, None, method, params)
+}
+
+/// Shared dispatcher with optional public-news and market-radar clients.
+pub fn call_with_cache_and_public_clients(
+    client: &TdxClient,
+    collections: &CollectionCache,
+    cls: Option<&ClsClient>,
+    sina: Option<&SinaClient>,
+    market: Option<&MarketClient>,
+    method: &str,
+    params: Value,
+) -> Result<Value> {
     if let Some(name) = method.strip_prefix("f10.") {
         return f10::call(client, name, params);
     }
     if let Some(name) = method.strip_prefix("news.") {
         return news::call(cls, sina, name, params);
+    }
+    if let Some(name) = method.strip_prefix("market.") {
+        return market::call(market, name, params);
     }
     if matches!(method, "quotes.subscribe" | "quotes.subscribe_hq") {
         let _ = Arguments::bind(

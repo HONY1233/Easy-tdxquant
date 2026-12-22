@@ -368,21 +368,58 @@ impl F10Client {
     /// Crate-internal GET transport used by sibling HTTP APIs (for example
     /// Cailianshe telegraphs) which reuse F10 TLS, DNS, proxy and timeout policy.
     pub(crate) fn get_bytes(&self, url: Url, options: &OperationOptions) -> Result<Vec<u8>> {
+        self.http_bytes(url, None, options)
+    }
+
+    /// Crate-internal POST transport for public form-encoded APIs. The caller
+    /// supplies the complete body and configures `Content-Type` on the client.
+    pub(crate) fn post_bytes(
+        &self,
+        url: Url,
+        body: Vec<u8>,
+        options: &OperationOptions,
+    ) -> Result<Vec<u8>> {
+        self.http_bytes(url, Some(body), options)
+    }
+
+    fn http_bytes(
+        &self,
+        url: Url,
+        body: Option<Vec<u8>>,
+        options: &OperationOptions,
+    ) -> Result<Vec<u8>> {
         use crate::operation::ChildPurpose;
-        let context = self.context(Instant::now(), "http.get", options)?;
+        let context = self.context(
+            Instant::now(),
+            if body.is_some() {
+                "http.post"
+            } else {
+                "http.get"
+            },
+            options,
+        )?;
         let result = (|| {
             context.check_boundary(crate::TimeoutPhase::Send)?;
             let slot = self.inner.gate.acquire(&context)?;
             let authorization = context
                 .begin_child(ChildPurpose::Required, None)?
                 .into_transport_authorization();
-            let reply = super::worker::Job::execute(
-                self.inner.config.clone(),
-                super::worker::Work::Get {
+            let work = match body {
+                Some(body) => super::worker::Work::Post {
+                    url,
+                    body: bytes::Bytes::from(body),
+                    retain_payload: false,
+                    retain_wire: false,
+                },
+                None => super::worker::Work::Get {
                     url,
                     retain_payload: false,
                     retain_wire: false,
                 },
+            };
+            let reply = super::worker::Job::execute(
+                self.inner.config.clone(),
+                work,
                 authorization,
                 &context,
                 slot,

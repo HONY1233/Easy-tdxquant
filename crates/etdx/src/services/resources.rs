@@ -75,6 +75,7 @@ impl ResourceService {
         }
     }
 
+    #[allow(dead_code)] // Used by the offline financial reader.
     pub(crate) fn begin_context(
         &self,
         entry: Instant,

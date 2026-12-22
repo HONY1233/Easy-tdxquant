@@ -178,7 +178,7 @@ pub struct ClsClient {
 /// client. Reserving the next slot under the lock keeps concurrent callers
 /// staggered while sleeping without holding the lock.
 #[derive(Debug)]
-struct RateLimiter {
+pub(crate) struct RateLimiter {
     min_interval: Duration,
     jitter_percent: u8,
     state: Mutex<RateLimitState>,
@@ -191,7 +191,7 @@ struct RateLimitState {
 }
 
 impl RateLimiter {
-    fn new(min_interval: Duration, jitter_percent: u8) -> Self {
+    pub(crate) fn new(min_interval: Duration, jitter_percent: u8) -> Self {
         let seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_nanos() as u64)
@@ -207,7 +207,7 @@ impl RateLimiter {
         }
     }
 
-    fn wait(&self) -> Result<()> {
+    pub(crate) fn wait(&self) -> Result<()> {
         let now = Instant::now();
         let scheduled = {
             let mut state = self.rate_limit_lock()?;
@@ -218,7 +218,7 @@ impl RateLimiter {
             };
             let interval = self.next_interval(&mut state.rng);
             state.next_allowed = scheduled.checked_add(interval).ok_or_else(|| {
-                invalid("Cailianshe rate limit interval overflows the monotonic clock")
+                invalid("public API rate limit interval overflows the monotonic clock")
             })?;
             scheduled
         };
@@ -255,7 +255,7 @@ impl RateLimiter {
         self.state.lock().map_err(|_| {
             Error::new(
                 ErrorKind::Internal,
-                "Cailianshe rate limit lock is poisoned",
+                "public API rate limit lock is poisoned",
             )
         })
     }
@@ -783,7 +783,7 @@ fn validate_query(query: &ClsTelegraphQuery) -> Result<()> {
 
 /// Compute the web API signature: lowercase hex MD5 of the lowercase hex SHA1
 /// of the raw, key-sorted `key=value` pairs joined with `&` (without `sign`).
-fn sign_params(params: &[(String, String)]) -> String {
+pub(crate) fn sign_params(params: &[(String, String)]) -> String {
     let mut ordered = params.to_vec();
     ordered.sort_by(|left, right| left.0.cmp(&right.0));
     let raw = ordered

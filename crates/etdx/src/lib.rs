@@ -67,7 +67,8 @@
 //! | `f10` | TQLEX HTTP client, lossless tables, named endpoints and F10 helpers |
 //! | `ex` | EX transport, configuration, queries and responses |
 //! | `mac` | MAC and MAC-EX, also enabling `ex` |
-//! | `news` | Cailianshe 7×24 telegraph client, also enabling `f10` |
+//! | `news` | Cailianshe/Sina 7×24 public news clients, also enabling `f10` |
+//! | `market` | Public market sentiment/sector/limit-pool/hot-rank clients, also enabling `news` |
 //! | `full` | All selections above |
 //!
 //! There is no public async feature. Internal Tokio runtimes implement the
@@ -153,6 +154,8 @@ pub mod f10;
 pub mod financial;
 #[cfg(feature = "mac")]
 pub mod mac;
+#[cfg(feature = "market")]
+pub mod market;
 mod metadata;
 #[cfg(feature = "news")]
 pub mod news;

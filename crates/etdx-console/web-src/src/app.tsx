@@ -11,6 +11,7 @@ import { OverviewView } from "@/views/overview";
 import { CollectView } from "@/views/collect";
 import { DataView } from "@/views/data";
 import { DecisionView } from "@/views/decision";
+import { MarketView } from "@/views/market";
 import { TelegraphView } from "@/views/telegraph";
 import { EgressView } from "@/views/egress";
 import { McpView } from "@/views/mcp";
@@ -26,21 +27,22 @@ import { SqlConsole } from "@/views/sql-console";
 const NAV = [
   { path: "/overview", label: "首页", code: "01" },
   { path: "/decision", label: "决策", code: "02" },
-  { path: "/telegraph", label: "电报", code: "03" },
-  { path: "/collect", label: "采集", code: "04" },
-  { path: "/egress", label: "接出", code: "05" },
-  { path: "/data", label: "我的数据", code: "06" },
-  { path: "/settings", label: "设置", code: "07" },
+  { path: "/market", label: "市场雷达", code: "03" },
+  { path: "/telegraph", label: "电报", code: "04" },
+  { path: "/collect", label: "采集", code: "05" },
+  { path: "/egress", label: "接出", code: "06" },
+  { path: "/data", label: "我的数据", code: "07" },
+  { path: "/settings", label: "设置", code: "08" },
 ];
 
 const ADVANCED_NAV = [
-  { path: "/quotes", label: "行情大屏", code: "08" },
-  { path: "/mcp", label: "MCP", code: "09" },
-  { path: "/ops", label: "运维与日志", code: "10" },
-  { path: "/audit", label: "操作审计", code: "11" },
-  { path: "/catalog", label: "接口目录", code: "12" },
-  { path: "/rpc", label: "RPC 控制台", code: "13" },
-  { path: "/sql", label: "SQL 查询", code: "14" },
+  { path: "/quotes", label: "行情大屏", code: "09" },
+  { path: "/mcp", label: "MCP", code: "10" },
+  { path: "/ops", label: "运维与日志", code: "11" },
+  { path: "/audit", label: "操作审计", code: "12" },
+  { path: "/catalog", label: "接口目录", code: "13" },
+  { path: "/rpc", label: "RPC 控制台", code: "14" },
+  { path: "/sql", label: "SQL 查询", code: "15" },
 ];
 
 // 控制台只监听本机回环，无登录体系；打开即用。
@@ -93,6 +95,7 @@ export function App() {
           <Routes>
             <Route path="/overview" element={<OverviewView />} />
             <Route path="/decision" element={<DecisionView />} />
+            <Route path="/market" element={<MarketView />} />
             <Route path="/telegraph" element={<TelegraphView />} />
             <Route path="/collect" element={<CollectView />} />
             <Route path="/egress" element={<EgressView />} />

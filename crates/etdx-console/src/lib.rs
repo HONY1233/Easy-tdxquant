@@ -18,6 +18,7 @@ pub mod api_export;
 pub mod api_facts;
 pub mod api_layer_facts;
 pub mod api_layer_rules;
+pub mod api_market;
 pub mod api_monitor;
 pub mod api_ops;
 pub mod api_paper;

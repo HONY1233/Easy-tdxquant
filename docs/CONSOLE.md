@@ -11,7 +11,7 @@
 - **数据浏览**：查看原始载荷、K 线、快照、新闻，并导出 CSV。
 - **决策台（P0 规则 + P1 本地研判 + P2 回放/简报 + P3 本地问答/提醒/纸面组合 + T1 网关汇总/自动调度/历史回填/本地导入）**：从 `market_daily_fact` 与指数日线计算确定性规则结果（相位/方向/象限/否决/硬门/允许动作），并提供本地离线研判、回放、简报、受限只读问答、本地规则事件提醒、纸面仓位对照、收盘后网关手动/定时汇总、历史区间回填与本地 JSON 导入 T1 事实/指数日线，见 [`DECISION_CONSOLE.md`](DECISION_CONSOLE.md)。
 - **运行治理**：调度、取消、保留清理、审计。
-- **数据面代理**：可直接调用与 HTTP 网关相同的 276 个方法。
+- **数据面代理**：可直接调用与 HTTP 网关相同的 305 个方法。
 
 协议细节仍由 `etdx` / `etdx-runtime` 负责，控制台不重复实现 7709 与 7615。
 
@@ -78,9 +78,13 @@ npm run build          # 产出 dist/index.html（单文件，约 615 KB）
 不依赖 `f10.detail`；财联社电报图片通过本地 `GET /api/news/media` 按需缓存后展示（失败回退原图）。我的数据页选中个股后，也会用该股名称检索已入库新闻/电报并展示「相关快讯与电报」；
 决策台「今日」页展示当日本地已落库新闻/电报的只读上下文，不参与规则计算。
 
+市场雷达页路由 `#/market`，十个 Tab（市场情绪/板块热度/指数板块/涨停池/跌停池/昨日涨停/历史复盘/盘口异动/人气榜/个股工具）按需查询公开行情源：
+财联社市场情绪/涨停原因/板块热度/轮动/今日风口/主线/行业板块/个股 K 线与分时，开盘啦情绪/板块排行/历史成分股/历史涨跌停/涨停梯队/盘面梳理/涨停复盘，东方财富涨跌停池/盘口异动/指数行情/板块排行/成分股/个股所属板块，同花顺人气榜，以及问财自然语言选股。只加载当前页签（历史复盘只加载当前子视图，个股工具只在手动提交后查询），不做自动轮询；
+页面顶部展示统一限流/重试/冷却诊断，手动刷新会清掉对应服务端缓存。问财依赖第三方 Cookie 服务，仅手动触发并受共享限流器约束。详细来源、字段与限制见 [`MARKET_RADAR.md`](MARKET_RADAR.md)。
+
 ## Windows 单文件版
 
-`etdx.exe` 是单文件程序。无参数启动时，它在本进程内用后台运行时启动控制台服务（监听 `127.0.0.1`，端口从 8787 起取第一个空闲值，数据库落在 `%APPDATA%\etdx\console.db`），前台线程用内嵌 WebView2 打开该页面。窗口里是 7 个常用视图（首页、决策、电报、采集、接出、我的数据、设置）加 7 个高级视图（行情大屏、MCP、运维与日志、操作审计、接口目录、RPC 控制台、SQL 查询），没有额外的原生工具栏。
+`etdx.exe` 是单文件程序。无参数启动时，它在本进程内用后台运行时启动控制台服务（监听 `127.0.0.1`，端口从 8787 起取第一个空闲值，数据库落在 `%APPDATA%\etdx\console.db`），前台线程用内嵌 WebView2 打开该页面。窗口里是 8 个常用视图（首页、决策、市场雷达、电报、采集、接出、我的数据、设置）加 7 个高级视图（行情大屏、MCP、运维与日志、操作审计、接口目录、RPC 控制台、SQL 查询），没有额外的原生工具栏。
 
 不想开窗口时用 `etdx.exe console --no-open --port 8787`：只起服务并打印带令牌的访问地址，自己用浏览器打开；每次启动的令牌只对本次进程有效。
 
@@ -106,7 +110,7 @@ npm run build          # 产出 dist/index.html（单文件，约 615 KB）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/` | 控制台页面（常用：首页/决策/电报/采集/接出/我的数据/设置；高级：行情大屏/MCP/运维与日志/操作审计/接口目录/RPC 控制台/SQL 查询） |
+| `GET` | `/` | 控制台页面（常用：首页/决策/市场雷达/电报/采集/接出/我的数据/设置；高级：行情大屏/MCP/运维与日志/操作审计/接口目录/RPC 控制台/SQL 查询） |
 | `GET` | `/api/health` | 版本、schema 版本、数据库路径/可写性/便携标记 |
 | `GET` | `/api/methods` | 网关方法名列表 |
 | `GET` | `/api/overview` | 计数、最近运行、审计摘要 |
@@ -133,6 +137,35 @@ npm run build          # 产出 dist/index.html（单文件，约 615 KB）
 | `GET` | `/api/news/sina/status` | 新浪限流/重试/冷却诊断；代理 `news.sina_diagnostics` |
 | `GET` | `/api/news/telegraph/history` | 已采集电报检索：`source`（空/`cls`/`sina`）、`category`、`news_category`（规则分类前缀）、`keyword`（≥3 字符走 FTS5，短词走 `LIKE`）、`from`、`to`、`limit`（1–200，默认 50）、`offset`；返回 `{items,total,limit,offset}`，每条附 `source`、分类结果 `news_category` 与 `importance` |
 | `GET` | `/api/news/telegraph/{id}` | 已采集电报详情：元数据、来源、分类结果与正文（`cls_content` 或 `sina_content`）；不存在返回 404 `telegraph_not_found` |
+| `GET` | `/api/market/emotion` | 市场情绪（财联社）：市场温度、涨跌分布、涨停梯队等；代理 `market.emotion`，缓存 15 秒 |
+| `GET` | `/api/market/sector-heat` | 板块热度排行（财联社）；代理 `market.sector_heat`，缓存 15 秒 |
+| `GET` | `/api/market/sector-rotation` | 板块轮动（财联社）：`days` 1–10，默认 4；代理 `market.sector_rotation`，缓存 15 秒 |
+| `GET` | `/api/market/limit-up` | 涨停池（东方财富）：`date=YYYYMMDD` 或 `YYYY-MM-DD`，留空取上海当日；代理 `market.limit_up_pool`，缓存 15 秒 |
+| `GET` | `/api/market/limit-down` | 跌停池（东方财富）：`date` 同上；代理 `market.limit_down_pool`，缓存 15 秒 |
+| `GET` | `/api/market/yesterday-limit-up` | 昨日涨停表现（东方财富）：`date` 同上；代理 `market.yesterday_limit_up`，缓存 15 秒 |
+| `GET` | `/api/market/hot-rank` | 同花顺人气榜：`limit` 1–100，默认 100；只返回榜单字段，不追加逐股行情请求；缓存 60 秒 |
+| `GET` | `/api/market/zt-reasons` | 当日涨停原因（财联社）；代理 `market.zt_reasons`，缓存 15 秒 |
+| `GET` | `/api/market/status` | 市场雷达限流/重试/冷却诊断；代理 `market.diagnostics`，不缓存 |
+| `GET` | `/api/market/emotion-kph` | 开盘啦市场情绪：`date` 可选（缺省/上海今日走实时，历史日期走历史接口）；代理 `market.emotion_kph`，缓存 15 秒 |
+| `GET` | `/api/market/kph/sector-ranking` | 开盘啦板块排行：`date`、`zs_type=industry\|region\|selected`、`limit` 1–200（默认 50）；代理 `market.kph_sector_ranking`，缓存 15 秒 |
+| `GET` | `/api/market/kph/sector-stocks` | 开盘啦板块历史成分股：`plate_id` 必填、`date` 必填且早于上海今日；代理 `market.kph_sector_stocks`，缓存 300 秒 |
+| `GET` | `/api/market/kph/limit-history` | 开盘啦历史涨跌停/风标池：`date` 必填且早于上海今日、`kind=limit_up\|limit_down\|wind_vane`、`limit` 1–500（默认 50）；代理 `market.kph_limit_history`，缓存 300 秒 |
+| `GET` | `/api/market/kph/limit-ladder` | 开盘啦涨停梯队：`date` 可选；代理 `market.kph_limit_ladder`，缓存 15 秒 |
+| `GET` | `/api/market/kph/market-review` | 开盘啦盘面梳理：`date`、`st` 1–100（默认 30）、`page` 1–100（默认 1）；代理 `market.kph_market_review`，缓存 15 秒 |
+| `GET` | `/api/market/kph/limit-resumption` | 开盘啦涨停复盘：`date` 必填且早于上海今日、`st` 1–100（默认 100）、`page` 1–100（默认 1）；代理 `market.kph_limit_resumption`，缓存 300 秒 |
+| `GET` | `/api/market/cls/wind` | 财联社今日风口；代理 `market.cls_wind`，缓存 30 秒 |
+| `GET` | `/api/market/cls/wind-stocks` | 财联社风口个股：`plate_code` 必填；代理 `market.cls_wind_stocks`，缓存 30 秒 |
+| `GET` | `/api/market/cls/mainline` | 财联社盘面主线；代理 `market.cls_mainline`，缓存 30 秒 |
+| `GET` | `/api/market/changes` | 东方财富盘口异动：`change_type`（默认 8201）、`filter_st`（默认 true）、`limit` 1–2000（默认 200）；代理 `market.em_changes`，缓存 15 秒 |
+| `GET` | `/api/market/changes/detail` | 东方财富个股异动详情：`code`、`market` 必填，`date` 可选；代理 `market.em_change_detail`，缓存 60 秒 |
+| `GET` | `/api/market/em/index-quotes` | 东方财富指数行情：`all`（默认 false 默认六大指数，true 全部）；代理 `market.em_index_quotes`，缓存 15 秒 |
+| `GET` | `/api/market/em/sectors` | 东方财富板块排行：`sector_type=industry\|concept\|industry_l1\|industry_l2\|industry_l3`；代理 `market.em_sectors`，缓存 15 秒 |
+| `GET` | `/api/market/em/sector-stocks` | 东方财富板块成分股：`sector_code` 必填；代理 `market.em_sector_stocks`，缓存 60 秒 |
+| `GET` | `/api/market/em/stock-belongs` | 东方财富个股所属板块：`codes` 必填（逗号/空格分隔，最多 50 个）；代理 `market.em_stock_belongs`，缓存 300 秒 |
+| `GET` | `/api/market/cls/sector-industry` | 财联社行业板块；代理 `market.cls_sector_industry`，缓存 30 秒 |
+| `GET` | `/api/market/cls/stock-kline` | 财联社个股 K 线：`stock_code` 必填、`kline_type=daily\|weekly\|monthly\|yearly`、`limit` 1–500、`offset` 0–100000；代理 `market.cls_stock_kline`，缓存 60 秒 |
+| `GET` | `/api/market/cls/stock-timeline` | 财联社个股分时：`stock_code` 必填；代理 `market.cls_stock_timeline`，缓存 15 秒 |
+| `GET` | `/api/market/wencai` | 问财自然语言选股：`query` 必填（≤200 字符）、`page` 1–100、`perpage` 1–100；代理 `market.wencai_query`，缓存 60 秒；仅手动查询 |
 | `GET` | `/api/news/media` | 财联社电报图片本地缓存：`url` 必填且仅接受 `https://cls.cn` 或其子域名的绝对地址；命中返回缓存字节，未命中按需拉取并校验栅格图片魔数后写入 `news_media_cache`；响应含 `content-type`、`x-media-cache: hit\|miss`、`nosniff` 与沙箱 CSP；非法 URL 400 `invalid_media_url`，拉取失败 502 `media_fetch_failed`，非图片/超限 502 `unsupported_media_type`/`media_too_large`；不写审计、不调用外部模型 |
 | `GET` | `/api/decision/news` | 决策台只读新闻/电报上下文：`date=YYYY-MM-DD`（缺省为上海当日）、`limit`（1–30，默认 8）；返回当日已落库文章、分类计数、`policy` 与免责声明；不参与规则计算、不调用外部模型、不下单 |
 | `POST` | `/api/news/channels/{source}/{channel_id}/toggle` | 启用或停用渠道 |
@@ -222,7 +255,7 @@ CSV 导出带 UTF-8 BOM，字段按 RFC 4180 转义，便于 Excel 直接打开�
 `poll_ms` 取 `250..60000`，默认为 1000。实时行情推送仍是独立的 `/api/stream`（需要预留连接）。
 
 `/api/catalog` 由 `etdx_tools::catalog` 从注册表生成：RPC 方法按 `f10.*` 归到 7615，其余归到
-7709；MCP 的 `data_*` 归到 local。`missing` 条目只列计划项，不计入可用计数；当前全部条目为 `available`（322 条），`index_close` 改走 7709 指数日线后不再是 `partial`。`catalog::validate()` 在测试中强制“每个注册方法/工具恰好一条目录项”，新增方法
+7709；MCP 的 `data_*` 归到 local。`missing` 条目只列计划项，不计入可用计数；当前全部条目为 `available`（389 条），`index_close` 改走 7709 指数日线后不再是 `partial`。`catalog::validate()` 在测试中强制“每个注册方法/工具恰好一条目录项”，新增方法
 而未登记会直接失败。
 
 `/api/sql` 用**独立的只读连接**（`SQLITE_OPEN_READ_ONLY`）打开同一个数据库文件，写语句由
@@ -327,9 +360,11 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 
 正文类型必须来自实测来源（例如热点题材用 `sjqd`），不同列表可能不同；没有确认前不要开启。
 
-### 公共新闻限流设置
+### 公共数据源限流设置
 
-财联社与新浪 7×24 使用各自独立的限流/重试/超时/代理参数，分别在「设置 → 财联社 7×24」与「设置 → 新浪财经 7×24」中修改，均需重启控制台后生效：
+财联社、新浪 7×24 与市场雷达使用各自独立的限流/重试/超时/代理参数，分别在「设置 → 财联社 7×24」、
+「设置 → 新浪财经 7×24」与「设置 → 市场雷达」中修改，均需重启控制台后生效。市场雷达内部所有公网来源
+（财联社、财联社 api3、东方财富 push2ex/push2delay、同花顺、开盘啦实时/历史、问财 Cookie 服务）共用同一限流器与冷却状态：
 
 | 键 | 默认 | 范围 | 作用 |
 | --- | --- | --- | --- |
@@ -347,9 +382,17 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 | `news.sina.cooldown_seconds` | 900 | 30–7200 | 新浪签名错误/403/429/重试耗尽后的冷却秒数 |
 | `news.sina.timeout_ms` | 8000 | 1000–60000 | 新浪单次请求连接与读取总超时（毫秒） |
 | `news.sina.proxy` | 空 | ≤512 字符 | 新浪独立可选 HTTP(S) 代理地址；留空直连；保存前校验 URL |
+| `market.min_interval_ms` | 1200 | 800–60000 | 市场雷达所有公网来源共用的相邻请求最小间隔（毫秒） |
+| `market.jitter_percent` | 15 | 0–50 | 市场雷达在最小间隔上增加的随机抖动百分比 |
+| `market.max_retries` | 2 | 0–5 | 市场雷达超时/连接失败/5xx 最大重试次数 |
+| `market.retry_base_delay_ms` | 2000 | 100–60000 | 市场雷达指数退避基础延迟（毫秒） |
+| `market.cooldown_seconds` | 900 | 30–7200 | 市场雷达 403/429/重试耗尽后的冷却秒数 |
+| `market.timeout_ms` | 8000 | 1000–60000 | 市场雷达单次请求连接与读取总超时（毫秒） |
+| `market.proxy` | 空 | ≤512 字符 | 市场雷达可选 HTTP(S) 代理地址；留空直连；保存前校验 URL |
 
 当前运行中的限流参数、冷却剩余时间、成功/重试/失败计数与最近错误通过
-`GET /api/news/telegraph/status`（财联社）或 `GET /api/news/sina/status`（新浪）查看，电报页顶部也会展示。
+`GET /api/news/telegraph/status`（财联社）、`GET /api/news/sina/status`（新浪）或 `GET /api/market/status`
+（市场雷达）查看，电报页与市场雷达页顶部也会展示。
 
 ### 新闻全文检索
 

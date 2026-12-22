@@ -30,7 +30,7 @@ mod tests {
     #[test]
     fn gateway_methods_keep_their_baseline_contract() {
         let methods = gateway_methods();
-        assert_eq!(methods.len(), 276);
+        assert_eq!(methods.len(), 305);
         assert!(methods.windows(2).all(|pair| pair[0] <= pair[1]));
         assert!(methods
             .iter()
@@ -44,6 +44,18 @@ mod tests {
         assert!(methods
             .iter()
             .any(|method| method == "news.sina_diagnostics"));
+        assert!(methods.iter().any(|method| method == "market.emotion"));
+        assert!(methods.iter().any(|method| method == "market.sector_heat"));
+        assert!(methods
+            .iter()
+            .any(|method| method == "market.kph_sector_ranking"));
+        assert!(methods.iter().any(|method| method == "market.cls_mainline"));
+        assert!(methods.iter().any(|method| method == "market.em_changes"));
+        assert!(methods.iter().any(|method| method == "market.em_sectors"));
+        assert!(methods
+            .iter()
+            .any(|method| method == "market.cls_sector_industry"));
+        assert!(methods.iter().any(|method| method == "market.wencai_query"));
         assert!(methods.iter().any(|method| method == "quotes.subscribe"));
     }
 
