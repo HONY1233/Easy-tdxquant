@@ -593,12 +593,18 @@ mod tests {
         assert_eq!(again["facts_created"], 0);
         assert_eq!(again["facts_updated"], 2);
 
-        tokio::task::yield_now().await;
-        let audit = store.recent_audit(20).unwrap();
-        let entries: Vec<_> = audit
-            .iter()
-            .filter(|entry| entry.action == "decision.fact.import")
-            .collect();
+        let mut entries = Vec::new();
+        for _ in 0..80 {
+            let audit = store.recent_audit(20).unwrap();
+            entries = audit
+                .into_iter()
+                .filter(|entry| entry.action == "decision.fact.import")
+                .collect();
+            if entries.len() >= 2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].target, "market_daily_fact");
         assert_eq!(entries[0].detail["facts"], 2);

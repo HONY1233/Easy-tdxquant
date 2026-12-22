@@ -618,12 +618,19 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
         assert_eq!(missing["error"]["code"], "paper_position_not_found");
 
-        let audit = state.store().recent_audit(20).unwrap();
-        let paper_actions: Vec<_> = audit
-            .iter()
-            .filter(|entry| entry.action.starts_with("decision.paper.position."))
-            .map(|entry| entry.action.as_str())
-            .collect();
+        let mut paper_actions = Vec::new();
+        for _ in 0..80 {
+            let audit = state.store().recent_audit(20).unwrap();
+            paper_actions = audit
+                .iter()
+                .filter(|entry| entry.action.starts_with("decision.paper.position."))
+                .map(|entry| entry.action.clone())
+                .collect();
+            if paper_actions.len() >= 4 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
         assert_eq!(paper_actions.len(), 4);
         let _ = first_id;
     }
