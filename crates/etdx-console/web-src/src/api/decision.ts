@@ -935,3 +935,149 @@ export function useImportDecisionFacts() {
     onSuccess: () => void client.invalidateQueries({ queryKey: ["decision"] }),
   });
 }
+
+// —— T1 事实网关汇总（收盘后写事实 / sh000001 日线与审计） ——
+
+export interface DecisionFactSyncInputs {
+  index: {
+    code: string;
+    previous_trade_date: string;
+    trade_date: string;
+    previous_close: number | null;
+    close: number | null;
+    pct: number | null;
+  };
+  ladder: {
+    target_rows: number;
+    target_rows_after_exclusion: number;
+    previous_rows: number;
+    previous_rows_after_exclusion: number;
+    previous_data_available: boolean;
+    limit_up: number;
+    broken: number;
+    limit_down: number;
+    previous_limit_up: number;
+    yesterday_limit_up_candidates: number;
+    yesterday_yizi_detected: number;
+    yesterday_yizi_unknown: number;
+    yesterday_non_yizi_sample: number;
+    yesterday_lianban_sample: number;
+  };
+  universe: {
+    a_shares: number;
+    suspended: number;
+    active: number;
+    big_loss_sample: number;
+    snapshots: number;
+    missing_snapshots: number;
+    unusable_snapshots: number;
+  };
+}
+
+export interface DecisionFactSyncResponse {
+  source: string;
+  trade_date: string;
+  previous_trade_date: string;
+  fact: MarketDailyFact;
+  facts_imported: number;
+  facts_created: number;
+  facts_updated: number;
+  trade_dates: string[];
+  index_bars_imported: number;
+  index_dates: string[];
+  missing_core_fields: string[];
+  diagnostics: string[];
+  inputs: DecisionFactSyncInputs;
+  available_at: string;
+  captured_at: string;
+  data_version: string;
+  policy: {
+    gateway_sync: boolean;
+    affects_rules: boolean;
+    external_model: boolean;
+    orders: boolean;
+    session_gate: boolean;
+    writes: string[];
+    boundary: string;
+  };
+  disclaimer: string;
+}
+
+export function useSyncDecisionFacts() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => post<DecisionFactSyncResponse>("/api/decision/facts/sync"),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ["decision"] }),
+  });
+}
+
+// —— T1 事实历史回填（网关历史指数/F10/个股日线；历史大面数留空） ——
+
+export interface DecisionFactBackfillInputs {
+  index: DecisionFactSyncInputs["index"];
+  ladder: DecisionFactSyncInputs["ladder"];
+  universe: {
+    historical?: boolean;
+    snapshots?: number;
+    universe_available?: boolean;
+    [key: string]: unknown;
+  };
+}
+
+export type DecisionFactBackfillStatus =
+  | "created"
+  | "updated"
+  | "skipped_existing"
+  | "skipped_unavailable";
+
+export interface DecisionFactBackfillItem {
+  trade_date: string;
+  previous_trade_date: string | null;
+  status: DecisionFactBackfillStatus;
+  fact: MarketDailyFact | null;
+  missing_core_fields: string[];
+  diagnostics: string[];
+  inputs: DecisionFactBackfillInputs | null;
+}
+
+export interface DecisionFactBackfillResponse {
+  source: string;
+  data_version: string;
+  start_date: string;
+  end_date: string;
+  skip_existing: boolean;
+  facts_imported: number;
+  facts_created: number;
+  facts_updated: number;
+  facts_skipped: number;
+  trade_dates: string[];
+  skipped_dates: string[];
+  items: DecisionFactBackfillItem[];
+  index_bars_imported: number;
+  index_dates: string[];
+  policy: {
+    gateway_backfill: boolean;
+    historical_big_loss_unavailable: boolean;
+    affects_rules: boolean;
+    external_model: boolean;
+    orders: boolean;
+    writes: string[];
+    boundary: string;
+  };
+  disclaimer: string;
+}
+
+export interface DecisionFactBackfillInput {
+  start_date: string;
+  end_date: string;
+  skip_existing: boolean;
+}
+
+export function useBackfillDecisionFacts() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: DecisionFactBackfillInput) =>
+      post<DecisionFactBackfillResponse>("/api/decision/facts/backfill", input),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ["decision"] }),
+  });
+}

@@ -187,6 +187,18 @@ const SPECS: &[Spec] = &[
         restart_required: false,
     },
     Spec {
+        key: "decision.fact.sync_enabled",
+        kind: Kind::Bool,
+        default: "false",
+        restart_required: false,
+    },
+    Spec {
+        key: "decision.fact.sync_hour",
+        kind: Kind::Int { min: 0, max: 23 },
+        default: "16",
+        restart_required: false,
+    },
+    Spec {
         key: "backup.enabled",
         kind: Kind::Bool,
         default: "false",

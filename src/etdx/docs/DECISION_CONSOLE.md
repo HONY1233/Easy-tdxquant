@@ -1,4 +1,4 @@
-# 交易决策台（P0 规则 + P1 本地研判 + P2 回放与简报 + P3 本地问答/提醒/纸面组合 + T1 本地导入）
+# 交易决策台（P0 规则 + P1 本地研判 + P2 回放与简报 + P3 本地问答/提醒/纸面组合 + T1 网关汇总/自动调度/历史回填/本地导入）
 
 `#/decision` 是控制台的决策页。它把已落库的市场日事实交给确定性规则引擎，输出相位、
 方向、位置、象限、D38 方向否决、硬门检查与允许/禁止动作；P1 Phase A 把这些规则输出
@@ -7,9 +7,10 @@
 盘后/盘前简报、回放 JSON/CSV 导出与可选定时生成；P3 Phase A 在今日页提供本地受限
 只读问答（固定意图、规则/决策引用，不是自由对话），Phase B 提供本地规则事件提醒
 （只读派生事件 + 可选浏览器通知），Phase C 提供本地手工纸面仓位与当日规则 action cap 的
-对照检查；数据页支持把显式提供的 T1 市场日事实与 `sh000001` 指数日线以本地 JSON 导入，
-并在写库时记录审计。当前**没有**外部 LLM 调用、模型密钥配置、远程推送/Webhook、行情下单或任何
-自动交易能力。
+对照检查；数据页支持收盘后从本地网关手动/定时汇总最新交易日 T1 市场日事实与
+`sh000001` 指数日线、按区间回填历史交易日、以及把显式提供的 JSON 以本地文件导入，
+并在写库时记录审计。当前**没有**外部 LLM 调用、模型密钥配置、
+远程推送/Webhook、行情下单或任何自动交易能力。
 
 ## 边界
 
@@ -24,10 +25,14 @@
   只向 `decision_replays` 追加回放登记与结果，`POST /api/decision/briefs` 只向
   `decision_briefs` 追加简报并在新建时写一条 `audit_log`。纸面组合的
   `POST/PUT/DELETE /api/decision/paper/positions*` 只写本地草稿表 `decision_paper_positions`
-  与 `decision.paper.position.*` 审计；`POST /api/decision/facts/import` 是唯一显式的 T1 数据写入
-  接口，只写 `market_daily_fact`、`sh000001` 日线（`kline_bars`）与一条 `decision.fact.import`
-  审计，不推导或补造字段；回放、研判与简报没有更新/删除接口；以上都不改 `settings`、规则参数、
-  门控或采集任务。
+  与 `decision.paper.position.*` 审计；`POST /api/decision/facts/sync`（仅交易日 15:05
+  Asia/Shanghai 后或非交易时段）、`POST /api/decision/facts/backfill`（仅上海今天之前的历史日期）
+  与 `POST /api/decision/facts/import` 是三条显式 T1 数据写入接口；开启自动汇总后调度器也只在上述
+  门控下写同一事实表/指数日线。
+  它们只写 `market_daily_fact`、`sh000001` 日线（`kline_bars`）与一条 `decision.fact.sync` /
+  `decision.fact.backfill` / `decision.fact.import` 审计：网关汇总把缺失/不完整字段留空并返回诊断，
+  历史回填对无法可靠重建的 `big_loss_count` 恒留空并报告诊断，导入不推导或补造字段；
+  回放、研判与简报没有更新/删除接口；以上都不改 `settings`、规则参数、门控或采集任务。
 - **本地离线优先**：当前唯一启用的研判 provider 是 `local_explainer`，完全确定性、
   不联网、不调用外部模型；响应显式返回 `external_model:false`。其他 provider 返回
   `400 research_provider_unavailable`。D40 回放同样在本地用同一规则引擎与历史可用数据重算。
@@ -61,7 +66,9 @@
 - **规则**：展示规则版本、编译参数、规则目录（生效/描述层/挂起/未启用）、阶段预算表、
   禁用 band（`B3/B4/B5`）、`hi3` 描述标签、人工红线与未启用项。
 - **数据**：展示 `market_daily_fact` 与上证指数日线的就绪情况、缺失核心字段、待接入项和
-  P0 字段口径表；提供「本地导入 T1 事实 JSON」面板（粘贴或选择 JSON 文件，导入事实与
+  P0 字段口径表；提供「网关汇总 T1 事实」面板（开关自动盘后汇总与时间、收盘后从本地网关汇总
+  最新交易日，展示输入样本、缺失核心字段与诊断）、「历史回填 T1 事实」面板（起止日期、默认
+  跳过已有事实、逐日状态/诊断）和「本地导入 T1 事实 JSON」面板（粘贴或选择 JSON 文件，导入事实与
   `sh000001` 日线，显示新增/更新、缺失核心字段和当日不可用提示），并可跳转采集/我的数据；
   不自动猜测或补造数据。
 
@@ -317,10 +324,116 @@
 - **边界**：纸面仓位不会改变 `market_daily_fact`、规则/参数/门控、`decision` 输出、其他决策
   表或采集任务；不构成投资建议或交易指令。
 
+## 网关汇总 T1 事实（收盘后）
+
+「数据」页的「网关汇总 T1 事实」面板调用 `POST /api/decision/facts/sync`（无请求体），
+在交易日 `15:05`（Asia/Shanghai）之后或非交易时段从本地数据网关汇总最新已收盘交易日：
+
+- **门控**：交易日 `09:15 <= t < 15:05`（Asia/Shanghai）返回 `409 market_session_open`，
+  不调用网关、不写库；指数日线最新交易日落后于涨跌停数据返回 `409 gateway_index_not_settled`；
+  目标交易日涨跌停概况尚未返回或 `available_at` 尚未到达返回 `409 gateway_data_not_settled`。
+- **数据源与口径**：
+  - `bars.get`（上证指数日线，最近 2 根）：写 `kline_bars`（`source=tdx`、`period=day`、
+    `adjust=none`），`index_pct = (当日收盘 / 前一交易日收盘 - 1) × 100`。
+  - `f10.limit_up_down_list`（上一交易日到当前上海日期，`include_summary=true`）：
+    `up_count`/`down_count` 取概况 `N002`/`N003`；`turnover_wan_yi = N007 / 10^12`。
+    概况字段可能延迟返回或为空：缺失字段留空并写入诊断，不以其他口径回退。
+    明细按 D27 剔除首日新股（简称以 `N` 开头）与 ST/退市整理（简称含 `ST` 或 `退`）后，
+    统计 `limit_up_count`（`limit_type=1`）、`broken_count`（`3`）、`limit_down_count`（`0`）；
+    `broken_rate = broken / (limit_up + broken) × 100`（无样本留空）。
+    `promotion_1to2 = 当日 2 板 / 昨日 1 板`、`promotion_2to3 = 当日 3 板 / 昨日 2 板`
+    （分母不剔一字，缺板位或分母为 0 或分子大于分母留空）；`max_ladder_height` 取当日涨停
+    最高 `board_level`（无涨停为 0，缺板位留空）。
+  - `codes.latest_stock_list`、分块 `quotes.legacy`（每批 80 只，按旧版行情
+    `trading_status_raw & 0x20` 判定停牌；避免单次 0x053E 全市场请求超过网关期限）
+    与分块 `quotes.get_snapshots`（`on_missing=skip`）：构造非停牌 A 股样本；`big_loss_count`
+    按 D36 对剔除首日新股后的样本统计 `(high - close) / high × 100 >= 10` 家数；缺快照或价格无效时留空。
+    停牌股不请求快照，因此若今日停牌股落在昨日涨停或连板样本中，相应溢价按样本不完整留空并写诊断。
+  - 昨日涨停股日线（`bars.get` 分块，`count=2`）判定一字板（昨日 OHLC 全相等）：
+    `prev_limit_premium` 为昨日非一字涨停（剔 ST/新股）的今日收盘涨跌幅等权均值；
+    `prev_lianban_premium` 为昨日连板（`board_level >= 2`，剔 ST/新股、未额外剔一字）的
+    今日收盘涨跌幅等权均值；样本为空、一字判定缺失或快照不完整时留空。
+  - `heat_synthetic = 100 × (0.4 × breadth + 0.3 × (1 - broken_rate/100) +
+    0.3 × min(promotion_2to3 / 0.5, 1))`，仅描述层；任一分量缺失则留空。
+  - 比率/百分比按汇总口径保留 2 位或 4 位小数（`broken_rate`/溢价/涨跌幅/热度 2 位，
+    `promotion_*`/`turnover_wan_yi` 4 位）。
+- **落库与审计**：计算完成后单个事务 upsert `market_daily_fact` 与两根指数日线（`source=tdx`）
+  并写一条 `decision.fact.sync` 审计；`available_at` 为交易日 `07:00Z`，`data_version=gateway-sync-v1`，
+  `source_run_ids=null`。缺失核心字段保持 `NULL`，不写 0 或推测值。
+- **响应**：`{source:"gateway", trade_date, previous_trade_date, fact, facts_imported,
+  facts_created, facts_updated, trade_dates, index_bars_imported, index_dates,
+  missing_core_fields, diagnostics, inputs:{index,ladder,universe}, available_at,
+  captured_at, data_version, policy:{gateway_sync:true, affects_rules:false,
+  external_model:false, orders:false, session_gate:true, writes, boundary}, disclaimer}`。
+  网关调用失败或返回结构变化返回 `502 gateway_error`/`gateway_data_invalid`，均不写库。
+- **边界**：仅写上述事实/指数数据与审计；不改规则/参数/门控、不调用外部模型、不接券商、
+  不下单。异常或数据源字段口径变化时以诊断提示，需人工复核。
+
+## 盘后自动汇总调度
+
+「数据」页的「网关汇总 T1 事实」面板可开启自动盘后汇总（默认关闭）：
+
+- **设置项**（`GET/PUT /api/settings` 白名单）：`decision.fact.sync_enabled`（bool，默认
+  `false`）与 `decision.fact.sync_hour`（整数 0–23，默认 `16`，面板提供 15–23 整点选项）。
+- **调度行为**：调度器每 5 分钟最多检查一次；仅工作日、按 Asia/Shanghai 时间在
+  `hour >= sync_hour` 时尝试；交易时段仍由 `session_gate` 拒绝（09:15–15:05 不写库）。
+  仅跳过周末，不含交易所节假日历，节假日由网关数据是否更新与持久化去重自然跳过。
+- **幂等与顺序**：调度在盘后/盘前简报之前执行，使简报能读取刚汇总的事实；先读取最新指数日线
+  确定最新交易日，若该交易日已有 `data_version=gateway-sync-v1` 的事实则直接跳过（重启也不重复
+  写库/审计，手动汇总过也不会重复自动写入）。否则沿用与手动接口相同的读取、D27/D36 计算与
+  单事务落库逻辑；成功后以 `actor="system"` 写 `decision.fact.sync` 审计，detail 含
+  `trigger:"schedule"`。
+- **失败处理与并发**：同一时刻仅允许一个调度汇总在途，单次尝试有界超时（120 秒）；失败只输出
+  `etdx console: scheduled fact sync skipped: ...` 并以状态码/错误信息跳过，不写库、不 panic，
+  下个检查周期重试。手动 `POST /api/decision/facts/sync` 始终可手动刷新，不受幂等跳过限制。
+
+## 历史日期回填（网关）
+
+「数据」页的「历史回填 T1 事实」面板调用 `POST /api/decision/facts/backfill`，用于按区间补齐
+上海今天之前已收盘交易日的 T1 市场日事实与指数日线：
+
+- **请求与校验**：请求体 `{start_date:"YYYY-MM-DD", end_date:"YYYY-MM-DD", skip_existing?: true}`；
+  日期必须合法、`start_date <= end_date`、`end_date` 早于上海今天（否则 400
+  `backfill_end_not_historical`，提示当日用 sync）、单次区间不超过 60 个自然日（400
+  `backfill_range_too_large`）；区间内无交易日返回 400 `backfill_range_has_no_trading_days`。
+  历史回填不受交易时段门控影响。
+- **数据源**：通过 `bars.get` 按偏移分页读取覆盖区间的历史指数日线；分小批（每批最多 5 个目标
+  交易日）调用 `f10.limit_up_down_list`（范围涵盖上一交易日，`include_summary=true`），历史概况
+  缺失时允许缺省而不是整批失败（坏结构/非零 `error_code` 仍 502）；对上一交易日涨停样本用
+  `bars.get` 分块读取历史个股日线（必要时单只分页补页），以历史 OHLC 判定一字并计算溢价。
+  不使用 `codes.latest_stock_list`、`quotes.legacy`、`quotes.get_snapshots` 等当前
+  截面接口，也不使用当前名称猜测历史 ST/新股状态。
+- **历史字段边界**：可确定计算 `up_count`/`down_count`（来自历史概况 N002/N003）、
+  `limit_up_count`/`broken_count`/`limit_down_count`/`broken_rate`、`promotion_1to2`/
+  `promotion_2to3`、`max_ladder_height`、`turnover_wan_yi`、`index_pct`、`heat_synthetic` 与
+  `prev_limit_premium`/`prev_lianban_premium`（来自昨日涨停样本历史日线）。历史日期没有完整
+  历史全市场快照/准确历史股票池，**`big_loss_count` 恒为 NULL** 并写诊断
+  `历史日期无全市场历史快照/准确历史股票池，big_loss_count 留空`；历史概况缺失时
+  `up_count`/`down_count`/`turnover_wan_yi` 留空并写诊断，历史个股日线缺失时溢价/一字判定按现有
+  规则留空并写诊断；不补零、不猜测。
+- **覆盖策略**：`skip_existing` 默认 `true`，已存在事实的日期跳过并在 `items` 中列出
+  `status:"skipped_existing"`（保留原有更完整字段，例如导入的 `big_loss_count`），不写该日事实或
+  指数日线；传 `false` 才整行覆盖，但历史回填不会补回 `big_loss_count`，原字段可能被置空，UI
+  会显式警告。无法取得该日网关数据时列为 `status:"skipped_unavailable"`，不写事实。
+- **落库与审计**：所有成功计算的日期与对应指数日线通过一次 `Store::write_batch` 原子写入
+  `market_daily_fact` 与 `kline_bars`（`source=tdx`、`period=day`、`adjust=none`），随后写一条
+  `decision.fact.backfill` 审计（`actor="local"`，detail 含区间、跳过策略、新增/更新/跳过日期、
+  指数日线、逐日缺失字段与诊断）。`data_version=gateway-backfill-v1`、`source_run_ids=null`、
+  `available_at` 为目标日 `07:00Z`、`captured_at` 为当前 UTC 时间。
+- **响应**：`{source:"gateway", data_version, start_date, end_date, skip_existing,
+  facts_imported, facts_created, facts_updated, facts_skipped, trade_dates, skipped_dates,
+  items:[{trade_date, previous_trade_date, status, fact, missing_core_fields, diagnostics, inputs}],
+  index_bars_imported, index_dates, policy:{gateway_backfill:true,
+  historical_big_loss_unavailable:true, affects_rules:false, external_model:false, orders:false,
+  writes, boundary}, disclaimer}`。网关指数/F10 调用失败、坏结构或落库失败返回 502/500 且
+  本次不产生部分写入；历史个股日线缺失只影响相关字段并进入诊断。
+- **边界**：只写上述事实/指数数据与审计；不改规则/参数/门控、不调用外部模型、不接券商、
+  不下单；历史口径需人工复核，D40 回放依赖可用事实与指数日线。
+
 ## 本地 T1 事实导入（本地 JSON）
 
 「数据」页提供本地 JSON 导入，用于把人工核对或外部已验证的 T1 市场日事实与 `sh000001`
-指数日线写入本地库。它只负责显式数据落库，不做网关自动汇总，也不从其他表推导缺失字段。
+指数日线写入本地库。它只负责显式数据落库，与网关收盘后汇总互补，不做自动推导，也不从其他表推导缺失字段。
 
 - **请求**：`POST /api/decision/facts/import`，请求体为 `{source?: string(≤64), facts?: [...],
   index_bars?: [...]}`，`facts` 与 `index_bars` 至少一项。`facts` 每项必填 `trade_date`
@@ -357,6 +470,13 @@
 | `GET` | `/api/decision/readiness` | `market_daily_fact` 数量/最新日/核心字段缺失、指数日线可用性、待接入项与 P0 限制。 |
 | `POST` | `/api/decision/ask` | 本地受限只读问答。请求体 `{question: string(≤500), date?: "YYYY-MM-DD"}`；问题内日期优先。返回 `{question,intent,answer,citations,trade_date,rule_ids,rule_version,param_version,decision_digest,policy,disclaimer}`；`intent` 为 `decision`/`veto`/`gaps`/`gates`/`rule`/`unsupported`。只读、不写审计、不调用外部模型；空问题/超长/非法日期 400，决策数据缺失沿用决策接口错误。 |
 | `GET` | `/api/decision/alerts?date=YYYY-MM-DD` | 本地规则事件提醒（只读派生）。`date` 省略取最新事实日；返回 `{trade_date,alerts,counts,rule_version,param_version,decision_digest,policy,disclaimer}`，`alerts[]` 含 `code`/`severity`/`title`/`body`/`rule_id?`/`citations`；错误沿用决策接口（非法日期 400，无事实 404）。不写库/审计、不调用外部模型。 |
+
+### T1 事实汇总（网关收盘后）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `POST` | `/api/decision/facts/sync` | 无请求体。交易日 15:05（Asia/Shanghai）后或非交易时段，从本地网关读取涨跌停明细/指数日线/A 股列表/停牌/快照/昨日涨停股日线，按 D27/D36 计算最新收盘交易日 T1 事实并单事务写 `market_daily_fact`、指数日线与 `decision.fact.sync` 审计；返回 `fact`、`missing_core_fields`、`diagnostics` 与输入计数。交易时段 409 `market_session_open`；数据未稳定 409 `gateway_index_not_settled`/`gateway_data_not_settled`；网关错误 502 `gateway_error`/`gateway_data_invalid`。不改规则/门控、不调用外部模型、不下单。 |
+| `POST` | `/api/decision/facts/backfill` | 历史区间回填。请求体 `{start_date, end_date, skip_existing?: true}`；仅上海今天之前的历史交易日、单次最多 60 个自然日；按历史指数日线、F10 涨跌停与昨日涨停股日线计算并单事务写 `market_daily_fact`/指数日线与 `decision.fact.backfill` 审计；`big_loss_count` 恒留空并写诊断；`skip_existing` 默认跳过已有事实，`false` 才覆盖；返回逐日 `items`、created/updated/skipped 计数与诊断。非法日期/区间/非历史日期 400，网关失败 502 且不写库。 |
 
 ### T1 事实导入（本地 JSON）
 
@@ -425,9 +545,14 @@
 
 ## 数据写入与后续阶段
 
-- **T1 本地导入（已完成）**：`POST /api/decision/facts/import` 支持显式 JSON 导入
-  `market_daily_fact` 与 `sh000001` 指数日线（单事务写库 + 审计，缺失字段不补造）；
-  网关 `market_stat`/指数 K 线的自动汇总与补全仍未实现，当前事实来源仍是本地导入或测试夹具。
+- **T1 网关汇总/自动调度/历史回填与本地导入（已完成）**：`POST /api/decision/facts/sync`
+  在收盘后从本地网关汇总最新交易日事实与指数日线（单事务写库 + 审计，缺失/不完整字段留空并返回
+  诊断）；可通过 `decision.fact.sync_enabled`/`decision.fact.sync_hour` 开启盘后自动调度
+  （默认关闭、幂等跳过已有当日网关事实、`system` 审计）；`POST /api/decision/facts/backfill`
+  支持按最多 60 个自然日的历史区间回填（默认跳过已有事实，历史大面数 `big_loss_count` 恒留空并
+  报告诊断）；`POST /api/decision/facts/import` 支持显式 JSON 导入（单事务写库 + 审计，缺失字段
+  不补造）。`market_stat` 自动补全尚未接入；需要历史 `big_loss_count` 时仍需人工核对后通过导入
+  提供或后续有历史全市场数据源再补。
 - P1 Phase A（已完成）：本地离线解释器、`research_*` 五张追加式表、引用/策略校验与研判
   API/UI；不接外部模型或网络，Agent 不写事实/规则/参数/门控。完整模型型 provider、
   独立 .env 模型配置与更丰富的反方研究留待后续授权。
@@ -447,7 +572,7 @@
 ```bash
 # Rust 规则、研判与 API
 cargo test --locked -p etdx-store
-cargo test --locked -p etdx-console decision::tests api_decision::tests research::tests api_research::tests replay::tests api_replay::tests briefs::tests api_briefs::tests qa::tests api_qa::tests alerts::tests api_alerts::tests paper::tests api_paper::tests api_facts::tests
+cargo test --locked -p etdx-console decision::tests api_decision::tests research::tests api_research::tests replay::tests api_replay::tests briefs::tests api_briefs::tests qa::tests api_qa::tests alerts::tests api_alerts::tests paper::tests api_paper::tests api_facts::tests facts_sync::tests facts_backfill::tests scheduler::tests
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 

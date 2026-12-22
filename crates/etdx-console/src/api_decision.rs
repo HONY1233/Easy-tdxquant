@@ -548,7 +548,7 @@ fn readiness_payload(store: &Store) -> Result<Value, ApiError> {
             "latest_available_at": latest_available_at,
             "latest_core_complete": latest_complete,
             "missing_core_fields": missing_core,
-            "note": "T1 市场日事实来自已落库数据（支持本地 JSON 导入）；决策台不会从其他表合成缺失字段。"
+            "note": "T1 市场日事实来自已落库数据（支持本地 JSON 导入、网关收盘后手动/定时汇总与历史区间回填）；决策台不会从其他表合成缺失字段。"
         },
         "index_context": {
             "code": INDEX_CODE,
@@ -565,7 +565,7 @@ fn readiness_payload(store: &Store) -> Result<Value, ApiError> {
         ],
         "limitations": [
             "P0 只读市场层 T1 规则；没有 Agent 研判、新闻/公告研究或自动执行。",
-            "T1 事实支持本地 JSON 导入并写审计；网关自动汇总/补全尚未实现，可用日期仍由已落库 market_daily_fact 决定。",
+            "T1 事实支持本地 JSON 导入、网关收盘后手动/定时汇总与历史区间回填并写审计；缺失字段留空并报告诊断（历史回填的 big_loss_count 恒留空），可用日期仍由已落库 market_daily_fact 决定。",
             "缺少指数日线时 R-M-04 与冰点确认分支为 skipped，不生成虚构结果。"
         ]
     }))

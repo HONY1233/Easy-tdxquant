@@ -227,6 +227,8 @@ pub struct ConsoleState {
     /// the gate does not hit SQLite on every request.
     rate_limit: AtomicU32,
     limiter: crate::rate_limit::RateLimiter,
+    /// Prevents overlapping scheduled T1 fact syncs.
+    fact_sync_in_flight: AtomicBool,
     /// One-time tickets for WebSocket handshakes.
     tickets: crate::ws_ticket::TicketStore,
     /// Seven-day call counters shown on the egress page.
@@ -315,6 +317,7 @@ impl ConsoleState {
             restart: info.restart,
             rate_limit: AtomicU32::new(rate_limit),
             limiter: crate::rate_limit::RateLimiter::new(),
+            fact_sync_in_flight: AtomicBool::new(false),
             tickets: crate::ws_ticket::TicketStore::new(),
             stats: crate::call_stats::CallStats::new(),
             stock_index: crate::api_stocks::StockIndex::new(),
@@ -326,6 +329,16 @@ impl ConsoleState {
     /// Port this process actually bound.
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    pub(crate) fn try_claim_fact_sync(&self) -> bool {
+        self.fact_sync_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
+    pub(crate) fn finish_fact_sync(&self) {
+        self.fact_sync_in_flight.store(false, Ordering::Release);
     }
 
     /// Restart handle, or `None` when this mode cannot restart itself.
@@ -550,7 +563,9 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
         .merge(crate::api_qa::routes())
         .merge(crate::api_alerts::routes())
         .merge(crate::api_paper::routes())
-        .merge(crate::api_facts::routes());
+        .merge(crate::api_facts::routes())
+        .merge(crate::facts_sync::routes())
+        .merge(crate::facts_backfill::routes());
     // The live-quote router is built by the gateway and has no state type, so
     // it gets a closure gate instead of `from_fn_with_state`.
     let quotes = stream.map(|router| {
@@ -2447,6 +2462,21 @@ impl ApiError {
 
     pub(crate) fn message(&self) -> &str {
         &self.message
+    }
+
+    #[cfg(test)]
+    pub(crate) fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    #[cfg(test)]
+    pub(crate) fn code(&self) -> &'static str {
+        self.code
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hint(&self) -> Option<&str> {
+        self.hint.as_deref()
     }
 }
 

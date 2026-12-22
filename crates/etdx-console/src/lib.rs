@@ -37,6 +37,8 @@ pub mod collect;
 pub mod datasets;
 pub mod decision;
 pub mod export;
+pub mod facts_backfill;
+pub mod facts_sync;
 pub mod financial_sync;
 pub mod news;
 pub mod news_collect;

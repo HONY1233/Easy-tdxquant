@@ -5,7 +5,9 @@ import { useDecisionReadiness } from "@/api/decision";
 import { FACT_FIELDS, fieldLabel } from "@/lib/decision";
 import { formatDateTime } from "@/lib/format";
 import { DefinitionRow } from "@/components/decision/shared";
+import { FactsBackfillPanel } from "@/components/decision/facts-backfill-panel";
 import { FactsImportPanel } from "@/components/decision/facts-import-panel";
+import { FactsSyncPanel } from "@/components/decision/facts-sync-panel";
 
 export function DataTab() {
   const readiness = useDecisionReadiness();
@@ -105,6 +107,10 @@ export function DataTab() {
           </div>
         </div>
       </Panel>
+
+      <FactsSyncPanel />
+
+      <FactsBackfillPanel />
 
       <FactsImportPanel />
 

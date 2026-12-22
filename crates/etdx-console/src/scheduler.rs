@@ -16,7 +16,7 @@ use crate::briefs::BriefKind;
 use crate::clock::{
     format_iso_utc, now_epoch, parse_iso_utc, shanghai_date, shanghai_seconds_of_day,
 };
-use crate::collect::{execute_run_controlled, start_run, RunOptions};
+use crate::collect::{execute_run_controlled, start_run, Rpc, RunOptions};
 use crate::retention::{prune, RetentionPolicy};
 use crate::schedule::{is_due, Schedule};
 use crate::server::ConsoleState;
@@ -29,6 +29,11 @@ const BACKUP_CHECK_SECONDS: i64 = 15 * 60;
 /// How often the brief schedule is checked. The brief itself is deduplicated
 /// by kind/date/versions, so a restart cannot append a duplicate.
 const BRIEF_CHECK_SECONDS: i64 = 60;
+/// How often the scheduled T1 fact sync is checked. The sync itself is
+/// deduplicated by the persisted trade-date fact, so a retry is safe.
+const FACT_SYNC_CHECK_SECONDS: i64 = 300;
+/// Upper bound for one scheduled gateway sync attempt.
+const FACT_SYNC_TIMEOUT_SECONDS: u64 = 120;
 
 /// Tick interval; `ETDX_CONSOLE_TICK_SECONDS` overrides it for tests and
 /// tuning, clamped to 1..=3600 seconds.
@@ -48,6 +53,7 @@ pub fn spawn(state: Arc<ConsoleState>) -> tokio::task::JoinHandle<()> {
         let mut last_prune = 0_i64;
         let mut last_backup = 0_i64;
         let mut last_brief = 0_i64;
+        let mut last_fact_sync = 0_i64;
         let mut reported: HashSet<i64> = HashSet::new();
         loop {
             ticker.tick().await;
@@ -60,6 +66,10 @@ pub fn spawn(state: Arc<ConsoleState>) -> tokio::task::JoinHandle<()> {
             if now.saturating_sub(last_backup) >= BACKUP_CHECK_SECONDS {
                 last_backup = now;
                 backup_sweep(&state).await;
+            }
+            if now.saturating_sub(last_fact_sync) >= FACT_SYNC_CHECK_SECONDS {
+                last_fact_sync = now;
+                fact_sync_sweep(&state).await;
             }
             if now.saturating_sub(last_brief) >= BRIEF_CHECK_SECONDS {
                 last_brief = now;
@@ -240,6 +250,74 @@ pub(crate) async fn brief_sweep_at(state: &Arc<ConsoleState>, now: i64) {
     }
 }
 
+async fn fact_sync_sweep(state: &Arc<ConsoleState>) {
+    fact_sync_sweep_at(state, now_epoch()).await;
+}
+
+struct FactSyncClaim<'a>(&'a ConsoleState);
+
+impl Drop for FactSyncClaim<'_> {
+    fn drop(&mut self) {
+        self.0.finish_fact_sync();
+    }
+}
+
+/// One scheduled T1 fact sync pass at an explicit timestamp, exposed for tests.
+pub(crate) async fn fact_sync_sweep_at(state: &Arc<ConsoleState>, now: i64) {
+    let rpc = state.rpc();
+    fact_sync_sweep_at_with_rpc(state, &rpc, now).await;
+}
+
+pub(crate) async fn fact_sync_sweep_at_with_rpc<R: Rpc>(
+    state: &Arc<ConsoleState>,
+    rpc: &R,
+    now: i64,
+) {
+    let store = state.store_handle();
+    if !crate::api_settings::effective_bool(&store, "decision.fact.sync_enabled") {
+        return;
+    }
+    let today = shanghai_date(now);
+    let Some(weekday) = weekday_from_date(&today) else {
+        return;
+    };
+    // Same local-only calendar as briefs: holidays fall through to the gateway
+    // gate and persisted fact dedupe.
+    if weekday == 0 || weekday == 6 {
+        return;
+    }
+    let hour = shanghai_seconds_of_day(now) / 3600;
+    let target_hour = i64::from(crate::api_settings::effective_int(
+        &store,
+        "decision.fact.sync_hour",
+        16,
+    ));
+    if hour < target_hour {
+        return;
+    }
+    if !state.try_claim_fact_sync() {
+        return;
+    }
+    let _claim = FactSyncClaim(state.as_ref());
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(FACT_SYNC_TIMEOUT_SECONDS),
+        crate::facts_sync::scheduled_sync_with(state.as_ref(), rpc, now),
+    )
+    .await;
+    match outcome {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => {
+            eprintln!(
+                "etdx console: scheduled fact sync skipped: {}",
+                error.message()
+            );
+        }
+        Err(_) => eprintln!(
+            "etdx console: scheduled fact sync skipped: timed out after {FACT_SYNC_TIMEOUT_SECONDS}s"
+        ),
+    }
+}
+
 async fn prune_sweep(state: &Arc<ConsoleState>) {
     let store = state.store_handle();
     let policy =
@@ -339,6 +417,84 @@ mod tests {
     use etdx_store::{MarketDailyFact, Store};
 
     use super::*;
+
+    struct CountingRpc {
+        calls: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl Rpc for CountingRpc {
+        fn call(&self, method: &str, _params: serde_json::Value) -> crate::collect::RpcFuture<'_> {
+            self.calls.lock().unwrap().push(method.to_owned());
+            Box::pin(async { Err("gateway offline".to_owned()) })
+        }
+    }
+
+    fn enabled_fact_store() -> Arc<Store> {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store
+            .set_setting("decision.fact.sync_enabled", "true")
+            .unwrap();
+        store.set_setting("decision.fact.sync_hour", "16").unwrap();
+        store
+    }
+
+    #[tokio::test]
+    async fn fact_sync_sweep_respects_setting_schedule_and_failure_boundary() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let state = crate::server::test_console_state(Arc::clone(&store));
+        let rpc = CountingRpc {
+            calls: std::sync::Mutex::new(Vec::new()),
+        };
+        let due = parse_iso_utc("2026-04-02T08:00:00Z").unwrap();
+        fact_sync_sweep_at_with_rpc(&state, &rpc, due).await;
+        assert!(rpc.calls.lock().unwrap().is_empty());
+
+        let store = enabled_fact_store();
+        let state = crate::server::test_console_state(Arc::clone(&store));
+        let rpc = CountingRpc {
+            calls: std::sync::Mutex::new(Vec::new()),
+        };
+        let before_hour = parse_iso_utc("2026-04-02T07:30:00Z").unwrap();
+        fact_sync_sweep_at_with_rpc(&state, &rpc, before_hour).await;
+        let weekend = parse_iso_utc("2026-04-04T08:00:00Z").unwrap();
+        fact_sync_sweep_at_with_rpc(&state, &rpc, weekend).await;
+        assert!(rpc.calls.lock().unwrap().is_empty());
+
+        fact_sync_sweep_at_with_rpc(&state, &rpc, due).await;
+        assert!(!rpc.calls.lock().unwrap().is_empty());
+        assert!(store
+            .list_market_daily_facts(None, None)
+            .unwrap()
+            .is_empty());
+        let entries = store.recent_audit(20).unwrap();
+        assert!(!entries
+            .iter()
+            .any(|entry| entry.action == "decision.fact.sync"));
+        // The in-flight claim is released after failure, so a later retry runs.
+        let calls_before = rpc.calls.lock().unwrap().len();
+        fact_sync_sweep_at_with_rpc(&state, &rpc, due).await;
+        assert!(rpc.calls.lock().unwrap().len() > calls_before);
+    }
+
+    #[tokio::test]
+    async fn fact_sync_sweep_skips_open_session_without_calling_gateway() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store
+            .set_setting("decision.fact.sync_enabled", "true")
+            .unwrap();
+        store.set_setting("decision.fact.sync_hour", "9").unwrap();
+        let state = crate::server::test_console_state(Arc::clone(&store));
+        let rpc = CountingRpc {
+            calls: std::sync::Mutex::new(Vec::new()),
+        };
+        let open_now = parse_iso_utc("2026-04-02T02:00:00Z").unwrap();
+        fact_sync_sweep_at_with_rpc(&state, &rpc, open_now).await;
+        assert!(rpc.calls.lock().unwrap().is_empty());
+        assert!(store
+            .list_market_daily_facts(None, None)
+            .unwrap()
+            .is_empty());
+    }
 
     fn fact(date: &str) -> MarketDailyFact {
         MarketDailyFact {
