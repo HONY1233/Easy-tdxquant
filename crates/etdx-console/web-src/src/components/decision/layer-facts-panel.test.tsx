@@ -140,7 +140,7 @@ describe("LayerFactsPanel", () => {
     expect(screen.getByText("跨境支付CIPS")).toBeTruthy();
     expect(screen.getByText("sh600001")).toBeTruthy();
     expect(screen.getByText("示例板块")).toBeTruthy();
-    expect(screen.getByText("规则诊断草案已就绪（未接动作许可）")).toBeTruthy();
+    expect(screen.getByText("规则诊断 v1 已就绪（未接动作许可）")).toBeTruthy();
     expect(calls).toContain("/api/decision/layers");
   });
 

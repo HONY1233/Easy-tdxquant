@@ -1,4 +1,4 @@
-//! Read-only API for the diagnostic T2–T4 layer rules.
+//! Read-only API for the formal v1 diagnostic T2–T4 layer rules.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use crate::layer_rules::{
 };
 use crate::server::{ApiError, ConsoleState};
 
-pub const LAYER_RULES_DISCLAIMER: &str = "T2–T4 规则为诊断草案：仅展示确定性观察、草案判定与缺失输入，不参与 P0 动作许可、不改门控/参数、不调用外部模型、不下单；标记 UNKNOWN 或缺输入的项不代表通过。";
+pub const LAYER_RULES_DISCLAIMER: &str = "T2–T4 规则 v1 为正式诊断层：仅展示确定性观察、判定与缺失输入，不参与 P0 动作许可、不改门控/参数、不调用外部模型、不下单；标记 UNKNOWN/disabled/not_enabled 或缺输入的项不代表通过。";
 
 pub fn routes() -> Router<Arc<ConsoleState>> {
     Router::new().route("/api/decision/layers/rules", get(evaluate))

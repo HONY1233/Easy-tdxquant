@@ -452,8 +452,8 @@ function stubApi(calls: { url: string }[], overrides: { day?: () => Response } =
         return jsonResponse({
           source: "local",
           trade_date: "2026-04-02",
-          rule_version: "layer-rules-draft-2026-12-22.1",
-          param_version: "layer-params-draft-2026-12-22.1",
+          rule_version: "layer-rules-2026-12-22.1",
+          param_version: "layer-params-2026-12-22.1",
           diagnostic_only: true,
           policy: {
             diagnostic_only: true,
@@ -465,7 +465,7 @@ function stubApi(calls: { url: string }[], overrides: { day?: () => Response } =
           inputs: { themes: 0, stock_limits: 0, new_high_leaders: 0, market_context_available: false },
           rules: [],
           missing_inputs: [],
-          disclaimer: "T2–T4 规则为诊断草案。",
+          disclaimer: "T2–T4 规则 v1 为正式诊断层。",
         });
       }
       if (url.startsWith("/api/decision/layers")) {

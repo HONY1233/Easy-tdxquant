@@ -1155,12 +1155,13 @@ AFTER DELETE ON news_bodies BEGIN
 END;
 "#;
 
-/// v21: provisional T2–T4 layer facts (theme / stock limit / new-high leader).
+/// v21: T2–T4 layer facts (theme / stock limit / new-high leader), frozen as
+/// the formal v1 column set with optional stock `theme_code` added in v22.
 ///
-/// Columns follow `规则引擎-规则到事实字段需求矩阵.md` proposals before the
-/// original T2–T4 definitions were finalized (D13). Only explicit facts are
-/// stored; derived states and cluster roles never live in these tables. All
-/// numeric facts are nullable: missing inputs stay NULL and are never guessed.
+/// Only explicit facts are stored; derived states and cluster roles never live
+/// in these tables. All numeric facts are nullable: missing inputs stay NULL
+/// and are never guessed. Changing the v1 columns requires a schema/version
+/// migration.
 pub const MIGRATION_21: &str = r#"
 CREATE TABLE IF NOT EXISTS theme_daily_fact (
     trade_date           TEXT NOT NULL,

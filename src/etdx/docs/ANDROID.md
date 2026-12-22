@@ -19,6 +19,7 @@ etdx::TdxClient  ──直连──▶ 通达信 7709 / 7615
 - **核心复用**：没有在 Kotlin 中重写 TDX 协议，全部 7709 查询和 F10/资讯复用 `etdx` 与 `etdx-tools` 的 JSON RPC 分发和集合缓存。
 - **薄桥接**：JNI 层只提供 JSON 入/JSON 出接口，Kotlin 不需要声明 Rust DTO。
 - **F10 DNS**：Android 没有 hickory 依赖的 `/etc/resolv.conf`，App 通过 `ConnectivityManager` 读取当前网络的系统 DNS 地址，经 `nativeOpen` 的 `dnsServers` 传给 Rust，以 `ResolverPolicy::Nameservers` 配置 F10 HTTP 客户端。
+- **F10 HTTPS 根证书**：App 从 Android 系统 CA 库（`KeyStore.getInstance("AndroidCAStore")`，只读取 `system:` 证书）导出 DER，以小写十六进制数组经 `nativeOpen` 的 `caCertificates` 传给 Rust；非空时 F10 HTTP 客户端使用 `TlsPolicy::CustomRoots`，空时保持系统根默认。不会信任用户手动安装的 CA；使用私有/自建 CA 时需另行配置系统信任或扩展桥接。
 - **线程模型**：原生调用同步阻塞，App 在协程 `Dispatchers.IO` 中调用，不阻塞 Compose 主线程。
 - **单 crate 例外**：JNI 导出需要 `#[no_mangle]`，因此只有 `crates/etdx-android` 设置 `unsafe_code = "allow"`；`etdx`、`etdx-protocol`、`etdx-runtime` 继续保持 `forbid(unsafe_code)`。
 - **依赖**：新增 `jni = "=0.21.1"`（及 `Cargo.lock` 同步）用于 JNI 桥接；Android 工程使用 Kotlin、Coroutines、kotlinx-serialization、DataStore、Lifecycle/ViewModel 和 Jetpack Compose/Material3。未引入 OkHttp/Retrofit 或图表库，行情与图表分别走 Rust 和 Compose Canvas。
@@ -61,7 +62,7 @@ Android 桥接主动拒绝以下 RPC 方法，返回 `GatewayMethodError`：
 
 错误统一为 `{"ok":false,"error":{"type":"...","message":"..."}}`；JNI 边界使用 `catch_unwind`，Rust panic 转为 `RuntimeError` 错误信封而不是 abort 进程。
 
-`nativeOpen` 配置使用 camelCase：`endpoints`、`timeoutMs`、`poolSize`、`closeTimeoutMs`、`cleanupTimeoutMs`、`heartbeatIntervalMs`、`connect`、`dnsServers`。默认超时 8000 ms、连接池 2（上限 8）、关闭/清理超时 1000 ms、心跳 30000 ms、`connect=true`、`dnsServers=[]`；非法的超时/连接池/`dnsServers` 值会被拒绝。`dnsServers` 接受 IP（默认端口 53）或 `ip:port`，最多 8 个唯一解析器；留空时 Rust 仍使用 hickory 的系统配置路径（桌面端可用）。
+`nativeOpen` 配置使用 camelCase：`endpoints`、`timeoutMs`、`poolSize`、`closeTimeoutMs`、`cleanupTimeoutMs`、`heartbeatIntervalMs`、`connect`、`dnsServers`、`caCertificates`。默认超时 8000 ms、连接池 2（上限 8）、关闭/清理超时 1000 ms、心跳 30000 ms、`connect=true`、`dnsServers=[]`、`caCertificates=[]`；非法的超时/连接池/`dnsServers`/`caCertificates` 值会被拒绝。`dnsServers` 接受 IP（默认端口 53）或 `ip:port`，最多 8 个唯一解析器；留空时 Rust 仍使用 hickory 的系统配置路径（桌面端可用）。`caCertificates` 接受 DER 的十六进制字符串（大小写均可，最多 256 张去重证书、单张 ≤64 KiB、总计 ≤1 MiB），非空时 F10 TLS 使用 `TlsPolicy::CustomRoots`，否则保持系统根默认。
 
 ## 目录与文件
 
@@ -243,9 +244,9 @@ $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf -lW /tm
 
 ## 已知限制与后续
 
-- **F10 / 资讯**：默认三个 F10 端点（`static.tdx.com.cn`、`hot.icfqs.com`、`page2.tdx.com.cn` 的 7615 HTTP）已通过 Android 系统 DNS 正常访问，公司概况/公司新闻/市场资讯均已在模拟器实测。若运行中切换 Wi-Fi/蜂窝网络，DNS 列表变化后请在设置页重新保存并重连以重新采集系统 DNS；若将来改用 HTTPS F10 镜像，仍需为 Android 显式提供 rustls 根证书（`network_security_config.xml` 目前只为 `*.tdx.com.cn`、`*.icfqs.com` 放行明文 HTTP）。
+- **F10 / 资讯**：默认三个 F10 端点（`static.tdx.com.cn`、`hot.icfqs.com`、`page2.tdx.com.cn` 的 7615 HTTP）已通过 Android 系统 DNS 正常访问，公司概况/公司新闻/市场资讯均已在模拟器实测。若运行中切换 Wi-Fi/蜂窝网络，DNS 列表变化后请在设置页重新保存并重连以重新采集系统 DNS 与系统根证书。HTTPS F10 镜像已具备系统根证书桥接（`AndroidCAStore` 的 `system:` 证书 → `caCertificates` → `TlsPolicy::CustomRoots`）；用户手动安装的 CA 不在此范围，`network_security_config.xml` 目前只为 `*.tdx.com.cn`、`*.icfqs.com` 放行明文 HTTP。
 - **运营商限制**：部分移动网络可能限制到 `7709` 的直连；可在设置页填写可用主站 `host:port` 并测试连接。
 - **不做离线**：没有批量下载、本地行情文件导入或后台任务；所有数据按页在线查询。
 - **ABI**：release 默认 `arm64-v8a`；debug 默认 `x86_64`，均可在构建时覆盖。APK 未做多 ABI fat 包。
 - **签名**：本地自签名仅适用于自用/内测；后续上架需要独立合规、隐私与签名方案。
-- **CI**：当前 Android 构建与测试为本地脚本/门禁，未新增 GitHub Actions Android job；如后续接入，可在 Linux runner 安装 NDK 28.2.13676358 与 Rust Android targets 后复用同一脚本。
+- **CI**：`.github/workflows/android.yml` 在 `ubuntu-24.04` 上安装 JDK 21、Android SDK 35 / Build-Tools 35.0.0 / NDK 28.2.13676358 与 Rust Android targets，运行 `etdx-android` 宿主机测试、`scripts/android/build_native.sh debug`、Kotlin JVM 测试、`lintDebug`、instrumented test 编译与 debug APK 组装；模拟器/真机仪器测试仍需本地运行。

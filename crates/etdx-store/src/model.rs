@@ -690,7 +690,7 @@ impl MarketDailyFact {
     }
 }
 
-/// One day of T2 theme-layer facts (provisional columns under D13).
+/// One day of T2 theme-layer facts (formal v1 column set).
 ///
 /// Facts only: stage, water-level bucket and theme role are rule outputs and
 /// must not be stored here. Amounts remain NULL when no verified source exists.

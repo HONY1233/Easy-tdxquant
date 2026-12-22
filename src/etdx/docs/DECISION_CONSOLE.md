@@ -70,9 +70,9 @@
   最新交易日，展示输入样本、缺失核心字段与诊断）、「历史回填 T1 事实」面板（起止日期、默认
   跳过已有事实、逐日状态/诊断）和「本地导入 T1 事实 JSON」面板（粘贴或选择 JSON 文件，导入事实与
   `sh000001` 日线，显示新增/更新、缺失核心字段和当日不可用提示），另有「T2–T4 分层事实」
-  面板（临时列集：题材/个股涨停/百日新高板块，个股可选 `theme_code`；本地 JSON 显式导入与按日期
-  只读展示）与「T2–T4 规则诊断」面板（按日期只读展示 R-L/R-T/R-S-01~02 诊断状态、证据与缺失输入，
-  R-S-03~07 未启用，明确标注诊断草案且不接入动作许可），并可跳转采集/我的数据；不自动猜测或补造数据。
+  面板（正式 v1 列集：题材/个股涨停/百日新高板块，个股可选 `theme_code`；本地 JSON 显式导入与按日期
+  只读展示）与「T2–T4 规则诊断」面板（按日期只读展示 R-L/R-T/R-S-01~02 正式诊断 v1 状态、证据与缺失输入，
+  R-S-03~07 未纳入 v1 而未启用，明确标注仅诊断、不接入动作许可），并可跳转采集/我的数据；不自动猜测或补造数据。
 
 ## 输入事实
 
@@ -339,7 +339,12 @@
     `adjust=none`），`index_pct = (当日收盘 / 前一交易日收盘 - 1) × 100`。
   - `f10.limit_up_down_list`（上一交易日到当前上海日期，`include_summary=true`）：
     `up_count`/`down_count` 取概况 `N002`/`N003`；`turnover_wan_yi = N007 / 10^12`。
-    概况字段可能延迟返回或为空：缺失字段留空并写入诊断，不以其他口径回退。
+    概况字段可能延迟返回或为空：此时调用 `helpers.market_stat` 自动补全目标交易日的
+    `up_count`/`down_count`/`turnover_wan_yi`（`total_amount / 10^12`）；只填 F10 缺失字段，
+    不覆盖已有 F10 值，并在 `diagnostics` 与 `inputs.summary_source`
+    （`f10` / `f10+market_stat` / `market_stat`）标明来源。若 F10 与补全都无法取得目标日概况，
+    返回 `409 gateway_data_not_settled` 且不写库。`limit_up_count`/`limit_down_count` 仍只由
+    F10 涨跌停明细计算，不使用 `market_stat` 的统计口径替代。
     明细按 D27 剔除首日新股（简称以 `N` 开头）与 ST/退市整理（简称含 `ST` 或 `退`）后，
     统计 `limit_up_count`（`limit_type=1`）、`broken_count`（`3`）、`limit_down_count`（`0`）；
     `broken_rate = broken / (limit_up + broken) × 100`（无样本留空）。
@@ -364,7 +369,7 @@
   `source_run_ids=null`。缺失核心字段保持 `NULL`，不写 0 或推测值。
 - **响应**：`{source:"gateway", trade_date, previous_trade_date, fact, facts_imported,
   facts_created, facts_updated, trade_dates, index_bars_imported, index_dates,
-  missing_core_fields, diagnostics, inputs:{index,ladder,universe}, available_at,
+  missing_core_fields, diagnostics, inputs:{index,ladder,universe,summary_source}, available_at,
   captured_at, data_version, policy:{gateway_sync:true, affects_rules:false,
   external_model:false, orders:false, session_gate:true, writes, boundary}, disclaimer}`。
   网关调用失败或返回结构变化返回 `502 gateway_error`/`gateway_data_invalid`，均不写库。
@@ -460,15 +465,16 @@
 - **边界**：只写上述事实/指数数据与审计；不改规则/参数/门控，不调用外部模型，不接券商，
   不下单；数据真实性与口径由导入方负责。
 
-## T2–T4 分层事实与诊断规则（schema v22，临时列集）
+## T2–T4 分层事实与诊断规则（正式 v1，schema v22/v23）
 
-按 D13，T2–T4 的最终列集仍待题材/个股/主线原文补齐；本控制台先按
-`规则引擎-规则到事实字段需求矩阵.md` 的拟列表落三张**只读事实表**，只存显式事实，
-不存阶段、梯队角色、集群标签等规则派生状态。缺失字段保持 `NULL`，不猜值、不补零。
-schema v22 仅在 `stock_limit_daily` 追加可选列 `theme_code`（显式导入的个股→题材归属，
+T2–T4 分层事实与诊断规则按 **正式 v1** 定稿：三张**只读事实表**的列集冻结为 schema v22/v23，
+规则/参数版本为 `layer-rules-2026-12-22.1` / `layer-params-2026-12-22.1`。本版仍是只读诊断层，
+不接入 P0 动作许可/门控；若后续调整列集、参数或接入动作门控，须按新规则版本和 schema 迁移升级。
+表内只存显式事实，不存阶段、梯队角色、集群标签等规则派生状态；缺失字段保持 `NULL`，不猜值、不补零。
+schema v22 在 `stock_limit_daily` 追加可选列 `theme_code`（显式导入的个股→题材归属，
 不自动推导），用于分题材梯队诊断（R-S-02）与节奏风险观察（R-T-04）。
 
-### 表结构与列义（临时）
+### 表结构与列义（正式 v1）
 
 - **`theme_daily_fact`（T2，主键 `trade_date, theme_code`）**：`theme_name`、
   `member_count`、`limit_up_count`、`lianban_count`、`highest_ladder_level`、
@@ -508,10 +514,10 @@ schema v22 仅在 `stock_limit_daily` 追加可选列 `theme_code`（显式导�
 - **网关同步边界**：实测 `helpers.theme_strength_rank` 与 `helpers.shortline_indicators`
   在网关 8 秒操作期限内超时；题材成员数/成交额、百日新高榜单与板块归属也缺少可靠统一来源。
   因此当前 T2–T4 只支持显式本地 JSON 导入，不伪造网关派生数据。
-- **诊断规则层（草案，仅诊断）**：`R-L-01~04`、`R-T-01~04`、`R-S-01~02` 实现为版本化、确定性、
+- **诊断规则层（正式 v1，仅诊断）**：`R-L-01~04`、`R-T-01~04`、`R-S-01~02` 实现为版本化、确定性、
   只读诊断判定：
 
-  | 规则 | 名称 | 层级 | 草案口径 | 主要输入 |
+  | 规则 | 名称 | 层级 | v1 口径 | 主要输入 |
   | --- | --- | --- | --- | --- |
   | `R-L-01` | 集群识别 | 主线层 | 按关键词把 T4 板块归为进攻/防御/突发/未分类，汇总成员数与成交额排序 | `new_high_leader_daily` |
   | `R-L-02` | 场景判定 | 主线层 | 依据主集群与 T1 当日/前一日成交额变化判定活跃进攻/相对避险/外部冲击/缩量分化（可并列）；量能缺失 UNKNOWN | T4 + T1 |
@@ -520,11 +526,11 @@ schema v22 仅在 `stock_limit_daily` 追加可选列 `theme_code`（显式导�
   | `R-T-01` | 共同表现 | 题材层 | 题材 `limit_up_count ≥ common_min_limit_up_count` 且成交额高于该题材上一有数据日 → 候选；前值缺失 UNKNOWN | T2 |
   | `R-T-02` | 阶段判定 | 题材层 | 取 `stage_lookback_sessions` 内题材序列，按高潮/分化/发酵优先级判定；接替因缺成员身份证据保持 UNKNOWN | T2 |
   | `R-T-03` | 水位分档 | 题材层 | 默认关闭（`water_level_enabled=false`）；开启后按近 20 个题材日均成交额与阈值分档，T1 阶段为退潮时整体下移 | T2 + T1 |
-  | `R-T-04` | 节奏风险门 | 题材层 | 按当前/前日题材行判断梯队高度下降、一日游、隔日闷杀（成交额跌幅）三类草案条件，任一命中即触发；并附加 T3 分题材梯队计数观察 | T2 + T3 |
+  | `R-T-04` | 节奏风险门 | 题材层 | 按当前/前日题材行判断梯队高度下降、一日游、隔日闷杀（成交额跌幅）三类 v1 条件，任一命中即触发；并附加 T3 分题材梯队计数观察 | T2 + T3 |
   | `R-S-01` | 地位核验 | 个股层 | 从 T3 历史统计六窗口涨停天数，按最短/最长窗口占比判定短窗口多/长窗口多/六档均匀 | T3 |
   | `R-S-02` | 梯队核验 | 个股层 | 按 T3 显式 `theme_code` 计算分题材 1进2/2进3 晋级率，阈值仅作诊断标签；未映射或前值缺失 UNKNOWN | T3 |
 
-  **版本化草案参数**（`layer-params-draft-2026-12-22.1`，均待后续原文/校准确认）：
+  **正式 v1 参数**（`layer-params-2026-12-22.1`）：
   `capacity_min_wan_yi=0.05`（500 亿）；`retreat_month_min_days=2`；
   `common_min_limit_up_count=2`；`stage_lookback_sessions=10`；
   `water_level_enabled=false`、`water_lookback_sessions=20`、`water_extreme_high_wan_yi=3.5`、
@@ -536,18 +542,18 @@ schema v22 仅在 `stock_limit_daily` 追加可选列 `theme_code`（显式导�
   （进攻：半导体/芯片/算力/人工智能/AI/机器人/软件/通信/消费电子/科技；
   防御：医药/农业/消费/食品/白酒/影视/传媒/银行/公用事业；
   突发：石油/资源/黄金/军工/稀土）。
-  规则/参数版本为 `layer-rules-draft-2026-12-22.1` / `layer-params-draft-2026-12-22.1`。
+  规则/参数版本为 `layer-rules-2026-12-22.1` / `layer-params-2026-12-22.1`。
 
   **结果与可见性语义**：每条规则输出 `{rule_id,name,layer,status,summary,output,missing_inputs,
   missing_definitions,reasons}`，状态为 `computed` / `triggered` / `clear` / `unknown` /
   `disabled` / `not_enabled`。评估只使用目标交易日及之前、且 `available_at ≤ 目标日 07:00Z`
-  的分层事实；字段缺失、历史不足、口径未定均返回 `unknown` 并列出缺失项，**UNKNOWN 绝不视为通过**。
+  的分层事实；字段缺失、历史不足或缺失定义返回 `unknown` 并列出缺失项，**UNKNOWN 绝不视为通过**。
   `R-S-03~07`（价格与失效条件、白名单门、黑名单门、止损门、成交条件门）依赖计划/行情/选股池/
-  持仓等 T2–T4 之外的输入，固定输出 `not_enabled`。
-- **诊断边界**：诊断规则结果不接入 P0 决策引擎的动作许可、门控、参数、`RuleDecision` 摘要、
+  持仓等 T2–T4 之外的输入，未纳入 v1，固定输出 `not_enabled` 并列入缺失输入。
+- **诊断边界**：正式 v1 规则结果不接入 P0 决策引擎的动作许可、门控、参数、`RuleDecision` 摘要、
   回放、纸面组合、提醒或问答，不写库/审计、不调用外部模型、不下单；数据页「T2–T4 规则诊断」
   面板只读展示。个股→题材无自动映射（仅显式 `theme_code`）；分题材晋级率未应用 ST/新股过滤标记，
-  已在规则 `missing_definitions` 中标明；两处口径仍为草案，后续原文/校准后才可讨论接入正式规则。
+  接替阶段缺成员身份证据；这些 v1 已知限制在对应规则的 `missing_definitions` 中标明。
 
 ## HTTP 接口
 
@@ -575,13 +581,13 @@ schema v22 仅在 `stock_limit_daily` 追加可选列 `theme_code`（显式导�
 | --- | --- | --- |
 | `POST` | `/api/decision/facts/import` | 本地导入 `facts`（T1 市场日事实）与/或 `index_bars`（`sh000001` 日线）。请求体 `{source?, facts?, index_bars?}`；校验通过后单事务写库并写 `decision.fact.import` 审计，返回新增/更新计数、日期列表、缺失核心字段与 `same_day_unavailable` 提示；非法字段、重复日期/时间等 400。只写事实/指数数据与审计，不改规则/门控、不调用外部模型、不下单。 |
 
-### T2–T4 分层事实与诊断规则（schema v22，本地 JSON）
+### T2–T4 分层事实与诊断规则（正式 v1，schema v22，本地 JSON）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/api/decision/layers?date=YYYY-MM-DD` | 读取指定交易日（省略取三表最新日）的题材日事实、个股涨停日事实、百日新高板块日事实；返回 `{source, trade_date, themes, stock_limits, new_high_leaders, counts, missing_fields, policy, disclaimer}`；`stock_limits` 含可选 `theme_code`；只读、不写审计、不调用外部模型。非法日期 400。 |
-| `POST` | `/api/decision/layers/import` | 本地显式导入 T2–T4 事实：请求体 `{source?, themes?, stock_limits?, new_high_leaders?}`，三类至少一项；`stock_limits` 可带可选 `theme_code`；单事务 upsert 三张表并写 `decision.layer_facts.import` 审计；返回各类 imported/created/updated、trade_dates、missing_fields、policy、disclaimer；非法字段/重复主键/超限 400 且整批不写入；列集为临时方案，不自动推导题材归属。 |
-| `GET` | `/api/decision/layers/rules?date=YYYY-MM-DD` | 读取指定交易日（省略取三表最新日）的 T2–T4 诊断规则结果；返回 `{source:"local", trade_date, rule_version, param_version, diagnostic_only:true, policy:{diagnostic_only:true,affects_rules:false,affects_gates:false,external_model:false,orders:false}, inputs:{themes,stock_limits,new_high_leaders,market_context_available}, rules, missing_inputs, disclaimer}`；`rules` 顺序固定为 R-L-01~04、R-T-01~04、R-S-01~02 与 R-S-03~07（`not_enabled`）；只读、不写审计、不改动作/门控/回放/纸面、不调用外部模型。非法日期 400；无分层事实 404 `layer_facts_no_data`。 |
+| `POST` | `/api/decision/layers/import` | 本地显式导入 T2–T4 事实：请求体 `{source?, themes?, stock_limits?, new_high_leaders?}`，三类至少一项；`stock_limits` 可带可选 `theme_code`；单事务 upsert 三张表并写 `decision.layer_facts.import` 审计；返回各类 imported/created/updated、trade_dates、missing_fields、policy、disclaimer；非法字段/重复主键/超限 400 且整批不写入；正式 v1 列集，不自动推导题材归属。 |
+| `GET` | `/api/decision/layers/rules?date=YYYY-MM-DD` | 读取指定交易日（省略取三表最新日）的 T2–T4 正式诊断 v1 规则结果；返回 `{source:"local", trade_date, rule_version, param_version, diagnostic_only:true, policy:{diagnostic_only:true,affects_rules:false,affects_gates:false,external_model:false,orders:false}, inputs:{themes,stock_limits,new_high_leaders,market_context_available}, rules, missing_inputs, disclaimer}`；`rules` 顺序固定为 R-L-01~04、R-T-01~04、R-S-01~02 与 R-S-03~07（`not_enabled`）；只读、不写审计、不改动作/门控/回放/纸面、不调用外部模型。非法日期 400；无分层事实 404 `layer_facts_no_data`。 |
 
 ### 研判（追加写）
 
@@ -650,18 +656,18 @@ schema v22 仅在 `stock_limit_daily` 追加可选列 `theme_code`（显式导�
   （默认关闭、幂等跳过已有当日网关事实、`system` 审计）；`POST /api/decision/facts/backfill`
   支持按最多 60 个自然日的历史区间回填（默认跳过已有事实，历史大面数 `big_loss_count` 恒留空并
   报告诊断）；`POST /api/decision/facts/import` 支持显式 JSON 导入（单事务写库 + 审计，缺失字段
-  不补造）。`market_stat` 自动补全尚未接入；需要历史 `big_loss_count` 时仍需人工核对后通过导入
-  提供或后续有历史全市场数据源再补。
-- **T2–T4 分层事实与诊断规则（schema v22，临时列集，诊断层已实现）**：新增只读事实表
+  不补造）。`market_stat` 已作为盘后汇总的概况自动补全（仅补当前交易日 F10 缺失的涨跌家数/
+  成交额，不覆盖已有值、不补历史）；需要历史 `big_loss_count` 时仍需人工核对后通过导入提供
+  或后续有历史全市场数据源再补。
+- **T2–T4 分层事实与诊断规则（正式 v1，schema v22/v23）**：新增只读事实表
   `theme_daily_fact`、`stock_limit_daily`、`new_high_leader_daily`，支持
   `GET /api/decision/layers` 与 `POST /api/decision/layers/import`（显式本地 JSON 导入、
   单事务写入与 `decision.layer_facts.import` 审计、缺失字段留空与计数）；schema v22 为
   `stock_limit_daily` 追加可选 `theme_code`。数据页提供只读展示、导入面板与「T2–T4 规则诊断」
-  面板；`GET /api/decision/layers/rules` 以版本化草案参数输出 R-L-01~04/R-T-01~04/R-S-01~02
-  诊断结果与证据，R-S-03~07 固定 `not_enabled`，缺失输入/历史不足返回 `unknown` 且不视为通过。
+  面板；`GET /api/decision/layers/rules` 以正式 v1 规则/参数版本输出 R-L-01~04/R-T-01~04/R-S-01~02
+  诊断结果与证据，R-S-03~07 未纳入 v1、固定 `not_enabled`，缺失输入/历史不足返回 `unknown` 且不视为通过。
   实测网关 `helpers.theme_strength_rank`/`helpers.shortline_indicators` 超时且部分字段无可靠来源，
-  故不做网关同步；诊断规则不接入 P0 动作许可/门控/摘要/回放/纸面/问答，原文口径与阈值定稿后
-  再评估正式接入。
+  故不做网关同步；正式 v1 仍不接入 P0 动作许可/门控/摘要/回放/纸面/问答，后续接入须另升版本。
 - P1 Phase A（已完成）：本地离线解释器、`research_*` 五张追加式表、引用/策略校验与研判
   API/UI；不接外部模型或网络，Agent 不写事实/规则/参数/门控。完整模型型 provider、
   独立 .env 模型配置与更丰富的反方研究留待后续授权。

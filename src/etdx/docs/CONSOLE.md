@@ -149,12 +149,12 @@ npm run build          # 产出 dist/index.html（单文件，约 615 KB）
 | `POST` | `/api/decision/ask` | 本地受限只读问答（固定意图：决策/Veto/缺口/硬门/规则解释）；请求 `{question, date?}`，只读、不写审计、不调用外部模型；不支持的问题返回 `intent:"unsupported"` |
 | `GET` | `/api/decision/alerts` | 本地规则事件提醒（只读派生）：`date=YYYY-MM-DD` 可选；返回严重/提醒/事件计数与事件列表（硬门触发/跳过、Veto、阶段/象限切换、数据缺口）；不写库/审计、不调用外部模型；浏览器通知仅在页面打开且用户授权时生效 |
 | `GET` | `/api/decision/paper` | 本地纸面组合：`date=YYYY-MM-DD` 可选；返回当日规则上下文、仓位与 `summary`（`empty`/`within_cap`/`over_cap`/`cap_unknown`、action cap 对照、展示常量提醒）；只读 |
-| `POST` | `/api/decision/facts/sync` | 网关汇总 T1 事实（无请求体）：交易日 15:05（Asia/Shanghai）后或非交易时段，从本地网关读取涨跌停明细、上证指数日线、A 股列表/停牌/快照与昨日涨停股日线，按 D27/D36 计算最新收盘交易日事实并单事务写 `market_daily_fact`/`kline_bars` 与 `decision.fact.sync` 审计；缺失/不完整字段留空并返回 `diagnostics`；交易时段 409 `market_session_open`，数据未稳定 409，网关错误 502；不改规则/门控、不调用外部模型、不下单 |
+| `POST` | `/api/decision/facts/sync` | 网关汇总 T1 事实（无请求体）：交易日 15:05（Asia/Shanghai）后或非交易时段，从本地网关读取涨跌停明细、上证指数日线、A 股列表/停牌/快照与昨日涨停股日线，按 D27/D36 计算最新收盘交易日事实并单事务写 `market_daily_fact`/`kline_bars` 与 `decision.fact.sync` 审计；F10 概况缺失/不完整时调用 `helpers.market_stat` 补全目标日涨跌家数/成交额（不覆盖已有 F10 值，`diagnostics`/`inputs.summary_source` 标明来源）；其余缺失/不完整字段留空并返回 `diagnostics`；交易时段 409 `market_session_open`，数据未稳定 409，网关错误 502；不改规则/门控、不调用外部模型、不下单 |
 | `POST` | `/api/decision/facts/backfill` | 历史区间回填 T1 事实：请求体 `{start_date, end_date, skip_existing?: true}`，仅上海今天之前的历史交易日、单次最多 60 个自然日；读取历史指数日线、F10 涨跌停与昨日涨停股历史日线，按 D27/D36 计算并单事务写 `market_daily_fact`/`kline_bars` 与 `decision.fact.backfill` 审计；`big_loss_count` 恒留空并写诊断；`skip_existing` 默认跳过已有事实、`false` 才覆盖；返回逐日结果与诊断；非法日期/区间 400，网关失败 502 且不写库 |
 | `POST` | `/api/decision/facts/import` | 本地导入 T1 市场日事实（`facts`）与/或 `sh000001` 指数日线（`index_bars`）：校验后单事务写 `market_daily_fact`/`kline_bars` 并写 `decision.fact.import` 审计；返回新增/更新、缺失核心字段与 `same_day_unavailable`；不改规则/门控、不调用外部模型、不下单 |
-| `GET` | `/api/decision/layers` | 读取 T2–T4 分层事实（临时列集）：`date=YYYY-MM-DD` 可选，省略取三表最新日；返回题材日事实、个股涨停日事实、百日新高板块日事实、计数与缺失字段汇总；`stock_limits` 含可选 `theme_code`；只读、不写审计、不调用外部模型 |
+| `GET` | `/api/decision/layers` | 读取 T2–T4 分层事实（正式 v1 列集）：`date=YYYY-MM-DD` 可选，省略取三表最新日；返回题材日事实、个股涨停日事实、百日新高板块日事实、计数与缺失字段汇总；`stock_limits` 含可选 `theme_code`；只读、不写审计、不调用外部模型 |
 | `POST` | `/api/decision/layers/import` | 本地显式导入 T2–T4 分层事实：请求体 `{source?, themes?, stock_limits?, new_high_leaders?}`，至少一类；`stock_limits` 可带可选 `theme_code`；单事务 upsert 三表并写 `decision.layer_facts.import` 审计；非法字段/重复主键/超限 400 且整批不写入；不推导缺失字段/题材归属、不改规则/门控、不调用外部模型、不下单 |
-| `GET` | `/api/decision/layers/rules` | T2–T4 规则诊断草案（只读派生）：`date=YYYY-MM-DD` 可选，省略取三表最新日；按版本化草案参数输出 R-L-01~04、R-T-01~04、R-S-01~02 诊断状态/证据/缺失输入，R-S-03~07 为 `not_enabled`；`diagnostic_only:true`，不参与动作许可/门控/摘要/回放/纸面/问答，不写库/审计、不调用外部模型、不下单；非法日期 400，无事实 404 `layer_facts_no_data` |
+| `GET` | `/api/decision/layers/rules` | T2–T4 正式诊断 v1（只读派生）：`date=YYYY-MM-DD` 可选，省略取三表最新日；按正式 v1 规则/参数输出 R-L-01~04、R-T-01~04、R-S-01~02 诊断状态/证据/缺失输入，R-S-03~07 未纳入 v1、为 `not_enabled`；`diagnostic_only:true`，不参与动作许可/门控/摘要/回放/纸面/问答，不写库/审计、不调用外部模型、不下单；非法日期 400，无事实 404 `layer_facts_no_data` |
 | `POST` `PUT` `DELETE` | `/api/decision/paper/positions` / `/{id}` | 本地纸面仓位草稿 CRUD：`POST {trade_date, code, name?, theme?, weight_pct, note?}`，`PUT` 改 `code/name/theme/weight_pct/note`，`DELETE` 删除；写 `decision_paper_positions` 与 `decision.paper.position.*` 审计，不改事实/规则/门控、不下单；重复代码 409 `paper_position_exists`，不存在 404 `paper_position_not_found`，总权重 >100% 400 |
 | `GET` `POST` | `/api/decision/research` | 研判运行列表（`trade_date`、`limit` 1–50 默认 20）/ 生成本地离线研判稿（`trade_date?`、`provider?` 仅 `local_explainer`、`idempotency_key?` ≤128）；新建 201 并写审计，幂等重放 200 `reused:true` |
 | `GET` | `/api/decision/research/{id}` | 单次研判详情：运行、报告、逐条声明与解析后的引用、步骤与工具轨迹；不存在 404 `research_run_not_found` |
@@ -359,11 +359,11 @@ Schema v20 增加 `news_fts` FTS5 trigram 虚拟表，覆盖标题、摘要与�
 而不是静默退化为全表扫描。
 
 Schema v21 增加三张只读分层事实表 `theme_daily_fact`、`stock_limit_daily`、
-`new_high_leader_daily`（T2–T4 临时列集）；只存显式事实与 `available_at`，不存规则派生状态，
+`new_high_leader_daily`（T2–T4 正式 v1 列集）；只存显式事实与 `available_at`，不存规则派生状态，
 由 `GET /api/decision/layers` 读取、`POST /api/decision/layers/import` 本地 JSON 单事务导入并写审计。
 Schema v22 为 `stock_limit_daily` 追加可选 `theme_code`（显式个股→题材归属，不自动推导），并增加
-只读诊断接口 `GET /api/decision/layers/rules`：版本化草案参数计算 `R-L-01~04`、`R-T-01~04`、
-`R-S-01~02`，输出状态/证据/缺失输入（`unknown` 不视为通过），`R-S-03~07` 固定 `not_enabled`；
+只读诊断接口 `GET /api/decision/layers/rules`：正式 v1 规则/参数计算 `R-L-01~04`、`R-T-01~04`、
+`R-S-01~02`，输出状态/证据/缺失输入（`unknown` 不视为通过），`R-S-03~07` 未纳入 v1、固定 `not_enabled`；
 诊断结果不接入 P0 动作许可、门控、摘要、回放、纸面或问答，不写库/审计、不调用外部模型、不下单。
 Schema v23 增加财联社电报图片按需缓存表 `news_media_cache`（按 URL SHA-256 主键保存字节、类型、大小与抓取时间；
 最多 512 条/64 MiB，超出按抓取时间淘汰最旧条目）。
@@ -460,7 +460,7 @@ v18 增加追加式本地简报 `decision_briefs`（盘后复盘/盘前简报，
 v19 增加本地纸面组合草稿表 `decision_paper_positions`（按交易日保存手工假设权重，
 `(trade_date, code)` 唯一；可 CRUD，不参与规则计算）；
 v20 增加新闻 FTS5 全文检索虚拟表 `news_fts` 与同步触发器；
-v21 增加只读分层事实表 `theme_daily_fact` / `stock_limit_daily` / `new_high_leader_daily`（T2–T4 临时列集）；
+v21 增加只读分层事实表 `theme_daily_fact` / `stock_limit_daily` / `new_high_leader_daily`（T2–T4 正式 v1 列集）；
 v22 为 `stock_limit_daily` 追加可选 `theme_code`（列已存在时跳过，兼容滞后版本号升级）；
 v23 增加财联社电报图片本地缓存表 `news_media_cache`（按 URL 哈希保存字节与元数据，按条数/总字节上限淘汰最旧项）。
 升级前自动写 `<库名>.pre-vN.bak`，已有快照则复用。
@@ -494,7 +494,7 @@ v23 增加财联社电报图片本地缓存表 `news_media_cache`（按 URL 哈�
 - **MCP 调用日志**：Rust 版 `etdx-mcp` 每次 `tools/call` 都写 `mcp_call_log`（工具名、参数摘要、
   耗时、成功与否、错误码），并在调用前读取 `mcp_tools` 的启停状态，被停用的工具直接返回
   `-32602`。控制台只代理网关 RPC，不会自动产生工具调用记录。
-- **决策台 P0 规则 + P1 本地研判 + P2 回放/简报 + P3 本地问答/提醒/纸面组合 + T1 网关汇总/自动调度/历史回填/本地导入**：`market_daily_fact` 支持收盘后通过 `POST /api/decision/facts/sync` 手动或通过 `decision.fact.sync_enabled`/`decision.fact.sync_hour` 盘后自动从本地网关汇总最新交易日事实与指数日线（单事务写库与审计，缺失/不完整字段留空并返回诊断），支持通过 `POST /api/decision/facts/backfill` 回填上海今天之前最多 60 个自然日的历史区间（默认跳过已有事实，历史大面数 `big_loss_count` 恒留空并报告诊断），也支持通过 `POST /api/decision/facts/import` 本地 JSON 显式导入（单事务写事实/指数日线与审计，缺失字段不补造）；`market_stat` 自动补全尚未接入，需要历史 `big_loss_count` 时仍需人工核对后导入或后续接入历史全市场数据源，
+- **决策台 P0 规则 + P1 本地研判 + P2 回放/简报 + P3 本地问答/提醒/纸面组合 + T1 网关汇总/自动调度/历史回填/本地导入**：`market_daily_fact` 支持收盘后通过 `POST /api/decision/facts/sync` 手动或通过 `decision.fact.sync_enabled`/`decision.fact.sync_hour` 盘后自动从本地网关汇总最新交易日事实与指数日线（单事务写库与审计，缺失/不完整字段留空并返回诊断），支持通过 `POST /api/decision/facts/backfill` 回填上海今天之前最多 60 个自然日的历史区间（默认跳过已有事实，历史大面数 `big_loss_count` 恒留空并报告诊断），也支持通过 `POST /api/decision/facts/import` 本地 JSON 显式导入（单事务写事实/指数日线与审计，缺失字段不补造）；`market_stat` 已接入为盘后汇总的概况自动补全（仅补当前交易日 F10 缺失的涨跌家数/成交额，不覆盖已有值、不补历史）；需要历史 `big_loss_count` 时仍需人工核对后通过导入提供或后续接入历史全市场数据源，
   指数走弱锁与冰点确认需要 `kline_bars` 中 `sh000001` 日线（可由网关汇总/历史回填或导入面板写入）；指数缺失时相关分支 `skipped`
   且不默认通过，不生成模拟结果。当前研判/简报/问答/提醒仅本地确定性生成，不调用外部模型或网络；
   研判/回放/简报接口只向 `research_*` / `decision_replays` / `decision_briefs` 追加，`POST /api/decision/ask`
@@ -503,8 +503,8 @@ v23 增加财联社电报图片本地缓存表 `news_media_cache`（按 URL 哈�
   T2–T4 分层事实通过 `POST /api/decision/layers/import` 显式写入三张只读事实表并写
   `decision.layer_facts.import` 审计，`GET /api/decision/layers` 只读展示；不推导缺失字段/规则状态，
   schema v22 可选 `theme_code` 仅显式导入。`GET /api/decision/layers/rules` 只读计算 T2–T4
-  诊断草案规则（`diagnostic_only:true`、`affects_rules:false`、`affects_gates:false`），
-  `unknown` 不视为通过，`R-S-03~07` 未启用，结果不参与动作许可/门控/摘要/回放/纸面/问答。
+  正式诊断 v1 规则（`diagnostic_only:true`、`affects_rules:false`、`affects_gates:false`），
+  `unknown` 不视为通过，`R-S-03~07` 未纳入 v1、未启用，结果不参与动作许可/门控/摘要/回放/纸面/问答。
   提醒的浏览器通知仅在页面打开且用户授权时生效，无远程推送/Webhook/系统托盘；简报定时仅跳过周末，
   不含交易所节假日历。完整口径与限制见 [`DECISION_CONSOLE.md`](DECISION_CONSOLE.md)。
 - **无账号体系**：没有用户、角色、会话与登录接口；面向本机单人使用，所有变更在 `audit_log`

@@ -1,11 +1,11 @@
-//! Explicit local JSON import and read-only listing for provisional T2–T4
+//! Explicit local JSON import and read-only listing for formal v1 T2–T4
 //! layer facts (theme, stock-limit and new-high leader daily facts).
 //!
 //! This module only stores explicitly supplied facts and audits the write. It
 //! never derives missing values, computes rule states, edits rules/parameters,
-//! calls an external model or places orders. T2–T4 column sets remain
-//! provisional under D13 until the original theme/stock/mainline definitions
-//! are finalized.
+//! calls an external model or places orders. The T2–T4 column sets are frozen
+//! as formal v1 (schema v22 with optional stock `theme_code`); changing them
+//! requires a new schema/version.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
@@ -23,7 +23,7 @@ use crate::api_stocks::normalize_code;
 use crate::clock::{format_iso_utc, now_epoch, parse_iso_utc};
 use crate::server::{audit, require_actor, ApiError, ConsoleState};
 
-pub const LAYER_FACTS_BOUNDARY: &str = "T2–T4 分层事实本地导入：仅把显式提供的题材日事实、个股涨停日事实与百日新高板块日事实写入本地库并写审计；列集为 D13 前临时方案，不推导/不补造缺失字段，不生成阶段/角色等规则状态，不改规则/参数/门控，不调用外部模型，不下单。";
+pub const LAYER_FACTS_BOUNDARY: &str = "T2–T4 分层事实 v1 本地导入：仅把显式提供的题材日事实、个股涨停日事实与百日新高板块日事实写入本地库并写审计；正式 v1 列集（schema v22，可选 theme_code），不推导/不补造缺失字段，不生成阶段/角色等规则状态，不改规则/参数/门控，不调用外部模型，不下单。";
 pub const LAYER_FACTS_DISCLAIMER: &str =
     "分层事实仅用于确定性规则计算与研究，不代表投资建议或交易指令；数据真实性与口径由导入方负责。";
 

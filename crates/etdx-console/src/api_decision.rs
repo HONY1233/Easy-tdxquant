@@ -491,7 +491,7 @@ pub(crate) fn rules_payload() -> Value {
             { "id": "题材一日游", "note": "未编码为判定式，需人工核对；不伪造通过/告警" }
         ],
         "not_enabled": [
-            { "group": "T2–T4 分层规则（诊断草案）", "note": "R-L-01~04 / R-T-01~04 / R-S-01~02 已实现诊断草案评估（schema v22，可选 theme_code），不参与动作许可；R-S-03~07 仍待外部输入" },
+            { "group": "T2–T4 分层规则（正式诊断 v1）", "note": "R-L-01~04 / R-T-01~04 / R-S-01~02 已正式编码为确定性诊断规则 v1（schema v22，可选 theme_code），不参与动作许可；R-S-03~07 因缺计划/行情/选股池/持仓输入保持未启用" },
             { "group": "R-P / R-X 系列", "note": "尚未启用" },
             { "group": "G0–G9 预算/执行子规则", "note": "尚未启用，当前预算仅按相位 band 与单票/持仓约束展示" },
             { "group": "交易执行与券商下单", "note": "P0–P3 均不接入下单；决策台只读" }
@@ -560,13 +560,13 @@ fn readiness_payload(store: &Store) -> Result<Value, ApiError> {
         "pending": [
             { "rule_id": "R-E-06", "status": "suspended", "note": "D39 后无分歧阶段，挂起" },
             { "rule_id": "R-M-01 / R-M-02", "status": "not_enabled", "note": "环境状态与五步预算仅描述层" },
-            { "rule_id": "R-S-03–07", "status": "not_enabled", "note": "T2–T4 诊断规则层已实现 R-L/R-T/R-S-01/02（不参与动作许可）；R-S-03–07 依赖计划/白名单/行情输入，仍未启用" },
+            { "rule_id": "R-S-03–07", "status": "not_enabled", "note": "T2–T4 正式诊断 v1 已实现 R-L/R-T/R-S-01/02（不参与动作许可）；R-S-03–07 依赖计划/白名单/行情/持仓输入，仍未启用" },
             { "rule_id": "三红线：退潮期 / 连板断层 / 题材一日游", "status": "manual", "note": "未编码为判定式，需人工核对，不伪造通过" }
         ],
         "limitations": [
             "P0 只读市场层 T1 规则；没有 Agent 研判、新闻/公告研究或自动执行。",
             "T1 事实支持本地 JSON 导入、网关收盘后手动/定时汇总与历史区间回填并写审计；缺失字段留空并报告诊断（历史回填的 big_loss_count 恒留空），可用日期仍由已落库 market_daily_fact 决定。",
-            "T2–T4 分层事实表（schema v22，T3 可选 theme_code）支持本地 JSON 显式导入与只读查看；R-L-01~04 / R-T-01~04 / R-S-01~02 提供诊断草案（不参与动作许可，UNKNOWN 不视为通过），R-S-03~07 仍未启用。",
+            "T2–T4 分层事实表（schema v22，T3 可选 theme_code）支持本地 JSON 显式导入与只读查看；R-L-01~04 / R-T-01~04 / R-S-01~02 提供正式诊断 v1（不参与动作许可，UNKNOWN 不视为通过），R-S-03~07 因缺计划/行情/选股池/持仓输入仍未启用。",
             "缺少指数日线时 R-M-04 与冰点确认分支为 skipped，不生成虚构结果。"
         ]
     }))

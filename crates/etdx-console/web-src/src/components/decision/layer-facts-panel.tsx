@@ -103,11 +103,11 @@ export function LayerFactsPanel() {
       title="T2–T4 分层事实"
       hint="题材 / 个股涨停 / 百日新高板块 · 本地显式导入"
       actions={
-        <Badge tone="default">规则诊断草案已就绪（未接动作许可）</Badge>
+        <Badge tone="default">规则诊断 v1 已就绪（未接动作许可）</Badge>
       }
     >
       <p className="text-[11.5px] leading-relaxed text-muted">
-        T2–T4 分层事实（临时列集，D13 原文口径未定稿）：仅把显式提供的题材日事实、个股涨停日事实与百日新高板块日事实写入本地库并写审计；不推导/不补造缺失字段，不存阶段/梯队/集群角色等规则状态，不改规则/参数/门控，不调用外部模型、不下单。网关 helper 实测超时且部分字段无可靠来源，因此本面板只提供本地 JSON 导入与只读展示；规则诊断见下方面板。
+        T2–T4 分层事实（正式 v1 列集，schema v22）：仅把显式提供的题材日事实、个股涨停日事实与百日新高板块日事实写入本地库并写审计；不推导/不补造缺失字段，不存阶段/梯队/集群角色等规则状态，不改规则/参数/门控，不调用外部模型、不下单。网关 helper 实测超时且部分字段无可靠来源，因此本面板只提供本地 JSON 导入与只读展示；规则诊断见下方面板。
       </p>
 
       <div className="mt-3 flex flex-wrap items-end gap-3 rounded-[3px] border border-line-soft px-3 py-2.5">

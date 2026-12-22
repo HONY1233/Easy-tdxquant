@@ -45,7 +45,7 @@ function RuleRow({ rule }: { rule: LayerRuleResult }) {
       )}
       {rule.missing_definitions.length > 0 && (
         <p className="mt-0.5 text-[10.5px] leading-relaxed text-faint">
-          待定口径：{rule.missing_definitions.join("；")}
+          缺失定义：{rule.missing_definitions.join("；")}
         </p>
       )}
       <details className="mt-1.5">
@@ -67,11 +67,11 @@ export function LayerRulesPanel() {
   return (
     <Panel
       title="T2–T4 规则诊断"
-      hint="诊断草案 · 仅展示观察与证据，不参与动作许可"
-      actions={<Badge tone="warn">诊断草案 · 未接入动作许可</Badge>}
+      hint="正式诊断 v1 · 仅展示观察与证据，不参与动作许可"
+      actions={<Badge tone="warn">正式诊断 v1 · 未接入动作许可</Badge>}
     >
       <p className="text-[11.5px] leading-relaxed text-muted">
-        R-L-01~04 / R-T-01~04 / R-S-01~02 按版本化草案参数做确定性诊断，所有结果只读、不改变动作许可/门控/参数，不调用外部模型、不下单。字段缺失、历史不足或口径未定时返回 UNKNOWN 并列出缺失输入，绝不视为通过；R-S-03~07 依赖计划/白名单/行情输入，当前显示为未启用。
+        R-L-01~04 / R-T-01~04 / R-S-01~02 按版本化 v1 参数做确定性诊断，所有结果只读、不改变动作许可/门控/参数，不调用外部模型、不下单。字段缺失或历史不足返回 UNKNOWN 并列出缺失输入，绝不视为通过；R-S-03~07 依赖计划/白名单/行情/持仓输入，v1 未启用。
       </p>
 
       <div className="mt-3 flex flex-wrap items-end gap-3 rounded-[3px] border border-line-soft px-3 py-2.5">

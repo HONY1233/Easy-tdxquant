@@ -14,8 +14,8 @@ function jsonResponse(body: unknown, status = 200) {
 const rulesResponse = {
   source: "local",
   trade_date: "2026-04-02",
-  rule_version: "layer-rules-draft-2026-12-22.1",
-  param_version: "layer-params-draft-2026-12-22.1",
+  rule_version: "layer-rules-2026-12-22.1",
+  param_version: "layer-params-2026-12-22.1",
   diagnostic_only: true,
   policy: {
     diagnostic_only: true,
@@ -36,10 +36,10 @@ const rulesResponse = {
       name: "集群识别",
       layer: "主线层",
       status: "computed",
-      summary: "主集群：进攻；次集群：无（草案关键词归属）",
+      summary: "主集群：进攻；次集群：无（v1 关键词归属）",
       output: { primary: { cluster: "进攻" } },
       missing_inputs: [],
-      missing_definitions: ["集群关键词表与归属规则为草案默认值，待校准"],
+      missing_definitions: [],
       reasons: [],
     },
     {
@@ -66,7 +66,7 @@ const rulesResponse = {
     },
   ],
   missing_inputs: ["market_daily_fact.turnover_wan_yi", "plan/quote/pool inputs outside T2–T4 facts"],
-  disclaimer: "T2–T4 规则为诊断草案，不参与动作许可。",
+  disclaimer: "T2–T4 规则 v1 为正式诊断层，不参与动作许可。",
 };
 
 function renderPanel() {
@@ -99,8 +99,8 @@ describe("LayerRulesPanel", () => {
     renderPanel();
 
     expect(await screen.findByText(/交易日 2026-04-02 · 3 条规则/)).toBeTruthy();
-    expect(screen.getAllByText("诊断草案 · 未接入动作许可").length).toBeGreaterThan(0);
-    expect(screen.getByText("主集群：进攻；次集群：无（草案关键词归属）")).toBeTruthy();
+    expect(screen.getAllByText("正式诊断 v1 · 未接入动作许可").length).toBeGreaterThan(0);
+    expect(screen.getByText("主集群：进攻；次集群：无（v1 关键词归属）")).toBeTruthy();
     expect(screen.getAllByText("UNKNOWN").length).toBeGreaterThan(0);
     expect(screen.getByText("未启用")).toBeTruthy();
     expect(screen.getAllByText(/缺失输入：/).length).toBeGreaterThan(0);

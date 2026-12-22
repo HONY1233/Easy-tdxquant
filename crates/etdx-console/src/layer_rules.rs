@@ -1,11 +1,13 @@
-//! Diagnostic draft rules for T2–T4 layer facts (R-L / R-T / R-S-01..02).
+//! Formal v1 diagnostic rules for T2–T4 layer facts (R-L / R-T / R-S-01..02).
 //!
 //! Read-only and deterministic: this module never writes facts, never changes
 //! the P0 action/gate decision and never calls an external model. Every rule
 //! result carries an explicit status plus evidence and missing inputs or
 //! definitions; missing or unavailable data is reported as UNKNOWN, never as
-//! an implicit pass. Rule definitions and draft defaults are versioned and
-//! remain calibration-pending until explicitly promoted into the gating layer.
+//! an implicit pass. Rule definitions and defaults are versioned as formal v1
+//! and remain a read-only diagnostic layer until explicitly integrated into
+//! the gating layer. R-S-03..07 stay `not_enabled` because their plan/quote/
+//! pool/position inputs are outside the T2–T4 fact tables.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,8 +17,8 @@ use serde_json::{json, Value};
 
 use crate::clock::parse_iso_utc;
 
-pub const LAYER_RULE_VERSION: &str = "layer-rules-draft-2026-12-22.1";
-pub const LAYER_PARAM_VERSION: &str = "layer-params-draft-2026-12-22.1";
+pub const LAYER_RULE_VERSION: &str = "layer-rules-2026-12-22.1";
+pub const LAYER_PARAM_VERSION: &str = "layer-params-2026-12-22.1";
 
 const ATTACK_KEYWORDS: &[&str] = &[
     "半导体",
@@ -63,7 +65,7 @@ pub struct LayerRuleParams {
     pub water_mid_high_wan_yi: f64,
     pub water_mid_low_wan_yi: f64,
     pub water_retreat_shift_wan_yi: f64,
-    /// R-T-04 draft thresholds.
+    /// R-T-04 v1 thresholds.
     pub ladder_drop_min: i64,
     pub one_day_min_prior_limit_up: i64,
     pub one_day_max_followup_limit_up: i64,
@@ -72,7 +74,7 @@ pub struct LayerRuleParams {
     pub leader_windows: &'static [usize],
     pub leader_short_share: f64,
     pub leader_long_share: f64,
-    /// R-S-02 draft eligible thresholds.
+    /// R-S-02 v1 eligible thresholds.
     pub promotion_1to2_min: f64,
     pub promotion_2to3_min: f64,
 }
@@ -356,15 +358,14 @@ fn r_l_01(
             "缺少当日百日新高板块事实，无法识别主/次集群",
             json!({}),
         )
-        .missing_input("new_high_leaders")
-        .missing_definition("板块→集群动态归属仅按草案关键词映射");
+        .missing_input("new_high_leaders");
     }
     let (ranked, boards) = rank_clusters(leaders, target, params);
     let primary = ranked.first();
     let secondary = ranked.get(1);
     let summary = match primary {
         Some(primary) => format!(
-            "主集群：{}；次集群：{}（草案关键词归属）",
+            "主集群：{}；次集群：{}（v1 关键词归属）",
             primary.label,
             secondary.map_or("无", |row| row.label)
         ),
@@ -388,7 +389,6 @@ fn r_l_01(
             })).collect::<Vec<_>>(),
         }),
     )
-    .missing_definition("集群关键词表与归属规则为草案默认值，待校准")
 }
 
 fn r_l_02(
@@ -456,7 +456,7 @@ fn r_l_02(
         scenarios.push("缩量分化");
     }
     let summary = if scenarios.is_empty() {
-        "草案场景条件均未命中".to_owned()
+        "v1 场景条件均未命中".to_owned()
     } else {
         format!("场景：{}（允许并列）", scenarios.join(" / "))
     };
@@ -474,7 +474,6 @@ fn r_l_02(
             "scenarios": scenarios,
         }),
     )
-    .missing_definition("场景阈值与防御/突发表现口径为草案默认值，待校准")
 }
 
 fn r_l_03(
@@ -587,7 +586,6 @@ fn r_l_03(
             ],
         }),
     )
-    .missing_definition("容量下限为草案默认值 0.05 万亿（500 亿），待校准")
 }
 
 fn previous_month(month: &str) -> Option<String> {
@@ -825,7 +823,6 @@ fn r_l_04(
             "monthly_decline": monthly_decline,
         }),
     )
-    .missing_definition("月日均与“成交逐月回落”的统计口径为草案默认值，待校准")
 }
 
 fn r_t_01(themes: &[&ThemeDailyFact], target: &str, params: &LayerRuleParams) -> LayerRuleResult {
@@ -915,7 +912,7 @@ fn r_t_01(themes: &[&ThemeDailyFact], target: &str, params: &LayerRuleParams) ->
         "题材层",
         status,
         format!(
-            "候选题材 {} 个，未入选 {} 个，待补输入 {} 个（草案阈值涨停数≥{} 且成交额放大）",
+            "候选题材 {} 个，未入选 {} 个，待补输入 {} 个（v1 阈值涨停数≥{} 且成交额放大）",
             candidates.len(),
             not_candidates.len(),
             unknown.len(),
@@ -930,7 +927,6 @@ fn r_t_01(themes: &[&ThemeDailyFact], target: &str, params: &LayerRuleParams) ->
             },
         }),
     )
-    .missing_definition("“共同表现/成交放大”仅用涨停数与环比放大作草案，待校准")
 }
 
 fn r_t_02(themes: &[&ThemeDailyFact], target: &str, params: &LayerRuleParams) -> LayerRuleResult {
@@ -1042,7 +1038,7 @@ fn r_t_02(themes: &[&ThemeDailyFact], target: &str, params: &LayerRuleParams) ->
         } else if current_limit > prev_limit && current_turnover > prev_turnover {
             ("发酵", "涨停数与成交额均较昨日上升")
         } else {
-            ("UNKNOWN", "不满足草案阶段判定条件")
+            ("UNKNOWN", "不满足 v1 阶段判定条件")
         };
         stages.push(json!({
             "theme_code": row.theme_code,
@@ -1073,7 +1069,7 @@ fn r_t_02(themes: &[&ThemeDailyFact], target: &str, params: &LayerRuleParams) ->
         "题材层",
         "computed",
         format!(
-            "阶段草案：已判定 {} 个题材，待补历史 {} 个；接替阶段因缺成员身份证据保持 UNKNOWN",
+            "阶段判定：已判定 {} 个题材，待补历史 {} 个；接替阶段因缺成员身份证据保持 UNKNOWN",
             stages.len(),
             unknown.len()
         ),
@@ -1083,7 +1079,7 @@ fn r_t_02(themes: &[&ThemeDailyFact], target: &str, params: &LayerRuleParams) ->
             "lookback_sessions": params.stage_lookback_sessions,
         }),
     )
-    .missing_definition("题材四阶段判定式为草案启发式，尤其接替阶段缺成员身份证据")
+    .missing_definition("接替阶段缺成员身份证据，v1 不判定")
 }
 
 fn r_t_03(
@@ -1168,7 +1164,7 @@ fn r_t_03(
             "水位分档",
             "题材层",
             "disabled",
-            "规则默认关闭（原文标注经验值非统计结论）；仅展示可用窗口均值观察",
+            "v1 默认关闭（经验值规则，非统计结论）；仅展示可用窗口均值观察",
             json!({
                 "enabled": false,
                 "averages": averages,
@@ -1180,8 +1176,7 @@ fn r_t_03(
                     "retreat_shift": params.water_retreat_shift_wan_yi,
                 },
             }),
-        )
-        .missing_definition("水位分档默认关闭，阈值与退潮下移为经验值待校准");
+        );
     }
     let status = if buckets.is_empty() && !unknown.is_empty() {
         "unknown"
@@ -1211,7 +1206,6 @@ fn r_t_03(
             },
         }),
     )
-    .missing_definition("水位分档阈值与退潮下移为经验值待校准")
 }
 
 fn t3_ladder_counts(
@@ -1349,11 +1343,11 @@ fn r_t_04(
         "clear"
     };
     let summary = if triggered_count > 0 {
-        format!("题材断层命中 {} 个题材（草案阈值）", triggered_count)
+        format!("题材断层命中 {} 个题材（v1 阈值）", triggered_count)
     } else if unknown_count > 0 {
         format!("节奏风险待补输入：{} 个题材无法完成判定", unknown_count)
     } else {
-        "未命中题材断层草案条件".to_owned()
+        "未命中题材断层 v1 条件".to_owned()
     };
     LayerRuleResult::new(
         "R-T-04",
@@ -1373,7 +1367,6 @@ fn r_t_04(
             },
         }),
     )
-    .missing_definition("梯队塌陷/一日游/隔日闷杀条件及阈值为草案代理，待校准")
 }
 
 fn r_s_01(
@@ -1479,9 +1472,6 @@ fn r_s_01(
                 "long_share": params.leader_long_share,
             },
         }),
-    )
-    .missing_definition(
-        "六窗口默认取 5/10/15/20/30/60 日（忽略冲突的 3 日项），角色标签映射为草案待校准",
     )
 }
 
@@ -1624,7 +1614,7 @@ fn r_s_02(
             },
         }),
     )
-    .missing_definition("可参与档位阈值、ST/新股过滤标记未定稿，本诊断未过滤 ST/新股")
+    .missing_definition("T3 v1 无 ST/新股过滤标记，本诊断未过滤 ST/新股")
 }
 
 fn not_enabled(rule_id: &'static str, name: &'static str, reason: &'static str) -> LayerRuleResult {
@@ -1681,27 +1671,19 @@ pub fn evaluate_layer_rules(
         not_enabled(
             "R-S-03",
             "价格与失效条件",
-            "计划/价格与失效条件输入未接入 T2–T4 事实层，规则暂未启用",
+            "v1 未纳入：计划/价格与失效条件输入不在 T2–T4 事实层",
         ),
-        not_enabled(
-            "R-S-04",
-            "白名单门",
-            "三类选股池为外部配置输入，规则暂未启用",
-        ),
-        not_enabled(
-            "R-S-05",
-            "黑名单门",
-            "监管风险标记无结构化来源，规则暂未启用",
-        ),
+        not_enabled("R-S-04", "白名单门", "v1 未纳入：三类选股池为外部配置输入"),
+        not_enabled("R-S-05", "黑名单门", "v1 未纳入：监管风险标记无结构化来源"),
         not_enabled(
             "R-S-06",
             "止损门",
-            "持仓与三类止损判据输入未接入 T2–T4 事实层，规则暂未启用",
+            "v1 未纳入：持仓与三类止损判据输入不在 T2–T4 事实层",
         ),
         not_enabled(
             "R-S-07",
             "成交条件门",
-            "计划买入额与可成交性输入未接入 T2–T4 事实层，规则暂未启用",
+            "v1 未纳入：计划买入额与可成交性输入不在 T2–T4 事实层",
         ),
     ]
 }
