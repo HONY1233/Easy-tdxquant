@@ -9,8 +9,10 @@
 （只读派生事件 + 可选浏览器通知），Phase C 提供本地手工纸面仓位与当日规则 action cap 的
 对照检查；数据页支持收盘后从本地网关手动/定时汇总最新交易日 T1 市场日事实与
 `sh000001` 指数日线、按区间回填历史交易日、以及把显式提供的 JSON 以本地文件导入，
-并在写库时记录审计。当前**没有**外部 LLM 调用、模型密钥配置、
-远程推送/Webhook、行情下单或任何自动交易能力。
+并在写库时记录审计。默认全部本地确定性、不调用外部模型；可选的 OpenAI 兼容 LLM 增强
+（`decision.llm.enabled`，默认关闭）只用于研判稿与只读问答，API Key 仅从
+`ETDX_LLM_API_KEY` 读取，不写入数据库或日志。当前仍**没有**远程推送/Webhook、
+行情下单或任何自动交易能力。
 
 ## 边界
 
@@ -33,9 +35,11 @@
   `decision.fact.backfill` / `decision.fact.import` 审计：网关汇总把缺失/不完整字段留空并返回诊断，
   历史回填对无法可靠重建的 `big_loss_count` 恒留空并报告诊断，导入不推导或补造字段；
   回放、研判与简报没有更新/删除接口；以上都不改 `settings`、规则参数、门控或采集任务。
-- **本地离线优先**：当前唯一启用的研判 provider 是 `local_explainer`，完全确定性、
-  不联网、不调用外部模型；响应显式返回 `external_model:false`。其他 provider 返回
-  `400 research_provider_unavailable`。D40 回放同样在本地用同一规则引擎与历史可用数据重算。
+- **本地确定性优先，外部模型显式可选**：默认研判 provider 是 `local_explainer`，完全确定性、
+  不联网、不调用外部模型；响应显式返回 `external_model:false`。可选 provider
+  `openai_compatible` 仅在 `decision.llm.enabled=true` 且配置完成时可用，调用 OpenAI 兼容
+  `/chat/completions`，模型输出仍须通过同一引用与政策校验；未启用时返回 `400 llm_disabled`，
+  未知 provider 返回 `400 research_provider_unavailable`。D40 回放仍只在本地用同一规则引擎与历史可用数据重算。
 - **不造数据**：缺失字段保持 `NULL`，规则按 UNKNOWN/skipped 处理；不使用校准 CSV 或模拟值。
 - **无执行**：P0–P3 均不接券商或交易接口。
 
@@ -44,14 +48,15 @@
 - 路由：`#/decision`，六个 Tab：`今日 / 研判 / 历史 / 组合 / 规则 / 数据`。
 - Tab 同步到 URL：`#/decision?tab=research|history|paper|rules|data`；指定交易日：`#/decision?date=2026-04-02`。
   在历史中点「查看当日」会带上 `date` 跳回今日；研判、组合与今日共享同一 `date`。
-- **今日**：交易日选择（默认最新已落库事实）、本地受限只读问答（固定意图，支持日期/
-  规则编号/决策/Veto/缺口/硬门）、状态链（相位/方向/位置/象限/Veto/动作流）、
+- **今日**：交易日选择（默认最新已落库事实）、只读问答（默认本地固定意图，支持日期/
+  规则编号/决策/Veto/缺口/硬门；可勾选「使用外部模型」在设置启用后调用 OpenAI 兼容接口）、状态链（相位/方向/位置/象限/Veto/动作流）、
   本地规则提醒（只读派生事件、严重/提醒/事件计数、可选浏览器通知）、允许与禁止动作、
   阶段与预算、三条轴、硬门检查、描述层提示、证据与事实抽屉。
 - **研判**：选择交易日并点击「生成研判稿」，调用 `POST /api/decision/research` 生成
-  本地离线解释稿；展示历史研判列表、当前报告标题/摘要/正文、逐条声明与判定徽标、
-  引用标签（规则/硬门/字段/跳过/人工红线）、步骤轨迹与工具调用轨迹；页内明确标注
-  “未调用外部模型”。无数据或未到可用时间时显示接口错误，不显示伪造报告。下方附
+  解释稿（默认本地离线；勾选「使用外部模型」且设置已启用时调用 OpenAI 兼容接口）；
+  展示历史研判列表、当前报告标题/摘要/正文、逐条声明与判定徽标、
+  引用标签（规则/硬门/字段/跳过/人工红线）、步骤轨迹与工具调用轨迹；页内按实际 provider
+  标注是否调用外部模型。无数据或未到可用时间时显示接口错误，不显示伪造报告。下方附
   **本地确定性简报**：手动生成盘后复盘/盘前简报、查看正文，并可开关自动复盤/盘前定时
   生成与选择整点时间。
 - **历史**：按日期区间查询，默认最近 30 条，最新在前；展示相位/band/cap、方向·位置、
@@ -173,14 +178,85 @@
   标题/摘要/正文/免责声明、步骤与工具轨迹（`decision.read` / `facts.snapshot`），
   以及观察、规则解释、反方复核（证据缺口/skipped/缺失字段）、人工核对清单等声明。
 - 每条声明必须给出非空引用，引用语法限定为：`rule:<id>`、`gate:<id>`、`hint:<id>`、
-  `skipped:<id>`、`field:<fact_key>`、`manual:red_lines`；引用必须能在本次决策/事实快照中解析。
+  `skipped:<id>`、`field:<fact_key>`、`manual:red_lines`（多角色研判另允许本地历史研判记忆
+  `research:<run_id>` 与跨交易日相似规则情境 `regime:<trade_date>`，仅限本次已载入的历史运行/情境）；
+  引用必须能在本次决策/事实快照或已载入上下文/记忆中解析。
 - 策略校验拒绝建议/指令式措辞（如“建议买入/卖出/加仓/减仓/清仓”“推荐买入/卖出”
   “目标价”“止损”“止盈”“下单”“委托买入/卖出”“必涨”“稳赚”）。引用缺失、引用不可解析
   或命中禁用措辞的声明记为 `unsupported`；合法声明记为 `supported`。
 - 免责声明固定为：仅解释确定性规则输出与证据缺口，不修改规则/参数/门控/事实，
   不构成投资建议，不提供下单指令。
-- 未来接入模型型 provider 须显式配置（密钥仅放被忽略的 `.env`）并另行授权；仍需遵守
-  同一追加式运行包、引用与策略校验边界，不能通过接口修改规则、事实或下单。
+### 可选外部模型 provider（`openai_compatible`）
+
+- 默认关闭；在「设置 → LLM 增强」配置 `decision.llm.base_url`、`decision.llm.model`、
+  超时/输出长度/最小请求间隔/重试/代理、每日调用/token 上限、失败冷却、上下文长度与新闻条数，
+  并开启 `decision.llm.enabled`。API Key 只从 `ETDX_LLM_API_KEY` 读取（必填；本地无鉴权端点可填
+  任意非空占位值），`base_url`/`model` 也可由 `ETDX_LLM_BASE_URL`/`ETDX_LLM_MODEL` 作为空设置的回退；
+  密钥不会写入 SQLite、日志或 API 响应；控制台不会自动读取 `.env`，需由系统环境或启动脚本注入。
+- 调用 OpenAI 兼容 `/chat/completions`，复用 F10 传输的 TLS/DNS/代理/超时栈；每次调用前按
+  `decision.llm.min_interval_ms` 限流，仅对 429/5xx/超时/连接失败重试（最多
+  `decision.llm.max_retries`，默认 1），鉴权/参数错误不重试。
+- 统一 `LlmService` 负责限流、冷却与预算：按 `Asia/Shanghai` 自然日统计调用次数与 token 用量，
+  超过 `decision.llm.daily_call_limit`/`daily_token_limit` 返回 `429 llm_daily_limit`；429/5xx/
+  超时/连接失败后进入 `decision.llm.cooldown_seconds` 冷却，期间返回 `429 llm_cooldown`。
+  每次实际出站调用写入 schema v24 `llm_call_log`（仅 task/provider/model/prompt_version/status/
+  error_code/token/耗时/时间，不保存提示词、密钥或响应正文）。
+- 模型只收到本地确定性决策上下文与本地解释稿；返回 JSON 中的声明仍逐条经过
+  `validate_claim` 的引用与政策校验，未通过者剔除正文，全部未通过则拒绝落库；
+  `research_runs.provider` 记为 `openai_compatible`，工具轨迹增加 `llm.chat`（不记录密钥）。
+- **本地上下文融合**（可选，需外部模型 provider）：`include_news` 只读取已落库的本地新闻
+  （`decision.llm.news_max_items` 条，按决策交易日），`include_market` 只读取市场雷达短缓存中
+  已存在的数据，**不触发任何新的上游请求**。上下文总长度受 `decision.llm.context_max_chars`
+  限制，超限返回 `400 llm_context_too_large`；本地 provider 请求上下文返回
+  `400 llm_context_requires_external`。新闻/市场缓存以不可信数据围栏提示模型，仅允许以
+  `news:<id>` / `market:<key>` 命名空间引用。
+- **研判模式**：`mode` 支持 `explain`（默认）、`digest`（摘要）与 `team`（多角色研判）；
+  三种模式均保留引用/政策校验。
+- **多角色研判（`mode:"team"`，借鉴 TradingAgents 角色分工）**：固定使用外部模型 provider，
+  按「市场基本面分析员 → 新闻/舆情分析员 → 多方研究员 → 反方/风险研究员 → 保守风险评审员 →
+  进取风险评审员 → 研判经理」执行 7 次隔离上下文的模型调用；每轮输出都必须使用同一
+  `valid_citations` 白名单并通过引用/政策校验，未通过声明不进入下一轮可见观点与最终稿；
+  研判经理最终稿至少需 1 条 supported 声明，否则返回 `422 llm_policy_rejected`。
+  市场基本面分析员仅分析已落库市场日事实/规则/本地上下文，本控制台未接入个股财务报表，
+  不得编造公司财务或估值数据；新闻/舆情分析员仅使用已载入的本地新闻/市场缓存上下文，
+  未接入社交媒体数据源，无上下文时必须记录证据缺口，不得编造新闻或社媒数据。
+  独立风险辩论阶段由保守风险评审员先复核前序观点，进取风险评审员在规则边界内回应，
+  不得放宽硬门或输出交易建议/目标价/止损止盈/仓位/下单指令；交易员/组合经理执行角色
+  按项目只读边界不启用，经理仅做研判综合，不产生任何交易或委托动作。
+  过程稿与最终稿追加到同一 `research_*` 运行包：`steps` 记录 `fundamentals_review`/
+  `sentiment_review`/`bull_research`/`bear_research`/`risk_safe_review`/`risk_risky_review`/
+  `manager_synthesis`，`tool_calls` 增加 `llm.team.fundamentals|sentiment|bull|bear|risk_safe|risk_risky|manager`
+  （不记录提示词或密钥），正文保留已校验的多角色观点摘要与校验剔除计数。该流程仍只解释
+  确定性规则输出，不预测行情、不生成交易指令、不改事实/规则/参数/门控；7 次调用均受同一
+  限流、冷却、每日预算与 `llm_call_log` 元数据日志约束；`mode:"team"` 支持流式预览，
+  前六个角色按步骤推送 `role` 进度事件，经理角色使用 SSE `delta` 增量。
+- **多角色研判记忆与反思（只读本地历史）**：`mode:"team"` 会读取同一交易日最近最多 2 次成功的
+  历史研判运行（`research_runs`/`research_reports`/`research_claims`，每篇最多 3 条 supported 声明），
+  并基于本地市场日事实与规则引擎重算历史交易日，选取最多 2 个相位/方向/象限/Veto 层级均相同的
+  跨交易日相似规则情境（`regime:<date>`）。若本地存在对应日期之后的 `sh000001` 日线，
+  则附带后续 1 日/3 日涨跌幅作为结果反思（不可用则标记不可用；不使用未来数据、不访问外部接口）。
+  记忆正文有明确围栏与 3000 字符上限，仅作为对照数据而非新事实/预测/指令；仅记忆中的历史运行
+  `research:<id>` 与相似规则情境 `regime:<date>` 加入本轮引用白名单。运行包 `steps` 固定增加
+  `memory_reflect`（`succeeded`/`partial`），有记忆或情境时 `tool_calls` 增加 `memory.read`。
+  单角色 `explain`/`digest`（含其流式预览）不读取该记忆；`mode:"team"` 的普通/流式/对比路径均读取该记忆。
+- **本地/外部对比**：`POST /api/decision/research/compare` 对同一决策同时生成本地与外部草稿并返回
+  声明/引用差异（`diff.shared_citations`/`local_only_citations`/`external_only_citations` 等），
+  只在本次请求内返回、不写 `research_*` 或审计；外部调用仍计入预算/冷却并写元数据日志。
+- **流式预览**：`POST /api/decision/research/stream` 仅支持外部模型 provider，返回
+  `text/event-stream`，支持 `mode` 为 `explain`、`digest` 或 `team`。`meta` 事件给出交易日/
+  模式/模型/提示词版本与边界（team 额外包含 `roles` 数组）；`delta` 事件是
+  **未校验的实时草稿**，仅用于显示生成进度，不得作为结论或落库（team 模式仅经理角色调用
+  使用 SSE，`delta` 为经理稿增量）；team 模式还会推送 `role` 事件：
+  `{phase:"started"|"finished", role, task, supported?, rejected?, result_digest?}`；
+  `done` 事件返回与普通研判相同结构的已校验草稿（`draft`/`context`/`policy.persisted:false`），
+  `error` 事件携带 LLM 错误码。请求本身在开始 SSE 前校验设置、决策数据与上下文；流式调用仍受
+  限流、冷却、每日预算与元数据日志约束（team 为 7 次调用，前 6 次普通 JSON、经理 1 次 SSE），
+  连接关闭即取消后续/当前上游流，不写 `research_*` 或审计。
+- **错误码**：`llm_disabled`、`llm_not_configured`、`llm_invalid_config`、`llm_cooldown`、
+  `llm_rate_limited`、`llm_daily_limit`、`llm_timeout`、`llm_upstream_error`、
+  `llm_invalid_response`、`llm_policy_rejected`、`llm_context_requires_external`、
+  `llm_context_too_large`、`llm_cancelled`（流式连接关闭/取消，不触发冷却）。
+- 仍遵守同一追加式运行包边界，不能通过接口修改规则、事实、参数、门控或下单。
 
 ## 纸面回放（P2 Phase A：D40）
 
@@ -221,43 +297,52 @@
   事实缺失返回 `404 decision_no_data`；登记不存在返回 `404 decision_replay_not_found`；
   有决策但无可计算 T+1 收益（缺指数日线/无下一交易日）返回 `409 decision_replay_no_returns`。
 
-## 本地确定性简报（P2 Phase B）
+## 本地确定性简报与可选外部模型增强（P2 Phase B）
 
-简报是本地追加式、可去重的盘后复盤/盘前简报，只复述规则输出与证据缺口，不调用模型。
+简报是本地追加式、可去重的盘后复盤/盘前简报，默认只复述规则输出与证据缺口；配置
+`decision.brief.provider=openai_compatible` 或手动勾选外部模型时，可在本地确定性草稿之上
+追加经引用/政策校验的模型补充，不改变规则结论。
 
-### `decision_briefs`（schema v18）
+### `decision_briefs`（schema v18 → v25）
 
 追加式表，主键 `id`；字段：`kind`（仅 `post_close` / `pre_open`）、`brief_date`（简报日期）、
 `decision_trade_date`（使用的基准交易日）、`rule_version`、`param_version`、`title`、`body`、
-`disclaimer`、`source`（固定 `local_deterministic`）、`created_at`。唯一键
-`(kind, brief_date, decision_trade_date, rule_version, param_version)`：
-同一组合重复生成会复用既有记录（HTTP `200`、`reused:true`），不重复追加、不重复写审计。
-没有更新/删除接口。
+`disclaimer`、`source`、`provider`（`local_deterministic` / `openai_compatible`）、
+`citations_json`、`created_at`。schema v25 重建表以加入 `provider`/`citations_json`，并把唯一键
+扩展为 `(kind, brief_date, decision_trade_date, rule_version, param_version, provider)`，
+使本地与外部简报可共存；同一组合重复生成复用既有记录（HTTP `200`、`reused:true`），不重复追加、
+不重复写审计。没有更新/删除接口。
 
 - **盘后复盘**：`brief_date = decision_trade_date`，正文含规则结论、动作与预算、方向 Veto、
   硬门、证据缺口、人工核对与数据状态。
 - **盘前简报**：`brief_date = 生成当日（Asia/Shanghai）`，`decision_trade_date` 为最近可用
   基准交易日；正文明确“仅基于基准交易日收盘规则输出，不预测集合竞价与开盘方向”。
 - **固定免责声明**：本地确定性规则生成、不调用外部模型、不预测行情、不构成投资建议、
-  不提供交易指令；正文不生成建议买入/卖出、目标价、止损或下单动作。
-- **手动生成**：`POST /api/decision/briefs` 请求体 `{kind: "post_close"|"pre_open", date?: "YYYY-MM-DD"}`；
-  `date` 为基准交易日（默认最新可用事实日），沿用决策的 400/404/409 可用性错误；异步入库前
-  先校验 `kind`。新建返回 `201 {brief,reused:false}` 并写 `decision.brief.create` 审计。
+  不提供交易指令；外部模型补充使用单独免责声明，正文不生成建议买入/卖出、目标价、止损或下单动作。
+- **手动生成**：`POST /api/decision/briefs` 请求体 `{kind: "post_close"|"pre_open", date?: "YYYY-MM-DD", provider?: "local_deterministic"|"openai_compatible", include_news?: bool, include_market?: bool}`；
+  `date` 为基准交易日（默认最新可用事实日），`provider` 缺省读取 `decision.brief.provider`；
+  手动外部模型失败直接返回对应 LLM 错误，**不回退**；外部模型可附带只读本地新闻/市场缓存
+  （引用 `news:`/`market:`），本地 provider 携带上下文标志返回 `400 llm_context_requires_external`。
+  沿用决策的 400/404/409 可用性错误；异步入库前先校验 `kind`。新建返回
+  `201 {brief,reused:false,fallback:false}` 并写 `decision.brief.create` 审计（含 `provider`/`fallback`）。
 - **定时生成**：调度器每 60 秒检查一次（`Asia/Shanghai` 整点小时后触发）：
   - `decision.brief.post_close_enabled`（默认 `false`）与 `decision.brief.post_close_hour`（0–23，默认 `16`）：
     到达时间后仅当最新事实日等于当日才生成盘后复盘（当日事实未落库时后续检查继续重试）；
   - `decision.brief.pre_open_enabled`（默认 `false`）与 `decision.brief.pre_open_hour`（0–23，默认 `8`）：
     到达时间后在 `00:00–14:59` 内生成盘前简报，基准日取最近可用事实日；
+  - `decision.brief.provider` 决定定时生成方式；外部模型未配置、调用失败或校验拒绝时**自动回退**
+    本地确定性草稿，并在审计中标记 `fallback:true`；
   - 仅跳过周六/周日，不含交易所节假日历；去重保证重启或重复检查不会重复追加；
   - 定时写入使用 `system` actor 审计 `decision.brief.create`（`trigger:"schedule"`）。
 - **导出**：`GET /api/decision/replay/{id}/export?format=json|csv` 返回 `Content-Disposition:
   attachment` 文件；JSON 为完整 `{run,result}`，CSV 为双基准/双模式的整体与分年指标表
   （UTF-8 BOM + CRLF）。非法 `format` 400，记录不存在 404 `decision_replay_not_found`。
 
-## 本地受限只读问答（P3 Phase A）
+## 本地受限只读问答（P3 Phase A，可选外部模型增强）
 
-今日页附带一个**本地受限只读问答**面板（`POST /api/decision/ask`）。它不是 LLM、不是自由
-聊天，只解析少量固定意图；不调用外部模型、不联网、不写库、不写审计、不下单。
+今日页附带一个**只读问答**面板（`POST /api/decision/ask`）。默认是本地受限问答：
+不是 LLM、不是自由聊天，只解析少量固定意图；不调用外部模型、不联网、不写库、不写审计、不下单。
+显式勾选「使用外部模型」且设置启用时，可在同一只读边界内调用 `openai_compatible` 回答开放问题。
 
 - **固定意图**：决策摘要（`decision`）、方向 Veto 原因（`veto`）、证据缺口（`gaps`）、
   硬门状态（`gates`）、规则编号解释（`rule`，如 `R-E-04` / `R-M-04` / `H-HEAT-01`）。
@@ -273,8 +358,16 @@
   `disclaimer`，不使用建议买入/卖出、目标价、止损或下单措辞。
 - **只读边界**：不修改 `market_daily_fact`、规则/参数/门控、设置或采集任务，也不产生
   `audit_log` 记录；它只帮助解释既有规则输出，不构成投资建议。
-- **P3 其余项**：纸面组合已在 Phase C 实现（见下）；远程/系统级推送仍未实现。不得因本地
-  问答存在而推断已接入模型、推送或交易执行。
+- **可选外部模型**：请求体增加 `provider:"openai_compatible"`（或 `"llm"`）时，仅在
+  `decision.llm.enabled=true` 且配置完成时调用模型；模型只收到问题、本地决策上下文、本地回答、
+  规则目录及可选本地上下文。返回的 `answer`/`citations` 必须通过引用集与政策校验（禁止建议/
+  指令措辞），否则返回 `422 llm_policy_rejected`；响应 `intent:"llm"`、`policy.external_model:true`、
+  `provider:"openai_compatible"`。请求可附带 `include_news` / `include_market` 布尔值，只读取
+  已落库新闻与市场雷达短缓存（不发起上游请求），引用命名空间为 `news:<id>` / `market:<key>`；
+  本地 provider 携带这些标志返回 `400 llm_context_requires_external`，上下文超限返回
+  `400 llm_context_too_large`。仍不写库/审计、不改规则/门控、不下单。
+- **P3 其余项**：纸面组合已在 Phase C 实现（见下）；远程/系统级推送仍未实现。不得因问答
+  存在而推断已接入远程推送或交易执行。
 
 ## 本地规则提醒（P3 Phase B）
 
@@ -565,7 +658,10 @@ schema v22 在 `stock_limit_daily` 追加可选列 `theme_code`（显式导入�
 | `GET` | `/api/decision/history?from=&to=&limit=&offset=` | 历史摘要，最新在前。`limit` 1–200，默认 30；`from/to` 为 `YYYY-MM-DD`；`from>to` 或非法日期 400。返回 `{items,total,offset,limit,unavailable,from,to,rule_version,param_version}`。每个目标日只用当时可用事实重算，未到可用时间的日期跳过并计入 `unavailable`。 |
 | `GET` | `/api/decision/rules` | 版本、参数、规则目录、阶段预算表、禁用 band、人工红线、未启用项、边界说明。 |
 | `GET` | `/api/decision/readiness` | `market_daily_fact` 数量/最新日/核心字段缺失、指数日线可用性、待接入项与 P0 限制。 |
-| `POST` | `/api/decision/ask` | 本地受限只读问答。请求体 `{question: string(≤500), date?: "YYYY-MM-DD"}`；问题内日期优先。返回 `{question,intent,answer,citations,trade_date,rule_ids,rule_version,param_version,decision_digest,policy,disclaimer}`；`intent` 为 `decision`/`veto`/`gaps`/`gates`/`rule`/`unsupported`。只读、不写审计、不调用外部模型；空问题/超长/非法日期 400，决策数据缺失沿用决策接口错误。 |
+| `GET` | `/api/decision/llm` | 可选 LLM 增强状态（不含密钥）：`provider`、`enabled`、`ready`、`base_url`、`model`、`api_key_env`、`api_key_configured`、超时/输出/限流/重试/代理、`daily_call_limit`/`daily_token_limit`/`cooldown_seconds`/`context_max_chars`/`news_max_items`/`prompt_version`、`usage_today`、`cooldown_remaining_seconds`、`budget_exhausted`、`error` 与边界说明；`base_url` 空时回退 `ETDX_LLM_BASE_URL`，`model` 空时回退 `ETDX_LLM_MODEL`。 |
+| `GET` | `/api/decision/llm/calls?limit=` | 最近模型调用元数据列表（`limit` 1–100 默认 20）；返回任务/模型/提示词版本/状态/错误码/token/耗时/时间，不包含提示词、密钥或响应正文。 |
+| `POST` | `/api/decision/llm/test` | 发送一条最小连接测试请求（任务 `connection.test`，不携带本地数据）；成功返回 `{ok:true,model,latency_ms,echo,boundary}`；未启用/未配置/限流/冷却等沿用 LLM 错误码；测试调用同样受限流、预算与日志约束。 |
+| `POST` | `/api/decision/ask` | 只读问答。请求体 `{question: string(≤500), date?: "YYYY-MM-DD", provider?: "local"|"openai_compatible", include_news?: bool, include_market?: bool}`；问题内日期优先。默认本地固定意图，返回 `intent` 为 `decision`/`veto`/`gaps`/`gates`/`rule`/`unsupported`；显式 `openai_compatible` 且设置启用时调用模型，返回 `intent:"llm"`、`provider:"openai_compatible"`、`policy.external_model:true` 与 `context:{news_items,market_items,chars}`，输出须通过引用/政策校验（否则 `422 llm_policy_rejected`）。未启用返回 `400 llm_disabled`，未配置 `400 llm_not_configured`，本地 provider 带上下文标志返回 `400 llm_context_requires_external`；空问题/超长/非法日期 400，决策数据缺失沿用决策接口错误。只读、不写审计、不下单。 |
 | `GET` | `/api/decision/alerts?date=YYYY-MM-DD` | 本地规则事件提醒（只读派生）。`date` 省略取最新事实日；返回 `{trade_date,alerts,counts,rule_version,param_version,decision_digest,policy,disclaimer}`，`alerts[]` 含 `code`/`severity`/`title`/`body`/`rule_id?`/`citations`；错误沿用决策接口（非法日期 400，无事实 404）。不写库/审计、不调用外部模型。 |
 
 ### T1 事实汇总（网关收盘后）
@@ -593,9 +689,11 @@ schema v22 在 `stock_limit_daily` 追加可选列 `theme_code`（显式导入�
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/api/decision/research?trade_date=&limit=` | 研判运行列表，最新在前。`limit` 1–50，默认 20；`trade_date` 可选且须为 `YYYY-MM-DD`。返回 `{items:[{run,report:{id,title,summary,disclaimer,created_at}|null,claim_counts}],total,trade_date,limit,provider:"local_explainer",external_model:false}`。 |
-| `GET` | `/api/decision/research/{id}` | 单次研判详情：`run`、`report`、`claims`（`citations` 已解析为数组）、`claim_counts`、`steps`、`tool_calls`（`args` 已解析）、`reused:false`、`policy`；不存在返回 `404 research_run_not_found`。 |
-| `POST` | `/api/decision/research` | 生成研判稿。请求体可选 `{trade_date?: "YYYY-MM-DD", provider?: "local_explainer", idempotency_key?: string(≤128)}`；省略 `trade_date` 取最新事实日。非 `local_explainer` 返回 `400 research_provider_unavailable`；复用同一幂等键返回 `200` 且 `reused:true`（不新增运行、不写审计）；新建返回 `201` 且 `reused:false`，写一条 `decision.research.create` 审计。沿用决策的 400/404/409 可用性校验，不写假数据。 |
+| `GET` | `/api/decision/research?trade_date=&limit=` | 研判运行列表，最新在前。`limit` 1–50，默认 20；`trade_date` 可选且须为 `YYYY-MM-DD`。返回 `{items:[{run,report:{id,title,summary,disclaimer,created_at}|null,claim_counts}],total,trade_date,limit,provider,external_model}`；`provider` 为 `local_explainer` / `openai_compatible` / `mixed`。 |
+| `GET` | `/api/decision/research/{id}` | 单次研判详情：`run`、`report`、`claims`（`citations` 已解析为数组）、`claim_counts`、`steps`、`tool_calls`（`args` 已解析）、`reused:false`、`policy`（`provider`、`external_model`、`boundary`）；不存在返回 `404 research_run_not_found`。 |
+| `POST` | `/api/decision/research` | 生成研判稿。请求体可选 `{trade_date?: "YYYY-MM-DD", provider?: "local_explainer"|"openai_compatible", idempotency_key?: string(≤128), mode?: "explain"|"digest"|"team", include_news?: bool, include_market?: bool}`；省略 `trade_date` 取最新事实日、省略 provider 用本地解释器、省略 mode 用 `explain`。`mode:"team"` 固定需要外部模型 provider（本地 provider 返回 `400 research_provider_unavailable`），按市场基本面分析员/新闻舆情分析员/多方/反方风险/保守风险评审员/进取风险评审员/研判经理执行 7 次模型调用并写同一追加式运行包（含 `memory_reflect` 步骤、`memory.read` 与 `llm.team.*` 工具轨迹）；7 次调用均受限流/冷却/预算/元数据日志约束。`openai_compatible` 需设置启用并配置完成，否则 `400 llm_disabled`/`llm_not_configured`；本地 provider 携带 `include_news`/`include_market` 返回 `400 llm_context_requires_external`；外部模型可读取本地新闻与市场雷达缓存（不触发上游请求），上下文超限 `400 llm_context_too_large`；模型输出全部未通过引用/政策校验时 `422 llm_policy_rejected`，不落库。复用同一幂等键返回 `200` 且 `reused:true`（不新增运行、不写审计）；新建返回 `201` 且 `reused:false`，写一条 `decision.research.create` 审计。沿用决策的 400/404/409 可用性校验，不写假数据。 |
+| `POST` | `/api/decision/research/compare` | 临时对比本地与外部模型草稿。请求体可选 `{trade_date?, mode?: "explain"|"digest"|"team", include_news?, include_market?}`；`mode:"team"` 时本地侧使用本地解释稿、外部侧执行 7 角色研判；返回 `{trade_date,mode,local,external,context,diff,policy,disclaimer}`，`policy.persisted:false`；不写 `research_*` 或审计，外部调用仍受限流/预算/冷却与元数据日志约束；外部模型未就绪返回 `400 llm_disabled` 等 LLM 错误。 |
+| `POST` | `/api/decision/research/stream` | 外部模型流式预览（SSE，不落库）。请求体 `{trade_date?, provider?: "openai_compatible", mode?: "explain"|"digest"|"team", include_news?, include_market?}`，provider 必须为外部模型；预检失败返回普通 JSON 错误（本地 provider 400 `invalid_request`，未启用 `400 llm_disabled` 等）。成功返回 `text/event-stream`：`meta`（不落库/未校验预览边界；team 含 `roles`）、`role`（仅 team，角色 started/finished 进度与通过/剔除计数）、`delta`（未校验原始草稿块；team 为经理稿增量）、`done`（`draft` 为已校验稿，结构同 compare，`policy.persisted:false`）、`error`（LLM 错误对象）。仍受限流/冷却/预算/元数据日志约束（team 7 次调用），不写 `research_*` 或审计；连接断开取消后续/当前上游流并记 `llm_cancelled`。 |
 
 ### 回放（追加写）
 
@@ -610,9 +708,9 @@ schema v22 在 `stock_limit_daily` 追加可选列 `theme_code`（显式导入�
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/api/decision/briefs?kind=&limit=` | 简报列表，最新在前；`limit` 1–50 默认 20；`kind` 仅 `post_close` / `pre_open`。返回 `{items:[brief],total,limit,kind,source:"local_deterministic",external_model:false}`。 |
-| `GET` | `/api/decision/briefs/{id}` | 单条简报 `{brief}`；不存在返回 `404 decision_brief_not_found`。 |
-| `POST` | `/api/decision/briefs` | 手动生成 `{kind:"post_close"\|"pre_open", date?: "YYYY-MM-DD"}`；复用既有组合返回 `200 {brief,reused:true}`，新建返回 `201 {brief,reused:false}` 并写 `decision.brief.create` 审计；沿用决策可用性错误。 |
+| `GET` | `/api/decision/briefs?kind=&limit=` | 简报列表，最新在前；`limit` 1–50 默认 20；`kind` 仅 `post_close` / `pre_open`。返回 `{items:[brief],total,limit,kind,source,provider,external_model}`；`provider` 为 `local_deterministic` / `openai_compatible` / `mixed`。 |
+| `GET` | `/api/decision/briefs/{id}` | 单条简报 `{brief}`（含 `provider` 与解析后的 `citations`）；不存在返回 `404 decision_brief_not_found`。 |
+| `POST` | `/api/decision/briefs` | 手动生成 `{kind:"post_close"\|"pre_open", date?: "YYYY-MM-DD", provider?: "local_deterministic"\|"openai_compatible", include_news?: bool, include_market?: bool}`；`provider` 缺省读 `decision.brief.provider`；本地 provider 携带上下文标志返回 `400 llm_context_requires_external`；外部模型可只读本地新闻/市场缓存（不触发上游请求），手动失败不回退。复用既有组合返回 `200 {brief,reused:true,fallback:false}`，新建返回 `201 {brief,reused:false,fallback:false}` 并写 `decision.brief.create` 审计（含 provider/fallback）；沿用决策可用性错误。 |
 
 ### 纸面组合（本地草稿 CRUD）
 
@@ -669,14 +767,16 @@ schema v22 在 `stock_limit_daily` 追加可选列 `theme_code`（显式导入�
   实测网关 `helpers.theme_strength_rank`/`helpers.shortline_indicators` 超时且部分字段无可靠来源，
   故不做网关同步；正式 v1 仍不接入 P0 动作许可/门控/摘要/回放/纸面/问答，后续接入须另升版本。
 - P1 Phase A（已完成）：本地离线解释器、`research_*` 五张追加式表、引用/策略校验与研判
-  API/UI；不接外部模型或网络，Agent 不写事实/规则/参数/门控。完整模型型 provider、
-  独立 .env 模型配置与更丰富的反方研究留待后续授权。
+  API/UI；默认不接外部模型或网络，Agent 不写事实/规则/参数/门控。可选 OpenAI 兼容 provider
+  （`decision.llm.*` + `ETDX_LLM_API_KEY`）已接入研判与只读问答，统一限流/冷却/每日预算与
+  `llm_call_log`（schema v24），支持 `explain`/`digest` 模式及本地新闻/市场缓存上下文，输出仍受引用/政策校验约束。
 - P2 Phase A/B（已完成）：D40 纸面回放（`decision_replays` schema v17、事前登记、双模式/
   双基准、分年与覆盖审计、历史页 UI、JSON/CSV 导出）与本地确定性盘后/盘前简报
-  （`decision_briefs` schema v18、手动生成、去重、可选定时调度与页面开关）；P2 新闻/电报联动
-  （已完成）：`GET /api/decision/news` 与今日页只读上下文面板，不参与规则计算。
+  （`decision_briefs` schema v18，v25 扩展 `provider`/`citations_json` 与 provider 唯一键、
+  手动生成、去重、可选定时调度与页面开关；外部模型增强手动失败不回退、定时失败回退本地）；
+  P2 新闻/电报联动（已完成）：`GET /api/decision/news` 与今日页只读上下文面板，不参与规则计算。
 - P3 Phase A（已完成）：本地受限只读问答（固定意图 + 规则/决策引用，无外部模型、无写入、
-  无下单）；P3 Phase B（已完成）：本地规则事件提醒（只读派生 + 可选浏览器通知，无远程
+  无下单），可选 OpenAI 兼容模型问答（引用/政策校验，只读）；P3 Phase B（已完成）：本地规则事件提醒（只读派生 + 可选浏览器通知，无远程
   推送/Webhook/系统托盘）；P3 Phase C（已完成）：本地纸面组合（`decision_paper_positions`
   schema v19、手工仓位 CRUD、action cap 对照与展示常量提醒）；远程/系统级推送仍未开始，
   不自动下单。

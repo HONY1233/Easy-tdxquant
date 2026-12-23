@@ -265,6 +265,108 @@ const SPECS: &[Spec] = &[
         restart_required: true,
     },
     Spec {
+        key: "decision.llm.enabled",
+        kind: Kind::Bool,
+        default: "false",
+        restart_required: false,
+    },
+    Spec {
+        key: "decision.llm.base_url",
+        kind: Kind::Text { max_len: 512 },
+        default: "",
+        restart_required: false,
+    },
+    Spec {
+        key: "decision.llm.model",
+        kind: Kind::Text { max_len: 128 },
+        default: "",
+        restart_required: false,
+    },
+    Spec {
+        key: "decision.llm.timeout_ms",
+        kind: Kind::Int {
+            min: 3_000,
+            max: 120_000,
+        },
+        default: "30000",
+        restart_required: false,
+    },
+    Spec {
+        key: "decision.llm.max_tokens",
+        kind: Kind::Int {
+            min: 128,
+            max: 4_096,
+        },
+        default: "1024",
+        restart_required: false,
+    },
+    Spec {
+        key: "decision.llm.min_interval_ms",
+        kind: Kind::Int {
+            min: 500,
+            max: 60_000,
+        },
+        default: "1200",
+        restart_required: false,
+    },
+    Spec {
+        key: "decision.llm.max_retries",
+        kind: Kind::Int { min: 0, max: 3 },
+        default: "1",
+        restart_required: false,
+    },
+    Spec {
+        key: "decision.llm.proxy",
+        kind: Kind::Text { max_len: 512 },
+        default: "",
+        restart_required: false,
+    },
+    Spec {
+        key: "decision.llm.daily_call_limit",
+        kind: Kind::Int {
+            min: 1,
+            max: 10_000,
+        },
+        default: "100",
+        restart_required: false,
+    },
+    Spec {
+        key: "decision.llm.daily_token_limit",
+        kind: Kind::Int {
+            min: 1_000,
+            max: 100_000_000,
+        },
+        default: "500000",
+        restart_required: false,
+    },
+    Spec {
+        key: "decision.llm.cooldown_seconds",
+        kind: Kind::Int { min: 5, max: 3_600 },
+        default: "60",
+        restart_required: false,
+    },
+    Spec {
+        key: "decision.llm.context_max_chars",
+        kind: Kind::Int {
+            min: 500,
+            max: 20_000,
+        },
+        default: "6000",
+        restart_required: false,
+    },
+    Spec {
+        key: "decision.llm.news_max_items",
+        kind: Kind::Int { min: 1, max: 30 },
+        default: "8",
+        restart_required: false,
+    },
+    Spec {
+        key: "decision.brief.provider",
+        kind: Kind::Text { max_len: 64 },
+        default: "local_deterministic",
+        restart_required: false,
+    },
+    Spec {
         key: "decision.brief.post_close_enabled",
         kind: Kind::Bool,
         default: "false",
@@ -555,6 +657,22 @@ async fn update(
                             errors.push((key.clone(), format!("代理地址无效：{error}")));
                             continue;
                         }
+                    }
+                    if key == "decision.llm.base_url" && !text.is_empty() {
+                        if let Err(error) = etdx::f10::validate_http_url(&text) {
+                            errors.push((key.clone(), format!("模型地址无效：{error}")));
+                            continue;
+                        }
+                    }
+                    if key == "decision.brief.provider"
+                        && !matches!(text.as_str(), "local_deterministic" | "openai_compatible")
+                    {
+                        errors.push((
+                            key.clone(),
+                            "简报 provider 必须为 local_deterministic 或 openai_compatible"
+                                .to_owned(),
+                        ));
+                        continue;
                     }
                     accepted.push((key.clone(), text, entry.restart_required));
                 }

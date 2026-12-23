@@ -220,8 +220,9 @@ pub(crate) async fn brief_sweep_at(state: &Arc<ConsoleState>, now: i64) {
         let store = state.store_handle();
         let today_owned = today.clone();
         let now_iso = format_iso_utc(now);
+        let service = state.llm().clone();
         let outcome = tokio::task::spawn_blocking(move || {
-            generate_scheduled_brief(&store, kind, &today_owned, &now_iso)
+            generate_scheduled_brief(&store, &service, kind, &today_owned, &now_iso)
         })
         .await;
         match outcome {
@@ -233,6 +234,8 @@ pub(crate) async fn brief_sweep_at(state: &Arc<ConsoleState>, now: i64) {
                     "kind": creation.brief.kind,
                     "brief_date": creation.brief.brief_date,
                     "decision_trade_date": creation.brief.decision_trade_date,
+                    "provider": creation.brief.provider,
+                    "fallback": creation.fallback,
                     "trigger": "schedule",
                 });
                 let store = state.store_handle();

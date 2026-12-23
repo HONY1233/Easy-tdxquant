@@ -12,6 +12,20 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
+function sseResponse(blocks: string[]) {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const block of blocks) controller.enqueue(encoder.encode(block));
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream" },
+  });
+}
+
 const run = {
   id: 5,
   trade_date: "2026-04-02",
@@ -109,6 +123,45 @@ const listItem = {
   claim_counts: detail.claim_counts,
 };
 
+const compareResponse = {
+  trade_date: "2026-04-02",
+  mode: "explain" as const,
+  local: {
+    provider: "local_explainer",
+    title: "2026-04-02 规则解释稿（本地离线）",
+    summary: "本地摘要",
+    body: "本地正文",
+    claims: [],
+    citations: ["rule:R-M-05"],
+    claim_counts: { total: 1, supported: 1, rejected: 0 },
+  },
+  external: {
+    provider: "openai_compatible",
+    title: "2026-04-02 规则解释稿（外部模型）",
+    summary: "外部摘要",
+    body: "外部正文",
+    claims: [],
+    citations: ["rule:R-M-05", "news:1"],
+    claim_counts: { total: 2, supported: 1, rejected: 1 },
+  },
+  context: { news_items: 1, market_items: 0, chars: 120 },
+  diff: {
+    shared_citations: ["rule:R-M-05"],
+    local_only_citations: [],
+    external_only_citations: ["news:1"],
+    local_supported: 1,
+    external_supported: 1,
+    external_rejected: 1,
+  },
+  policy: {
+    read_only: true,
+    external_model: true,
+    persisted: false,
+    boundary: "对比结果仅在本次请求内返回，不落库。",
+  },
+  disclaimer: "对比仅用于核对解释差异。",
+};
+
 function Harness() {
   const [date, setDate] = useState("2026-04-02");
   return <ResearchTab date={date} onDateChange={setDate} />;
@@ -145,6 +198,12 @@ describe("ResearchTab", () => {
         if (method === "POST" && url === "/api/decision/research") {
           created = true;
           return jsonResponse(detail, 201);
+        }
+        if (method === "POST" && url === "/api/decision/research/compare") {
+          return jsonResponse(compareResponse);
+        }
+        if (url === "/api/decision/llm") {
+          return jsonResponse({ enabled: false, ready: false, provider: "openai_compatible" });
         }
         if (url === "/api/settings") {
           return jsonResponse({
@@ -184,7 +243,7 @@ describe("ResearchTab", () => {
 
     renderTab();
     expect(await screen.findByText("尚无研判稿")).toBeTruthy();
-    expect(screen.getByText(/未接外部模型/)).toBeTruthy();
+    expect(screen.getByText(/默认本地离线/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "生成研判稿" }));
     expect(await screen.findByText("2026-04-02 规则解释稿（本地离线）")).toBeTruthy();
@@ -201,6 +260,16 @@ describe("ResearchTab", () => {
     expect(screen.getByText(/未调用外部模型/)).toBeTruthy();
     expect(screen.getByText(/#5 · local_explainer/)).toBeTruthy();
 
+    fireEvent.click(screen.getByLabelText("使用外部模型"));
+    fireEvent.click(screen.getByRole("button", { name: "生成研判稿" }));
+    await waitFor(() =>
+      expect(calls.filter((call) => call.method === "POST")).toHaveLength(2),
+    );
+    expect(calls.filter((call) => call.method === "POST")[1]?.body).toEqual({
+      trade_date: "2026-04-02",
+      provider: "openai_compatible",
+    });
+
     fireEvent.change(screen.getByLabelText("交易日（研判对象）"), {
       target: { value: "2026-04-03" },
     });
@@ -209,6 +278,188 @@ describe("ResearchTab", () => {
         calls.some((call) => call.url === "/api/decision/research?trade_date=2026-04-03&limit=20"),
       ).toBe(true),
     );
+
+    fireEvent.click(screen.getByRole("button", { name: "对比本地/外部" }));
+    expect(await screen.findByText("本地 / 外部模型对比")).toBeTruthy();
+    expect(screen.getByText("临时对比")).toBeTruthy();
+    expect(screen.getByText("2026-04-02 规则解释稿（外部模型）")).toBeTruthy();
+    const compareCall = calls.find(
+      (call) => call.method === "POST" && call.url === "/api/decision/research/compare",
+    );
+    expect(compareCall?.body).toEqual({ trade_date: "2026-04-03" });
+  });
+
+  it("streams an unvalidated preview and replaces it with the validated draft", async () => {
+    const calls: { url: string; method: string; body?: unknown }[] = [];
+    const meta = {
+      trade_date: "2026-04-02",
+      mode: "explain",
+      provider: "openai_compatible",
+      model: "mock-model",
+      prompt_version: "2026-12-23.1",
+      policy: {
+        read_only: true,
+        external_model: true,
+        persisted: false,
+        unvalidated_preview: true,
+        boundary: "流式预览",
+      },
+    };
+    const done = {
+      trade_date: "2026-04-02",
+      mode: "explain",
+      draft: compareResponse.external,
+      context: compareResponse.context,
+      policy: {
+        read_only: true,
+        external_model: true,
+        persisted: false,
+        unvalidated_preview: false,
+        boundary: "不落库",
+      },
+      disclaimer: "不构成投资建议",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ url, method, body });
+        if (method === "POST" && url === "/api/decision/research/stream") {
+          return sseResponse([
+            `event: meta\ndata: ${JSON.stringify(meta)}\n\n`,
+            `event: role\ndata: ${JSON.stringify({ phase: "started", role: "fundamentals", task: "research.team.fundamentals" })}\n\n`,
+            `event: role\ndata: ${JSON.stringify({ phase: "finished", role: "fundamentals", task: "research.team.fundamentals", supported: 1, rejected: 0 })}\n\n`,
+            `event: delta\ndata: ${JSON.stringify({ text: "{\"title\":\"流式" })}\n\n`,
+            `event: delta\ndata: ${JSON.stringify({ text: "外部稿\"}" })}\n\n`,
+            `event: done\ndata: ${JSON.stringify(done)}\n\n`,
+          ]);
+        }
+        if (url === "/api/decision/llm") {
+          return jsonResponse({ enabled: true, ready: true, provider: "openai_compatible" });
+        }
+        if (url === "/api/settings") {
+          return jsonResponse({
+            items: [
+              { key: "decision.brief.post_close_enabled", value: false, type: "bool", restart_required: false },
+              { key: "decision.brief.post_close_hour", value: 16, type: "int", restart_required: false },
+              { key: "decision.brief.pre_open_enabled", value: false, type: "bool", restart_required: false },
+              { key: "decision.brief.pre_open_hour", value: 8, type: "int", restart_required: false },
+            ],
+            restart_pending: false,
+          });
+        }
+        if (url.startsWith("/api/decision/briefs?")) {
+          return jsonResponse({
+            items: [],
+            total: 0,
+            limit: 20,
+            kind: null,
+            source: "local_deterministic",
+            external_model: false,
+          });
+        }
+        if (url.startsWith("/api/decision/research?")) {
+          return jsonResponse({
+            items: [],
+            total: 0,
+            trade_date: "2026-04-02",
+            limit: 20,
+            provider: "local_explainer",
+            external_model: false,
+          });
+        }
+        throw new Error(`unexpected ${method} ${url}`);
+      }),
+    );
+
+    renderTab();
+    await screen.findByText("尚无研判稿");
+    expect(screen.getByRole("button", { name: "流式预览" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByLabelText("使用外部模型"));
+    fireEvent.click(screen.getByRole("button", { name: "流式预览" }));
+    expect(await screen.findByText("最终已校验草稿")).toBeTruthy();
+    expect(screen.getByText("已校验预览")).toBeTruthy();
+    expect(screen.getByText("2026-04-02 规则解释稿（外部模型）")).toBeTruthy();
+    expect(screen.getByText("外部摘要")).toBeTruthy();
+    expect(screen.getByText("外部正文")).toBeTruthy();
+    expect(screen.getByText("市场基本面分析员")).toBeTruthy();
+    expect(screen.getByText("通过 1")).toBeTruthy();
+    const streamCall = calls.find((call) => call.url === "/api/decision/research/stream");
+    expect(streamCall?.body).toEqual({
+      provider: "openai_compatible",
+      trade_date: "2026-04-02",
+    });
+    expect(screen.queryByLabelText("未校验流式草稿")).toBeNull();
+  });
+
+  it("selects the external multi-role mode and sends team mode", async () => {
+    const calls: { url: string; method: string; body?: unknown }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ url, method, body });
+        if (method === "POST" && url === "/api/decision/research") {
+          return jsonResponse(detail, 201);
+        }
+        if (url === "/api/decision/llm") {
+          return jsonResponse({ enabled: true, ready: true, provider: "openai_compatible" });
+        }
+        if (url === "/api/settings") {
+          return jsonResponse({
+            items: [
+              { key: "decision.brief.post_close_enabled", value: false, type: "bool", restart_required: false },
+              { key: "decision.brief.post_close_hour", value: 16, type: "int", restart_required: false },
+              { key: "decision.brief.pre_open_enabled", value: false, type: "bool", restart_required: false },
+              { key: "decision.brief.pre_open_hour", value: 8, type: "int", restart_required: false },
+            ],
+            restart_pending: false,
+          });
+        }
+        if (url.startsWith("/api/decision/briefs?")) {
+          return jsonResponse({
+            items: [],
+            total: 0,
+            limit: 20,
+            kind: null,
+            source: "local_deterministic",
+            external_model: false,
+          });
+        }
+        if (url.startsWith("/api/decision/research/5")) return jsonResponse(detail);
+        if (url.startsWith("/api/decision/research?")) {
+          return jsonResponse({
+            items: [],
+            total: 0,
+            trade_date: "2026-04-02",
+            limit: 20,
+            provider: "local_explainer",
+            external_model: false,
+          });
+        }
+        throw new Error(`unexpected ${method} ${url}`);
+      }),
+    );
+
+    renderTab();
+    await screen.findByText("尚无研判稿");
+    fireEvent.change(screen.getByLabelText("研判模式"), { target: { value: "team" } });
+    expect((screen.getByLabelText("使用外部模型") as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("button", { name: "流式预览" }).hasAttribute("disabled")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "生成研判稿" }));
+    await waitFor(() =>
+      expect(calls.some((call) => call.url === "/api/decision/research")).toBe(true),
+    );
+    const createCall = calls.find((call) => call.url === "/api/decision/research");
+    expect(createCall?.body).toEqual({
+      trade_date: "2026-04-02",
+      provider: "openai_compatible",
+      mode: "team",
+    });
   });
 
   it("surfaces a no-data error without showing a fake report", async () => {
@@ -238,6 +489,9 @@ describe("ResearchTab", () => {
             ],
             restart_pending: false,
           });
+        }
+        if (url === "/api/decision/llm") {
+          return jsonResponse({ enabled: false, ready: false, provider: "openai_compatible" });
         }
         if (url.startsWith("/api/decision/briefs?")) {
           return jsonResponse({

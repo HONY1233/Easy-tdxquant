@@ -10,6 +10,7 @@ import { notify } from "@/components/toast";
 import { useHealth } from "@/api/session";
 import { useBackups, useCreateBackup, useRestoreBackup } from "@/api/maintenance";
 import { settingValue, useRestartConsole, useSettings, useUpdateSettings, type SettingsSnapshot } from "@/api/settings";
+import { useLlmCallLogs, useLlmStatus, useTestLlmConnection } from "@/api/decision";
 import { useRetention, useUpdateRetention } from "@/api/platform";
 import { useRotateToken, useSecurity, useSetRemote } from "@/api/security";
 import { useSelfCheck, useSelfCheckFix } from "@/api/selfcheck";
@@ -446,6 +447,258 @@ function NewsRatePanel({
   );
 }
 
+function LlmPanel({
+  snapshot,
+  disabled,
+  onSave,
+}: {
+  snapshot: SettingsSnapshot | undefined;
+  disabled: boolean;
+  onSave: (key: string, value: unknown, label: string) => void;
+}) {
+  const status = useLlmStatus();
+  const test = useTestLlmConnection();
+  const calls = useLlmCallLogs(8);
+  const enabled = Boolean(settingValue(snapshot, "decision.llm.enabled"));
+  return (
+    <Panel
+      title="LLM 增强（可选）"
+      hint="OpenAI 兼容接口；默认关闭；API Key 只从环境变量读取"
+    >
+      {!snapshot ? (
+        <Skeleton className="h-28 w-full" />
+      ) : (
+        <div>
+          <div className="flex items-center gap-3 border-b border-line-soft py-2">
+            <div className="min-w-0 flex-1">
+              <p className="text-[12.5px] text-fg">启用外部模型</p>
+              <p className="text-[11px] text-faint">
+                用于研判稿与只读问答；关闭时全部保持本地确定性，不产生外部请求。
+              </p>
+            </div>
+            <StatusSwitch
+              checked={enabled}
+              disabled={disabled}
+              aria-label="启用外部模型"
+              onCheckedChange={(next) => onSave("decision.llm.enabled", next, "LLM 增强")}
+            />
+          </div>
+          <ClsTextRow
+            label="模型地址（base_url）"
+            hint="如 https://api.openai.com/v1 或本地 http://127.0.0.1:11434/v1；不含查询参数"
+            value={String(settingValue(snapshot, "decision.llm.base_url") ?? "")}
+            placeholder="https://api.openai.com/v1"
+            disabled={disabled}
+            onSave={(value) => onSave("decision.llm.base_url", value, "模型地址")}
+          />
+          <ClsTextRow
+            label="模型名称"
+            hint="如 gpt-4o-mini、deepseek-chat、qwen2.5；以服务商文档为准"
+            value={String(settingValue(snapshot, "decision.llm.model") ?? "")}
+            placeholder="gpt-4o-mini"
+            disabled={disabled}
+            onSave={(value) => onSave("decision.llm.model", value, "模型名称")}
+          />
+          <ClsNumberRow
+            label="模型请求超时"
+            hint="单次模型请求的连接与读取总超时；超时后按重试策略处理"
+            value={Number(settingValue(snapshot, "decision.llm.timeout_ms") ?? 30000)}
+            disabled={disabled}
+            options={[
+              { value: 15000, label: "15 秒" },
+              { value: 30000, label: "30 秒（推荐）" },
+              { value: 60000, label: "60 秒" },
+              { value: 120000, label: "120 秒" },
+            ]}
+            onPick={(value) => onSave("decision.llm.timeout_ms", value, "模型请求超时")}
+          />
+          <ClsNumberRow
+            label="最大输出 tokens"
+            hint="限制单次回答长度，避免成本与延迟失控"
+            value={Number(settingValue(snapshot, "decision.llm.max_tokens") ?? 1024)}
+            disabled={disabled}
+            options={[
+              { value: 512, label: "512" },
+              { value: 1024, label: "1024（推荐）" },
+              { value: 2048, label: "2048" },
+              { value: 4096, label: "4096" },
+            ]}
+            onPick={(value) => onSave("decision.llm.max_tokens", value, "最大输出 tokens")}
+          />
+          <ClsNumberRow
+            label="模型请求最小间隔"
+            hint="相邻模型请求至少间隔；与新闻/市场限流独立"
+            value={Number(settingValue(snapshot, "decision.llm.min_interval_ms") ?? 1200)}
+            disabled={disabled}
+            options={[
+              { value: 1200, label: "1.2 秒（推荐）" },
+              { value: 2000, label: "2.0 秒" },
+              { value: 3000, label: "3.0 秒" },
+              { value: 5000, label: "5.0 秒" },
+            ]}
+            onPick={(value) => onSave("decision.llm.min_interval_ms", value, "模型请求间隔")}
+          />
+          <ClsNumberRow
+            label="模型失败重试次数"
+            hint="仅对 429、5xx、超时与连接失败重试；鉴权/参数错误不重试"
+            value={Number(settingValue(snapshot, "decision.llm.max_retries") ?? 1)}
+            disabled={disabled}
+            options={[
+              { value: 0, label: "不重试" },
+              { value: 1, label: "1 次（推荐）" },
+              { value: 2, label: "2 次" },
+              { value: 3, label: "3 次" },
+            ]}
+            onPick={(value) => onSave("decision.llm.max_retries", value, "模型重试次数")}
+          />
+          <ClsTextRow
+            label="模型 HTTP 代理"
+            hint="可选，如 http://127.0.0.1:7890；留空直连"
+            value={String(settingValue(snapshot, "decision.llm.proxy") ?? "")}
+            placeholder="留空直连"
+            disabled={disabled}
+            onSave={(value) => onSave("decision.llm.proxy", value, "模型代理地址")}
+          />
+          <ClsNumberRow
+            label="每日调用上限"
+            hint="按 Asia/Shanghai 自然日统计；达到上限后当日不再发起模型请求"
+            value={Number(settingValue(snapshot, "decision.llm.daily_call_limit") ?? 100)}
+            disabled={disabled}
+            options={[
+              { value: 20, label: "20 次" },
+              { value: 50, label: "50 次" },
+              { value: 100, label: "100 次（推荐）" },
+              { value: 200, label: "200 次" },
+              { value: 500, label: "500 次" },
+            ]}
+            onPick={(value) => onSave("decision.llm.daily_call_limit", value, "每日调用上限")}
+          />
+          <ClsNumberRow
+            label="每日 token 上限"
+            hint="依据模型响应 usage 统计；缺失 usage 时记为 0，但仍受调用次数约束"
+            value={Number(settingValue(snapshot, "decision.llm.daily_token_limit") ?? 500000)}
+            disabled={disabled}
+            options={[
+              { value: 100000, label: "100k" },
+              { value: 500000, label: "500k（推荐）" },
+              { value: 1000000, label: "1M" },
+              { value: 5000000, label: "5M" },
+            ]}
+            onPick={(value) => onSave("decision.llm.daily_token_limit", value, "每日 token 上限")}
+          />
+          <ClsNumberRow
+            label="失败冷却时间"
+            hint="模型返回 429/5xx/超时/连接失败后，短时间内不再自动重试"
+            value={Number(settingValue(snapshot, "decision.llm.cooldown_seconds") ?? 60)}
+            disabled={disabled}
+            options={[
+              { value: 15, label: "15 秒" },
+              { value: 30, label: "30 秒" },
+              { value: 60, label: "60 秒（推荐）" },
+              { value: 300, label: "300 秒" },
+            ]}
+            onPick={(value) => onSave("decision.llm.cooldown_seconds", value, "失败冷却时间")}
+          />
+          <ClsNumberRow
+            label="上下文最大字符数"
+            hint="研判/问答附带的本地新闻与市场缓存总长度上限；超出时返回 llm_context_too_large"
+            value={Number(settingValue(snapshot, "decision.llm.context_max_chars") ?? 6000)}
+            disabled={disabled}
+            options={[
+              { value: 3000, label: "3000" },
+              { value: 6000, label: "6000（推荐）" },
+              { value: 10000, label: "10000" },
+              { value: 20000, label: "20000" },
+            ]}
+            onPick={(value) => onSave("decision.llm.context_max_chars", value, "上下文最大字符数")}
+          />
+          <ClsNumberRow
+            label="单次附带新闻条数"
+            hint="只读取已落库的本地新闻，不触发新闻采集或外部请求"
+            value={Number(settingValue(snapshot, "decision.llm.news_max_items") ?? 8)}
+            disabled={disabled}
+            options={[
+              { value: 4, label: "4 条" },
+              { value: 8, label: "8 条（推荐）" },
+              { value: 15, label: "15 条" },
+              { value: 30, label: "30 条" },
+            ]}
+            onPick={(value) => onSave("decision.llm.news_max_items", value, "单次附带新闻条数")}
+          />
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+            <Badge tone={status.data?.ready ? "ok" : "warn"}>
+              {status.data?.ready ? "已就绪" : "未就绪"}
+            </Badge>
+            <Badge tone={status.data?.api_key_configured ? "ok" : "default"}>
+              {status.data?.api_key_configured ? "API Key 已配置" : "API Key 未配置"}
+            </Badge>
+            <span className="text-faint">
+              密钥环境变量：
+              <code className="font-mono">{status.data?.api_key_env ?? "ETDX_LLM_API_KEY"}</code>
+            </span>
+            {status.data?.provider && (
+              <span className="font-mono text-[10.5px] text-faint">{status.data.provider}</span>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={test.isPending || !status.data?.ready}
+              onClick={() =>
+                test.mutate(undefined, {
+                  onSuccess: (result) =>
+                    notify(`连接成功：${result.model} · ${result.latency_ms} ms`, "ok"),
+                  onError: () => notify("连接测试失败", "err"),
+                })
+              }
+            >
+              {test.isPending ? "测试中…" : "测试连接"}
+            </Button>
+          </div>
+          {status.data?.usage_today && (
+            <p className="mt-1 text-[11px] text-faint">
+              今日用量：{status.data.usage_today.calls} / {status.data.usage_today.daily_call_limit} 次 ·{" "}
+              {status.data.usage_today.total_tokens} / {status.data.usage_today.daily_token_limit} tokens
+              {(status.data.cooldown_remaining_seconds ?? 0) > 0 &&
+                ` · 冷却剩余 ${status.data.cooldown_remaining_seconds}s`}
+              {status.data.budget_exhausted ? " · 今日预算已用尽" : ""}
+            </p>
+          )}
+          {test.isError && <ErrorLine error={test.error} />}
+          {status.data?.error && (
+            <p className="mt-1 text-[11px] text-warn">{status.data.error}</p>
+          )}
+          {calls.data?.items && calls.data.items.length > 0 && (
+            <div className="mt-3 rounded-[3px] border border-line-soft px-3 py-2">
+              <p className="text-[11px] font-medium text-fg">最近模型调用（仅元数据）</p>
+              <ul className="mt-1.5 space-y-1">
+                {calls.data.items.map((call) => (
+                  <li
+                    key={call.id}
+                    className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] text-muted"
+                  >
+                    <Badge tone={call.status === "ok" ? "ok" : "err"}>{call.status}</Badge>
+                    <span className="text-fg">{call.task}</span>
+                    <span>{call.model}</span>
+                    <span>
+                      {call.total_tokens} tokens · {call.duration_ms} ms
+                    </span>
+                    {call.error_code && <span className="text-warn">{call.error_code}</span>}
+                    <span className="ml-auto text-faint">{call.created_at}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <p className="mt-1 text-[11px] leading-relaxed text-faint">
+            密钥不会写入数据库或日志；请在启动控制台前设置环境变量（可由启动脚本或系统环境注入，例如加载被忽略的 .env；控制台不会自动读取 .env 文件）。
+            模型输出仍需通过引用与政策校验，不改变本地规则、事实、门控或下单边界；调用日志只记录任务、模型、token 与耗时，不保存提示词、密钥或响应正文。
+          </p>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
 export function SettingsView() {
   const health = useHealth();
   const backups = useBackups();
@@ -862,6 +1115,12 @@ export function SettingsView() {
           )}
         </Panel>
       </div>
+
+      <LlmPanel
+        snapshot={snapshot}
+        disabled={update.isPending}
+        onSave={saveSetting}
+      />
 
       <Panel
         title="备份与恢复"

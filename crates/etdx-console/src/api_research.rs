@@ -5,20 +5,31 @@
 //! and writes only to `research_*` tables. It never mutates facts, rules,
 //! parameters or gates, and there is no execution/order route.
 
+use std::collections::BTreeSet;
+use std::convert::Infallible;
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use etdx_store::{ResearchClaim, ResearchRun, Store};
+use futures_util::stream;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::agents::{draft_team_with_llm, draft_team_with_llm_stream, TeamEvent, TEAM_ROLES};
 use crate::api_decision::{evaluate_day, valid_date};
+use crate::api_market::MarketCache;
 use crate::clock::{format_iso_utc, now_epoch};
-use crate::research::{build_bundle, explain, LOCAL_PROVIDER};
+use crate::llm::{LlmConfig, LlmError, LlmService, PROVIDER as EXTERNAL_PROVIDER};
+use crate::llm_context::{build_context, ContextRequest};
+use crate::research::{
+    build_bundle, build_bundle_with_provider, draft_from_response, explain_local_mode,
+    explain_with_llm, research_plan, ResearchDraft, LOCAL_PROVIDER,
+};
 use crate::server::{audit, require_actor, ApiError, ConsoleState};
 
 const DEFAULT_LIST_LIMIT: usize = 20;
@@ -28,7 +39,12 @@ const MAX_IDEMPOTENCY_KEY_LEN: usize = 128;
 pub fn routes() -> Router<Arc<ConsoleState>> {
     Router::new()
         .route("/api/decision/research", get(list).post(create))
+        .route("/api/decision/research/stream", post(stream_research))
+        .route("/api/decision/research/compare", post(compare))
         .route("/api/decision/research/{id}", get(detail))
+        .route("/api/decision/llm", get(llm_status))
+        .route("/api/decision/llm/calls", get(llm_calls))
+        .route("/api/decision/llm/test", post(test_connection))
 }
 
 #[derive(Debug, Deserialize)]
@@ -45,6 +61,53 @@ struct CreateRequest {
     provider: Option<String>,
     #[serde(default)]
     idempotency_key: Option<String>,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    include_news: bool,
+    #[serde(default)]
+    include_market: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct CompareRequest {
+    #[serde(default)]
+    trade_date: Option<String>,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    include_news: bool,
+    #[serde(default)]
+    include_market: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct StreamResearchRequest {
+    #[serde(default)]
+    trade_date: Option<String>,
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    include_news: bool,
+    #[serde(default)]
+    include_market: bool,
+}
+
+fn parse_mode(raw: Option<&str>) -> Result<&'static str, ApiError> {
+    match raw
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("explain")
+    {
+        "explain" => Ok("explain"),
+        "digest" => Ok("digest"),
+        "team" => Ok("team"),
+        other => Err(ApiError::bad_request(format!(
+            "mode 必须为 explain、digest 或 team（收到 {other}）"
+        ))),
+    }
 }
 
 fn run_not_found(id: i64) -> ApiError {
@@ -119,13 +182,22 @@ fn list_payload(store: &Store, query: &ListQuery) -> Result<Value, ApiError> {
     for run in &runs {
         items.push(list_item(store, run)?);
     }
+    let any_external = runs.iter().any(|run| run.provider != LOCAL_PROVIDER);
+    let any_local = runs.iter().any(|run| run.provider == LOCAL_PROVIDER);
+    let provider = if any_external && any_local {
+        "mixed"
+    } else if any_external {
+        EXTERNAL_PROVIDER
+    } else {
+        LOCAL_PROVIDER
+    };
     Ok(json!({
         "items": items,
         "total": items.len(),
         "trade_date": trade_date,
         "limit": limit,
-        "provider": LOCAL_PROVIDER,
-        "external_model": false,
+        "provider": provider,
+        "external_model": any_external,
     }))
 }
 
@@ -178,6 +250,12 @@ fn detail_payload(store: &Store, run_id: i64, reused: bool) -> Result<Value, Api
         }));
     }
     let counts = claim_counts(&claims);
+    let external_model = run.provider != LOCAL_PROVIDER;
+    let boundary = if external_model {
+        "append-only 研判层；外部模型只解释本地规则结果，输出经引用/政策校验，不改规则、参数、门控或事实，不下单"
+    } else {
+        "append-only 研判层；只读事实/规则结果，不改规则、参数、门控或事实，不下单"
+    };
     Ok(json!({
         "run": run,
         "report": report,
@@ -187,31 +265,55 @@ fn detail_payload(store: &Store, run_id: i64, reused: bool) -> Result<Value, Api
         "tool_calls": tool_items,
         "reused": reused,
         "policy": {
-            "provider": LOCAL_PROVIDER,
-            "external_model": false,
-            "boundary": "append-only 研判层；只读事实/规则结果，不改规则、参数、门控或事实，不下单"
+            "provider": run.provider,
+            "external_model": external_model,
+            "boundary": boundary
         }
     }))
 }
 
-fn create_payload(
-    store: &Store,
-    request: &CreateRequest,
-    now: &str,
-) -> Result<(Value, bool), ApiError> {
-    let provider = request
-        .provider
-        .as_deref()
+fn parse_provider(raw: Option<&str>) -> Result<&'static str, ApiError> {
+    let provider = raw
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .unwrap_or(LOCAL_PROVIDER);
-    if provider != LOCAL_PROVIDER {
+    match provider {
+        LOCAL_PROVIDER => Ok(LOCAL_PROVIDER),
+        EXTERNAL_PROVIDER | "llm" => Ok(EXTERNAL_PROVIDER),
+        other => Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "research_provider_unavailable",
+            format!("研判 provider 未启用：{other}"),
+        )
+        .with_hint(
+            "支持 local_explainer（本地离线）与 openai_compatible（需在设置中启用并配置模型）",
+        )),
+    }
+}
+
+fn create_payload(
+    store: &Store,
+    service: &LlmService,
+    market_cache: &MarketCache,
+    request: &CreateRequest,
+    now: &str,
+) -> Result<(Value, bool), ApiError> {
+    let provider = parse_provider(request.provider.as_deref())?;
+    let mode = parse_mode(request.mode.as_deref())?;
+    let context_request = ContextRequest {
+        include_news: request.include_news,
+        include_market: request.include_market,
+    };
+    if provider == LOCAL_PROVIDER && context_request.any() {
+        return Err(LlmError::ContextRequiresExternal.into_api_error());
+    }
+    if provider == LOCAL_PROVIDER && mode == "team" {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "research_provider_unavailable",
-            format!("研判 provider 未启用：{provider}"),
+            "mode=team 多角色研判需要外部模型 provider",
         )
-        .with_hint("当前仅支持 local_explainer（本地离线解释稿）；外部模型接入需先配置 provider 与密钥后再启用"));
+        .with_hint("请传入 provider=openai_compatible，并在设置中启用并配置外部模型"));
     }
     let idempotency_key = request
         .idempotency_key
@@ -234,15 +336,58 @@ fn create_payload(
         }
     }
     let evaluated = evaluate_day(store, request.trade_date.as_deref())?;
-    let draft = explain(
-        &evaluated.decision,
-        evaluated.index_bars,
-        evaluated.evaluated_rows,
-        evaluated.excluded_unavailable,
-    );
+    let draft = if provider == EXTERNAL_PROVIDER {
+        let config = LlmConfig::from_store(store);
+        config.readiness().map_err(|error| error.into_api_error())?;
+        let context = build_context(
+            store,
+            market_cache,
+            &evaluated.decision.trade_date,
+            &config,
+            &context_request,
+        )
+        .map_err(|error| error.into_api_error())?;
+        if mode == "team" {
+            draft_team_with_llm(
+                &evaluated.decision,
+                evaluated.index_bars,
+                evaluated.evaluated_rows,
+                evaluated.excluded_unavailable,
+                &context,
+                store,
+                &config,
+                service,
+            )
+        } else {
+            explain_with_llm(
+                &evaluated.decision,
+                evaluated.index_bars,
+                evaluated.evaluated_rows,
+                evaluated.excluded_unavailable,
+                mode,
+                &context,
+                store,
+                &config,
+                service,
+            )
+        }
+        .map_err(|error| error.into_api_error())?
+    } else {
+        explain_local_mode(
+            &evaluated.decision,
+            evaluated.index_bars,
+            evaluated.evaluated_rows,
+            evaluated.excluded_unavailable,
+            mode,
+        )
+    };
     let retry_key = idempotency_key.clone();
-    let bundle = build_bundle(&evaluated.decision, &draft, idempotency_key, now)
-        .map_err(ApiError::internal)?;
+    let bundle = if provider == EXTERNAL_PROVIDER {
+        build_bundle_with_provider(&evaluated.decision, &draft, provider, idempotency_key, now)
+    } else {
+        build_bundle(&evaluated.decision, &draft, idempotency_key, now)
+    }
+    .map_err(ApiError::internal)?;
     let run_id = match store.insert_research_bundle(&bundle) {
         Ok(id) => id,
         Err(error) => {
@@ -260,6 +405,461 @@ fn create_payload(
     };
     let payload = detail_payload(store, run_id, false)?;
     Ok((payload, false))
+}
+
+fn draft_payload(draft: &ResearchDraft, provider: &str) -> Value {
+    let claims: Vec<Value> = draft
+        .claims
+        .iter()
+        .map(|claim| {
+            json!({
+                "seq": claim.seq,
+                "claim_type": claim.claim_type,
+                "text": claim.text,
+                "citations": claim.citations,
+                "verdict": claim.verdict,
+            })
+        })
+        .collect();
+    let citations: BTreeSet<String> = draft
+        .claims
+        .iter()
+        .filter(|claim| claim.verdict == "supported")
+        .flat_map(|claim| claim.citations.iter().cloned())
+        .collect();
+    json!({
+        "provider": provider,
+        "title": draft.title,
+        "summary": draft.summary,
+        "body": draft.body,
+        "claims": claims,
+        "citations": citations.into_iter().collect::<Vec<_>>(),
+        "claim_counts": {
+            "total": draft.claims.len(),
+            "supported": draft.supported_claims,
+            "rejected": draft.rejected_claims,
+        },
+    })
+}
+
+struct StreamPrep {
+    evaluated: crate::api_decision::EvaluatedDay,
+    config: LlmConfig,
+    context: crate::llm_context::ContextPack,
+    plan: Option<crate::research::ResearchPlan>,
+    trade_date: String,
+    mode: &'static str,
+}
+
+/// Streaming external research preview. The SSE `delta` events are raw,
+/// explicitly unvalidated model content for progress display only; the final
+/// `done` event carries the same citation/policy-validated draft structure as
+/// the non-streaming paths, and nothing is persisted.
+async fn stream_research(
+    State(state): State<Arc<ConsoleState>>,
+    Json(request): Json<StreamResearchRequest>,
+) -> Response {
+    let provider = match parse_provider(request.provider.as_deref()) {
+        Ok(provider) => provider,
+        Err(error) => return error.into_response(),
+    };
+    if provider != EXTERNAL_PROVIDER {
+        return ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "流式预览仅支持外部模型 provider",
+        )
+        .with_hint("请传入 provider=openai_compatible，或在设置中启用外部模型后使用")
+        .into_response();
+    }
+    let mode = match parse_mode(request.mode.as_deref()) {
+        Ok(mode) => mode,
+        Err(error) => return error.into_response(),
+    };
+    let store = state.store_handle();
+    let prep_store = Arc::clone(&store);
+    let service = state.llm().clone();
+    let prep_state = Arc::clone(&state);
+    let prep = match tokio::task::spawn_blocking(move || -> Result<StreamPrep, ApiError> {
+        let config = LlmConfig::from_store(&prep_store);
+        config.readiness().map_err(|error| error.into_api_error())?;
+        let evaluated = evaluate_day(&prep_store, request.trade_date.as_deref())?;
+        let context = build_context(
+            &prep_store,
+            prep_state.market_cache(),
+            &evaluated.decision.trade_date,
+            &config,
+            &ContextRequest {
+                include_news: request.include_news,
+                include_market: request.include_market,
+            },
+        )
+        .map_err(|error| error.into_api_error())?;
+        let plan = if mode == "team" {
+            None
+        } else {
+            Some(research_plan(
+                &evaluated.decision,
+                evaluated.index_bars,
+                evaluated.evaluated_rows,
+                evaluated.excluded_unavailable,
+                mode,
+                &context,
+            ))
+        };
+        let trade_date = evaluated.decision.trade_date.clone();
+        Ok(StreamPrep {
+            evaluated,
+            config,
+            context,
+            plan,
+            trade_date,
+            mode,
+        })
+    })
+    .await
+    {
+        Ok(Ok(prep)) => prep,
+        Ok(Err(error)) => return error.into_response(),
+        Err(error) => return ApiError::internal(error.to_string()).into_response(),
+    };
+
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<Event, Infallible>>();
+    let mut meta = json!({
+        "trade_date": prep.trade_date,
+        "mode": prep.mode,
+        "provider": EXTERNAL_PROVIDER,
+        "model": prep.config.model,
+        "prompt_version": crate::llm::PROMPT_VERSION,
+        "policy": {
+            "read_only": true,
+            "external_model": true,
+            "persisted": false,
+            "unvalidated_preview": true,
+            "boundary": "delta 事件为未校验的实时草稿，仅用于进度展示；done 事件为通过引用与政策校验的最终稿，本次不落库，不改事实/规则/参数/门控，不下单。",
+        },
+    });
+    if prep.mode == "team" {
+        if let Some(object) = meta.as_object_mut() {
+            object.insert("roles".to_owned(), json!(TEAM_ROLES));
+        }
+    }
+    let _ = tx.send(Ok(Event::default().event("meta").data(meta.to_string())));
+    let tx_thread = tx.clone();
+    drop(tx);
+    let task = tokio::task::spawn_blocking(move || {
+        let StreamPrep {
+            evaluated,
+            config,
+            context,
+            plan,
+            trade_date,
+            mode,
+        } = prep;
+        let result = match (mode, plan) {
+            ("team", _) => {
+                let tx_events = tx_thread.clone();
+                let on_event = Box::new(move |event: TeamEvent| -> bool {
+                    let frame = match event {
+                        TeamEvent::RoleStarted { role, task } => {
+                            Event::default().event("role").data(
+                                json!({"phase": "started", "role": role, "task": task}).to_string(),
+                            )
+                        }
+                        TeamEvent::RoleFinished {
+                            role,
+                            task,
+                            supported,
+                            rejected,
+                            result_digest,
+                        } => Event::default().event("role").data(
+                            json!({
+                                "phase": "finished",
+                                "role": role,
+                                "task": task,
+                                "supported": supported,
+                                "rejected": rejected,
+                                "result_digest": result_digest,
+                            })
+                            .to_string(),
+                        ),
+                        TeamEvent::ManagerDelta { text } => Event::default()
+                            .event("delta")
+                            .data(json!({"text": text}).to_string()),
+                    };
+                    tx_events.send(Ok(frame)).is_ok()
+                });
+                draft_team_with_llm_stream(
+                    &evaluated.decision,
+                    evaluated.index_bars,
+                    evaluated.evaluated_rows,
+                    evaluated.excluded_unavailable,
+                    &context,
+                    &store,
+                    &config,
+                    &service,
+                    on_event,
+                )
+            }
+            (_, Some(plan)) => {
+                let tx_delta = tx_thread.clone();
+                let on_delta = Box::new(move |delta: &str| {
+                    tx_delta
+                        .send(Ok(Event::default()
+                            .event("delta")
+                            .data(json!({"text": delta}).to_string())))
+                        .is_ok()
+                });
+                service
+                    .chat_json_stream(
+                        &store,
+                        &config,
+                        plan.task,
+                        &plan.system,
+                        &plan.user,
+                        on_delta,
+                    )
+                    .and_then(|response| {
+                        draft_from_response(
+                            &evaluated.decision,
+                            &context,
+                            &config,
+                            &plan,
+                            &response,
+                        )
+                    })
+            }
+            (_, None) => Err(LlmError::Request("缺少研判计划".to_owned())),
+        };
+        match result {
+            Ok(draft) => {
+                let payload = json!({
+                    "trade_date": trade_date,
+                    "mode": mode,
+                    "draft": draft_payload(&draft, EXTERNAL_PROVIDER),
+                    "context": context.summary(),
+                    "policy": {
+                        "read_only": true,
+                        "external_model": true,
+                        "persisted": false,
+                        "unvalidated_preview": false,
+                        "boundary": "流式预览结果仅在本次响应内返回，不落库；最终稿已通过引用与政策校验，不改事实/规则/参数/门控，不下单。",
+                    },
+                    "disclaimer": if mode == "team" {
+                        "本稿由外部模型多角色研判流程生成并已通过引用/政策校验；仅用于核对，不构成投资建议、不提供交易指令。"
+                    } else {
+                        "本稿由外部模型基于本地规则输出生成并已通过引用/政策校验；仅用于核对，不构成投资建议、不提供交易指令。"
+                    },
+                });
+                let _ =
+                    tx_thread.send(Ok(Event::default().event("done").data(payload.to_string())));
+            }
+            Err(error) => {
+                let _ = tx_thread.send(Ok(Event::default()
+                    .event("error")
+                    .data(error.into_api_error().payload().to_string())));
+            }
+        }
+    });
+    let stream = stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|event| (event, rx))
+    });
+    let response = Sse::new(stream).keep_alive(KeepAlive::default());
+    drop(task);
+    response.into_response()
+}
+
+fn compare_payload(
+    store: &Store,
+    service: &LlmService,
+    market_cache: &MarketCache,
+    request: &CompareRequest,
+) -> Result<Value, ApiError> {
+    let mode = parse_mode(request.mode.as_deref())?;
+    let config = LlmConfig::from_store(store);
+    config.readiness().map_err(|error| error.into_api_error())?;
+    let evaluated = evaluate_day(store, request.trade_date.as_deref())?;
+    let local_mode = if mode == "team" { "explain" } else { mode };
+    let local_draft = explain_local_mode(
+        &evaluated.decision,
+        evaluated.index_bars,
+        evaluated.evaluated_rows,
+        evaluated.excluded_unavailable,
+        local_mode,
+    );
+    let context_request = ContextRequest {
+        include_news: request.include_news,
+        include_market: request.include_market,
+    };
+    let context = build_context(
+        store,
+        market_cache,
+        &evaluated.decision.trade_date,
+        &config,
+        &context_request,
+    )
+    .map_err(|error| error.into_api_error())?;
+    let external_draft = if mode == "team" {
+        draft_team_with_llm(
+            &evaluated.decision,
+            evaluated.index_bars,
+            evaluated.evaluated_rows,
+            evaluated.excluded_unavailable,
+            &context,
+            store,
+            &config,
+            service,
+        )
+    } else {
+        explain_with_llm(
+            &evaluated.decision,
+            evaluated.index_bars,
+            evaluated.evaluated_rows,
+            evaluated.excluded_unavailable,
+            mode,
+            &context,
+            store,
+            &config,
+            service,
+        )
+    }
+    .map_err(|error| error.into_api_error())?;
+    let local_payload = draft_payload(&local_draft, LOCAL_PROVIDER);
+    let external_payload = draft_payload(&external_draft, EXTERNAL_PROVIDER);
+    let local_citations: BTreeSet<String> = local_payload["citations"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let external_citations: BTreeSet<String> = external_payload["citations"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let shared: Vec<String> = local_citations
+        .intersection(&external_citations)
+        .cloned()
+        .collect();
+    let local_only: Vec<String> = local_citations
+        .difference(&external_citations)
+        .cloned()
+        .collect();
+    let external_only: Vec<String> = external_citations
+        .difference(&local_citations)
+        .cloned()
+        .collect();
+    Ok(json!({
+        "trade_date": evaluated.decision.trade_date,
+        "mode": mode,
+        "local": local_payload,
+        "external": external_payload,
+        "context": context.summary(),
+        "diff": {
+            "shared_citations": shared,
+            "local_only_citations": local_only,
+            "external_only_citations": external_only,
+            "local_supported": local_draft.supported_claims,
+            "external_supported": external_draft.supported_claims,
+            "external_rejected": external_draft.rejected_claims,
+        },
+        "policy": {
+            "read_only": true,
+            "external_model": true,
+            "persisted": false,
+            "boundary": "对比结果仅在本次请求内返回，不落库；外部模型输出已通过引用与政策校验，不改事实/规则/参数/门控，不下单。",
+        },
+        "disclaimer": "本地与外部模型对比仅用于核对解释差异；不构成投资建议、不提供交易指令。",
+    }))
+}
+
+async fn compare(
+    State(state): State<Arc<ConsoleState>>,
+    Json(request): Json<CompareRequest>,
+) -> Response {
+    let store = state.store_handle();
+    let service = state.llm().clone();
+    let call_state = Arc::clone(&state);
+    match tokio::task::spawn_blocking(move || {
+        compare_payload(&store, &service, call_state.market_cache(), &request)
+    })
+    .await
+    {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(error)) => error.into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct LlmCallsQuery {
+    limit: Option<usize>,
+}
+
+async fn llm_calls(
+    State(state): State<Arc<ConsoleState>>,
+    Query(query): Query<LlmCallsQuery>,
+) -> Response {
+    let limit = query.limit.unwrap_or(20);
+    if !(1..=100).contains(&limit) {
+        return ApiError::bad_request("limit 必须在 1..=100 之间").into_response();
+    }
+    let store = state.store_handle();
+    match tokio::task::spawn_blocking(move || store.list_llm_call_logs(limit)).await {
+        Ok(Ok(items)) => Json(json!({
+            "items": items,
+            "limit": limit,
+            "boundary": "仅返回调用元数据（任务/模型/状态/token/耗时），不包含提示词、密钥或响应正文。",
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn llm_status(State(state): State<Arc<ConsoleState>>) -> Response {
+    let store = state.store_handle();
+    let service = state.llm().clone();
+    match tokio::task::spawn_blocking(move || service.status(&store)).await {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn test_connection(State(state): State<Arc<ConsoleState>>) -> Response {
+    let store = state.store_handle();
+    let service = state.llm().clone();
+    match tokio::task::spawn_blocking(move || {
+        let config = LlmConfig::from_store(&store);
+        let system = "你是连接测试助手。只返回一个 JSON 对象，不要 Markdown：{\"ok\":true}。";
+        let user = "请确认连接可用并返回 {\"ok\":true}。";
+        let started = std::time::Instant::now();
+        let value = service
+            .chat_json(&store, &config, "connection.test", system, user)
+            .map_err(|error| error.into_api_error())?;
+        Ok::<_, ApiError>(json!({
+            "ok": true,
+            "model": config.model,
+            "latency_ms": started.elapsed().as_millis() as u64,
+            "echo": value.get("ok").cloned().unwrap_or(Value::Null),
+            "boundary": "仅发送一条最小测试请求，不携带本地数据；不会修改事实、规则、参数或门控。",
+        }))
+    })
+    .await
+    {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(error)) => error.into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
 }
 
 async fn list(State(state): State<Arc<ConsoleState>>, Query(query): Query<ListQuery>) -> Response {
@@ -285,12 +885,18 @@ async fn create(
     Json(request): Json<CreateRequest>,
 ) -> Response {
     let store = state.store_handle();
+    let service = state.llm().clone();
+    let call_state = Arc::clone(&state);
     let now = format_iso_utc(now_epoch());
-    let provider = request
-        .provider
-        .clone()
-        .unwrap_or_else(|| LOCAL_PROVIDER.to_owned());
-    match tokio::task::spawn_blocking(move || create_payload(&store, &request, &now)).await {
+    let provider = match parse_provider(request.provider.as_deref()) {
+        Ok(provider) => provider,
+        Err(error) => return error.into_response(),
+    };
+    match tokio::task::spawn_blocking(move || {
+        create_payload(&store, &service, call_state.market_cache(), &request, &now)
+    })
+    .await
+    {
         Ok(Ok((payload, reused))) => {
             if !reused {
                 let run_id = payload["run"]["id"].as_i64().unwrap_or_default();
@@ -463,6 +1069,377 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(empty["items"].as_array().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn llm_status_is_safe_and_external_provider_is_gated() {
+        let state = crate::server::test_console_state(seeded_store());
+        let (status, body) = request_json(state.clone(), "GET", "/api/decision/llm", None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["provider"], EXTERNAL_PROVIDER);
+        assert_eq!(body["enabled"], false);
+        assert_eq!(body["ready"], false);
+        assert_eq!(body["api_key_env"], crate::llm::API_KEY_ENV);
+        assert!(!body.to_string().contains("test-key"));
+
+        let (status, body) = request_json(
+            state,
+            "POST",
+            "/api/decision/research",
+            Some(json!({"trade_date": "2026-04-02", "provider": "openai_compatible"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "llm_disabled");
+    }
+
+    #[tokio::test]
+    async fn research_mode_context_and_connection_test_are_explicit() {
+        let state = crate::server::test_console_state(seeded_store());
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/research",
+            Some(json!({"trade_date": "2026-04-02", "include_news": true})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "llm_context_requires_external");
+
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/research",
+            Some(json!({"trade_date": "2026-04-02", "mode": "summary"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "invalid_request");
+
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/research",
+            Some(json!({"trade_date": "2026-04-02", "mode": "digest"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert!(body["report"]["title"]
+            .as_str()
+            .unwrap()
+            .contains("规则摘要稿"));
+
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/research",
+            Some(json!({"trade_date": "2026-04-02", "mode": "team"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "research_provider_unavailable");
+
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/research",
+            Some(json!({
+                "trade_date": "2026-04-02",
+                "mode": "team",
+                "provider": "openai_compatible"
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "llm_disabled");
+
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/research/stream",
+            Some(json!({
+                "trade_date": "2026-04-02",
+                "mode": "team",
+                "provider": "openai_compatible"
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "llm_disabled");
+
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/llm/test",
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "llm_disabled");
+
+        let (_, status_body) = request_json(state.clone(), "GET", "/api/decision/llm", None).await;
+        assert_eq!(status_body["prompt_version"], crate::llm::PROMPT_VERSION);
+        assert_eq!(status_body["usage_today"]["calls"], 0);
+        assert_eq!(status_body["daily_call_limit"], 100);
+        assert_eq!(status_body["context_max_chars"], 6000);
+
+        state
+            .store()
+            .insert_llm_call_log(&etdx_store::NewLlmCallLog {
+                task: "qa.ask".to_owned(),
+                provider: EXTERNAL_PROVIDER.to_owned(),
+                model: "mock-model".to_owned(),
+                prompt_version: crate::llm::PROMPT_VERSION.to_owned(),
+                status: "ok".to_owned(),
+                error_code: None,
+                prompt_tokens: 12,
+                completion_tokens: 3,
+                total_tokens: 15,
+                duration_ms: 20,
+                created_at: "2026-04-02T07:00:00.000Z".to_owned(),
+            })
+            .unwrap();
+        let (status, calls_body) = request_json(
+            state.clone(),
+            "GET",
+            "/api/decision/llm/calls?limit=5",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{calls_body}");
+        assert_eq!(calls_body["items"][0]["task"], "qa.ask");
+        assert_eq!(calls_body["items"][0]["status"], "ok");
+        assert_eq!(calls_body["items"][0]["total_tokens"], 15);
+        assert!(!calls_body.to_string().contains("prompt\""));
+        let (status, bad_limit) = request_json(
+            state.clone(),
+            "GET",
+            "/api/decision/llm/calls?limit=0",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad_limit}");
+
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/research/compare",
+            Some(json!({"trade_date": "2026-04-02"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "llm_disabled");
+
+        let (status, body) = request_json(
+            state,
+            "POST",
+            "/api/decision/research/compare",
+            Some(json!({"trade_date": "2026-04-02", "mode": "bad"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "invalid_request");
+    }
+
+    #[tokio::test]
+    async fn research_stream_is_external_only_validates_and_keeps_preview_unpersisted() {
+        use crate::llm::test_support::MockOpenAi;
+
+        let state = crate::server::test_console_state(seeded_store());
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/research/stream",
+            Some(json!({"trade_date": "2026-04-02"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "invalid_request");
+
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/research/stream",
+            Some(json!({"trade_date": "2026-04-02", "provider": "openai_compatible"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "llm_disabled");
+
+        let content = json!({
+            "title": "流式外部稿",
+            "summary": "结合本地规则输出生成流式摘要。",
+            "claims": [{
+                "claim_type": "observation",
+                "text": "规则判定使用已落库市场事实并保留证据缺口。",
+                "citations": ["field:limit_up_count"]
+            }]
+        })
+        .to_string();
+        let chars: Vec<char> = content.chars().collect();
+        let split = chars.len() / 2;
+        let first: String = chars[..split].iter().collect();
+        let second: String = chars[split..].iter().collect();
+        let sse = format!(
+            "data: {}\n\ndata: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+            json!({"choices": [{"delta": {"content": first}}]}),
+            json!({"choices": [{"delta": {"content": second}}], "usage": {"prompt_tokens": 20, "completion_tokens": 8, "total_tokens": 28}}),
+            json!({"choices": [{"delta": {}}]}),
+        );
+        let server = MockOpenAi::start(vec![(200, sse)]);
+        let store = state.store();
+        store.set_setting("decision.llm.enabled", "true").unwrap();
+        store
+            .set_setting("decision.llm.base_url", &server.base_url)
+            .unwrap();
+        store
+            .set_setting("decision.llm.model", "mock-model")
+            .unwrap();
+        std::env::set_var(crate::llm::API_KEY_ENV, "test-key");
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/decision/research/stream")
+            .header("host", "127.0.0.1:8787")
+            .header("content-type", "application/json")
+            .header("origin", "http://127.0.0.1:8787")
+            .body(Body::from(
+                json!({"trade_date": "2026-04-02", "provider": "openai_compatible"}).to_string(),
+            ))
+            .unwrap();
+        let response = crate::server::router(Arc::clone(&state))
+            .oneshot(request)
+            .await
+            .unwrap();
+        let status = response.status();
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        std::env::remove_var(crate::llm::API_KEY_ENV);
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert!(
+            content_type.starts_with("text/event-stream"),
+            "{content_type}"
+        );
+        assert!(text.contains("event: meta"), "{text}");
+        assert!(text.contains("event: delta"), "{text}");
+        assert!(text.contains("event: done"), "{text}");
+        assert!(!text.contains("event: error"), "{text}");
+        assert!(text.contains("流式外部稿"), "{text}");
+        assert!(text.contains("\"persisted\":false"), "{text}");
+        assert!(store.list_research_runs(None, 10).unwrap().is_empty());
+        let logs = store.list_llm_call_logs(10).unwrap();
+        assert_eq!(logs.len(), 1);
+        assert_eq!(logs[0].task, "research.explain");
+        assert_eq!(logs[0].status, "ok");
+        assert_eq!(logs[0].total_tokens, 28);
+    }
+
+    #[tokio::test]
+    async fn research_team_stream_emits_role_progress_and_validated_done() {
+        use crate::llm::test_support::{chat_body, MockOpenAi};
+
+        let state = crate::server::test_console_state(seeded_store());
+        let reply = |claim: &str| -> String {
+            chat_body(
+                &json!({
+                    "claims": [{
+                        "claim_type": "observation",
+                        "text": claim,
+                        "citations": ["field:limit_up_count"]
+                    }]
+                })
+                .to_string(),
+            )
+        };
+        let manager_content = json!({
+            "title": "流式多角色研判稿",
+            "summary": "流式多角色摘要",
+            "claims": [{
+                "claim_type": "observation",
+                "text": "多角色经理稿使用已校验规则事实并保留证据缺口。",
+                "citations": ["field:limit_up_count"]
+            }]
+        })
+        .to_string();
+        let chars: Vec<char> = manager_content.chars().collect();
+        let split = chars.len() / 2;
+        let first: String = chars[..split].iter().collect();
+        let second: String = chars[split..].iter().collect();
+        let manager_sse = format!(
+            "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+            json!({"choices": [{"delta": {"content": first}}]}),
+            json!({"choices": [{"delta": {"content": second}}], "usage": {"prompt_tokens": 30, "completion_tokens": 10, "total_tokens": 40}}),
+        );
+        let server = MockOpenAi::start(vec![
+            (200, reply("市场基本面分析员确认规则判定。")),
+            (200, reply("新闻/舆情分析员确认上下文证据范围。")),
+            (200, reply("多方指出规则输出中已有支持的观察。")),
+            (200, reply("反方指出仍需核对证据缺口。")),
+            (200, reply("保守风险评审员强调硬门限制。")),
+            (200, reply("进取风险评审员在规则边界内回应。")),
+            (200, manager_sse),
+        ]);
+        let store = state.store();
+        store.set_setting("decision.llm.enabled", "true").unwrap();
+        store
+            .set_setting("decision.llm.base_url", &server.base_url)
+            .unwrap();
+        store
+            .set_setting("decision.llm.model", "mock-model")
+            .unwrap();
+        std::env::set_var(crate::llm::API_KEY_ENV, "test-key");
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/decision/research/stream")
+            .header("host", "127.0.0.1:8787")
+            .header("content-type", "application/json")
+            .header("origin", "http://127.0.0.1:8787")
+            .body(Body::from(
+                json!({
+                    "trade_date": "2026-04-02",
+                    "provider": "openai_compatible",
+                    "mode": "team"
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let response = crate::server::router(Arc::clone(&state))
+            .oneshot(request)
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        std::env::remove_var(crate::llm::API_KEY_ENV);
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert!(text.contains("event: meta"), "{text}");
+        assert!(
+            text.contains("\"roles\":[\"fundamentals\",\"sentiment\",\"bull\",\"bear\",\"risk_safe\",\"risk_risky\",\"manager\"]"),
+            "{text}"
+        );
+        assert!(text.contains("event: role"), "{text}");
+        assert!(text.contains("\"role\":\"fundamentals\""), "{text}");
+        assert!(text.contains("\"role\":\"manager\""), "{text}");
+        assert!(text.contains("event: delta"), "{text}");
+        assert!(text.contains("event: done"), "{text}");
+        assert!(!text.contains("event: error"), "{text}");
+        assert!(text.contains("流式多角色研判稿"), "{text}");
+        assert!(store.list_research_runs(None, 10).unwrap().is_empty());
+        let logs = store.list_llm_call_logs(10).unwrap();
+        assert_eq!(logs.len(), 7);
+        let tasks: BTreeSet<&str> = logs.iter().map(|log| log.task.as_str()).collect();
+        assert!(tasks.contains("research.team.fundamentals"));
+        assert!(tasks.contains("research.team.sentiment"));
+        assert!(tasks.contains("research.team.bull"));
+        assert!(tasks.contains("research.team.bear"));
+        assert!(tasks.contains("research.team.risk_safe"));
+        assert!(tasks.contains("research.team.risk_risky"));
+        assert!(tasks.contains("research.team.manager"));
     }
 
     #[tokio::test]

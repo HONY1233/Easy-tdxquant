@@ -62,9 +62,9 @@ npm run build          # 产出 dist/index.html（单文件，约 615 KB）
 未保存的任务编辑在关闭抽屉前会提示确认；时间统一按本机本地时区显示。
 
 决策页路由 `#/decision`，六个 Tab（今日/研判/历史/组合/规则/数据）同样同步 URL；展示规则输出、
-证据与事实快照，并提供本地离线研判稿（追加式研究记录、引用与策略校验，不接外部模型、
-不改规则或下单）。今日页附本地受限只读问答（固定意图，只读规则/决策，不接外部模型）与
-本地规则事件提醒（只读派生 + 可选浏览器通知，无远程推送）；研判页下方附本地确定性盘后/盘前简报（手动生成、可选定时开关）；历史页下方附 D40 纸面回放：
+证据与事实快照，并提供研判稿（追加式研究记录、引用与策略校验，默认本地离线；可在设置启用
+可选 OpenAI 兼容模型后用于研判与只读问答，不改规则或下单）。今日页附只读问答（默认本地固定意图；
+可显式勾选外部模型）与本地规则事件提醒（只读派生 + 可选浏览器通知，无远程推送）；研判页下方附本地确定性盘后/盘前简报（手动生成、可选定时开关）；历史页下方附 D40 纸面回放：
 必填事前登记，双模式/双基准与分年/覆盖审计，追加保存回放记录并支持 JSON/CSV 导出；
 组合页为本地手工纸面仓位（按交易日 CRUD、对照当日规则 action cap、展示常量提醒）。
 详细口径、接口与限制见 [`DECISION_CONSOLE.md`](DECISION_CONSOLE.md)。
@@ -179,7 +179,12 @@ npm run build          # 产出 dist/index.html（单文件，约 615 KB）
 | `GET` | `/api/decision/history` | 决策历史摘要：`from`/`to`（`YYYY-MM-DD`）、`limit` 1–200、`offset`；只重算当时可用事实，未到可用时间的日期跳过并计 `unavailable` |
 | `GET` | `/api/decision/rules` | 规则版本/参数/规则目录/阶段预算/禁用 band/人工红线与边界说明 |
 | `GET` | `/api/decision/readiness` | 决策输入就绪：市场日事实数量/最新日/缺失字段与上证指数日线可用性 |
-| `POST` | `/api/decision/ask` | 本地受限只读问答（固定意图：决策/Veto/缺口/硬门/规则解释）；请求 `{question, date?}`，只读、不写审计、不调用外部模型；不支持的问题返回 `intent:"unsupported"` |
+| `POST` | `/api/decision/ask` | 只读问答；请求 `{question, date?, provider?, include_news?, include_market?}`。默认本地固定意图（决策/Veto/缺口/硬门/规则解释），不支持的问题返回 `intent:"unsupported"`；显式 `provider:"openai_compatible"` 且设置启用时调用外部模型，可附带本地新闻/市场缓存上下文（引用 `news:`/`market:`），输出经引用/政策校验，返回 `intent:"llm"`、`policy.external_model:true` 与 `context` 计数；未启用 `400 llm_disabled`，未配置 `400 llm_not_configured`，本地 provider 带上下文 `400 llm_context_requires_external`，预算/冷却 `429 llm_daily_limit`/`llm_cooldown`，政策拒绝 `422 llm_policy_rejected`；不写审计、不下单 |
+| `GET` | `/api/decision/llm` | 可选 LLM 增强状态（不含密钥）：`enabled`/`ready`/`base_url`/`model`/`api_key_env`/`api_key_configured`/超时/输出/限流/重试/代理、每日调用与 token 上限、冷却、上下文配置、`prompt_version`、`usage_today`、`cooldown_remaining_seconds`、`budget_exhausted` 与边界说明 |
+| `GET` | `/api/decision/llm/calls` | 最近模型调用元数据列表（`limit` 1–100 默认 20）；只含任务/模型/状态/token/耗时/时间，不含提示词、密钥或响应正文 |
+| `POST` | `/api/decision/llm/test` | 发送一条最小连接测试请求（不携带本地数据），成功返回 `{ok,model,latency_ms,echo,boundary}`；沿用 LLM 错误码与限流/预算/日志约束 |
+| `POST` | `/api/decision/research/compare` | 临时对比本地/外部模型研判草稿（不落库）；`mode=team` 时外部侧执行 7 角色流程（市场基本面/新闻舆情/多方/反方风险/保守风险评审/进取风险评审/研判经理），并读取本地历史研判记忆（`research:<id>`，最多 2 篇）与跨交易日相似规则情境（`regime:<date>`，最多 2 例，含可用时的后续指数表现反思）；返回两侧声明/引用差异 `diff` 与 `policy.persisted:false`；外部调用仍受限流/预算/冷却约束 |
+| `POST` | `/api/decision/research/stream` | 外部模型 SSE 流式预览（不落库，仅外部 provider，支持 `mode` 为 `explain`/`digest`/`team`）：`meta`/`role`（team 角色进度）/`delta`（未校验实时草稿，team 为经理稿增量）/`done`（已校验草稿）/`error` 事件；team 为 7 次调用，仍受限流/预算/冷却/元数据日志约束，连接关闭取消上游流 |
 | `GET` | `/api/decision/alerts` | 本地规则事件提醒（只读派生）：`date=YYYY-MM-DD` 可选；返回严重/提醒/事件计数与事件列表（硬门触发/跳过、Veto、阶段/象限切换、数据缺口）；不写库/审计、不调用外部模型；浏览器通知仅在页面打开且用户授权时生效 |
 | `GET` | `/api/decision/paper` | 本地纸面组合：`date=YYYY-MM-DD` 可选；返回当日规则上下文、仓位与 `summary`（`empty`/`within_cap`/`over_cap`/`cap_unknown`、action cap 对照、展示常量提醒）；只读 |
 | `POST` | `/api/decision/facts/sync` | 网关汇总 T1 事实（无请求体）：交易日 15:05（Asia/Shanghai）后或非交易时段，从本地网关读取涨跌停明细、上证指数日线、A 股列表/停牌/快照与昨日涨停股日线，按 D27/D36 计算最新收盘交易日事实并单事务写 `market_daily_fact`/`kline_bars` 与 `decision.fact.sync` 审计；F10 概况缺失/不完整时调用 `helpers.market_stat` 补全目标日涨跌家数/成交额（不覆盖已有 F10 值，`diagnostics`/`inputs.summary_source` 标明来源）；其余缺失/不完整字段留空并返回 `diagnostics`；交易时段 409 `market_session_open`，数据未稳定 409，网关错误 502；不改规则/门控、不调用外部模型、不下单 |
@@ -189,12 +194,12 @@ npm run build          # 产出 dist/index.html（单文件，约 615 KB）
 | `POST` | `/api/decision/layers/import` | 本地显式导入 T2–T4 分层事实：请求体 `{source?, themes?, stock_limits?, new_high_leaders?}`，至少一类；`stock_limits` 可带可选 `theme_code`；单事务 upsert 三表并写 `decision.layer_facts.import` 审计；非法字段/重复主键/超限 400 且整批不写入；不推导缺失字段/题材归属、不改规则/门控、不调用外部模型、不下单 |
 | `GET` | `/api/decision/layers/rules` | T2–T4 正式诊断 v1（只读派生）：`date=YYYY-MM-DD` 可选，省略取三表最新日；按正式 v1 规则/参数输出 R-L-01~04、R-T-01~04、R-S-01~02 诊断状态/证据/缺失输入，R-S-03~07 未纳入 v1、为 `not_enabled`；`diagnostic_only:true`，不参与动作许可/门控/摘要/回放/纸面/问答，不写库/审计、不调用外部模型、不下单；非法日期 400，无事实 404 `layer_facts_no_data` |
 | `POST` `PUT` `DELETE` | `/api/decision/paper/positions` / `/{id}` | 本地纸面仓位草稿 CRUD：`POST {trade_date, code, name?, theme?, weight_pct, note?}`，`PUT` 改 `code/name/theme/weight_pct/note`，`DELETE` 删除；写 `decision_paper_positions` 与 `decision.paper.position.*` 审计，不改事实/规则/门控、不下单；重复代码 409 `paper_position_exists`，不存在 404 `paper_position_not_found`，总权重 >100% 400 |
-| `GET` `POST` | `/api/decision/research` | 研判运行列表（`trade_date`、`limit` 1–50 默认 20）/ 生成本地离线研判稿（`trade_date?`、`provider?` 仅 `local_explainer`、`idempotency_key?` ≤128）；新建 201 并写审计，幂等重放 200 `reused:true` |
-| `GET` | `/api/decision/research/{id}` | 单次研判详情：运行、报告、逐条声明与解析后的引用、步骤与工具轨迹；不存在 404 `research_run_not_found` |
+| `GET` `POST` | `/api/decision/research` | 研判运行列表（`trade_date`、`limit` 1–50 默认 20）/ 生成研判稿（`trade_date?`、`provider?` 默认 `local_explainer`，可选 `openai_compatible`、`idempotency_key?` ≤128）；外部模型需设置启用并配置完成，输出经引用/政策校验；新建 201 并写审计，幂等重放 200 `reused:true` |
+| `GET` | `/api/decision/research/{id}` | 单次研判详情：运行、报告、逐条声明与解析后的引用、步骤与工具轨迹与 `policy`（provider/external_model）；不存在 404 `research_run_not_found` |
 | `GET` `POST` | `/api/decision/replay` | D40 纸面回放列表（`limit` 1–50 默认 20）/ 登记并运行（`from?`、`to?`、`pre_registration` 必填 ≤2000）；新建 201 并写审计，无 T+1 收益 409 `decision_replay_no_returns`，无事实 404 `decision_no_data` |
 | `GET` | `/api/decision/replay/{id}` | 单次回放详情：登记信息与聚合结果（双模式/双基准/分年/覆盖审计）；不存在 404 `decision_replay_not_found` |
 | `GET` | `/api/decision/replay/{id}/export` | 导出回放 `format=json\|csv`（默认 json），附件下载；CSV 为双基准/双模式整体与分年指标表；非法 format 400 |
-| `GET` `POST` | `/api/decision/briefs` | 本地确定性简报表（`kind` 可筛选、`limit` 1–50）/ 手动生成 `{kind:"post_close"\|"pre_open", date?}`；同键复用 200 `reused:true`，新建 201 并写审计 |
+| `GET` `POST` | `/api/decision/briefs` | 简报表（`kind` 可筛选、`limit` 1–50，含 `provider`/`citations`）/ 手动生成 `{kind:"post_close"\|"pre_open", date?, provider?}`；同键复用 200 `reused:true`，新建 201 并写审计；外部模型手动失败不回退 |
 | `GET` | `/api/decision/briefs/{id}` | 单条简报详情；不存在 404 `decision_brief_not_found` |
 | `POST` | `/api/sql` | 只读 SQL：单条 `SELECT`/`WITH`/`EXPLAIN`，最多 500 行，5 秒中断 |
 | `GET` | `/api/sql/schema` | 全部表的列名与类型（缓存 60 秒，`?refresh=true` 可绕过） |
@@ -389,6 +394,22 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 | `market.cooldown_seconds` | 900 | 30–7200 | 市场雷达 403/429/重试耗尽后的冷却秒数 |
 | `market.timeout_ms` | 8000 | 1000–60000 | 市场雷达单次请求连接与读取总超时（毫秒） |
 | `market.proxy` | 空 | ≤512 字符 | 市场雷达可选 HTTP(S) 代理地址；留空直连；保存前校验 URL |
+| `decision.llm.enabled` | `false` | bool | 可选 LLM 增强总开关；关闭时研判/问答保持本地确定性 |
+| `decision.llm.base_url` | 空 | ≤512 字符 | OpenAI 兼容接口地址（如 `https://api.openai.com/v1`）；空值回退 `ETDX_LLM_BASE_URL`；不含查询参数 |
+| `decision.llm.model` | 空 | ≤128 字符 | 模型名；空值回退 `ETDX_LLM_MODEL` |
+| `decision.llm.timeout_ms` | 30000 | 3000–120000 | 单次模型请求总超时（毫秒） |
+| `decision.llm.max_tokens` | 1024 | 128–4096 | 单次模型输出 token 上限 |
+| `decision.llm.min_interval_ms` | 1200 | 500–60000 | 相邻模型请求最小间隔（毫秒），与新闻/市场限流独立 |
+| `decision.llm.max_retries` | 1 | 0–3 | 仅对 429/5xx/超时/连接失败重试；鉴权/参数错误不重试 |
+| `decision.llm.proxy` | 空 | ≤512 字符 | 可选模型 HTTP(S) 代理；留空直连；保存前校验 URL |
+| `decision.llm.daily_call_limit` | 100 | 1–10000 | 每个 Asia/Shanghai 自然日最多模型调用次数；超出返回 `429 llm_daily_limit` |
+| `decision.llm.daily_token_limit` | 500000 | 1000–100000000 | 每日 token 用量上限（依据响应 `usage` 累计） |
+| `decision.llm.cooldown_seconds` | 60 | 5–3600 | 429/5xx/超时/连接失败后的冷却秒数；期间返回 `429 llm_cooldown` |
+| `decision.llm.context_max_chars` | 6000 | 500–20000 | 新闻/市场缓存上下文最大字符数；超出返回 `400 llm_context_too_large` |
+| `decision.llm.news_max_items` | 8 | 1–30 | 单次研判/问答附带本地新闻的最大条数（只读已落库数据） |
+| `decision.brief.provider` | `local_deterministic` | `local_deterministic` / `openai_compatible` | 定时简报生成方式；外部模型失败或未就绪时自动回退本地 |
+
+模型 API Key 只从环境变量 `ETDX_LLM_API_KEY` 读取（启用外部模型时必填；本地无鉴权端点可填任意非空占位值），不提供设置写入接口，也不会写入数据库或日志；控制台不会自动读取 `.env` 文件，请通过系统环境或启动脚本注入（可让启动脚本加载被忽略的 `.env`）。每次外部模型调用只写元数据日志 `llm_call_log`（任务/模型/提示词版本/状态/错误码/token/耗时/时间），不保存提示词、密钥或响应正文。
 
 当前运行中的限流参数、冷却剩余时间、成功/重试/失败计数、最近错误与市场雷达进程内缓存条目/命中/未命中/合并计数通过
 `GET /api/news/telegraph/status`（财联社）、`GET /api/news/sina/status`（新浪）或 `GET /api/market/status`
@@ -409,7 +430,8 @@ Schema v22 为 `stock_limit_daily` 追加可选 `theme_code`（显式个股→�
 `R-S-01~02`，输出状态/证据/缺失输入（`unknown` 不视为通过），`R-S-03~07` 未纳入 v1、固定 `not_enabled`；
 诊断结果不接入 P0 动作许可、门控、摘要、回放、纸面或问答，不写库/审计、不调用外部模型、不下单。
 Schema v23 增加财联社电报图片按需缓存表 `news_media_cache`（按 URL SHA-256 主键保存字节、类型、大小与抓取时间；
-最多 512 条/64 MiB，超出按抓取时间淘汰最旧条目）。
+最多 512 条/64 MiB，超出按抓取时间淘汰最旧条目）。Schema v24 增加仅元数据的模型调用日志表 `llm_call_log`；
+Schema v25 重建 `decision_briefs` 增加 `provider`/`citations_json` 并把唯一键扩展到包含 `provider`，使本地与外部简报共存。
 
 ### 电报图片缓存
 
@@ -437,7 +459,8 @@ Schema v23 增加财联社电报图片按需缓存表 `news_media_cache`（按 U
 - 决策简报调度（默认关闭，按 Asia/Shanghai 检查、每 60 秒最多一次）：
   - `decision.brief.post_close_enabled`（默认 `false`）与 `decision.brief.post_close_hour`（0–23，默认 `16`）：到达整点后仅当最新事实日=当日才生成盘后复盘；
   - `decision.brief.pre_open_enabled`（默认 `false`）与 `decision.brief.pre_open_hour`（0–23，默认 `8`）：到达整点后且在上海时间 `00:00–14:59` 内生成盘前简报，基准日取最近可用事实日；
-  - 仅跳过周末，不含交易所节假日历；按 `(kind, brief_date, decision_trade_date, 规则/参数版本)` 去重，重启不重复追加；审计使用 `system` actor 的 `decision.brief.create`。
+  - `decision.brief.provider` 决定定时生成方式；外部模型未配置/失败/校验拒绝时自动回退本地确定性草稿（审计 `fallback:true`）；手动生成外部模型失败不回退；
+  - 仅跳过周末，不含交易所节假日历；按 `(kind, brief_date, decision_trade_date, 规则/参数版本, provider)` 去重，重启不重复追加；审计使用 `system` actor 的 `decision.brief.create`。
 - T1 事实盘后自动汇总调度（默认关闭，每 5 分钟最多检查一次、单次 120 秒超时，且在简报之前执行）：
   - `decision.fact.sync_enabled`（默认 `false`）与 `decision.fact.sync_hour`（0–23，默认 `16`）：工作日在上海时间到点后运行同一套网关汇总门控与 D27/D36 计算；
   - 先读取最新指数日线确定最新交易日，若该日已有 `data_version=gateway-sync-v1` 的事实则跳过（重启/重复 tick/手动已汇总均不重复写库与审计）；否则单事务写事实/指数日线，并以 `system` actor 写 `decision.fact.sync` 审计（detail 含 `trigger:"schedule"`）；
@@ -481,13 +504,13 @@ Schema v23 增加财联社电报图片按需缓存表 `news_media_cache`（按 U
 `news_media_cache`、
 `watch_codes`、`change_log`、`mcp_tools`、`mcp_call_log`、`audit_log`、`market_daily_fact`、
 `research_runs`、`research_steps`、`research_reports`、`research_claims`、`research_tool_calls`、
-`decision_replays`、`decision_briefs`、`decision_paper_positions`。
+`decision_replays`、`decision_briefs`、`decision_paper_positions`、`llm_call_log`。
 
 `admin_users` 与 `admin_sessions` 是 3.4.8 之前登录体系留下的历史表，代码中已无任何读写。
 schema v6 迁移会 `DROP TABLE IF EXISTS` 把两者删掉；升级前 `Store` 会在数据库旁写入
 `<库名>.pre-v6.bak`，删除不可撤销时仍有一份可回退的副本。
 
-schema 版本当前为 **23**，迁移只向前。v3–v6 增加财务/股本/索引与运行分片快照；
+schema 版本当前为 **25**，迁移只向前。v3–v6 增加财务/股本/索引与运行分片快照；
 v7 增加数据集尝试与新鲜度字段、`dataset_expectations`；v8 增加 `watch_codes`、行情明细保留策略与索引清理；
 v9 增加资讯分类字典/标签/规则与未分类视图；v10 把 `kline_bars` 重建为双时态表（`kline_bars_v2` + 视图）；
 v11 增加载荷压缩（`payload_enc` / `payload_raw_bytes`）；v12 播种资讯分类开关；
@@ -505,7 +528,9 @@ v19 增加本地纸面组合草稿表 `decision_paper_positions`（按交易日�
 v20 增加新闻 FTS5 全文检索虚拟表 `news_fts` 与同步触发器；
 v21 增加只读分层事实表 `theme_daily_fact` / `stock_limit_daily` / `new_high_leader_daily`（T2–T4 正式 v1 列集）；
 v22 为 `stock_limit_daily` 追加可选 `theme_code`（列已存在时跳过，兼容滞后版本号升级）；
-v23 增加财联社电报图片本地缓存表 `news_media_cache`（按 URL 哈希保存字节与元数据，按条数/总字节上限淘汰最旧项）。
+v23 增加财联社电报图片本地缓存表 `news_media_cache`（按 URL 哈希保存字节与元数据，按条数/总字节上限淘汰最旧项）；
+v24 增加模型调用元数据日志表 `llm_call_log`（不含提示词、密钥或响应正文）；
+v25 重建 `decision_briefs` 增加 `provider`/`citations_json` 并把唯一键扩展为包含 `provider`。
 升级前自动写 `<库名>.pre-vN.bak`，已有快照则复用。
 
 财务与股本的单位口径按 [`methods/7709-财务基础信息.md`](methods/7709-财务基础信息.md) 与
@@ -539,8 +564,10 @@ v23 增加财联社电报图片本地缓存表 `news_media_cache`（按 URL 哈�
   `-32602`。控制台只代理网关 RPC，不会自动产生工具调用记录。
 - **决策台 P0 规则 + P1 本地研判 + P2 回放/简报 + P3 本地问答/提醒/纸面组合 + T1 网关汇总/自动调度/历史回填/本地导入**：`market_daily_fact` 支持收盘后通过 `POST /api/decision/facts/sync` 手动或通过 `decision.fact.sync_enabled`/`decision.fact.sync_hour` 盘后自动从本地网关汇总最新交易日事实与指数日线（单事务写库与审计，缺失/不完整字段留空并返回诊断），支持通过 `POST /api/decision/facts/backfill` 回填上海今天之前最多 60 个自然日的历史区间（默认跳过已有事实，历史大面数 `big_loss_count` 恒留空并报告诊断），也支持通过 `POST /api/decision/facts/import` 本地 JSON 显式导入（单事务写事实/指数日线与审计，缺失字段不补造）；`market_stat` 已接入为盘后汇总的概况自动补全（仅补当前交易日 F10 缺失的涨跌家数/成交额，不覆盖已有值、不补历史）；需要历史 `big_loss_count` 时仍需人工核对后通过导入提供或后续接入历史全市场数据源，
   指数走弱锁与冰点确认需要 `kline_bars` 中 `sh000001` 日线（可由网关汇总/历史回填或导入面板写入）；指数缺失时相关分支 `skipped`
-  且不默认通过，不生成模拟结果。当前研判/简报/问答/提醒仅本地确定性生成，不调用外部模型或网络；
-  研判/回放/简报接口只向 `research_*` / `decision_replays` / `decision_briefs` 追加，`POST /api/decision/ask`
+  且不默认通过，不生成模拟结果。默认研判/简报/问答/提醒仅本地确定性生成，不调用外部模型或网络；
+  可选 OpenAI 兼容 LLM（`decision.llm.*` + `ETDX_LLM_API_KEY`，默认关闭）用于研判稿、只读问答与简报增强；
+  统一限流/冷却/每日预算并记录元数据日志，模型输出仍须通过引用/政策校验；研判/问答可选融合本地新闻与市场雷达缓存
+  （只读已有数据、不触发上游请求）；研判/回放/简报接口只向 `research_*` / `decision_replays` / `decision_briefs` 追加，`POST /api/decision/ask`
   与 `GET /api/decision/alerts` 只读不写库；纸面组合 `POST/PUT/DELETE /api/decision/paper/positions*`
   只写本地草稿表 `decision_paper_positions` 与审计，不改事实/规则/参数/门控，也不下单。
   T2–T4 分层事实通过 `POST /api/decision/layers/import` 显式写入三张只读事实表并写

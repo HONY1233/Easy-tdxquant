@@ -518,6 +518,7 @@ dependencies = [
  "etdx",
  "etdx-store",
  "etdx-tools",
+ "futures-util",
  "nix",
  "rand 0.9.2",
  "regex",

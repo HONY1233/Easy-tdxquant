@@ -23,6 +23,8 @@ const brief = {
   disclaimer:
     "本简报由本地确定性规则生成，仅复述规则输出与证据缺口，不调用外部模型、不预测行情、不构成投资建议、不提供交易指令。",
   source: "local_deterministic",
+  provider: "local_deterministic",
+  citations: [],
   created_at: "2026-04-02T08:00:00.000Z",
 };
 
@@ -62,6 +64,9 @@ describe("BriefsPanel", () => {
         calls.push({ url, method, body });
         if (url === "/api/settings" && method === "GET") {
           return jsonResponse({ items, restart_pending: false });
+        }
+        if (url === "/api/decision/llm") {
+          return jsonResponse({ enabled: false, ready: false, provider: "openai_compatible" });
         }
         if (url === "/api/settings" && method === "PUT") {
           const patch = (body as { items: Record<string, unknown> }).items;
@@ -144,6 +149,9 @@ describe("BriefsPanel", () => {
         const url = String(input);
         if (url === "/api/settings") {
           return jsonResponse({ items: [], restart_pending: false });
+        }
+        if (url === "/api/decision/llm") {
+          return jsonResponse({ enabled: false, ready: false, provider: "openai_compatible" });
         }
         if (init?.method === "POST") {
           return jsonResponse(

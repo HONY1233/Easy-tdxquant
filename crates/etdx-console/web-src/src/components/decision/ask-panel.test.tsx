@@ -42,8 +42,7 @@ const gapsResponse = {
   citations: ["manual:red_lines", "rule:R-M-04", "skipped:R-M-04"],
 };
 
-function renderPanel(date = "2026-04-02") {
-  const client = new QueryClient({
+function renderPanel(date = "2026-04-02") {  const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
@@ -69,6 +68,9 @@ describe("AskPanel", () => {
         const method = init?.method ?? "GET";
         const body = init?.body ? JSON.parse(String(init.body)) : undefined;
         calls.push({ url, method, body });
+        if (url === "/api/decision/llm") {
+          return jsonResponse({ enabled: false, ready: false, provider: "openai_compatible" });
+        }
         if (url === "/api/decision/ask" && method === "POST") {
           return jsonResponse(vetoResponse);
         }
@@ -81,8 +83,11 @@ describe("AskPanel", () => {
     fireEvent.change(input, { target: { value: "2026-04-02 为什么被否决？" } });
     fireEvent.click(screen.getByRole("button", { name: "提问" }));
 
-    await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0]).toEqual({
+    await waitFor(() =>
+      expect(calls.filter((call) => call.method === "POST")).toHaveLength(1),
+    );
+    const post = calls.find((call) => call.method === "POST");
+    expect(post).toEqual({
       url: "/api/decision/ask",
       method: "POST",
       body: { question: "2026-04-02 为什么被否决？", date: "2026-04-02" },
@@ -96,6 +101,60 @@ describe("AskPanel", () => {
     expect(screen.getByText(/不调用外部模型、不预测行情/)).toBeTruthy();
   });
 
+  it("sends the external provider only when the checkbox is enabled", async () => {
+    const calls: { url: string; method: string; body?: unknown }[] = [];
+    const llmResponse = {
+      ...vetoResponse,
+      intent: "llm" as const,
+      provider: "openai_compatible",
+      answer: "外部模型只读回答，引用本地规则证据。",
+      policy: {
+        ...vetoResponse.policy,
+        external_model: true,
+        boundary: "只读外部模型问答",
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ url, method, body });
+        if (url === "/api/decision/llm") {
+          return jsonResponse({ enabled: true, ready: true, provider: "openai_compatible", model: "mock" });
+        }
+        if (url === "/api/decision/ask" && method === "POST") {
+          return jsonResponse(llmResponse);
+        }
+        return jsonResponse({}, 404);
+      }),
+    );
+
+    renderPanel("2026-04-02");
+    fireEvent.change(screen.getByLabelText(/问题（支持日期/), {
+      target: { value: "2026-04-02 的决策是什么？" },
+    });
+    fireEvent.click(screen.getByLabelText("使用外部模型"));
+    fireEvent.click(screen.getByRole("button", { name: "提问" }));
+
+    await waitFor(() =>
+      expect(calls.filter((call) => call.method === "POST")).toHaveLength(1),
+    );
+    const post = calls.find((call) => call.method === "POST");
+    expect(post).toEqual({
+      url: "/api/decision/ask",
+      method: "POST",
+      body: {
+        question: "2026-04-02 的决策是什么？",
+        date: "2026-04-02",
+        provider: "openai_compatible",
+      },
+    });
+    expect(await screen.findByText("外部模型问答")).toBeTruthy();
+    expect(await screen.findByText(/external_model=true/)).toBeTruthy();
+  });
+
   it("runs an example directly and omits date when no date context is selected", async () => {
     const calls: { url: string; method: string; body?: unknown }[] = [];
     vi.stubGlobal(
@@ -105,6 +164,9 @@ describe("AskPanel", () => {
         const method = init?.method ?? "GET";
         const body = init?.body ? JSON.parse(String(init.body)) : undefined;
         calls.push({ url, method, body });
+        if (url === "/api/decision/llm") {
+          return jsonResponse({ enabled: false, ready: false, provider: "openai_compatible" });
+        }
         if (url === "/api/decision/ask" && method === "POST") {
           return jsonResponse(gapsResponse);
         }
@@ -115,8 +177,11 @@ describe("AskPanel", () => {
     renderPanel("");
     fireEvent.click(screen.getByRole("button", { name: "有哪些证据缺口？" }));
 
-    await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0]).toEqual({
+    await waitFor(() =>
+      expect(calls.filter((call) => call.method === "POST")).toHaveLength(1),
+    );
+    const post = calls.find((call) => call.method === "POST");
+    expect(post).toEqual({
       url: "/api/decision/ask",
       method: "POST",
       body: { question: "有哪些证据缺口？" },

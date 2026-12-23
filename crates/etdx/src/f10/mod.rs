@@ -28,6 +28,12 @@ pub use crate::services::{
     MoneyFlowHistoryService,
 };
 pub use client::{F10Client, F10ClientBuilder, F10Diagnostics};
+
+/// Validate an absolute HTTP(S) URL for the opt-in HTTP transport: it must
+/// have a host and no credentials, query or fragment.
+pub fn validate_http_url(value: &str) -> crate::Result<()> {
+    config::checked_url(value).map(|_| ())
+}
 pub use clock::{LocalDateClock, SystemLocalDateClock};
 pub use config::{F10Config, Header, ProxyUrl, ResolverPolicy, Route, TlsPolicy};
 pub use endpoints::*;

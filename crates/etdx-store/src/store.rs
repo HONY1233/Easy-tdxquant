@@ -17,19 +17,21 @@ use crate::model::{
     AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, Classification, ClassifyRule,
     ClassifyTarget, CollectionMode, CollectionTask, CoverageBar, DatasetExpectation, DatasetState,
     DecisionBrief, DecisionReplay, F10Row, FinancialArchiveRow, FinancialReportRow,
-    FinancialSnapshotRow, KlineRow, KlineVersion, MarketDailyFact, McpCallRow, McpToolState,
-    MinuteRow, NewDecisionBrief, NewDecisionReplay, NewHighLeaderDailyFact, NewPaperPosition,
-    NewResearchBundle, NewTask, NewsArticle, NewsArticleInput, NewsBody, NewsCategory, NewsChannel,
-    NewsMediaCacheEntry, PaperPosition, PaperPositionUpdate, PayloadRow, QuoteSnapshotRow,
-    ResearchClaim, ResearchReport, ResearchRun, ResearchStep, ResearchToolCall, RunStart,
-    RunStatus, RunSummary, StockLimitDailyFact, SymbolDataset, ThemeDailyFact, TickRow,
+    FinancialSnapshotRow, KlineRow, KlineVersion, LlmCallLog, LlmUsage, MarketDailyFact,
+    McpCallRow, McpToolState, MinuteRow, NewDecisionBrief, NewDecisionReplay,
+    NewHighLeaderDailyFact, NewLlmCallLog, NewPaperPosition, NewResearchBundle, NewTask,
+    NewsArticle, NewsArticleInput, NewsBody, NewsCategory, NewsChannel, NewsMediaCacheEntry,
+    PaperPosition, PaperPositionUpdate, PayloadRow, QuoteSnapshotRow, ResearchClaim,
+    ResearchReport, ResearchRun, ResearchStep, ResearchToolCall, RunStart, RunStatus, RunSummary,
+    StockLimitDailyFact, SymbolDataset, ThemeDailyFact, TickRow,
 };
 use crate::schema::{
     MIGRATION_1, MIGRATION_10, MIGRATION_11, MIGRATION_11_ADD_COLUMNS, MIGRATION_12, MIGRATION_13,
     MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19,
-    MIGRATION_2, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_3, MIGRATION_4,
-    MIGRATION_5, MIGRATION_6, MIGRATION_6_ADD_SHARDS, MIGRATION_7, MIGRATION_7_ADD_COLUMNS,
-    MIGRATION_8, MIGRATION_9, MIGRATION_9_ADD_COLUMNS, SCHEMA_VERSION,
+    MIGRATION_2, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24,
+    MIGRATION_25, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_6_ADD_SHARDS,
+    MIGRATION_7, MIGRATION_7_ADD_COLUMNS, MIGRATION_8, MIGRATION_9, MIGRATION_9_ADD_COLUMNS,
+    SCHEMA_VERSION,
 };
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -215,9 +217,10 @@ fn decision_replay_from_row(row: &Row<'_>) -> rusqlite::Result<DecisionReplay> {
 }
 
 const DECISION_BRIEF_COLUMNS: &str = "id, kind, brief_date, decision_trade_date, rule_version, \
-    param_version, title, body, disclaimer, source, created_at";
+    param_version, title, body, disclaimer, source, provider, citations_json, created_at";
 
 fn decision_brief_from_row(row: &Row<'_>) -> rusqlite::Result<DecisionBrief> {
+    let citations_json: String = row.get(11)?;
     Ok(DecisionBrief {
         id: row.get(0)?,
         kind: row.get(1)?,
@@ -229,7 +232,29 @@ fn decision_brief_from_row(row: &Row<'_>) -> rusqlite::Result<DecisionBrief> {
         body: row.get(7)?,
         disclaimer: row.get(8)?,
         source: row.get(9)?,
-        created_at: row.get(10)?,
+        provider: row.get(10)?,
+        citations: serde_json::from_str(&citations_json).unwrap_or_default(),
+        created_at: row.get(12)?,
+    })
+}
+
+const LLM_CALL_LOG_COLUMNS: &str = "id, task, provider, model, prompt_version, status, \
+    error_code, prompt_tokens, completion_tokens, total_tokens, duration_ms, created_at";
+
+fn llm_call_log_from_row(row: &Row<'_>) -> rusqlite::Result<LlmCallLog> {
+    Ok(LlmCallLog {
+        id: row.get(0)?,
+        task: row.get(1)?,
+        provider: row.get(2)?,
+        model: row.get(3)?,
+        prompt_version: row.get(4)?,
+        status: row.get(5)?,
+        error_code: row.get(6)?,
+        prompt_tokens: row.get(7)?,
+        completion_tokens: row.get(8)?,
+        total_tokens: row.get(9)?,
+        duration_ms: row.get(10)?,
+        created_at: row.get(11)?,
     })
 }
 
@@ -666,6 +691,26 @@ impl Store {
                 "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
                  VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
                 params![23],
+            )?;
+        }
+        if version < 24 {
+            tx.execute_batch(MIGRATION_24)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![24],
+            )?;
+        }
+        if version < 25 {
+            if table_exists(&tx, "decision_briefs")?
+                && !column_exists(&tx, "decision_briefs", "provider")?
+            {
+                tx.execute_batch(MIGRATION_25)?;
+            }
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![25],
             )?;
         }
         tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -1470,16 +1515,16 @@ impl Store {
         Ok(conn.last_insert_rowid())
     }
 
-    /// Inserts a deterministic brief, or returns the existing row id when the
-    /// same `(kind, brief_date, decision_trade_date, versions)` was already
+    /// Inserts a brief, or returns the existing row id when the same
+    /// `(kind, brief_date, decision_trade_date, versions, provider)` was already
     /// recorded. The bool is `true` only for a newly appended row.
     pub fn insert_decision_brief(&self, brief: &NewDecisionBrief) -> Result<(i64, bool)> {
         let conn = self.conn()?;
         let changed = conn.execute(
             "INSERT OR IGNORE INTO decision_briefs
              (kind, brief_date, decision_trade_date, rule_version, param_version,
-              title, body, disclaimer, source, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+              title, body, disclaimer, source, provider, citations_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 brief.kind,
                 brief.brief_date,
@@ -1490,6 +1535,8 @@ impl Store {
                 brief.body,
                 brief.disclaimer,
                 brief.source,
+                brief.provider,
+                brief.citations_json,
                 brief.created_at,
             ],
         )?;
@@ -1499,17 +1546,78 @@ impl Store {
         let id = conn.query_row(
             "SELECT id FROM decision_briefs
              WHERE kind = ?1 AND brief_date = ?2 AND decision_trade_date = ?3
-               AND rule_version = ?4 AND param_version = ?5",
+               AND rule_version = ?4 AND param_version = ?5 AND provider = ?6",
             params![
                 brief.kind,
                 brief.brief_date,
                 brief.decision_trade_date,
                 brief.rule_version,
                 brief.param_version,
+                brief.provider,
             ],
             |row| row.get(0),
         )?;
         Ok((id, false))
+    }
+
+    pub fn insert_llm_call_log(&self, entry: &NewLlmCallLog) -> Result<i64> {
+        let conn = self.conn()?;
+        conn.execute(
+            "INSERT INTO llm_call_log
+             (task, provider, model, prompt_version, status, error_code,
+              prompt_tokens, completion_tokens, total_tokens, duration_ms, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                entry.task,
+                entry.provider,
+                entry.model,
+                entry.prompt_version,
+                entry.status,
+                entry.error_code,
+                entry.prompt_tokens,
+                entry.completion_tokens,
+                entry.total_tokens,
+                entry.duration_ms,
+                entry.created_at,
+            ],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Token/call usage since an ISO-8601 UTC timestamp (inclusive). Only
+    /// metadata rows exist, so this never touches prompt or response text.
+    pub fn llm_usage_since(&self, since: &str) -> Result<LlmUsage> {
+        let conn = self.read()?;
+        Ok(conn.query_row(
+            "SELECT COUNT(*),
+                    COALESCE(SUM(prompt_tokens), 0),
+                    COALESCE(SUM(completion_tokens), 0),
+                    COALESCE(SUM(total_tokens), 0)
+             FROM llm_call_log WHERE created_at >= ?1",
+            params![since],
+            |row| {
+                Ok(LlmUsage {
+                    calls: row.get(0)?,
+                    prompt_tokens: row.get(1)?,
+                    completion_tokens: row.get(2)?,
+                    total_tokens: row.get(3)?,
+                })
+            },
+        )?)
+    }
+
+    pub fn list_llm_call_logs(&self, limit: usize) -> Result<Vec<LlmCallLog>> {
+        let conn = self.read()?;
+        let sql =
+            format!("SELECT {LLM_CALL_LOG_COLUMNS} FROM llm_call_log ORDER BY id DESC LIMIT ?1");
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut statement = conn.prepare(&sql)?;
+        let rows = statement.query_map(params![limit], llm_call_log_from_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 
     pub fn get_decision_brief(&self, id: i64) -> Result<Option<DecisionBrief>> {

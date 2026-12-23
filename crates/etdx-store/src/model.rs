@@ -994,6 +994,8 @@ pub struct DecisionBrief {
     pub body: String,
     pub disclaimer: String,
     pub source: String,
+    pub provider: String,
+    pub citations: Vec<String>,
     pub created_at: String,
 }
 
@@ -1008,7 +1010,50 @@ pub struct NewDecisionBrief {
     pub body: String,
     pub disclaimer: String,
     pub source: String,
+    pub provider: String,
+    pub citations_json: String,
     pub created_at: String,
+}
+
+/// Metadata-only record of one optional external model call. Prompt text, API
+/// keys and model responses are deliberately absent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LlmCallLog {
+    pub id: i64,
+    pub task: String,
+    pub provider: String,
+    pub model: String,
+    pub prompt_version: String,
+    pub status: String,
+    pub error_code: Option<String>,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub total_tokens: i64,
+    pub duration_ms: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewLlmCallLog {
+    pub task: String,
+    pub provider: String,
+    pub model: String,
+    pub prompt_version: String,
+    pub status: String,
+    pub error_code: Option<String>,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub total_tokens: i64,
+    pub duration_ms: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct LlmUsage {
+    pub calls: i64,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub total_tokens: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
