@@ -253,6 +253,21 @@ describe("SettingsView", () => {
       const put = calls.find((call) => call.method === "PUT" && call.url.endsWith("/api/settings"));
       expect(put?.body).toEqual({ items: { "news.sina.min_interval_ms": 2000 } });
     });
+
+    const retryDelay = await screen.findByLabelText("新浪重试基础延迟");
+    fireEvent.change(retryDelay, { target: { value: "4000" } });
+
+    await waitFor(() => {
+      const put = calls
+        .filter((call) => call.method === "PUT" && call.url.endsWith("/api/settings"))
+        .find(
+          (call) =>
+            (call.body as { items?: Record<string, number> } | undefined)?.items?.[
+              "news.sina.retry_base_delay_ms"
+            ] === 4000,
+        );
+      expect(put?.body).toEqual({ items: { "news.sina.retry_base_delay_ms": 4000 } });
+    });
   });
 
   it("saves market radar limiter settings independently", async () => {

@@ -688,6 +688,13 @@ mod tests {
         assert!(normalized("news.sina.min_interval_ms", json!(799)).is_err());
         assert!(normalized("news.sina.jitter_percent", json!(51)).is_err());
         assert!(normalized("news.sina.max_retries", json!(6)).is_err());
+        assert_eq!(
+            normalized("news.sina.retry_base_delay_ms", json!(4000))
+                .ok()
+                .as_deref(),
+            Some("4000")
+        );
+        assert!(normalized("news.sina.retry_base_delay_ms", json!(99)).is_err());
         assert!(normalized("news.sina.cooldown_seconds", json!(29)).is_err());
         assert!(normalized("news.sina.timeout_ms", json!(999)).is_err());
     }

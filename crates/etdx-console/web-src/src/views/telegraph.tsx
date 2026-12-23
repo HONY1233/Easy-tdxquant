@@ -294,7 +294,7 @@ export function TelegraphView() {
 
       <Panel
         title="限流与接口状态"
-        hint="公共新闻源共用限流设置；修改请到「设置 → 财联社 7×24」，重启控制台后生效"
+        hint={`${liveSource === "cls" ? "财联社" : "新浪"}使用独立限流设置；修改请到「设置 → ${liveSource === "cls" ? "财联社 7×24" : "新浪财经 7×24"}」，重启控制台后生效`}
         actions={
           <Button size="sm" variant="ghost" onClick={() => void activeStatus.refetch()}>
             刷新状态
@@ -323,6 +323,7 @@ export function TelegraphView() {
             <span>间隔 {activeStatus.data.min_interval_ms} ms</span>
             <span>抖动 {activeStatus.data.jitter_percent}%</span>
             <span>重试 {activeStatus.data.max_retries} 次</span>
+            <span>退避基数 {activeStatus.data.retry_base_delay_ms} ms</span>
             <span>冷却 {Math.round(activeStatus.data.cooldown_ms / 1000)}s</span>
             <span>成功 {formatCount(activeStatus.data.completed_requests)} 次</span>
             <span>重试 {formatCount(activeStatus.data.retries)} 次</span>

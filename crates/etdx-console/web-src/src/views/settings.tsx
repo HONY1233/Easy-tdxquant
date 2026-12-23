@@ -553,6 +553,21 @@ export function SettingsView() {
                 onPick={(value) => saveSetting("news.cls.max_retries", value, "电报重试次数")}
               />
               <ClsNumberRow
+                label="重试基础延迟"
+                hint="第 N 次重试等待基础延迟 × 2^N，并叠加限流间隔"
+                value={Number(settingValue(snapshot, "news.cls.retry_base_delay_ms") ?? 2000)}
+                disabled={update.isPending}
+                options={[
+                  { value: 500, label: "0.5 秒" },
+                  { value: 1000, label: "1.0 秒" },
+                  { value: 2000, label: "2.0 秒（推荐）" },
+                  { value: 4000, label: "4.0 秒" },
+                ]}
+                onPick={(value) =>
+                  saveSetting("news.cls.retry_base_delay_ms", value, "电报重试延迟")
+                }
+              />
+              <ClsNumberRow
                 label="错误冷却时间"
                 hint="签名错误、403、429 或重试耗尽后，该时间内不再请求"
                 value={Number(settingValue(snapshot, "news.cls.cooldown_seconds") ?? 900)}
@@ -603,7 +618,7 @@ export function SettingsView() {
                 value={Number(settingValue(snapshot, "news.sina.min_interval_ms") ?? 1200)}
                 disabled={update.isPending}
                 options={[
-                  { value: 500, label: "0.5 秒" },
+                  { value: 800, label: "0.8 秒（最低）" },
                   { value: 1000, label: "1.0 秒" },
                   { value: 1200, label: "1.2 秒（推荐）" },
                   { value: 2000, label: "2.0 秒" },
@@ -630,7 +645,7 @@ export function SettingsView() {
               />
               <ClsNumberRow
                 label="新浪失败重试次数"
-                hint="仅对超时、连接失败和 5xx 重试；429/签名错误直接进入冷却"
+                hint="仅对超时、连接失败和 5xx 重试；429/403 直接进入冷却"
                 value={Number(settingValue(snapshot, "news.sina.max_retries") ?? 2)}
                 disabled={update.isPending}
                 options={[
@@ -644,8 +659,23 @@ export function SettingsView() {
                 }
               />
               <ClsNumberRow
+                label="新浪重试基础延迟"
+                hint="第 N 次重试等待基础延迟 × 2^N，并叠加新浪独立限流间隔"
+                value={Number(settingValue(snapshot, "news.sina.retry_base_delay_ms") ?? 2000)}
+                disabled={update.isPending}
+                options={[
+                  { value: 500, label: "0.5 秒" },
+                  { value: 1000, label: "1.0 秒" },
+                  { value: 2000, label: "2.0 秒（推荐）" },
+                  { value: 4000, label: "4.0 秒" },
+                ]}
+                onPick={(value) =>
+                  saveSetting("news.sina.retry_base_delay_ms", value, "新浪重试延迟")
+                }
+              />
+              <ClsNumberRow
                 label="新浪错误冷却时间"
-                hint="签名错误、403、429 或重试耗尽后，该时间内不再请求"
+                hint="403、429 或重试耗尽后，该时间内不再请求；与财联社冷却互不影响"
                 value={Number(settingValue(snapshot, "news.sina.cooldown_seconds") ?? 900)}
                 disabled={update.isPending}
                 options={[

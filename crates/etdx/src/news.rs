@@ -2021,6 +2021,69 @@ mod tests {
     }
 
     #[test]
+    fn sina_cooldown_state_is_independent_from_cls() {
+        let cls_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let cls_address = cls_listener.local_addr().unwrap();
+        let cls_server = thread::spawn(move || {
+            let (mut stream, _) = cls_listener.accept().unwrap();
+            let _ = read_request(&mut stream);
+            send_response(
+                &mut stream,
+                "200 OK",
+                "Content-Type: application/json\r\n",
+                r#"{"errno":"10012","msg":"签名错误"}"#,
+            );
+        });
+        let sina_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let sina_address = sina_listener.local_addr().unwrap();
+        let sina_server = thread::spawn(move || {
+            let (mut stream, _) = sina_listener.accept().unwrap();
+            let request = read_request(&mut stream);
+            assert!(request.contains("zhibo_id=152"));
+            let body = r#"{"result":{"status":{"code":0,"msg":"OK"},"data":{"feed":{"list":[{"id":5295554,"rich_text":"【测试标题】正文内容","create_time":"2026-12-22 11:57:50","docurl":"https://finance.sina.com.cn/7x24/doc-1.shtml","ext":"{}","tag":[]}]}}}}"#;
+            send_response(
+                &mut stream,
+                "200 OK",
+                "Content-Type: application/json\r\n",
+                body,
+            );
+        });
+        let cls = ClsClient::builder()
+            .with_base_url(format!("http://{cls_address}/"))
+            .with_min_interval(Duration::from_millis(1))
+            .with_jitter_percent(0)
+            .with_max_retries(0)
+            .with_cooldown(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let sina = SinaClient::builder()
+            .with_base_url(format!("http://{sina_address}/"))
+            .with_min_interval(Duration::from_millis(1))
+            .with_jitter_percent(0)
+            .with_max_retries(0)
+            .with_cooldown(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let cls_error = cls
+            .telegraph_list(&ClsTelegraphQuery::new(), &OperationOptions::default())
+            .unwrap_err();
+        assert_eq!(cls_error.kind(), ErrorKind::Protocol);
+        assert!(cls.diagnostics().unwrap().cooldown_remaining_ms > 0);
+
+        let page = sina
+            .live_list(&SinaLiveQuery::new(), &OperationOptions::default())
+            .unwrap();
+        assert_eq!(page.items.len(), 1);
+        let diagnostics = sina.diagnostics().unwrap();
+        assert_eq!(diagnostics.completed_requests, 1);
+        assert_eq!(diagnostics.cooldown_remaining_ms, 0);
+        cls_server.join().unwrap();
+        sina_server.join().unwrap();
+        cls.close().unwrap();
+        sina.close().unwrap();
+    }
+
+    #[test]
     fn media_url_validation_accepts_only_https_cls_hosts() {
         assert_eq!(
             normalize_cls_media_url("https://img.cls.cn/a.png#fragment").unwrap(),

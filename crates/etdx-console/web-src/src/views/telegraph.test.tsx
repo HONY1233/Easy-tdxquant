@@ -363,6 +363,8 @@ describe("TelegraphView", () => {
     expect(await screen.findByText("新浪最新快讯")).toBeTruthy();
     expect(screen.getByText("新浪摘要")).toBeTruthy();
     expect(await screen.findByText(/间隔 1200 ms/)).toBeTruthy();
+    expect(screen.getByText(/退避基数 2000 ms/)).toBeTruthy();
+    expect(screen.getByText(/新浪使用独立限流设置/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "加载下一页" }));
     expect(await screen.findByText("新浪上一页快讯")).toBeTruthy();

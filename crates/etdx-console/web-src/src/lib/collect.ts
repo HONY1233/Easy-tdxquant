@@ -143,7 +143,7 @@ export const TASK_TEMPLATES: {
   {
     id: "sina-live",
     name: "新浪财经 7×24 直播",
-    description: "公网 HTTPS 直连新浪财经 7×24，默认 5 分钟增量、每轮最多 5 页；共用限流与冷却",
+    description: "公网 HTTPS 直连新浪财经 7×24，默认 5 分钟增量、每轮最多 5 页；独立限流与冷却",
     seed: {
       name: "新浪财经 7×24 直播",
       dataset: "news.market",

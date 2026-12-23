@@ -3384,6 +3384,7 @@ mod tests {
         assert_eq!(sina_default.min_interval_ms, 1_200);
         assert_eq!(sina_default.jitter_percent, 15);
         assert_eq!(sina_default.max_retries, 2);
+        assert_eq!(sina_default.retry_base_delay_ms, 2_000);
         assert_eq!(sina_default.timeout_ms, 8_000);
         assert!(sina_default.proxy.is_none());
 
@@ -3394,13 +3395,18 @@ mod tests {
             .set_setting("news.sina.min_interval_ms", "900")
             .expect("write sina setting");
         store
+            .set_setting("news.sina.retry_base_delay_ms", "4000")
+            .expect("write sina retry delay");
+        store
             .set_setting("news.sina.timeout_ms", "15000")
             .expect("write sina timeout");
         let cls = news_rate_settings(&store, "news.cls").expect("cls settings");
         let sina = news_rate_settings(&store, "news.sina").expect("sina settings");
         assert_eq!(cls.min_interval_ms, 3_000);
+        assert_eq!(cls.retry_base_delay_ms, 2_000);
         assert_eq!(cls.timeout_ms, 8_000);
         assert_eq!(sina.min_interval_ms, 900);
+        assert_eq!(sina.retry_base_delay_ms, 4_000);
         assert_eq!(sina.timeout_ms, 15_000);
 
         store

@@ -379,7 +379,7 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 | `news.sina.jitter_percent` | 15 | 0–50 | 新浪在最小间隔上增加的随机抖动百分比 |
 | `news.sina.max_retries` | 2 | 0–5 | 新浪超时/连接失败/5xx 最大重试次数 |
 | `news.sina.retry_base_delay_ms` | 2000 | 100–60000 | 新浪指数退避基础延迟（毫秒） |
-| `news.sina.cooldown_seconds` | 900 | 30–7200 | 新浪签名错误/403/429/重试耗尽后的冷却秒数 |
+| `news.sina.cooldown_seconds` | 900 | 30–7200 | 新浪 403/429/重试耗尽后的冷却秒数 |
 | `news.sina.timeout_ms` | 8000 | 1000–60000 | 新浪单次请求连接与读取总超时（毫秒） |
 | `news.sina.proxy` | 空 | ≤512 字符 | 新浪独立可选 HTTP(S) 代理地址；留空直连；保存前校验 URL |
 | `market.min_interval_ms` | 1200 | 800–60000 | 市场雷达所有公网来源共用的相邻请求最小间隔（毫秒） |
