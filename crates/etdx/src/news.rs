@@ -126,7 +126,7 @@ pub struct ClsTelegraphPage {
 /// Runtime rate-limit, retry and cooldown policy. Clones of a client share the
 /// limiter and diagnostic state, so concurrent callers cannot bypass it.
 #[derive(Clone, Copy, Debug)]
-struct ClsPolicy {
+struct NewsRatePolicy {
     min_interval: Duration,
     jitter_percent: u8,
     max_retries: u32,
@@ -150,8 +150,10 @@ pub struct ClsDiagnostics {
     pub last_error: Option<String>,
 }
 
+pub type NewsDiagnostics = ClsDiagnostics;
+
 #[derive(Debug, Default)]
-struct ClsState {
+struct NewsRateState {
     completed_requests: u64,
     retries: u64,
     consecutive_failures: u32,
@@ -168,10 +170,8 @@ pub struct ClsClient {
     f10: F10Client,
     /// Separate transport for image CDN GETs: no redirects and image headers.
     media_f10: F10Client,
-    policy: ClsPolicy,
-    rate_limit: Arc<RateLimiter>,
+    rate: Arc<NewsRateControl>,
     media_rate_limit: Arc<RateLimiter>,
-    state: Arc<Mutex<ClsState>>,
 }
 
 /// Minimum spacing between outgoing requests, shared by every clone of a
@@ -261,30 +261,34 @@ impl RateLimiter {
     }
 }
 
-impl ClsClient {
-    pub fn builder() -> ClsClientBuilder {
-        ClsClientBuilder::new()
+#[derive(Debug)]
+struct NewsRateControl {
+    policy: NewsRatePolicy,
+    rate_limit: RateLimiter,
+    state: Mutex<NewsRateState>,
+}
+
+impl NewsRateControl {
+    fn new(policy: NewsRatePolicy, rate_limit: RateLimiter) -> Self {
+        Self {
+            policy,
+            rate_limit,
+            state: Mutex::new(NewsRateState::default()),
+        }
     }
 
-    pub fn telegraph_list(
-        &self,
-        query: &ClsTelegraphQuery,
-        options: &OperationOptions,
-    ) -> Result<ClsTelegraphPage> {
-        let url = telegraph_url(self.f10.config().base_url(), query)?;
+    /// Run one request attempt loop with shared pacing, retries and cooldown.
+    /// `label` is only used in operator-facing cooldown messages.
+    fn run<T>(&self, label: &str, mut request: impl FnMut() -> Result<T>) -> Result<T> {
         for attempt in 0..=self.policy.max_retries {
             if let Some(remaining) = self.cooldown_remaining()? {
-                return Err(cooldown_error(remaining));
+                return Err(cooldown_error_with_label(remaining, label));
             }
             self.rate_limit.wait()?;
-            let outcome = self
-                .f10
-                .get_bytes(url.clone(), options)
-                .and_then(|body| parse_telegraph_page(&body));
-            match outcome {
-                Ok(page) => {
+            match request() {
+                Ok(value) => {
                     self.record_success()?;
-                    return Ok(page);
+                    return Ok(value);
                 }
                 Err(error) => {
                     let status = http_status(&error);
@@ -301,8 +305,7 @@ impl ClsClient {
                         self.start_cooldown(self.policy.cooldown)?;
                         return Err(with_cooldown_context(error, self.policy.cooldown));
                     }
-                    let retryable = is_retryable_failure(&error);
-                    if !retryable {
+                    if !is_retryable_failure(&error) {
                         self.record_failure(&error)?;
                         return Err(error);
                     }
@@ -322,11 +325,11 @@ impl ClsClient {
         }
         Err(Error::new(
             ErrorKind::Internal,
-            "Cailianshe retry loop exited unexpectedly",
+            format!("{label} retry loop exited unexpectedly"),
         ))
     }
 
-    pub fn diagnostics(&self) -> Result<ClsDiagnostics> {
+    fn diagnostics(&self) -> Result<NewsDiagnostics> {
         let state = self.state_lock()?;
         let now = Instant::now();
         let cooldown_remaining_ms = state
@@ -334,7 +337,7 @@ impl ClsClient {
             .map(|until| until.saturating_duration_since(now).as_millis())
             .unwrap_or(0)
             .min(u128::from(u64::MAX)) as u64;
-        Ok(ClsDiagnostics {
+        Ok(NewsDiagnostics {
             min_interval_ms: u64::try_from(self.policy.min_interval.as_millis())
                 .unwrap_or(u64::MAX),
             jitter_percent: self.policy.jitter_percent,
@@ -350,6 +353,82 @@ impl ClsClient {
             last_error_at: state.last_error_at,
             last_error: state.last_error.clone(),
         })
+    }
+
+    fn state_lock(&self) -> Result<std::sync::MutexGuard<'_, NewsRateState>> {
+        self.state
+            .lock()
+            .map_err(|_| Error::new(ErrorKind::Internal, "news rate limiter lock is poisoned"))
+    }
+
+    fn cooldown_remaining(&self) -> Result<Option<Duration>> {
+        let state = self.state_lock()?;
+        let Some(until) = state.cooldown_until else {
+            return Ok(None);
+        };
+        let remaining = until.saturating_duration_since(Instant::now());
+        Ok((!remaining.is_zero()).then_some(remaining))
+    }
+
+    fn start_cooldown(&self, duration: Duration) -> Result<()> {
+        let until = Instant::now()
+            .checked_add(duration)
+            .ok_or_else(|| invalid("news cooldown duration overflows the monotonic clock"))?;
+        let mut state = self.state_lock()?;
+        state.cooldown_until = Some(until);
+        Ok(())
+    }
+
+    fn record_success(&self) -> Result<()> {
+        let mut state = self.state_lock()?;
+        state.completed_requests = state
+            .completed_requests
+            .checked_add(1)
+            .ok_or_else(|| Error::new(ErrorKind::LimitExceeded, "news request counter overflow"))?;
+        state.consecutive_failures = 0;
+        state.cooldown_until = None;
+        state.last_success_at = unix_now();
+        Ok(())
+    }
+
+    fn record_retry(&self) -> Result<()> {
+        let mut state = self.state_lock()?;
+        state.retries = state
+            .retries
+            .checked_add(1)
+            .ok_or_else(|| Error::new(ErrorKind::LimitExceeded, "news retry counter overflow"))?;
+        Ok(())
+    }
+
+    fn record_failure(&self, error: &Error) -> Result<()> {
+        let mut state = self.state_lock()?;
+        state.consecutive_failures = state.consecutive_failures.saturating_add(1);
+        state.last_error_at = unix_now();
+        state.last_error = Some(describe_error(error));
+        Ok(())
+    }
+}
+
+impl ClsClient {
+    pub fn builder() -> ClsClientBuilder {
+        ClsClientBuilder::new()
+    }
+
+    pub fn telegraph_list(
+        &self,
+        query: &ClsTelegraphQuery,
+        options: &OperationOptions,
+    ) -> Result<ClsTelegraphPage> {
+        let url = telegraph_url(self.f10.config().base_url(), query)?;
+        self.rate.run("Cailianshe", || {
+            self.f10
+                .get_bytes(url.clone(), options)
+                .and_then(|body| parse_telegraph_page(&body))
+        })
+    }
+
+    pub fn diagnostics(&self) -> Result<ClsDiagnostics> {
+        self.rate.diagnostics()
     }
 
     pub fn transport_diagnostics(&self) -> Result<F10Diagnostics> {
@@ -390,66 +469,6 @@ impl ClsClient {
         let api = self.f10.close();
         let media = self.media_f10.close();
         api.and(media)
-    }
-
-    fn state_lock(&self) -> Result<std::sync::MutexGuard<'_, ClsState>> {
-        self.state.lock().map_err(|_| {
-            Error::new(
-                ErrorKind::Internal,
-                "Cailianshe diagnostics lock is poisoned",
-            )
-        })
-    }
-
-    fn cooldown_remaining(&self) -> Result<Option<Duration>> {
-        let state = self.state_lock()?;
-        let Some(until) = state.cooldown_until else {
-            return Ok(None);
-        };
-        let remaining = until.saturating_duration_since(Instant::now());
-        Ok((!remaining.is_zero()).then_some(remaining))
-    }
-
-    fn start_cooldown(&self, duration: Duration) -> Result<()> {
-        let until = Instant::now()
-            .checked_add(duration)
-            .ok_or_else(|| invalid("Cailianshe cooldown duration overflows the monotonic clock"))?;
-        let mut state = self.state_lock()?;
-        state.cooldown_until = Some(until);
-        Ok(())
-    }
-
-    fn record_success(&self) -> Result<()> {
-        let mut state = self.state_lock()?;
-        state.completed_requests = state.completed_requests.checked_add(1).ok_or_else(|| {
-            Error::new(
-                ErrorKind::LimitExceeded,
-                "Cailianshe request counter overflow",
-            )
-        })?;
-        state.consecutive_failures = 0;
-        state.cooldown_until = None;
-        state.last_success_at = unix_now();
-        Ok(())
-    }
-
-    fn record_retry(&self) -> Result<()> {
-        let mut state = self.state_lock()?;
-        state.retries = state.retries.checked_add(1).ok_or_else(|| {
-            Error::new(
-                ErrorKind::LimitExceeded,
-                "Cailianshe retry counter overflow",
-            )
-        })?;
-        Ok(())
-    }
-
-    fn record_failure(&self, error: &Error) -> Result<()> {
-        let mut state = self.state_lock()?;
-        state.consecutive_failures = state.consecutive_failures.saturating_add(1);
-        state.last_error_at = unix_now();
-        state.last_error = Some(describe_error(error));
-        Ok(())
     }
 }
 
@@ -583,14 +602,17 @@ impl ClsClientBuilder {
                 "Cailianshe cooldown must be positive and fit the monotonic clock",
             ));
         }
-        let policy = ClsPolicy {
+        let policy = NewsRatePolicy {
             min_interval: self.min_interval,
             jitter_percent: self.jitter_percent,
             max_retries: self.max_retries,
             retry_base_delay: self.retry_base_delay,
             cooldown: self.cooldown,
         };
-        let rate_limit = Arc::new(RateLimiter::new(self.min_interval, self.jitter_percent));
+        let rate = Arc::new(NewsRateControl::new(
+            policy,
+            RateLimiter::new(self.min_interval, self.jitter_percent),
+        ));
         let media_rate_limit = Arc::new(RateLimiter::new(
             CLS_MEDIA_MIN_INTERVAL,
             CLS_MEDIA_JITTER_PERCENT,
@@ -631,10 +653,8 @@ impl ClsClientBuilder {
         Ok(ClsClient {
             f10,
             media_f10,
-            policy,
-            rate_limit,
+            rate,
             media_rate_limit,
-            state: Arc::new(Mutex::new(ClsState::default())),
         })
     }
 }
@@ -747,15 +767,6 @@ fn describe_error(error: &Error) -> String {
 
 fn with_cooldown_context(error: Error, duration: Duration) -> Error {
     error.with_context("cooldown_ms", duration.as_millis().to_string())
-}
-
-fn cooldown_error(remaining: Duration) -> Error {
-    let seconds = remaining.as_secs().max(1);
-    Error::new(
-        ErrorKind::Connection,
-        format!("Cailianshe API cooldown active; retry in {seconds}s"),
-    )
-    .with_context("cooldown_remaining_ms", remaining.as_millis().to_string())
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -1174,16 +1185,12 @@ pub struct SinaLivePage {
     pub next_page: Option<u32>,
 }
 
-pub type NewsDiagnostics = ClsDiagnostics;
-
 /// Synchronous Sina 7×24 live-feed client. Clones share the F10 owner, rate
 /// limiter and diagnostic state.
 #[derive(Clone, Debug)]
 pub struct SinaClient {
     f10: F10Client,
-    policy: ClsPolicy,
-    rate_limit: Arc<RateLimiter>,
-    state: Arc<Mutex<ClsState>>,
+    rate: Arc<NewsRateControl>,
 }
 
 impl SinaClient {
@@ -1197,86 +1204,19 @@ impl SinaClient {
         options: &OperationOptions,
     ) -> Result<SinaLivePage> {
         let url = sina_url(self.f10.config().base_url(), query)?;
-        for attempt in 0..=self.policy.max_retries {
-            if let Some(remaining) = self.cooldown_remaining()? {
-                return Err(cooldown_error_with_label(remaining, "Sina"));
-            }
-            self.rate_limit.wait()?;
-            let outcome = self
-                .f10
+        let mut page = self.rate.run("Sina", || {
+            self.f10
                 .get_bytes(url.clone(), options)
-                .and_then(|body| parse_sina_page(&body));
-            match outcome {
-                Ok(mut page) => {
-                    if !page.items.is_empty() {
-                        page.next_page = query.page.checked_add(1);
-                    }
-                    self.record_success()?;
-                    return Ok(page);
-                }
-                Err(error) => {
-                    let status = http_status(&error);
-                    if status == Some(429) {
-                        let delay = retry_after(&error)
-                            .unwrap_or(Duration::from_secs(60))
-                            .clamp(Duration::from_secs(1), Duration::from_secs(3600));
-                        self.record_failure(&error)?;
-                        self.start_cooldown(delay)?;
-                        return Err(with_cooldown_context(error, delay));
-                    }
-                    if is_permanent_failure(&error) {
-                        self.record_failure(&error)?;
-                        self.start_cooldown(self.policy.cooldown)?;
-                        return Err(with_cooldown_context(error, self.policy.cooldown));
-                    }
-                    if !is_retryable_failure(&error) {
-                        self.record_failure(&error)?;
-                        return Err(error);
-                    }
-                    self.record_failure(&error)?;
-                    if attempt == self.policy.max_retries {
-                        self.start_cooldown(self.policy.cooldown)?;
-                        return Err(with_cooldown_context(error, self.policy.cooldown));
-                    }
-                    self.record_retry()?;
-                    let delay =
-                        retry_delay(self.policy.retry_base_delay, attempt, retry_after(&error));
-                    if !delay.is_zero() {
-                        std::thread::sleep(delay);
-                    }
-                }
-            }
+                .and_then(|body| parse_sina_page(&body))
+        })?;
+        if !page.items.is_empty() {
+            page.next_page = query.page.checked_add(1);
         }
-        Err(Error::new(
-            ErrorKind::Internal,
-            "Sina retry loop exited unexpectedly",
-        ))
+        Ok(page)
     }
 
     pub fn diagnostics(&self) -> Result<NewsDiagnostics> {
-        let state = self.state_lock()?;
-        let now = Instant::now();
-        let cooldown_remaining_ms = state
-            .cooldown_until
-            .map(|until| until.saturating_duration_since(now).as_millis())
-            .unwrap_or(0)
-            .min(u128::from(u64::MAX)) as u64;
-        Ok(NewsDiagnostics {
-            min_interval_ms: u64::try_from(self.policy.min_interval.as_millis())
-                .unwrap_or(u64::MAX),
-            jitter_percent: self.policy.jitter_percent,
-            max_retries: self.policy.max_retries,
-            retry_base_delay_ms: u64::try_from(self.policy.retry_base_delay.as_millis())
-                .unwrap_or(u64::MAX),
-            cooldown_ms: u64::try_from(self.policy.cooldown.as_millis()).unwrap_or(u64::MAX),
-            completed_requests: state.completed_requests,
-            retries: state.retries,
-            consecutive_failures: state.consecutive_failures,
-            cooldown_remaining_ms,
-            last_success_at: state.last_success_at,
-            last_error_at: state.last_error_at,
-            last_error: state.last_error.clone(),
-        })
+        self.rate.diagnostics()
     }
 
     pub fn transport_diagnostics(&self) -> Result<F10Diagnostics> {
@@ -1285,59 +1225,6 @@ impl SinaClient {
 
     pub fn close(&self) -> Result<()> {
         self.f10.close()
-    }
-
-    fn state_lock(&self) -> Result<std::sync::MutexGuard<'_, ClsState>> {
-        self.state
-            .lock()
-            .map_err(|_| Error::new(ErrorKind::Internal, "Sina diagnostics lock is poisoned"))
-    }
-
-    fn cooldown_remaining(&self) -> Result<Option<Duration>> {
-        let state = self.state_lock()?;
-        let Some(until) = state.cooldown_until else {
-            return Ok(None);
-        };
-        let remaining = until.saturating_duration_since(Instant::now());
-        Ok((!remaining.is_zero()).then_some(remaining))
-    }
-
-    fn start_cooldown(&self, duration: Duration) -> Result<()> {
-        let until = Instant::now()
-            .checked_add(duration)
-            .ok_or_else(|| invalid("Sina cooldown duration overflows the monotonic clock"))?;
-        let mut state = self.state_lock()?;
-        state.cooldown_until = Some(until);
-        Ok(())
-    }
-
-    fn record_success(&self) -> Result<()> {
-        let mut state = self.state_lock()?;
-        state.completed_requests = state
-            .completed_requests
-            .checked_add(1)
-            .ok_or_else(|| Error::new(ErrorKind::LimitExceeded, "Sina request counter overflow"))?;
-        state.consecutive_failures = 0;
-        state.cooldown_until = None;
-        state.last_success_at = unix_now();
-        Ok(())
-    }
-
-    fn record_retry(&self) -> Result<()> {
-        let mut state = self.state_lock()?;
-        state.retries = state
-            .retries
-            .checked_add(1)
-            .ok_or_else(|| Error::new(ErrorKind::LimitExceeded, "Sina retry counter overflow"))?;
-        Ok(())
-    }
-
-    fn record_failure(&self, error: &Error) -> Result<()> {
-        let mut state = self.state_lock()?;
-        state.consecutive_failures = state.consecutive_failures.saturating_add(1);
-        state.last_error_at = unix_now();
-        state.last_error = Some(describe_error(error));
-        Ok(())
     }
 }
 
@@ -1363,7 +1250,7 @@ impl SinaClientBuilder {
     pub fn new() -> Self {
         Self {
             base_url: SINA_BASE_URL.to_owned(),
-            min_interval: Duration::from_millis(1_500),
+            min_interval: Duration::from_millis(1_200),
             jitter_percent: 15,
             max_retries: 2,
             retry_base_delay: Duration::from_secs(2),
@@ -1464,14 +1351,17 @@ impl SinaClientBuilder {
                 "Sina cooldown must be positive and fit the monotonic clock",
             ));
         }
-        let policy = ClsPolicy {
+        let policy = NewsRatePolicy {
             min_interval: self.min_interval,
             jitter_percent: self.jitter_percent,
             max_retries: self.max_retries,
             retry_base_delay: self.retry_base_delay,
             cooldown: self.cooldown,
         };
-        let rate_limit = Arc::new(RateLimiter::new(self.min_interval, self.jitter_percent));
+        let rate = Arc::new(NewsRateControl::new(
+            policy,
+            RateLimiter::new(self.min_interval, self.jitter_percent),
+        ));
         let headers = vec![
             Header::new("Accept", "application/json, text/plain, */*")?,
             Header::new(
@@ -1486,12 +1376,7 @@ impl SinaClientBuilder {
             .with_base_url(self.base_url)
             .with_headers(headers)
             .build()?;
-        Ok(SinaClient {
-            f10,
-            policy,
-            rate_limit,
-            state: Arc::new(Mutex::new(ClsState::default())),
-        })
+        Ok(SinaClient { f10, rate })
     }
 }
 
@@ -2081,6 +1966,194 @@ mod tests {
         sina_server.join().unwrap();
         cls.close().unwrap();
         sina.close().unwrap();
+    }
+
+    #[test]
+    fn sina_builder_validates_policy_and_defaults_to_1200ms() {
+        let client = SinaClient::builder().build().unwrap();
+        assert_eq!(client.diagnostics().unwrap().min_interval_ms, 1_200);
+        client.close().unwrap();
+        assert!(SinaClient::builder()
+            .with_min_interval(Duration::ZERO)
+            .build()
+            .is_err());
+        assert!(SinaClient::builder()
+            .with_jitter_percent(51)
+            .build()
+            .is_err());
+        assert!(SinaClient::builder().with_max_retries(6).build().is_err());
+        assert!(SinaClient::builder()
+            .with_retry_base_delay(Duration::ZERO)
+            .build()
+            .is_err());
+        assert!(SinaClient::builder()
+            .with_cooldown(Duration::ZERO)
+            .build()
+            .is_err());
+    }
+
+    #[test]
+    fn sina_429_uses_retry_after_and_blocks_clones() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = read_request(&mut stream);
+            send_response(
+                &mut stream,
+                "429 Too Many Requests",
+                "Retry-After: 1\r\n",
+                "",
+            );
+        });
+        let client = SinaClient::builder()
+            .with_base_url(format!("http://{address}/"))
+            .with_min_interval(Duration::from_millis(1))
+            .with_jitter_percent(0)
+            .with_max_retries(2)
+            .with_cooldown(Duration::from_millis(500))
+            .build()
+            .unwrap();
+        let clone = client.clone();
+        let error = client
+            .live_list(&SinaLiveQuery::new(), &OperationOptions::default())
+            .unwrap_err();
+        assert_eq!(http_status(&error), Some(429));
+        assert!(error.context().iter().any(|(key, _)| key == "cooldown_ms"));
+        let diagnostics = client.diagnostics().unwrap();
+        assert!(diagnostics.cooldown_remaining_ms >= 900);
+        let blocked = clone
+            .live_list(&SinaLiveQuery::new(), &OperationOptions::default())
+            .unwrap_err();
+        assert_eq!(blocked.kind(), ErrorKind::Connection);
+        assert!(blocked.message().contains("cooldown"));
+        server.join().unwrap();
+        client.close().unwrap();
+    }
+
+    #[test]
+    fn sina_500_retries_then_succeeds() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            for attempt in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = read_request(&mut stream);
+                if attempt == 0 {
+                    send_response(
+                        &mut stream,
+                        "500 Internal Server Error",
+                        "Content-Type: text/plain\r\n",
+                        "temporary",
+                    );
+                } else {
+                    let body = r#"{"result":{"status":{"code":0,"msg":"OK"},"data":{"feed":{"list":[{"id":5295554,"rich_text":"【测试标题】正文内容","create_time":"2026-12-22 11:57:50","docurl":"https://finance.sina.com.cn/7x24/doc-1.shtml","ext":"{}","tag":[]}]}}}}"#;
+                    send_response(
+                        &mut stream,
+                        "200 OK",
+                        "Content-Type: application/json\r\n",
+                        body,
+                    );
+                }
+            }
+        });
+        let client = SinaClient::builder()
+            .with_base_url(format!("http://{address}/"))
+            .with_min_interval(Duration::from_millis(1))
+            .with_jitter_percent(0)
+            .with_max_retries(1)
+            .with_retry_base_delay(Duration::from_millis(1))
+            .with_cooldown(Duration::from_millis(200))
+            .build()
+            .unwrap();
+        let page = client
+            .live_list(&SinaLiveQuery::new(), &OperationOptions::default())
+            .unwrap();
+        assert_eq!(page.items.len(), 1);
+        let diagnostics = client.diagnostics().unwrap();
+        assert_eq!(diagnostics.completed_requests, 1);
+        assert_eq!(diagnostics.retries, 1);
+        assert_eq!(diagnostics.consecutive_failures, 0);
+        server.join().unwrap();
+        client.close().unwrap();
+    }
+
+    #[test]
+    fn sina_403_cools_down_then_recovers() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            for attempt in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = read_request(&mut stream);
+                if attempt == 0 {
+                    send_response(&mut stream, "403 Forbidden", "", "");
+                } else {
+                    let body = r#"{"result":{"status":{"code":0,"msg":"OK"},"data":{"feed":{"list":[{"id":5295554,"rich_text":"【测试标题】正文内容","create_time":"2026-12-22 11:57:50","docurl":"https://finance.sina.com.cn/7x24/doc-1.shtml","ext":"{}","tag":[]}]}}}}"#;
+                    send_response(
+                        &mut stream,
+                        "200 OK",
+                        "Content-Type: application/json\r\n",
+                        body,
+                    );
+                }
+            }
+        });
+        let client = SinaClient::builder()
+            .with_base_url(format!("http://{address}/"))
+            .with_min_interval(Duration::from_millis(1))
+            .with_jitter_percent(0)
+            .with_max_retries(0)
+            .with_cooldown(Duration::from_millis(50))
+            .build()
+            .unwrap();
+        let error = client
+            .live_list(&SinaLiveQuery::new(), &OperationOptions::default())
+            .unwrap_err();
+        assert_eq!(http_status(&error), Some(403));
+        assert!(client.diagnostics().unwrap().cooldown_remaining_ms > 0);
+        std::thread::sleep(Duration::from_millis(80));
+        let page = client
+            .live_list(&SinaLiveQuery::new(), &OperationOptions::default())
+            .unwrap();
+        assert_eq!(page.items.len(), 1);
+        let diagnostics = client.diagnostics().unwrap();
+        assert_eq!(diagnostics.completed_requests, 1);
+        assert_eq!(diagnostics.cooldown_remaining_ms, 0);
+        server.join().unwrap();
+        client.close().unwrap();
+    }
+
+    #[test]
+    fn sina_timeout_is_reported_as_timeout() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = read_request(&mut stream);
+            std::thread::sleep(Duration::from_millis(300));
+            let body = r#"{"result":{"status":{"code":0,"msg":"OK"},"data":{"feed":{"list":[]}}}}"#;
+            send_response(
+                &mut stream,
+                "200 OK",
+                "Content-Type: application/json\r\n",
+                body,
+            );
+        });
+        let client = SinaClient::builder()
+            .with_base_url(format!("http://{address}/"))
+            .with_timeout(Duration::from_millis(80))
+            .with_min_interval(Duration::from_millis(1))
+            .with_jitter_percent(0)
+            .with_max_retries(0)
+            .build()
+            .unwrap();
+        let error = client
+            .live_list(&SinaLiveQuery::new(), &OperationOptions::default())
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Timeout);
+        server.join().unwrap();
+        client.close().unwrap();
     }
 
     #[test]

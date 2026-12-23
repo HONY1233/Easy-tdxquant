@@ -373,6 +373,7 @@ impl F10Client {
 
     /// Crate-internal POST transport for public form-encoded APIs. The caller
     /// supplies the complete body and configures `Content-Type` on the client.
+    #[cfg(feature = "market")]
     pub(crate) fn post_bytes(
         &self,
         url: Url,

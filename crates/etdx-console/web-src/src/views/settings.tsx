@@ -9,7 +9,7 @@ import { StatusSwitch } from "@/components/status";
 import { notify } from "@/components/toast";
 import { useHealth } from "@/api/session";
 import { useBackups, useCreateBackup, useRestoreBackup } from "@/api/maintenance";
-import { settingValue, useRestartConsole, useSettings, useUpdateSettings } from "@/api/settings";
+import { settingValue, useRestartConsole, useSettings, useUpdateSettings, type SettingsSnapshot } from "@/api/settings";
 import { useRetention, useUpdateRetention } from "@/api/platform";
 import { useRotateToken, useSecurity, useSetRemote } from "@/api/security";
 import { useSelfCheck, useSelfCheckFix } from "@/api/selfcheck";
@@ -210,6 +210,239 @@ function ClsTextRow({
         }}
       />
     </div>
+  );
+}
+
+type RateOption = { value: number; label: string };
+
+const JITTER_OPTIONS: RateOption[] = [
+  { value: 0, label: "关闭" },
+  { value: 10, label: "10%" },
+  { value: 15, label: "15%（推荐）" },
+  { value: 25, label: "25%" },
+];
+const RETRY_OPTIONS: RateOption[] = [
+  { value: 0, label: "不重试" },
+  { value: 1, label: "1 次" },
+  { value: 2, label: "2 次（推荐）" },
+  { value: 3, label: "3 次" },
+];
+const RETRY_DELAY_OPTIONS: RateOption[] = [
+  { value: 500, label: "0.5 秒" },
+  { value: 1000, label: "1.0 秒" },
+  { value: 2000, label: "2.0 秒（推荐）" },
+  { value: 4000, label: "4.0 秒" },
+];
+const COOLDOWN_OPTIONS: RateOption[] = [
+  { value: 300, label: "5 分钟" },
+  { value: 600, label: "10 分钟" },
+  { value: 900, label: "15 分钟（推荐）" },
+  { value: 1800, label: "30 分钟" },
+];
+const TIMEOUT_OPTIONS: RateOption[] = [
+  { value: 3000, label: "3 秒" },
+  { value: 5000, label: "5 秒" },
+  { value: 8000, label: "8 秒（推荐）" },
+  { value: 15000, label: "15 秒" },
+  { value: 30000, label: "30 秒" },
+];
+
+interface NewsRatePanelConfig {
+  prefix: "news.cls" | "news.sina";
+  title: string;
+  panelHint: string;
+  labels: {
+    minInterval: string;
+    jitter: string;
+    maxRetries: string;
+    retryBaseDelay: string;
+    cooldown: string;
+    timeout: string;
+    proxy: string;
+  };
+  hints: {
+    minInterval: string;
+    jitter: string;
+    maxRetries: string;
+    retryBaseDelay: string;
+    cooldown: string;
+    timeout: string;
+    proxy: string;
+  };
+  saveLabels: {
+    minInterval: string;
+    jitter: string;
+    maxRetries: string;
+    retryBaseDelay: string;
+    cooldown: string;
+    timeout: string;
+    proxy: string;
+  };
+  minIntervalOptions: RateOption[];
+}
+
+const CLS_RATE_CONFIG: NewsRatePanelConfig = {
+  prefix: "news.cls",
+  title: "财联社 7×24",
+  panelHint: "公网接口限流，修改后需重启控制台生效",
+  labels: {
+    minInterval: "请求最小间隔",
+    jitter: "随机抖动",
+    maxRetries: "失败重试次数",
+    retryBaseDelay: "重试基础延迟",
+    cooldown: "错误冷却时间",
+    timeout: "请求超时",
+    proxy: "HTTP 代理",
+  },
+  hints: {
+    minInterval: "相邻请求至少间隔；抖动只会在此基础上增加，不会缩短",
+    jitter: "在最小间隔上增加 0–N% 的随机延迟，避免固定节奏",
+    maxRetries: "仅对超时、连接失败和 5xx 重试；429/签名错误直接进入冷却",
+    retryBaseDelay: "第 N 次重试等待基础延迟 × 2^N，并叠加限流间隔",
+    cooldown: "签名错误、403、429 或重试耗尽后，该时间内不再请求",
+    timeout: "单次请求的连接与读取总超时；超时后按重试策略处理",
+    proxy: "可选，如 http://127.0.0.1:7890；留空直连，保存后重启控制台生效",
+  },
+  saveLabels: {
+    minInterval: "电报请求间隔",
+    jitter: "电报请求抖动",
+    maxRetries: "电报重试次数",
+    retryBaseDelay: "电报重试延迟",
+    cooldown: "电报冷却时间",
+    timeout: "电报请求超时",
+    proxy: "电报代理地址",
+  },
+  minIntervalOptions: [
+    { value: 1000, label: "1.0 秒" },
+    { value: 1200, label: "1.2 秒（推荐）" },
+    { value: 1500, label: "1.5 秒" },
+    { value: 2000, label: "2.0 秒" },
+    { value: 3000, label: "3.0 秒" },
+  ],
+};
+
+const SINA_RATE_CONFIG: NewsRatePanelConfig = {
+  prefix: "news.sina",
+  title: "新浪财经 7×24",
+  panelHint: "独立限流配置，修改后需重启控制台生效",
+  labels: {
+    minInterval: "新浪请求最小间隔",
+    jitter: "新浪随机抖动",
+    maxRetries: "新浪失败重试次数",
+    retryBaseDelay: "新浪重试基础延迟",
+    cooldown: "新浪错误冷却时间",
+    timeout: "新浪请求超时",
+    proxy: "新浪 HTTP 代理",
+  },
+  hints: {
+    minInterval: "与财联社独立计限；相邻请求至少间隔，抖动只会在此基础上增加",
+    jitter: "在最小间隔上增加 0–N% 的随机延迟，避免固定节奏",
+    maxRetries: "仅对超时、连接失败和 5xx 重试；429/403 直接进入冷却",
+    retryBaseDelay: "第 N 次重试等待基础延迟 × 2^N，并叠加新浪独立限流间隔",
+    cooldown: "403、429 或重试耗尽后，该时间内不再请求；与财联社冷却互不影响",
+    timeout: "单次请求的连接与读取总超时；超时后按重试策略处理",
+    proxy: "可选，如 http://127.0.0.1:7890；留空直连，保存后重启控制台生效",
+  },
+  saveLabels: {
+    minInterval: "新浪请求间隔",
+    jitter: "新浪请求抖动",
+    maxRetries: "新浪重试次数",
+    retryBaseDelay: "新浪重试延迟",
+    cooldown: "新浪冷却时间",
+    timeout: "新浪请求超时",
+    proxy: "新浪代理地址",
+  },
+  minIntervalOptions: [
+    { value: 800, label: "0.8 秒（最低）" },
+    { value: 1000, label: "1.0 秒" },
+    { value: 1200, label: "1.2 秒（推荐）" },
+    { value: 2000, label: "2.0 秒" },
+    { value: 3000, label: "3.0 秒" },
+  ],
+};
+
+function NewsRatePanel({
+  config,
+  snapshot,
+  disabled,
+  onSave,
+}: {
+  config: NewsRatePanelConfig;
+  snapshot: SettingsSnapshot | undefined;
+  disabled: boolean;
+  onSave: (key: string, value: unknown, label: string) => void;
+}) {
+  const { prefix, labels, hints, saveLabels } = config;
+  const key = (field: string) => `${prefix}.${field}`;
+  return (
+    <Panel title={config.title} hint={config.panelHint}>
+      {!snapshot ? (
+        <Skeleton className="h-24 w-full" />
+      ) : (
+        <div>
+          <ClsNumberRow
+            label={labels.minInterval}
+            hint={hints.minInterval}
+            value={Number(settingValue(snapshot, key("min_interval_ms")) ?? 1200)}
+            disabled={disabled}
+            options={config.minIntervalOptions}
+            onPick={(value) =>
+              onSave(key("min_interval_ms"), value, saveLabels.minInterval)
+            }
+          />
+          <ClsNumberRow
+            label={labels.jitter}
+            hint={hints.jitter}
+            value={Number(settingValue(snapshot, key("jitter_percent")) ?? 15)}
+            disabled={disabled}
+            options={JITTER_OPTIONS}
+            onPick={(value) => onSave(key("jitter_percent"), value, saveLabels.jitter)}
+          />
+          <ClsNumberRow
+            label={labels.maxRetries}
+            hint={hints.maxRetries}
+            value={Number(settingValue(snapshot, key("max_retries")) ?? 2)}
+            disabled={disabled}
+            options={RETRY_OPTIONS}
+            onPick={(value) => onSave(key("max_retries"), value, saveLabels.maxRetries)}
+          />
+          <ClsNumberRow
+            label={labels.retryBaseDelay}
+            hint={hints.retryBaseDelay}
+            value={Number(settingValue(snapshot, key("retry_base_delay_ms")) ?? 2000)}
+            disabled={disabled}
+            options={RETRY_DELAY_OPTIONS}
+            onPick={(value) =>
+              onSave(key("retry_base_delay_ms"), value, saveLabels.retryBaseDelay)
+            }
+          />
+          <ClsNumberRow
+            label={labels.cooldown}
+            hint={hints.cooldown}
+            value={Number(settingValue(snapshot, key("cooldown_seconds")) ?? 900)}
+            disabled={disabled}
+            options={COOLDOWN_OPTIONS}
+            onPick={(value) => onSave(key("cooldown_seconds"), value, saveLabels.cooldown)}
+          />
+          <ClsNumberRow
+            label={labels.timeout}
+            hint={hints.timeout}
+            value={Number(settingValue(snapshot, key("timeout_ms")) ?? 8000)}
+            disabled={disabled}
+            options={TIMEOUT_OPTIONS}
+            onPick={(value) => onSave(key("timeout_ms"), value, saveLabels.timeout)}
+          />
+          <ClsTextRow
+            label={labels.proxy}
+            hint={hints.proxy}
+            value={String(settingValue(snapshot, key("proxy")) ?? "")}
+            placeholder="留空直连"
+            disabled={disabled}
+            onSave={(value) => onSave(key("proxy"), value, saveLabels.proxy)}
+          />
+        </div>
+      )}
+    </Panel>
   );
 }
 
@@ -507,214 +740,18 @@ export function SettingsView() {
             </div>
           )}
         </Panel>
-        <Panel title="财联社 7×24" hint="公网接口限流，修改后需重启控制台生效">
-          {!snapshot ? (
-            <Skeleton className="h-24 w-full" />
-          ) : (
-            <div>
-              <ClsNumberRow
-                label="请求最小间隔"
-                hint="相邻请求至少间隔；抖动只会在此基础上增加，不会缩短"
-                value={Number(settingValue(snapshot, "news.cls.min_interval_ms") ?? 1200)}
-                disabled={update.isPending}
-                options={[
-                  { value: 1000, label: "1.0 秒" },
-                  { value: 1200, label: "1.2 秒（推荐）" },
-                  { value: 1500, label: "1.5 秒" },
-                  { value: 2000, label: "2.0 秒" },
-                  { value: 3000, label: "3.0 秒" },
-                ]}
-                onPick={(value) => saveSetting("news.cls.min_interval_ms", value, "电报请求间隔")}
-              />
-              <ClsNumberRow
-                label="随机抖动"
-                hint="在最小间隔上增加 0–N% 的随机延迟，避免固定节奏"
-                value={Number(settingValue(snapshot, "news.cls.jitter_percent") ?? 15)}
-                disabled={update.isPending}
-                options={[
-                  { value: 0, label: "关闭" },
-                  { value: 10, label: "10%" },
-                  { value: 15, label: "15%（推荐）" },
-                  { value: 25, label: "25%" },
-                ]}
-                onPick={(value) => saveSetting("news.cls.jitter_percent", value, "电报请求抖动")}
-              />
-              <ClsNumberRow
-                label="失败重试次数"
-                hint="仅对超时、连接失败和 5xx 重试；429/签名错误直接进入冷却"
-                value={Number(settingValue(snapshot, "news.cls.max_retries") ?? 2)}
-                disabled={update.isPending}
-                options={[
-                  { value: 0, label: "不重试" },
-                  { value: 1, label: "1 次" },
-                  { value: 2, label: "2 次（推荐）" },
-                  { value: 3, label: "3 次" },
-                ]}
-                onPick={(value) => saveSetting("news.cls.max_retries", value, "电报重试次数")}
-              />
-              <ClsNumberRow
-                label="重试基础延迟"
-                hint="第 N 次重试等待基础延迟 × 2^N，并叠加限流间隔"
-                value={Number(settingValue(snapshot, "news.cls.retry_base_delay_ms") ?? 2000)}
-                disabled={update.isPending}
-                options={[
-                  { value: 500, label: "0.5 秒" },
-                  { value: 1000, label: "1.0 秒" },
-                  { value: 2000, label: "2.0 秒（推荐）" },
-                  { value: 4000, label: "4.0 秒" },
-                ]}
-                onPick={(value) =>
-                  saveSetting("news.cls.retry_base_delay_ms", value, "电报重试延迟")
-                }
-              />
-              <ClsNumberRow
-                label="错误冷却时间"
-                hint="签名错误、403、429 或重试耗尽后，该时间内不再请求"
-                value={Number(settingValue(snapshot, "news.cls.cooldown_seconds") ?? 900)}
-                disabled={update.isPending}
-                options={[
-                  { value: 300, label: "5 分钟" },
-                  { value: 600, label: "10 分钟" },
-                  { value: 900, label: "15 分钟（推荐）" },
-                  { value: 1800, label: "30 分钟" },
-                ]}
-                onPick={(value) =>
-                  saveSetting("news.cls.cooldown_seconds", value, "电报冷却时间")
-                }
-              />
-              <ClsNumberRow
-                label="请求超时"
-                hint="单次请求的连接与读取总超时；超时后按重试策略处理"
-                value={Number(settingValue(snapshot, "news.cls.timeout_ms") ?? 8000)}
-                disabled={update.isPending}
-                options={[
-                  { value: 3000, label: "3 秒" },
-                  { value: 5000, label: "5 秒" },
-                  { value: 8000, label: "8 秒（推荐）" },
-                  { value: 15000, label: "15 秒" },
-                  { value: 30000, label: "30 秒" },
-                ]}
-                onPick={(value) => saveSetting("news.cls.timeout_ms", value, "电报请求超时")}
-              />
-              <ClsTextRow
-                label="HTTP 代理"
-                hint="可选，如 http://127.0.0.1:7890；留空直连，保存后重启控制台生效"
-                value={String(settingValue(snapshot, "news.cls.proxy") ?? "")}
-                placeholder="留空直连"
-                disabled={update.isPending}
-                onSave={(value) => saveSetting("news.cls.proxy", value, "电报代理地址")}
-              />
-            </div>
-          )}
-        </Panel>
-        <Panel title="新浪财经 7×24" hint="独立限流配置，修改后需重启控制台生效">
-          {!snapshot ? (
-            <Skeleton className="h-24 w-full" />
-          ) : (
-            <div>
-              <ClsNumberRow
-                label="新浪请求最小间隔"
-                hint="与财联社独立计限；相邻请求至少间隔，抖动只会在此基础上增加"
-                value={Number(settingValue(snapshot, "news.sina.min_interval_ms") ?? 1200)}
-                disabled={update.isPending}
-                options={[
-                  { value: 800, label: "0.8 秒（最低）" },
-                  { value: 1000, label: "1.0 秒" },
-                  { value: 1200, label: "1.2 秒（推荐）" },
-                  { value: 2000, label: "2.0 秒" },
-                  { value: 3000, label: "3.0 秒" },
-                ]}
-                onPick={(value) =>
-                  saveSetting("news.sina.min_interval_ms", value, "新浪请求间隔")
-                }
-              />
-              <ClsNumberRow
-                label="新浪随机抖动"
-                hint="在最小间隔上增加 0–N% 的随机延迟，避免固定节奏"
-                value={Number(settingValue(snapshot, "news.sina.jitter_percent") ?? 15)}
-                disabled={update.isPending}
-                options={[
-                  { value: 0, label: "关闭" },
-                  { value: 10, label: "10%" },
-                  { value: 15, label: "15%（推荐）" },
-                  { value: 25, label: "25%" },
-                ]}
-                onPick={(value) =>
-                  saveSetting("news.sina.jitter_percent", value, "新浪请求抖动")
-                }
-              />
-              <ClsNumberRow
-                label="新浪失败重试次数"
-                hint="仅对超时、连接失败和 5xx 重试；429/403 直接进入冷却"
-                value={Number(settingValue(snapshot, "news.sina.max_retries") ?? 2)}
-                disabled={update.isPending}
-                options={[
-                  { value: 0, label: "不重试" },
-                  { value: 1, label: "1 次" },
-                  { value: 2, label: "2 次（推荐）" },
-                  { value: 3, label: "3 次" },
-                ]}
-                onPick={(value) =>
-                  saveSetting("news.sina.max_retries", value, "新浪重试次数")
-                }
-              />
-              <ClsNumberRow
-                label="新浪重试基础延迟"
-                hint="第 N 次重试等待基础延迟 × 2^N，并叠加新浪独立限流间隔"
-                value={Number(settingValue(snapshot, "news.sina.retry_base_delay_ms") ?? 2000)}
-                disabled={update.isPending}
-                options={[
-                  { value: 500, label: "0.5 秒" },
-                  { value: 1000, label: "1.0 秒" },
-                  { value: 2000, label: "2.0 秒（推荐）" },
-                  { value: 4000, label: "4.0 秒" },
-                ]}
-                onPick={(value) =>
-                  saveSetting("news.sina.retry_base_delay_ms", value, "新浪重试延迟")
-                }
-              />
-              <ClsNumberRow
-                label="新浪错误冷却时间"
-                hint="403、429 或重试耗尽后，该时间内不再请求；与财联社冷却互不影响"
-                value={Number(settingValue(snapshot, "news.sina.cooldown_seconds") ?? 900)}
-                disabled={update.isPending}
-                options={[
-                  { value: 300, label: "5 分钟" },
-                  { value: 600, label: "10 分钟" },
-                  { value: 900, label: "15 分钟（推荐）" },
-                  { value: 1800, label: "30 分钟" },
-                ]}
-                onPick={(value) =>
-                  saveSetting("news.sina.cooldown_seconds", value, "新浪冷却时间")
-                }
-              />
-              <ClsNumberRow
-                label="新浪请求超时"
-                hint="单次请求的连接与读取总超时；超时后按重试策略处理"
-                value={Number(settingValue(snapshot, "news.sina.timeout_ms") ?? 8000)}
-                disabled={update.isPending}
-                options={[
-                  { value: 3000, label: "3 秒" },
-                  { value: 5000, label: "5 秒" },
-                  { value: 8000, label: "8 秒（推荐）" },
-                  { value: 15000, label: "15 秒" },
-                  { value: 30000, label: "30 秒" },
-                ]}
-                onPick={(value) =>
-                  saveSetting("news.sina.timeout_ms", value, "新浪请求超时")
-                }
-              />
-              <ClsTextRow
-                label="新浪 HTTP 代理"
-                hint="可选，如 http://127.0.0.1:7890；留空直连，保存后重启控制台生效"
-                value={String(settingValue(snapshot, "news.sina.proxy") ?? "")}
-                placeholder="留空直连"
-                disabled={update.isPending}
-                onSave={(value) => saveSetting("news.sina.proxy", value, "新浪代理地址")}
-              />
-            </div>
-          )}
-        </Panel>
+        <NewsRatePanel
+          config={CLS_RATE_CONFIG}
+          snapshot={snapshot}
+          disabled={update.isPending}
+          onSave={saveSetting}
+        />
+        <NewsRatePanel
+          config={SINA_RATE_CONFIG}
+          snapshot={snapshot}
+          disabled={update.isPending}
+          onSave={saveSetting}
+        />
         <Panel title="市场雷达" hint="情绪/板块/涨跌停池/人气榜/开盘啦/财联社风口/东财异动共用同一限流器，修改后需重启控制台生效">
           {!snapshot ? (
             <Skeleton className="h-24 w-full" />
