@@ -16,9 +16,15 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::api_decision::{evaluate_day, store_error, valid_date};
-use crate::briefs::{draft, BriefKind, BRIEF_DISCLAIMER, BRIEF_SOURCE};
+use crate::api_market::MarketCache;
+use crate::briefs::{
+    draft, draft_with_llm, BriefDraft, BriefKind, BRIEF_DISCLAIMER, BRIEF_EXTERNAL_DISCLAIMER,
+    BRIEF_SOURCE,
+};
 use crate::clock::{format_iso_utc, now_epoch, shanghai_date};
 use crate::decision::{PARAM_VERSION, RULE_VERSION};
+use crate::llm::{LlmConfig, LlmService, PROVIDER as EXTERNAL_PROVIDER};
+use crate::llm_context::{build_context, ContextPack, ContextRequest};
 use crate::server::{audit, require_actor, ApiError, ConsoleState};
 
 const DEFAULT_LIST_LIMIT: usize = 20;
@@ -42,11 +48,18 @@ struct CreateRequest {
     kind: Option<String>,
     #[serde(default)]
     date: Option<String>,
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    include_news: bool,
+    #[serde(default)]
+    include_market: bool,
 }
 
 pub(crate) struct BriefCreation {
     pub brief: DecisionBrief,
     pub created: bool,
+    pub fallback: bool,
 }
 
 fn brief_not_found(id: i64) -> ApiError {
@@ -58,24 +71,60 @@ fn brief_not_found(id: i64) -> ApiError {
     .with_hint("请从简报列表选择已有记录，或重新生成盘后/盘前简报")
 }
 
+fn configured_provider(store: &Store) -> &'static str {
+    match store
+        .get_setting("decision.brief.provider")
+        .ok()
+        .flatten()
+        .as_deref()
+        .map(str::trim)
+    {
+        Some(EXTERNAL_PROVIDER) | Some("llm") => EXTERNAL_PROVIDER,
+        _ => BRIEF_SOURCE,
+    }
+}
+
+fn parse_provider(raw: Option<&str>, store: &Store) -> Result<&'static str, ApiError> {
+    match raw.map(str::trim).filter(|value| !value.is_empty()) {
+        None => Ok(configured_provider(store)),
+        Some(BRIEF_SOURCE) => Ok(BRIEF_SOURCE),
+        Some(EXTERNAL_PROVIDER) | Some("llm") => Ok(EXTERNAL_PROVIDER),
+        Some(other) => Err(ApiError::bad_request(format!(
+            "简报 provider 必须为 local_deterministic 或 openai_compatible（收到 {other}）"
+        ))),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn persist_brief(
     store: &Store,
     kind: BriefKind,
     brief_date: &str,
     decision: &crate::decision::RuleDecision,
     now: &str,
+    provider: &str,
+    draft: &BriefDraft,
+    citations: &[String],
+    fallback: bool,
 ) -> Result<BriefCreation, ApiError> {
-    let draft = draft(kind, brief_date, decision);
+    let external = provider == EXTERNAL_PROVIDER;
     let inserted = NewDecisionBrief {
         kind: kind.as_str().to_owned(),
         brief_date: brief_date.to_owned(),
         decision_trade_date: decision.trade_date.clone(),
         rule_version: RULE_VERSION.to_owned(),
         param_version: PARAM_VERSION.to_owned(),
-        title: draft.title,
-        body: draft.body,
-        disclaimer: BRIEF_DISCLAIMER.to_owned(),
-        source: BRIEF_SOURCE.to_owned(),
+        title: draft.title.clone(),
+        body: draft.body.clone(),
+        disclaimer: if external {
+            BRIEF_EXTERNAL_DISCLAIMER.to_owned()
+        } else {
+            BRIEF_DISCLAIMER.to_owned()
+        },
+        source: provider.to_owned(),
+        provider: provider.to_owned(),
+        citations_json: serde_json::to_string(citations)
+            .map_err(|error| ApiError::internal(format!("简报引用序列化失败：{error}")))?,
         created_at: now.to_owned(),
     };
     let (id, created) = store
@@ -85,29 +134,81 @@ fn persist_brief(
         .get_decision_brief(id)
         .map_err(store_error)?
         .ok_or_else(|| ApiError::internal("简报写入后未找到"))?;
-    Ok(BriefCreation { brief, created })
+    Ok(BriefCreation {
+        brief,
+        created,
+        fallback,
+    })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn generate_on_demand(
     store: &Store,
+    service: &LlmService,
+    market_cache: &MarketCache,
     kind: BriefKind,
     target_date: Option<&str>,
     today: &str,
     now: &str,
+    provider: &str,
+    include_news: bool,
+    include_market: bool,
 ) -> Result<BriefCreation, ApiError> {
+    if provider != EXTERNAL_PROVIDER && (include_news || include_market) {
+        return Err(crate::llm::LlmError::ContextRequiresExternal.into_api_error());
+    }
     let evaluated = evaluate_day(store, target_date)?;
     let decision = evaluated.decision;
     let brief_date = match kind {
         BriefKind::PostClose => decision.trade_date.clone(),
         BriefKind::PreOpen => today.to_owned(),
     };
-    persist_brief(store, kind, &brief_date, &decision, now)
+    let (draft, citations) = if provider == EXTERNAL_PROVIDER {
+        let config = LlmConfig::from_store(store);
+        config.readiness().map_err(|error| error.into_api_error())?;
+        let context = build_context(
+            store,
+            market_cache,
+            &decision.trade_date,
+            &config,
+            &ContextRequest {
+                include_news,
+                include_market,
+            },
+        )
+        .map_err(|error| error.into_api_error())?;
+        draft_with_llm(
+            kind,
+            &brief_date,
+            &decision,
+            store,
+            &config,
+            service,
+            &context,
+        )
+        .map_err(|error| error.into_api_error())?
+    } else {
+        (draft(kind, &brief_date, &decision), Vec::new())
+    };
+    persist_brief(
+        store,
+        kind,
+        &brief_date,
+        &decision,
+        now,
+        provider,
+        &draft,
+        &citations,
+        false,
+    )
 }
 
 /// Scheduler entry: post-close only when today's fact is present; pre-open
-/// uses the latest available fact as the base trade date.
+/// uses the latest available fact as the base trade date. External provider
+/// failures always fall back to the local deterministic draft.
 pub(crate) fn generate_scheduled_brief(
     store: &Store,
+    service: &LlmService,
     kind: BriefKind,
     today: &str,
     now: &str,
@@ -118,8 +219,56 @@ pub(crate) fn generate_scheduled_brief(
         return Ok(None);
     }
     let brief_date = today;
+    let provider = configured_provider(store);
+    if provider == EXTERNAL_PROVIDER {
+        let config = LlmConfig::from_store(store);
+        if config.readiness().is_ok() {
+            if let Ok((draft, citations)) = draft_with_llm(
+                kind,
+                brief_date,
+                &decision,
+                store,
+                &config,
+                service,
+                &ContextPack::default(),
+            ) {
+                return Ok(Some(persist_brief(
+                    store,
+                    kind,
+                    brief_date,
+                    &decision,
+                    now,
+                    EXTERNAL_PROVIDER,
+                    &draft,
+                    &citations,
+                    false,
+                )?));
+            }
+        }
+        let draft = draft(kind, brief_date, &decision);
+        return Ok(Some(persist_brief(
+            store,
+            kind,
+            brief_date,
+            &decision,
+            now,
+            BRIEF_SOURCE,
+            &draft,
+            &[],
+            true,
+        )?));
+    }
+    let draft = draft(kind, brief_date, &decision);
     Ok(Some(persist_brief(
-        store, kind, brief_date, &decision, now,
+        store,
+        kind,
+        brief_date,
+        &decision,
+        now,
+        BRIEF_SOURCE,
+        &draft,
+        &[],
+        false,
     )?))
 }
 
@@ -147,13 +296,23 @@ fn list_payload(store: &Store, query: &ListQuery) -> Result<Value, ApiError> {
         .list_decision_briefs(kind.as_deref(), limit)
         .map_err(store_error)?;
     let total = rows.len();
+    let any_external = rows.iter().any(|brief| brief.provider != BRIEF_SOURCE);
+    let any_local = rows.iter().any(|brief| brief.provider == BRIEF_SOURCE);
+    let provider = if any_external && any_local {
+        "mixed"
+    } else if any_external {
+        EXTERNAL_PROVIDER
+    } else {
+        BRIEF_SOURCE
+    };
     Ok(json!({
         "items": rows,
         "total": total,
         "limit": limit,
         "kind": kind,
-        "source": BRIEF_SOURCE,
-        "external_model": false,
+        "source": provider,
+        "provider": provider,
+        "external_model": any_external,
     }))
 }
 
@@ -206,8 +365,27 @@ async fn create(
     let today = shanghai_date(now);
     let now_iso = format_iso_utc(now);
     let store = state.store_handle();
+    let service = state.llm().clone();
+    let call_state = Arc::clone(&state);
+    let provider = match parse_provider(request.provider.as_deref(), &store) {
+        Ok(provider) => provider,
+        Err(error) => return error.into_response(),
+    };
+    let include_news = request.include_news;
+    let include_market = request.include_market;
     match tokio::task::spawn_blocking(move || {
-        generate_on_demand(&store, kind, date.as_deref(), &today, &now_iso)
+        generate_on_demand(
+            &store,
+            &service,
+            call_state.market_cache(),
+            kind,
+            date.as_deref(),
+            &today,
+            &now_iso,
+            provider,
+            include_news,
+            include_market,
+        )
     })
     .await
     {
@@ -225,6 +403,8 @@ async fn create(
                         "kind": creation.brief.kind,
                         "brief_date": creation.brief.brief_date,
                         "decision_trade_date": creation.brief.decision_trade_date,
+                        "provider": creation.brief.provider,
+                        "fallback": creation.fallback,
                         "trigger": "manual",
                     }),
                     None,
@@ -233,6 +413,7 @@ async fn create(
             let payload = json!({
                 "brief": creation.brief,
                 "reused": !creation.created,
+                "fallback": creation.fallback,
             });
             let status = if creation.created {
                 StatusCode::CREATED
@@ -382,6 +563,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn scheduled_external_brief_falls_back_to_local_when_not_configured() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store.upsert_market_daily_fact(&fact("2026-04-02")).unwrap();
+        store
+            .set_setting("decision.brief.provider", "openai_compatible")
+            .unwrap();
+        let service = crate::llm::LlmService::new();
+        let creation = generate_scheduled_brief(
+            &store,
+            &service,
+            BriefKind::PostClose,
+            "2026-04-02",
+            "2026-04-02T08:00:00.000Z",
+        )
+        .unwrap()
+        .unwrap();
+        assert!(creation.created);
+        assert!(creation.fallback);
+        assert_eq!(creation.brief.provider, BRIEF_SOURCE);
+        assert_eq!(creation.brief.source, BRIEF_SOURCE);
+        assert!(creation.brief.citations.is_empty());
+    }
+
+    #[tokio::test]
     async fn brief_errors_and_validation_are_explicit() {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let state = crate::server::test_console_state(store.clone());
@@ -409,6 +614,15 @@ mod tests {
             request_json(state.clone(), "GET", "/api/decision/briefs?kind=bad", None).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         store.upsert_market_daily_fact(&fact("2026-04-02")).unwrap();
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/briefs",
+            Some(json!({"kind": "post_close", "date": "2026-04-02", "include_news": true})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "llm_context_requires_external");
         let (status, body) = request_json(
             state,
             "POST",

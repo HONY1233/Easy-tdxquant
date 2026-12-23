@@ -383,6 +383,79 @@ impl F10Client {
         self.http_bytes(url, Some(body), options)
     }
 
+    /// Opt-in POST transport to an absolute HTTP(S) URL using this client's
+    /// bounded TLS/DNS/proxy/timeout stack. The URL must have no credentials,
+    /// query or fragment; callers configure request headers on the client.
+    #[cfg(feature = "market")]
+    pub fn post_http(
+        &self,
+        url: &str,
+        body: Vec<u8>,
+        options: &OperationOptions,
+    ) -> Result<Vec<u8>> {
+        let parsed = super::config::checked_url(url)?;
+        self.http_bytes(parsed, Some(body), options)
+    }
+
+    /// Opt-in streaming POST transport to an absolute HTTP(S) URL. The
+    /// callback receives decoded HTTP plaintext chunks as they arrive and
+    /// returns `false` to cancel. Keeps the same bounded TLS/DNS/proxy,
+    /// deadline, cancellation and concurrency policy as [`Self::post_http`].
+    #[cfg(feature = "market")]
+    pub fn post_http_stream<F>(
+        &self,
+        url: &str,
+        body: Vec<u8>,
+        options: &OperationOptions,
+        on_chunk: F,
+    ) -> Result<()>
+    where
+        F: FnMut(&[u8]) -> bool + Send + 'static,
+    {
+        let parsed = super::config::checked_url(url)?;
+        self.http_stream(parsed, body, options, Box::new(on_chunk))
+    }
+
+    #[cfg(feature = "market")]
+    fn http_stream(
+        &self,
+        url: Url,
+        body: Vec<u8>,
+        options: &OperationOptions,
+        on_chunk: super::worker::ChunkCallback,
+    ) -> Result<()> {
+        use crate::operation::ChildPurpose;
+        let context = self.context(Instant::now(), "http.stream", options)?;
+        let result = (|| {
+            context.check_boundary(crate::TimeoutPhase::Send)?;
+            let slot = self.inner.gate.acquire(&context)?;
+            let authorization = context
+                .begin_child(ChildPurpose::Required, None)?
+                .into_transport_authorization();
+            let reply = super::worker::Job::execute(
+                self.inner.config.clone(),
+                super::worker::Work::PostStream {
+                    url,
+                    body: bytes::Bytes::from(body),
+                    on_chunk,
+                },
+                authorization,
+                &context,
+                slot,
+            )?;
+            context.check_boundary(crate::TimeoutPhase::Decode)?;
+            self.record_endpoint(reply.url)?;
+            Ok(())
+        })();
+        result.map_err(|error| {
+            context
+                .annotate(error, crate::TimeoutPhase::Response, None)
+                .with_context("domain", "http")
+        })?;
+        context.finish()?;
+        Ok(())
+    }
+
     fn http_bytes(
         &self,
         url: Url,

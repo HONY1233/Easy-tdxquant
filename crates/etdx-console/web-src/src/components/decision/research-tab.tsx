@@ -4,13 +4,24 @@ import { Badge, Skeleton } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  streamResearch,
+  useCompareResearch,
   useCreateResearch,
   useResearchDetail,
   useResearchList,
 } from "@/api/decision";
-import type { ResearchClaimItem, ResearchDetail, ResearchRun } from "@/api/decision";
+import type {
+  ResearchClaimItem,
+  ResearchCompareResponse,
+  ResearchCompareSide,
+  ResearchDetail,
+  ResearchRoleEvent,
+  ResearchRun,
+  ResearchStreamMeta,
+} from "@/api/decision";
 import { shortDigest } from "@/lib/decision";
 import { BriefsPanel } from "@/components/decision/briefs-panel";
+import { AiProviderBar } from "@/components/decision/ai-provider-bar";
 import { formatDateTime } from "@/lib/format";
 
 function claimTypeLabel(value: string): string {
@@ -61,6 +72,10 @@ function citationLabel(raw: string): string {
   if (raw.startsWith("field:")) return `字段 ${raw.slice(6)}`;
   if (raw.startsWith("gate:")) return `硬门 ${raw.slice(5)}`;
   if (raw.startsWith("skipped:")) return `跳过 ${raw.slice(8)}`;
+  if (raw.startsWith("news:")) return `新闻 #${raw.slice(5)}`;
+  if (raw.startsWith("market:")) return `市场 ${raw.slice(7)}`;
+  if (raw.startsWith("research:")) return `研判 #${raw.slice(9)}`;
+  if (raw.startsWith("regime:")) return `情境 ${raw.slice(7)}`;
   if (raw === "manual:red_lines") return "人工红线（未编码）";
   return raw;
 }
@@ -93,6 +108,7 @@ function ClaimItem({ claim }: { claim: ResearchClaimItem }) {
 
 function ResearchDetailView({ detail }: { detail: ResearchDetail }) {
   const { run, report } = detail;
+  const externalModel = detail.policy.external_model;
   return (
     <Panel
       title="研判稿"
@@ -106,7 +122,9 @@ function ResearchDetailView({ detail }: { detail: ResearchDetail }) {
     >
       <div className="space-y-3">
         <div className="rounded-[3px] border border-primary-dim bg-primary/5 px-3 py-2 text-[11.5px] leading-relaxed text-primary">
-          本地离线解释稿：未调用外部模型；只解释规则结果与证据缺口，不改规则/参数/门控/事实，不构成投资建议，不下单。
+          {externalModel
+            ? "外部模型解释稿：仅基于本地规则上下文生成，输出已通过引用与政策校验；不改规则/参数/门控/事实，不构成投资建议，不下单。"
+            : "本地离线解释稿：未调用外部模型；只解释规则结果与证据缺口，不改规则/参数/门控/事实，不构成投资建议，不下单。"}
         </div>
 
         {report ? (
@@ -240,6 +258,189 @@ function RunRow({
   );
 }
 
+function CompareSide({
+  label,
+  side,
+}: {
+  label: string;
+  side: ResearchCompareSide;
+}) {
+  return (
+    <div className="rounded-[3px] border border-line-soft bg-raised/20 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[12px] font-semibold text-fg">{label}</span>
+        <Badge tone={side.provider === "local_explainer" ? "run" : "warn"}>
+          {side.provider}
+        </Badge>
+        <span className="ml-auto font-mono text-[10.5px] text-faint">
+          通过 {side.claim_counts.supported}/{side.claim_counts.total}
+        </span>
+      </div>
+      <p className="mt-1 text-[12px] font-medium text-fg">{side.title}</p>
+      <p className="mt-0.5 text-[11.5px] leading-relaxed text-muted">{side.summary}</p>
+      <div className="mt-2 flex flex-wrap gap-1">
+        {side.citations.map((citation) => (
+          <span
+            key={citation}
+            title={citation}
+            className="inline-flex rounded-[2px] border border-line-soft px-1.5 font-mono text-[10.5px] text-muted"
+          >
+            {citationLabel(citation)}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CompareResult({ result }: { result: ResearchCompareResponse }) {
+  return (
+    <Panel
+      title="本地 / 外部模型对比"
+      hint={`${result.trade_date} · ${result.mode} · 不落库`}
+      actions={<Badge tone="warn">临时对比</Badge>}
+    >
+      <div className="space-y-3">
+        <div className="rounded-[3px] border border-primary-dim bg-primary/5 px-3 py-2 text-[11.5px] leading-relaxed text-primary">
+          {result.policy.boundary}
+        </div>
+        <div className="grid gap-3 lg:grid-cols-2">
+          <CompareSide label="本地确定性" side={result.local} />
+          <CompareSide label="外部模型" side={result.external} />
+        </div>
+        <dl className="grid gap-x-6 gap-y-1 text-[11.5px] sm:grid-cols-2">
+          <div className="flex items-baseline justify-between gap-3 border-b border-line-soft/60 py-1">
+            <dt className="text-faint">共同引用</dt>
+            <dd className="font-mono text-fg">{result.diff.shared_citations.length}</dd>
+          </div>
+          <div className="flex items-baseline justify-between gap-3 border-b border-line-soft/60 py-1">
+            <dt className="text-faint">仅本地引用</dt>
+            <dd className="font-mono text-fg">{result.diff.local_only_citations.length}</dd>
+          </div>
+          <div className="flex items-baseline justify-between gap-3 border-b border-line-soft/60 py-1">
+            <dt className="text-faint">仅外部引用</dt>
+            <dd className="font-mono text-fg">{result.diff.external_only_citations.length}</dd>
+          </div>
+          <div className="flex items-baseline justify-between gap-3 border-b border-line-soft/60 py-1">
+            <dt className="text-faint">外部被剔除声明</dt>
+            <dd className="font-mono text-fg">{result.diff.external_rejected}</dd>
+          </div>
+          <div className="flex items-baseline justify-between gap-3 border-b border-line-soft/60 py-1">
+            <dt className="text-faint">上下文</dt>
+            <dd className="font-mono text-fg">
+              新闻 {result.context.news_items} / 市场 {result.context.market_items} /{" "}
+              {result.context.chars} 字符
+            </dd>
+          </div>
+        </dl>
+        <p className="text-[10.5px] leading-relaxed text-faint">{result.disclaimer}</p>
+      </div>
+    </Panel>
+  );
+}
+
+function roleLabel(role: string): string {
+  switch (role) {
+    case "fundamentals":
+      return "市场基本面分析员";
+    case "sentiment":
+      return "新闻/舆情分析员";
+    case "bull":
+      return "多方研究员";
+    case "bear":
+      return "反方/风险研究员";
+    case "risk_safe":
+      return "保守风险评审员";
+    case "risk_risky":
+      return "进取风险评审员";
+    case "manager":
+      return "研判经理";
+    default:
+      return role;
+  }
+}
+
+function StreamPreview({
+  streaming,
+  meta,
+  roles,
+  preview,
+  draft,
+  error,
+}: {
+  streaming: boolean;
+  meta: ResearchStreamMeta | null;
+  roles: ResearchRoleEvent[];
+  preview: string;
+  draft: ResearchCompareSide | null;
+  error: unknown;
+}) {
+  return (
+    <Panel
+      title="外部模型流式预览"
+      hint="不落库；实时 delta 为未校验草稿，最终稿由服务端校验后替换"
+      actions={
+        <Badge tone={draft ? "warn" : streaming ? "run" : "err"}>
+          {draft ? "已校验预览" : streaming ? "生成中" : "失败"}
+        </Badge>
+      }
+    >
+      <div className="space-y-3">
+        <div className="rounded-[3px] border border-primary-dim bg-primary/5 px-3 py-2 text-[11.5px] leading-relaxed text-primary">
+          delta 事件仅用于显示模型生成进度，属于未校验的原始草稿，不写库、不改变规则或门控；成功后仅用通过引用与政策校验的最终稿替换下方预览。
+        </div>
+        {meta && (
+          <p className="font-mono text-[10.5px] text-faint">
+            {meta.trade_date} · {meta.mode} · {meta.model} · {meta.provider} · prompt {meta.prompt_version}
+          </p>
+        )}
+        {roles.length > 0 && (
+          <ul className="space-y-1" aria-label="多角色进度">
+            {roles.map((role, index) => (
+              <li
+                key={`${role.role}-${role.phase}-${index}`}
+                className="flex flex-wrap items-center gap-2 text-[11px] text-muted"
+              >
+                <span className="text-fg">{roleLabel(role.role)}</span>
+                {role.phase === "started" ? (
+                  <Badge tone="run">开始</Badge>
+                ) : (
+                  <>
+                    <Badge tone={(role.rejected ?? 0) > 0 ? "warn" : "ok"}>
+                      通过 {role.supported ?? 0}
+                    </Badge>
+                    {(role.rejected ?? 0) > 0 && <span>剔除 {role.rejected}</span>}
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {streaming && (
+          <pre
+            aria-label="未校验流式草稿"
+            className="max-h-64 overflow-auto rounded-[3px] border border-line-soft bg-raised/25 px-3 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted"
+          >
+            {preview || "等待模型输出…"}
+          </pre>
+        )}
+        {draft && (
+          <>
+            <CompareSide label="最终已校验草稿" side={draft} />
+            <details className="rounded-[3px] border border-line-soft px-3 py-2">
+              <summary className="cursor-pointer text-[11.5px] text-muted">查看最终正文</summary>
+              <pre className="mt-2 font-sans text-[12px] leading-relaxed whitespace-pre-wrap text-muted">
+                {draft.body}
+              </pre>
+            </details>
+          </>
+        )}
+        {error ? <ErrorLine error={error} /> : null}
+      </div>
+    </Panel>
+  );
+}
+
 export function ResearchTab({
   date,
   onDateChange,
@@ -249,15 +450,30 @@ export function ResearchTab({
 }) {
   const list = useResearchList(date || undefined, 20);
   const create = useCreateResearch();
+  const compare = useCompareResearch();
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [useExternalModel, setUseExternalModel] = useState(false);
+  const [mode, setMode] = useState<"explain" | "digest" | "team">("explain");
+  const [includeNews, setIncludeNews] = useState(false);
+  const [includeMarket, setIncludeMarket] = useState(false);
+  const [streaming, setStreaming] = useState(false);
+  const [streamMeta, setStreamMeta] = useState<ResearchStreamMeta | null>(null);
+  const [streamRoles, setStreamRoles] = useState<ResearchRoleEvent[]>([]);
+  const [streamPreview, setStreamPreview] = useState("");
+  const [streamDraft, setStreamDraft] = useState<ResearchCompareSide | null>(null);
+  const [streamError, setStreamError] = useState<unknown>(null);
   const activeId = selectedId ?? list.data?.items[0]?.run.id ?? null;
   const detail = useResearchDetail(activeId);
+  const externalActive = useExternalModel || mode === "team";
 
   const generate = () => {
     create.mutate(
       {
         trade_date: date || undefined,
-        provider: "local_explainer",
+        provider: externalActive ? "openai_compatible" : "local_explainer",
+        ...(mode !== "explain" ? { mode } : {}),
+        ...(externalActive && includeNews ? { include_news: true } : {}),
+        ...(externalActive && includeMarket ? { include_market: true } : {}),
       },
       {
         onSuccess: (result) => {
@@ -265,6 +481,51 @@ export function ResearchTab({
         },
       },
     );
+  };
+
+  const runCompare = () => {
+    compare.mutate({
+      trade_date: date || undefined,
+      ...(mode !== "explain" ? { mode } : {}),
+      ...(includeNews ? { include_news: true } : {}),
+      ...(includeMarket ? { include_market: true } : {}),
+    });
+  };
+
+  const runStream = () => {
+    setStreaming(true);
+    setStreamError(null);
+    setStreamMeta(null);
+    setStreamRoles([]);
+    setStreamPreview("");
+    setStreamDraft(null);
+    void streamResearch(
+      {
+        trade_date: date || undefined,
+        ...(mode !== "explain" ? { mode } : {}),
+        ...(includeNews ? { include_news: true } : {}),
+        ...(includeMarket ? { include_market: true } : {}),
+      },
+      {
+        onMeta: (meta) => setStreamMeta(meta),
+        onRole: (role) =>
+          setStreamRoles((current) => {
+            const index = current.findIndex((item) => item.role === role.role);
+            if (index < 0) return [...current, role];
+            const next = [...current];
+            next[index] = role;
+            return next;
+          }),
+        onDelta: (_delta, full) => setStreamPreview(full),
+        onDone: (done) => {
+          setStreamDraft(done.draft);
+          setStreaming(false);
+        },
+      },
+    ).catch((error) => {
+      setStreamError(error);
+      setStreaming(false);
+    });
   };
 
   return (
@@ -280,6 +541,11 @@ export function ResearchTab({
             value={date}
             onChange={(event) => {
               setSelectedId(null);
+              setStreamMeta(null);
+              setStreamRoles([]);
+              setStreamPreview("");
+              setStreamDraft(null);
+              setStreamError(null);
               onDateChange(event.target.value);
             }}
             className="w-[150px] font-mono"
@@ -299,8 +565,79 @@ export function ResearchTab({
         <Button size="sm" onClick={generate} disabled={create.isPending || list.isLoading}>
           {create.isPending ? "生成中…" : "生成研判稿"}
         </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={runCompare}
+          disabled={compare.isPending}
+        >
+          {compare.isPending ? "对比中…" : "对比本地/外部"}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={runStream}
+          disabled={streaming || !externalActive}
+          title={
+            externalActive
+              ? mode === "team"
+                ? "流式预览多角色研判（仅经理稿增量，不落库）"
+                : "流式预览外部模型（不落库）"
+              : "需先勾选使用外部模型"
+          }
+        >
+          {streaming ? "流式生成中…" : "流式预览"}
+        </Button>
+        <label className="flex items-center gap-1.5 text-[11px] text-muted">
+          <input
+            type="checkbox"
+            checked={useExternalModel}
+            onChange={(event) => setUseExternalModel(event.target.checked)}
+            disabled={create.isPending}
+          />
+          使用外部模型
+        </label>
+        <select
+          aria-label="研判模式"
+          className="h-7 rounded-[3px] border border-line-soft bg-raised px-2 text-[11.5px] text-fg"
+          value={mode}
+          disabled={create.isPending}
+          onChange={(event) => {
+            const next =
+              event.target.value === "team"
+                ? "team"
+                : event.target.value === "digest"
+                  ? "digest"
+                  : "explain";
+            setMode(next);
+            if (next === "team") setUseExternalModel(true);
+          }}
+        >
+          <option value="explain">解释模式</option>
+          <option value="digest">摘要模式</option>
+          <option value="team">多角色研判（外部模型）</option>
+        </select>
+        <label className="flex items-center gap-1.5 text-[11px] text-muted">
+          <input
+            type="checkbox"
+            checked={includeNews}
+            onChange={(event) => setIncludeNews(event.target.checked)}
+            disabled={create.isPending || !externalActive}
+          />
+          附本地新闻
+        </label>
+        <label className="flex items-center gap-1.5 text-[11px] text-muted">
+          <input
+            type="checkbox"
+            checked={includeMarket}
+            onChange={(event) => setIncludeMarket(event.target.checked)}
+            disabled={create.isPending || !externalActive}
+          />
+          附市场缓存
+        </label>
+        <AiProviderBar className="w-full" />
         <p className="ml-auto text-[11px] leading-relaxed text-faint">
-          P1 Phase A：append-only 本地离线解释稿，未接外部模型；不写事实/规则/门控，不下单。
+          append-only 研判稿：默认本地离线；勾选外部模型后仅在「设置 → LLM 增强」启用并配置完成时调用 OpenAI 兼容接口，输出仍需通过引用/政策校验。新闻/市场缓存只读本地已有数据，不触发新的上游请求。
           <br />
           {date ? `当前对象 ${date}` : "未指定时取最新交易日"}
         </p>
@@ -311,6 +648,25 @@ export function ResearchTab({
           <ErrorLine error={create.error} />
         </Panel>
       )}
+
+      {compare.isError && (
+        <Panel title="本地/外部对比失败">
+          <ErrorLine error={compare.error} />
+        </Panel>
+      )}
+
+      {(streaming || streamMeta || streamDraft || Boolean(streamError)) && (
+        <StreamPreview
+          streaming={streaming}
+          meta={streamMeta}
+          roles={streamRoles}
+          preview={streamPreview}
+          draft={streamDraft}
+          error={streamError}
+        />
+      )}
+
+      {compare.data && <CompareResult result={compare.data} />}
 
       {list.isError && (
         <Panel title="研判列表加载失败">
@@ -334,7 +690,7 @@ export function ResearchTab({
           ) : list.data && list.data.items.length === 0 ? (
             <EmptyState
               title="尚无研判稿"
-              hint="点击「生成研判稿」，只基于当前规则输出生成结构化解释稿；不会调用外部模型。"
+              hint="点击「生成研判稿」，只基于当前规则输出生成结构化解释稿；默认不会调用外部模型。"
             />
           ) : list.data ? (
             <ul className="space-y-1.5">

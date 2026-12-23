@@ -22,13 +22,14 @@ pub use model::{
     AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, Classification, ClassifyRule,
     ClassifyTarget, CollectionMode, CollectionTask, CoverageBar, DatasetExpectation, DatasetState,
     DecisionBrief, DecisionReplay, F10Row, FinancialArchiveRow, FinancialReportRow,
-    FinancialSnapshotRow, KlineRow, KlineVersion, MarketDailyFact, McpCallRow, McpToolState,
-    MinuteRow, NewDecisionBrief, NewDecisionReplay, NewHighLeaderDailyFact, NewPaperPosition,
-    NewResearchBundle, NewResearchClaim, NewResearchReport, NewResearchRun, NewResearchStep,
-    NewResearchToolCall, NewTask, NewsArticle, NewsArticleInput, NewsBody, NewsChannel,
-    NewsMediaCacheEntry, PaperPosition, PaperPositionUpdate, PayloadRow, QuoteSnapshotRow,
-    ResearchClaim, ResearchReport, ResearchRun, ResearchStep, ResearchToolCall, RunStart,
-    RunStatus, RunSummary, StockLimitDailyFact, SymbolDataset, ThemeDailyFact, TickRow,
+    FinancialSnapshotRow, KlineRow, KlineVersion, LlmCallLog, LlmUsage, MarketDailyFact,
+    McpCallRow, McpToolState, MinuteRow, NewDecisionBrief, NewDecisionReplay,
+    NewHighLeaderDailyFact, NewLlmCallLog, NewPaperPosition, NewResearchBundle, NewResearchClaim,
+    NewResearchReport, NewResearchRun, NewResearchStep, NewResearchToolCall, NewTask, NewsArticle,
+    NewsArticleInput, NewsBody, NewsChannel, NewsMediaCacheEntry, PaperPosition,
+    PaperPositionUpdate, PayloadRow, QuoteSnapshotRow, ResearchClaim, ResearchReport, ResearchRun,
+    ResearchStep, ResearchToolCall, RunStart, RunStatus, RunSummary, StockLimitDailyFact,
+    SymbolDataset, ThemeDailyFact, TickRow,
 };
 pub use store::{Result, Store};
 
@@ -1847,6 +1848,8 @@ mod tests {
             body: "只复述规则输出".to_owned(),
             disclaimer: "不构成投资建议".to_owned(),
             source: "local_deterministic".to_owned(),
+            provider: "local_deterministic".to_owned(),
+            citations_json: "[]".to_owned(),
             created_at: "2026-04-02T16:00:00.000Z".to_owned(),
         };
         let (first, created) = store.insert_decision_brief(&brief)?;
@@ -1854,6 +1857,19 @@ mod tests {
         let (again, created_again) = store.insert_decision_brief(&brief)?;
         assert_eq!(again, first);
         assert!(!created_again);
+        let external = NewDecisionBrief {
+            provider: "openai_compatible".to_owned(),
+            source: "openai_compatible".to_owned(),
+            citations_json: "[\"rule:R-E-01\"]".to_owned(),
+            ..brief.clone()
+        };
+        let (external_id, external_created) = store.insert_decision_brief(&external)?;
+        assert!(external_created && external_id > first);
+        let loaded = store
+            .get_decision_brief(external_id)?
+            .ok_or_else(|| StoreError::Invalid("external brief missing".to_owned()))?;
+        assert_eq!(loaded.provider, "openai_compatible");
+        assert_eq!(loaded.citations, vec!["rule:R-E-01".to_owned()]);
         let pre_open = NewDecisionBrief {
             kind: "pre_open".to_owned(),
             brief_date: "2026-04-03".to_owned(),
@@ -1869,12 +1885,89 @@ mod tests {
             .ok_or_else(|| StoreError::Invalid("brief missing".to_owned()))?;
         assert_eq!(row.kind, "post_close");
         let all = store.list_decision_briefs(None, 10)?;
-        assert_eq!(all.len(), 2);
+        assert_eq!(all.len(), 3);
         assert_eq!(all[0].id, second);
         let post = store.list_decision_briefs(Some("post_close"), 10)?;
-        assert_eq!(post.len(), 1);
+        assert_eq!(post.len(), 2);
         assert!(store.list_decision_briefs(Some("unknown"), 10)?.is_empty());
         assert!(store.get_decision_brief(99_999)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn upgrading_v24_briefs_adds_provider_and_citations_without_data_loss() -> Result<()> {
+        use rusqlite::Connection;
+
+        let path = temp_path("migrate-v25.db");
+        {
+            let store = Store::open(&path)?;
+            assert_eq!(store.schema_version()?, crate::schema::SCHEMA_VERSION);
+        }
+        {
+            let conn = Connection::open(&path)?;
+            conn.execute_batch(
+                "DROP TABLE decision_briefs;
+                 CREATE TABLE decision_briefs (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     kind TEXT NOT NULL CHECK (kind IN ('post_close', 'pre_open')),
+                     brief_date TEXT NOT NULL,
+                     decision_trade_date TEXT NOT NULL,
+                     rule_version TEXT NOT NULL,
+                     param_version TEXT NOT NULL,
+                     title TEXT NOT NULL,
+                     body TEXT NOT NULL,
+                     disclaimer TEXT NOT NULL,
+                     source TEXT NOT NULL,
+                     created_at TEXT NOT NULL,
+                     UNIQUE(kind, brief_date, decision_trade_date, rule_version, param_version)
+                 );
+                 INSERT INTO decision_briefs
+                     (kind, brief_date, decision_trade_date, rule_version, param_version,
+                      title, body, disclaimer, source, created_at)
+                 VALUES ('post_close', '2026-04-02', '2026-04-02', 'r1', 'p1',
+                         'old title', 'old body', 'old disclaimer', 'local_deterministic',
+                         '2026-04-02T08:00:00.000Z');
+                 PRAGMA user_version = 24;",
+            )?;
+        }
+        let upgraded = Store::open(&path)?;
+        assert_eq!(upgraded.schema_version()?, crate::schema::SCHEMA_VERSION);
+        let rows = upgraded.list_decision_briefs(None, 10)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title, "old title");
+        assert_eq!(rows[0].provider, "local_deterministic");
+        assert!(rows[0].citations.is_empty());
+        drop(upgraded);
+        remove_database(&path);
+        Ok(())
+    }
+
+    #[test]
+    fn llm_call_log_tracks_usage_without_prompt_or_key_columns() -> Result<()> {
+        let store = store();
+        let entry = NewLlmCallLog {
+            task: "research.explain".to_owned(),
+            provider: "openai_compatible".to_owned(),
+            model: "mock-model".to_owned(),
+            prompt_version: "v1".to_owned(),
+            status: "ok".to_owned(),
+            error_code: None,
+            prompt_tokens: 100,
+            completion_tokens: 50,
+            total_tokens: 150,
+            duration_ms: 25,
+            created_at: "2026-04-02T07:00:00.000Z".to_owned(),
+        };
+        store.insert_llm_call_log(&entry)?;
+        let usage = store.llm_usage_since("2026-04-02T00:00:00.000Z")?;
+        assert_eq!(usage.calls, 1);
+        assert_eq!(usage.prompt_tokens, 100);
+        assert_eq!(usage.completion_tokens, 50);
+        assert_eq!(usage.total_tokens, 150);
+        assert_eq!(store.llm_usage_since("2026-04-03T00:00:00.000Z")?.calls, 0);
+        let logs = store.list_llm_call_logs(10)?;
+        assert_eq!(logs.len(), 1);
+        assert_eq!(logs[0].task, "research.explain");
         Ok(())
     }
 

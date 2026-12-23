@@ -89,6 +89,14 @@ impl MarketCache {
         }
     }
 
+    /// Reads a fresh cached value without touching hit/miss counters. Used by
+    /// optional LLM context assembly so it never triggers extra upstream calls.
+    pub fn peek(&self, key: &str) -> Option<Value> {
+        let state = self.state.lock().ok()?;
+        let entry = state.entries.get(key)?;
+        (Instant::now() < entry.expires_at).then(|| entry.value.clone())
+    }
+
     #[cfg(test)]
     fn get(&self, key: &str, ttl: Duration) -> Option<Value> {
         let state = self.state.lock().ok()?;
@@ -98,7 +106,7 @@ impl MarketCache {
             .then(|| entry.value.clone())
     }
 
-    fn put(&self, key: String, ttl: Duration, value: Value) {
+    pub(crate) fn put(&self, key: String, ttl: Duration, value: Value) {
         if let Ok(mut state) = self.state.lock() {
             let now = Instant::now();
             Self::prune_locked(&mut state, now);

@@ -244,6 +244,8 @@ pub struct ConsoleState {
     news_media_lock: tokio::sync::Mutex<()>,
     /// Short-lived cache for public market-radar API responses.
     market_cache: crate::api_market::MarketCache,
+    /// Shared runtime for optional external model calls (pacing, budget, log).
+    llm: crate::llm::LlmService,
 }
 
 /// Table counters are full scans; the console polls the overview every 15 s.
@@ -333,6 +335,7 @@ impl ConsoleState {
             news_cls,
             news_media_lock: tokio::sync::Mutex::new(()),
             market_cache: crate::api_market::MarketCache::new(),
+            llm: crate::llm::LlmService::new(),
         }
     }
 
@@ -469,6 +472,10 @@ impl ConsoleState {
 
     pub(crate) fn market_cache(&self) -> &crate::api_market::MarketCache {
         &self.market_cache
+    }
+
+    pub(crate) fn llm(&self) -> &crate::llm::LlmService {
+        &self.llm
     }
 
     /// Live-quote router, or `None` when no sockets were reserved for it.
@@ -2551,6 +2558,14 @@ impl ApiError {
 
     pub(crate) fn message(&self) -> &str {
         &self.message
+    }
+
+    pub(crate) fn payload(&self) -> Value {
+        let mut error = json!({ "code": self.code, "message": self.message });
+        if let (Some(hint), Some(map)) = (&self.hint, error.as_object_mut()) {
+            map.insert("hint".to_owned(), Value::String(hint.clone()));
+        }
+        json!({ "error": error, "status": self.status.as_u16() })
     }
 
     #[cfg(test)]

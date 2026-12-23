@@ -27,7 +27,10 @@ export function useUpdateSettings() {
   return useMutation({
     mutationFn: (items: Record<string, unknown>) =>
       put<{ applied: string[]; restart_required: string[] }>("/api/settings", { items }),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ["settings"] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["settings"] });
+      void client.invalidateQueries({ queryKey: ["decision", "llm", "status"] });
+    },
   });
 }
 

@@ -14,6 +14,8 @@ use crate::operation::OperationContext;
 use crate::session::OwnerTaskGroup;
 use crate::{Error, ErrorKind, Result, TimeoutPhase};
 
+pub(crate) type ChunkCallback = Box<dyn FnMut(&[u8]) -> bool + Send>;
+
 pub(crate) enum Work {
     Connect(Url),
     Get {
@@ -26,6 +28,11 @@ pub(crate) enum Work {
         body: Bytes,
         retain_payload: bool,
         retain_wire: bool,
+    },
+    PostStream {
+        url: Url,
+        body: Bytes,
+        on_chunk: ChunkCallback,
     },
 }
 struct State {
@@ -123,6 +130,21 @@ impl Job {
                                     &control,
                                     retain_payload,
                                     retain_wire,
+                                )
+                                .await
+                            }
+                            Work::PostStream {
+                                url,
+                                body,
+                                mut on_chunk,
+                            } => {
+                                super::http::post_stream(
+                                    &config,
+                                    url,
+                                    body,
+                                    authorization,
+                                    &control,
+                                    &mut on_chunk,
                                 )
                                 .await
                             }

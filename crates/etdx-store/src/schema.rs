@@ -1,6 +1,6 @@
 //! Forward-only SQLite schema for the local console.
 
-pub const SCHEMA_VERSION: i64 = 23;
+pub const SCHEMA_VERSION: i64 = 25;
 
 pub const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -1241,4 +1241,57 @@ CREATE TABLE IF NOT EXISTS news_media_cache (
 );
 CREATE INDEX IF NOT EXISTS idx_news_media_cache_fetched_at
     ON news_media_cache(fetched_at);
+"#;
+
+/// v24: metadata-only log of optional external model calls. Prompts, API keys
+/// and response text are never stored; only task, model, prompt version,
+/// outcome, token counts, latency and error code are kept for daily budgets.
+pub const MIGRATION_24: &str = r#"
+CREATE TABLE IF NOT EXISTS llm_call_log (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    task              TEXT NOT NULL,
+    provider          TEXT NOT NULL,
+    model             TEXT NOT NULL,
+    prompt_version    TEXT NOT NULL,
+    status            TEXT NOT NULL CHECK (status IN ('ok', 'error')),
+    error_code        TEXT,
+    prompt_tokens     INTEGER NOT NULL DEFAULT 0 CHECK (prompt_tokens >= 0),
+    completion_tokens INTEGER NOT NULL DEFAULT 0 CHECK (completion_tokens >= 0),
+    total_tokens      INTEGER NOT NULL DEFAULT 0 CHECK (total_tokens >= 0),
+    duration_ms       INTEGER NOT NULL DEFAULT 0 CHECK (duration_ms >= 0),
+    created_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_llm_call_log_created
+    ON llm_call_log(created_at DESC, id DESC);
+"#;
+
+/// v25: allow local and external briefs to coexist by adding provider and
+/// validated citations to `decision_briefs` and widening the dedupe key.
+pub const MIGRATION_25: &str = r#"
+CREATE TABLE decision_briefs_new (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind                TEXT NOT NULL CHECK (kind IN ('post_close', 'pre_open')),
+    brief_date          TEXT NOT NULL,
+    decision_trade_date TEXT NOT NULL,
+    rule_version        TEXT NOT NULL,
+    param_version       TEXT NOT NULL,
+    title               TEXT NOT NULL,
+    body                TEXT NOT NULL,
+    disclaimer          TEXT NOT NULL,
+    source              TEXT NOT NULL,
+    provider            TEXT NOT NULL DEFAULT 'local_deterministic',
+    citations_json      TEXT NOT NULL DEFAULT '[]',
+    created_at          TEXT NOT NULL,
+    UNIQUE(kind, brief_date, decision_trade_date, rule_version, param_version, provider)
+);
+INSERT INTO decision_briefs_new
+    (id, kind, brief_date, decision_trade_date, rule_version, param_version,
+     title, body, disclaimer, source, provider, citations_json, created_at)
+SELECT id, kind, brief_date, decision_trade_date, rule_version, param_version,
+       title, body, disclaimer, source, 'local_deterministic', '[]', created_at
+FROM decision_briefs;
+DROP TABLE decision_briefs;
+ALTER TABLE decision_briefs_new RENAME TO decision_briefs;
+CREATE INDEX IF NOT EXISTS idx_decision_briefs_date
+    ON decision_briefs(brief_date DESC, id DESC);
 "#;

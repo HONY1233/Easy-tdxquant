@@ -1,6 +1,6 @@
 // 决策台只读 API：市场事实 → 确定性规则输出；不写库、不下单。
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { del, get, post, put } from "@/lib/api-client";
+import { ApiError, del, get, post, postSse, put } from "@/lib/api-client";
 
 export interface MarketDailyFact {
   trade_date: string;
@@ -441,6 +441,100 @@ export interface ResearchCreateInput {
   trade_date?: string;
   provider?: string;
   idempotency_key?: string;
+  mode?: "explain" | "digest" | "team";
+  include_news?: boolean;
+  include_market?: boolean;
+}
+
+export interface LlmUsageToday {
+  calls: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  daily_call_limit: number;
+  daily_token_limit: number;
+}
+
+export interface LlmStatus {
+  provider: string;
+  enabled: boolean;
+  ready: boolean;
+  base_url: string;
+  model: string;
+  api_key_env: string;
+  api_key_configured: boolean;
+  timeout_ms: number;
+  max_tokens: number;
+  min_interval_ms: number;
+  max_retries: number;
+  proxy_configured: boolean;
+  daily_call_limit: number;
+  daily_token_limit: number;
+  cooldown_seconds: number;
+  context_max_chars: number;
+  news_max_items: number;
+  prompt_version: string;
+  usage_today?: LlmUsageToday;
+  cooldown_remaining_seconds?: number;
+  budget_exhausted?: boolean;
+  error: string | null;
+  boundary: string;
+}
+
+export function useLlmStatus() {
+  return useQuery({
+    queryKey: ["decision", "llm", "status"],
+    queryFn: () => get<LlmStatus>("/api/decision/llm"),
+    staleTime: 10_000,
+  });
+}
+
+export interface LlmTestResponse {
+  ok: boolean;
+  model: string;
+  latency_ms: number;
+  echo: unknown;
+  boundary: string;
+}
+
+export interface LlmCallLog {
+  id: number;
+  task: string;
+  provider: string;
+  model: string;
+  prompt_version: string;
+  status: string;
+  error_code: string | null;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  duration_ms: number;
+  created_at: string;
+}
+
+export interface LlmCallLogsResponse {
+  items: LlmCallLog[];
+  limit: number;
+  boundary: string;
+}
+
+export function useLlmCallLogs(limit = 10) {
+  return useQuery({
+    queryKey: ["decision", "llm", "calls", limit],
+    queryFn: () => get<LlmCallLogsResponse>(`/api/decision/llm/calls?limit=${limit}`),
+    staleTime: 10_000,
+  });
+}
+
+export function useTestLlmConnection() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => post<LlmTestResponse>("/api/decision/llm/test", {}),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["decision", "llm", "status"] });
+      void client.invalidateQueries({ queryKey: ["decision", "llm", "calls"] });
+    },
+  });
 }
 
 export function useResearchList(tradeDate?: string, limit = 20) {
@@ -475,6 +569,157 @@ export function useCreateResearch() {
       void client.invalidateQueries({ queryKey: ["decision", "research"] });
     },
   });
+}
+
+export interface ResearchCompareInput {
+  trade_date?: string;
+  mode?: "explain" | "digest" | "team";
+  include_news?: boolean;
+  include_market?: boolean;
+}
+
+export interface ResearchCompareSide {
+  provider: string;
+  title: string;
+  summary: string;
+  body: string;
+  claims: {
+    seq: number;
+    claim_type: string;
+    text: string;
+    citations: string[];
+    verdict: string;
+  }[];
+  citations: string[];
+  claim_counts: {
+    total: number;
+    supported: number;
+    rejected: number;
+  };
+}
+
+export interface ResearchCompareResponse {
+  trade_date: string;
+  mode: "explain" | "digest" | "team";
+  local: ResearchCompareSide;
+  external: ResearchCompareSide;
+  context: { news_items: number; market_items: number; chars: number };
+  diff: {
+    shared_citations: string[];
+    local_only_citations: string[];
+    external_only_citations: string[];
+    local_supported: number;
+    external_supported: number;
+    external_rejected: number;
+  };
+  policy: {
+    read_only: boolean;
+    external_model: boolean;
+    persisted: boolean;
+    boundary: string;
+  };
+  disclaimer: string;
+}
+
+export function useCompareResearch() {
+  return useMutation({
+    mutationFn: (input: ResearchCompareInput) =>
+      post<ResearchCompareResponse>("/api/decision/research/compare", input),
+  });
+}
+
+export interface ResearchStreamInput {
+  trade_date?: string;
+  mode?: "explain" | "digest" | "team";
+  include_news?: boolean;
+  include_market?: boolean;
+}
+
+export interface ResearchStreamMeta {
+  trade_date: string;
+  mode: "explain" | "digest" | "team";
+  provider: string;
+  model: string;
+  prompt_version: string;
+  roles?: string[];
+  policy: {
+    read_only: boolean;
+    external_model: boolean;
+    persisted: boolean;
+    unvalidated_preview: boolean;
+    boundary: string;
+  };
+}
+
+export interface ResearchRoleEvent {
+  phase: "started" | "finished";
+  role: string;
+  task: string;
+  supported?: number;
+  rejected?: number;
+  result_digest?: string;
+}
+
+export interface ResearchStreamDone {
+  trade_date: string;
+  mode: "explain" | "digest" | "team";
+  draft: ResearchCompareSide;
+  context: { news_items: number; market_items: number; chars: number };
+  policy: {
+    read_only: boolean;
+    external_model: boolean;
+    persisted: boolean;
+    unvalidated_preview: boolean;
+    boundary: string;
+  };
+  disclaimer: string;
+}
+
+export interface ResearchStreamHandlers {
+  onMeta?: (meta: ResearchStreamMeta) => void;
+  onRole?: (event: ResearchRoleEvent) => void;
+  onDelta?: (delta: string, full: string) => void;
+  onDone?: (done: ResearchStreamDone) => void;
+}
+
+/**
+ * External research SSE preview: delta is raw unvalidated model content; done
+ * carries the server-validated draft and never persists anything.
+ */
+export async function streamResearch(
+  input: ResearchStreamInput,
+  handlers: ResearchStreamHandlers,
+): Promise<void> {
+  let full = "";
+  await postSse(
+    "/api/decision/research/stream",
+    { provider: "openai_compatible", ...input },
+    {
+      onEvent: (event, data) => {
+        if (event === "meta") {
+          handlers.onMeta?.(data as ResearchStreamMeta);
+        } else if (event === "role") {
+          handlers.onRole?.(data as ResearchRoleEvent);
+        } else if (event === "delta") {
+          const delta = String((data as { text?: unknown })?.text ?? "");
+          full += delta;
+          handlers.onDelta?.(delta, full);
+        } else if (event === "done") {
+          handlers.onDone?.(data as ResearchStreamDone);
+        } else if (event === "error") {
+          const payload = data as {
+            error?: { message?: string; hint?: string };
+            status?: number;
+          };
+          throw new ApiError(
+            payload?.error?.message || "流式预览失败",
+            payload?.status ?? 500,
+            payload?.error?.hint,
+          );
+        }
+      },
+    },
+  );
 }
 
 // —— P2 Phase A：D40 纸面回放（事前登记 + 追加式评估） ——
@@ -641,6 +886,8 @@ export interface DecisionBrief {
   body: string;
   disclaimer: string;
   source: string;
+  provider: string;
+  citations: string[];
   created_at: string;
 }
 
@@ -650,17 +897,22 @@ export interface BriefListResponse {
   limit: number;
   kind: BriefKind | null;
   source: string;
+  provider?: string;
   external_model: boolean;
 }
 
 export interface BriefCreateInput {
   kind: BriefKind;
   date?: string;
+  provider?: "local_deterministic" | "openai_compatible";
+  include_news?: boolean;
+  include_market?: boolean;
 }
 
 export interface BriefCreateResponse {
   brief: DecisionBrief;
   reused: boolean;
+  fallback?: boolean;
 }
 
 export function useBriefList() {
@@ -688,7 +940,8 @@ export type DecisionAskIntent =
   | "gaps"
   | "gates"
   | "rule"
-  | "unsupported";
+  | "unsupported"
+  | "llm";
 
 export interface DecisionAskPolicy {
   read_only: boolean;
@@ -707,6 +960,12 @@ export interface DecisionAskResponse {
   rule_version: string;
   param_version: string;
   decision_digest: string | null;
+  provider?: string;
+  context?: {
+    news_items: number;
+    market_items: number;
+    chars: number;
+  };
   policy: DecisionAskPolicy;
   disclaimer: string;
 }
@@ -714,6 +973,9 @@ export interface DecisionAskResponse {
 export interface DecisionAskInput {
   question: string;
   date?: string;
+  provider?: string;
+  include_news?: boolean;
+  include_market?: boolean;
 }
 
 export function useAskDecision() {

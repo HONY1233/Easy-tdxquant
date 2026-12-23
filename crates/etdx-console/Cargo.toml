@@ -22,6 +22,8 @@ etdx = { path = "../etdx", features = ["news", "market"] }
 etdx-store = { path = "../etdx-store" }
 etdx-tools = { path = "../etdx-tools" }
 axum = { version = "=0.8.9", features = ["json", "ws"] }
+# SSE response body adapter; already present as an axum dependency, pinned by Cargo.lock.
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 # `statvfs` for the health endpoint's free-space check. The workspace forbids
 # `unsafe`, so the syscall is taken through `nix` rather than a hand-rolled
 # `libc` block; `features = ["fs"]` is the whole requirement.

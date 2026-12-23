@@ -11,6 +11,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use serde::Deserialize;
 
+use crate::llm::{LlmConfig, LlmError, PROVIDER as EXTERNAL_PROVIDER};
 use crate::qa;
 use crate::server::{ApiError, ConsoleState};
 
@@ -24,18 +25,73 @@ struct AskRequest {
     question: Option<String>,
     #[serde(default)]
     date: Option<String>,
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    include_news: bool,
+    #[serde(default)]
+    include_market: bool,
 }
 
 async fn ask(State(state): State<Arc<ConsoleState>>, Json(request): Json<AskRequest>) -> Response {
     let store = state.store_handle();
     let question = request.question.unwrap_or_default();
     let default_date = request.date;
-    match tokio::task::spawn_blocking(move || qa::ask(&store, &question, default_date.as_deref()))
-        .await
-    {
-        Ok(Ok(value)) => Json(value).into_response(),
-        Ok(Err(error)) => error.into_response(),
-        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    let include_news = request.include_news;
+    let include_market = request.include_market;
+    let provider = request
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("local");
+    match provider {
+        "local" | "local_explainer" | "local_deterministic" => {
+            if include_news || include_market {
+                return LlmError::ContextRequiresExternal
+                    .into_api_error()
+                    .into_response();
+            }
+            match tokio::task::spawn_blocking(move || {
+                qa::ask(&store, &question, default_date.as_deref())
+            })
+            .await
+            {
+                Ok(Ok(value)) => Json(value).into_response(),
+                Ok(Err(error)) => error.into_response(),
+                Err(error) => ApiError::internal(error.to_string()).into_response(),
+            }
+        }
+        EXTERNAL_PROVIDER | "llm" => {
+            let service = state.llm().clone();
+            let call_state = Arc::clone(&state);
+            match tokio::task::spawn_blocking(move || {
+                let config = LlmConfig::from_store(&store);
+                qa::ask_with_llm(
+                    &store,
+                    &question,
+                    default_date.as_deref(),
+                    include_news,
+                    include_market,
+                    call_state.market_cache(),
+                    &config,
+                    &service,
+                )
+            })
+            .await
+            {
+                Ok(Ok(value)) => Json(value).into_response(),
+                Ok(Err(error)) => error.into_response(),
+                Err(error) => ApiError::internal(error.to_string()).into_response(),
+            }
+        }
+        other => ApiError::new(
+            axum::http::StatusCode::BAD_REQUEST,
+            "qa_provider_unavailable",
+            format!("问答 provider 未启用：{other}"),
+        )
+        .with_hint("支持 local（本地固定意图）与 openai_compatible（需在设置中启用并配置模型）")
+        .into_response(),
     }
 }
 
@@ -229,5 +285,19 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+
+    #[tokio::test]
+    async fn context_flags_require_external_provider() {
+        let state = state_with_fact();
+        let (status, body) = request_json(
+            state,
+            "POST",
+            "/api/decision/ask",
+            Some(json!({"question": "2026-04-02 的决策结论是什么？", "include_news": true})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "llm_context_requires_external");
     }
 }

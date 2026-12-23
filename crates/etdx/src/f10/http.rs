@@ -281,6 +281,180 @@ pub(crate) async fn post(
     .await
 }
 
+/// Bounded streaming POST used by the optional model adapter. Response bytes
+/// are forwarded as decoded HTTP plaintext frames (no compression) with the
+/// same connection, proxy, TLS, DNS, deadline and cancellation policy as
+/// [`post`]. Returning `false` from `on_chunk` cancels the stream.
+pub(crate) async fn post_stream(
+    config: &F10Config,
+    url: Url,
+    body: Bytes,
+    authorization: Arc<dyn AttemptAuthorization>,
+    control: &Control,
+    on_chunk: &mut dyn FnMut(&[u8]) -> bool,
+) -> Result<WireReply> {
+    let mut attempt = 0_u32;
+    let uri = if config.proxy.is_some() && url.scheme() == "http" {
+        url.as_str().to_owned()
+    } else {
+        let mut value = url.path().to_owned();
+        if let Some(query) = url.query() {
+            value.push('?');
+            value.push_str(query);
+        }
+        value
+    };
+    let request_headers =
+        ordered_headers(config, "POST", &uri, &url, Some(body.len()), "identity")?;
+    let (stream, endpoint) = open(config, &url, &authorization, &mut attempt, control).await?;
+    let overhead = config
+        .max_header_bytes
+        .get()
+        .checked_mul(18)
+        .and_then(|value| value.checked_add(64 * 1024))
+        .ok_or_else(|| Error::new(ErrorKind::LimitExceeded, "HTTP framing budget overflow"))?;
+    let cap = usize::try_from(config.max_encoded_bytes.get())
+        .ok()
+        .and_then(|value| value.checked_add(overhead))
+        .ok_or_else(|| Error::new(ErrorKind::LimitExceeded, "HTTP wire budget overflow"))?;
+    let capture = WireCapture::new(cap, config.max_header_bytes.get(), false, control.clone());
+    let stream = ObservedStream {
+        stream,
+        capture: Arc::clone(&capture),
+        control: control.clone(),
+        headers: Some(request_headers),
+        generated: Vec::new(),
+        pending: Vec::new(),
+        written: 0,
+    };
+    let mut builder = http1::Builder::new();
+    builder
+        .max_header_size(config.max_header_bytes.get())
+        .max_headers(1024)
+        .max_buf_size(config.max_header_bytes.get().max(8192))
+        .writev(false);
+    let (mut sender, connection) = control
+        .wait(TimeoutPhase::Handshake, async {
+            builder
+                .handshake::<_, Full<Bytes>>(TokioIo::new(stream))
+                .await
+                .map_err(|error| map_http(error, &capture))
+        })
+        .await?;
+    let driver = tokio::spawn(connection);
+    let result = async {
+        let mut request = Request::builder().method(hyper::Method::POST).uri(uri);
+        for header in &config.headers {
+            if ["Host", "Content-Length", "Transfer-Encoding", "Connection"]
+                .iter()
+                .any(|name| header.name().eq_ignore_ascii_case(name))
+            {
+                return Err(Error::new(
+                    ErrorKind::InvalidArgument,
+                    "F10 framing headers are transport-owned",
+                )
+                .with_context("header", header.name()));
+            }
+            request = request.header(header.name(), header.value());
+        }
+        request = request
+            .header("Host", authority(&url)?)
+            .header("Connection", "close");
+        if !config
+            .headers
+            .iter()
+            .any(|header| header.name().eq_ignore_ascii_case("Accept-Encoding"))
+        {
+            request = request.header("Accept-Encoding", "identity");
+        }
+        request = request.header("Content-Length", body.len());
+        let request = request.body(Full::new(body)).map_err(|error| {
+            Error::new(ErrorKind::InvalidArgument, "invalid HTTP request headers")
+                .with_source(error)
+        })?;
+        let response = control
+            .wait(TimeoutPhase::Response, async {
+                sender
+                    .send_request(request)
+                    .await
+                    .map_err(|error| map_http(error, &capture))
+            })
+            .await?;
+        let status = response.status();
+        if status.is_redirection() {
+            return Err(header_error("streaming redirects are not supported"));
+        }
+        if !status.is_success() {
+            let mut error = Error::new(ErrorKind::Connection, "F10 HTTP status failure")
+                .with_context("http_status", status.as_u16().to_string());
+            if let Some(retry_after) = response
+                .headers()
+                .get("retry-after")
+                .and_then(|value| value.to_str().ok())
+            {
+                error = error.with_context("retry_after", retry_after.to_owned());
+            }
+            return Err(error);
+        }
+        for encoding in response.headers().get_all("content-encoding") {
+            let okay = encoding
+                .to_str()
+                .is_ok_and(|value| value.trim().eq_ignore_ascii_case("identity"));
+            if !okay {
+                return Err(header_error(
+                    "streaming response must not use content encoding",
+                ));
+            }
+        }
+        let mut encoded = 0_u64;
+        let mut incoming = response.into_body();
+        loop {
+            let frame = control
+                .wait(TimeoutPhase::Response, async {
+                    incoming
+                        .frame()
+                        .await
+                        .transpose()
+                        .map_err(|error| map_http(error, &capture))
+                })
+                .await?;
+            let Some(frame) = frame else {
+                break;
+            };
+            if let Ok(data) = frame.into_data() {
+                encoded = encoded.checked_add(data.len() as u64).ok_or_else(|| {
+                    Error::new(ErrorKind::LimitExceeded, "encoded byte counter overflow")
+                })?;
+                if encoded > config.max_encoded_bytes.get() {
+                    return Err(Error::new(
+                        ErrorKind::LimitExceeded,
+                        "F10 encoded response exceeds limit",
+                    ));
+                }
+                control.check(TimeoutPhase::Decode)?;
+                if !on_chunk(&data) {
+                    return Err(Error::new(ErrorKind::Cancelled, "stream consumer stopped"));
+                }
+            }
+        }
+        Ok(HttpResult::Body(WireReply {
+            body: Vec::new(),
+            encoded: Vec::new(),
+            wire: Vec::new(),
+            endpoint,
+            url: url.as_str().to_owned(),
+        }))
+    }
+    .await;
+    drop(sender);
+    driver.abort();
+    let _ = driver.await;
+    match result? {
+        HttpResult::Body(reply) => Ok(reply),
+        HttpResult::Redirect(_, _) => Err(header_error("streaming redirects are not supported")),
+    }
+}
+
 pub(crate) async fn get(
     config: &F10Config,
     initial: Url,
@@ -411,6 +585,7 @@ async fn request_once(
         &uri,
         url,
         has_body.then_some(body.len()),
+        "gzip, deflate",
     )?;
     let (stream, endpoint) = open(config, url, &authorization, attempt, control).await?;
     let overhead = config
@@ -619,6 +794,7 @@ fn ordered_headers(
     uri: &str,
     url: &Url,
     length: Option<usize>,
+    default_encoding: &str,
 ) -> Result<Vec<u8>> {
     let mut output = format!("{method} {uri} HTTP/1.1\r\nHost: {}\r\n", authority(url)?);
     for header in &config.headers {
@@ -632,7 +808,9 @@ fn ordered_headers(
         .iter()
         .any(|header| header.name().eq_ignore_ascii_case("Accept-Encoding"))
     {
-        output.push_str("Accept-Encoding: gzip, deflate\r\n");
+        output.push_str("Accept-Encoding: ");
+        output.push_str(default_encoding);
+        output.push_str("\r\n");
     }
     if let Some(length) = length {
         output.push_str(&format!("Content-Length: {length}\r\n"));

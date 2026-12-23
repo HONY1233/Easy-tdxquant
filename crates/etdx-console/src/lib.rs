@@ -6,6 +6,7 @@
 //! plane over HTTP: loopback-bound only, no login layer, every mutation
 //! attributed to a local actor in the audit log.
 
+pub mod agents;
 pub mod alerts;
 pub mod api_alerts;
 pub mod api_boards;
@@ -44,6 +45,8 @@ pub mod facts_backfill;
 pub mod facts_sync;
 pub mod financial_sync;
 pub mod layer_rules;
+pub mod llm;
+pub mod llm_context;
 pub mod news;
 pub mod news_collect;
 pub mod news_gateway;
@@ -54,6 +57,7 @@ pub mod qa;
 pub mod rate_limit;
 pub mod replay;
 pub mod research;
+pub mod research_memory;
 pub mod retention;
 pub mod rpc;
 pub mod runs;
