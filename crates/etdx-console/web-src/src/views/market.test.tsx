@@ -49,6 +49,10 @@ describe("MarketView", () => {
             last_success_at: 1_700_000_000,
             last_error_at: null,
             last_error: null,
+            cache_entries: 2,
+            cache_hits: 1,
+            cache_misses: 2,
+            cache_coalesced: 0,
           });
         }
         if (url.endsWith("/api/market/emotion")) {
@@ -540,6 +544,7 @@ describe("MarketView", () => {
     expect(await screen.findByText("题材炒作热度高")).toBeTruthy();
     expect(await screen.findByText("芯片洁净室")).toBeTruthy();
     expect(await screen.findByText("成功 2 次")).toBeTruthy();
+    expect(screen.getByText(/缓存 2 条 · 命中 1 · 未命中 2 · 合并 0/)).toBeTruthy();
     expect(urls.some((url) => url.includes("/api/market/sector-heat"))).toBe(false);
     expect(urls.some((url) => url.includes("/api/market/kph/limit-history"))).toBe(false);
     expect(urls.some((url) => url.includes("/api/market/changes"))).toBe(false);

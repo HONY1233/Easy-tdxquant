@@ -19,7 +19,7 @@
 | 人气榜 | 排名、代码、名称、标签（不追加逐股行情请求） | 同花顺 |
 | 个股工具 | 财联社个股 K 线（日/周/月/年）与分时；问财自然语言选股（仅手动提交） | 财联社、问财 |
 
-页面只加载当前 Tab（历史复盘只加载当前子视图；个股工具仅在手动提交后查询）的数据，不自动轮询；点击「刷新」会失效当前页面查询并重新读取状态。顶部展示统一限流/重试/冷却诊断。
+页面只加载当前 Tab（历史复盘只加载当前子视图；个股工具仅在手动提交后查询）的数据，默认不自动轮询；顶部可选择关闭 / 60 秒 / 180 秒自动刷新（默认关闭），开启后仅在页面可见时刷新当前激活 Tab 的查询与状态接口，不自动提交或刷新问财查询；页面隐藏时暂停计时，恢复可见后按剩余周期等待而非立即补发。点击「刷新」会失效当前页面查询并重新读取状态。顶部展示统一限流/重试/冷却与缓存命中/合并计数诊断。
 
 ## 数据源与网关方法
 
@@ -71,7 +71,7 @@
 | `GET` | `/api/market/yesterday-limit-up?date=` | 15 秒 | 代理 `market.yesterday_limit_up` |
 | `GET` | `/api/market/hot-rank?limit=` | 60 秒 | 代理 `market.hot_rank` |
 | `GET` | `/api/market/zt-reasons` | 15 秒 | 代理 `market.zt_reasons` |
-| `GET` | `/api/market/status` | 不缓存 | 代理 `market.diagnostics` |
+| `GET` | `/api/market/status` | 不缓存 | 代理 `market.diagnostics`，并附带缓存观测字段 `cache_entries` / `cache_hits` / `cache_misses` / `cache_coalesced` |
 | `GET` | `/api/market/emotion-kph?date=` | 15 秒 | 代理 `market.emotion_kph` |
 | `GET` | `/api/market/kph/sector-ranking?date=&zs_type=&limit=` | 15 秒 | 代理 `market.kph_sector_ranking` |
 | `GET` | `/api/market/kph/sector-stocks?plate_id=&date=` | 300 秒 | 代理 `market.kph_sector_stocks` |
@@ -93,7 +93,7 @@
 | `GET` | `/api/market/cls/stock-timeline?stock_code=` | 15 秒 | 代理 `market.cls_stock_timeline` |
 | `GET` | `/api/market/wencai?query=&page=&perpage=` | 60 秒 | 代理 `market.wencai_query` |
 
-缓存是进程内短 TTL 缓存，重启即清空；多个标签页或页面切换不会重复请求上游。上游失败时不写入缓存，返回 `market_gateway_error` 并附带下一步提示；缺少必填查询参数返回 400 `invalid_request`。
+缓存是进程内短 TTL 缓存（最多 256 条，写入时清理过期条目并按最旧插入淘汰），重启即清空；同 key 的并发请求会合并为一次上游调用，所有等待者共享成功或失败结果，成功结果写入缓存而失败结果不缓存；多个标签页或页面切换不会重复请求上游。上游失败时返回 `market_gateway_error` 并附带下一步提示；缺少必填查询参数返回 400 `invalid_request`。
 
 ## 限流与安全
 

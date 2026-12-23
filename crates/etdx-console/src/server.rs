@@ -2507,7 +2507,7 @@ pub(crate) fn audit(
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ApiError {
     status: StatusCode,
     code: &'static str,

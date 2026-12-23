@@ -1,5 +1,5 @@
 // 市场雷达：只读展示财联社情绪/板块、东方财富涨跌停池与同花顺人气榜。
-// 控制台后端有 15s/60s 短缓存，客户端只按需查询当前页签，不做轮询。
+// 控制台后端有短缓存与并发请求合并，客户端只按需查询当前页签，默认不做轮询。
 import { useQuery } from "@tanstack/react-query";
 import { get } from "@/lib/api-client";
 
@@ -166,6 +166,10 @@ export interface MarketStatus {
   last_success_at: number | null;
   last_error_at: number | null;
   last_error: string | null;
+  cache_entries: number;
+  cache_hits: number;
+  cache_misses: number;
+  cache_coalesced: number;
 }
 
 const STALE_MS = 30_000;

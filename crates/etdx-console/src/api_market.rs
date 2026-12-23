@@ -9,6 +9,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tokio::sync::watch;
+
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -24,9 +26,42 @@ const HISTORY_CACHE_TTL: Duration = Duration::from_secs(300);
 const WIND_CACHE_TTL: Duration = Duration::from_secs(30);
 const DETAIL_CACHE_TTL: Duration = Duration::from_secs(60);
 
+const MAX_CACHE_ENTRIES: usize = 256;
+
+type SharedMarketResult = Arc<Result<Value, ApiError>>;
+
+struct CacheEntry {
+    stored_at: Instant,
+    expires_at: Instant,
+    value: Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MarketCacheStats {
+    pub entries: usize,
+    pub hits: u64,
+    pub misses: u64,
+    pub coalesced: u64,
+}
+
+#[derive(Default)]
+struct CacheState {
+    entries: HashMap<String, CacheEntry>,
+    in_flight: HashMap<String, watch::Sender<Option<SharedMarketResult>>>,
+    hits: u64,
+    misses: u64,
+    coalesced: u64,
+}
+
+enum CacheClaim {
+    Hit(Value),
+    Wait(watch::Receiver<Option<SharedMarketResult>>),
+    Lead,
+}
+
 #[derive(Default)]
 pub struct MarketCache {
-    entries: Mutex<HashMap<String, (Instant, Value)>>,
+    state: Mutex<CacheState>,
 }
 
 impl MarketCache {
@@ -34,15 +69,123 @@ impl MarketCache {
         Self::default()
     }
 
-    fn get(&self, key: &str, ttl: Duration) -> Option<Value> {
-        let entries = self.entries.lock().ok()?;
-        let (stored_at, value) = entries.get(key)?;
-        (stored_at.elapsed() < ttl).then(|| value.clone())
+    fn prune_locked(state: &mut CacheState, now: Instant) {
+        state.entries.retain(|_, entry| entry.expires_at > now);
     }
 
-    fn put(&self, key: String, value: Value) {
-        if let Ok(mut entries) = self.entries.lock() {
-            entries.insert(key, (Instant::now(), value));
+    fn evict_oldest_locked(state: &mut CacheState) {
+        while state.entries.len() > MAX_CACHE_ENTRIES {
+            let oldest = state
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.stored_at)
+                .map(|(key, _)| key.clone());
+            match oldest {
+                Some(key) => {
+                    state.entries.remove(&key);
+                }
+                None => break,
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn get(&self, key: &str, ttl: Duration) -> Option<Value> {
+        let state = self.state.lock().ok()?;
+        let entry = state.entries.get(key)?;
+        let now = Instant::now();
+        (now < entry.expires_at && now.duration_since(entry.stored_at) < ttl)
+            .then(|| entry.value.clone())
+    }
+
+    fn put(&self, key: String, ttl: Duration, value: Value) {
+        if let Ok(mut state) = self.state.lock() {
+            let now = Instant::now();
+            Self::prune_locked(&mut state, now);
+            state.entries.insert(
+                key,
+                CacheEntry {
+                    stored_at: now,
+                    expires_at: now + ttl,
+                    value,
+                },
+            );
+            Self::evict_oldest_locked(&mut state);
+        }
+    }
+
+    fn claim(&self, key: &str, ttl: Duration) -> CacheClaim {
+        let Ok(mut state) = self.state.lock() else {
+            return CacheClaim::Lead;
+        };
+        let now = Instant::now();
+        let hit = state.entries.get(key).and_then(|entry| {
+            (now < entry.expires_at && now.duration_since(entry.stored_at) < ttl)
+                .then(|| entry.value.clone())
+        });
+        if let Some(value) = hit {
+            state.hits += 1;
+            return CacheClaim::Hit(value);
+        }
+        state.entries.remove(key);
+        if let Some(sender) = state.in_flight.get(key) {
+            let receiver = sender.subscribe();
+            state.coalesced += 1;
+            return CacheClaim::Wait(receiver);
+        }
+        let (sender, _) = watch::channel(None);
+        state.in_flight.insert(key.to_owned(), sender);
+        state.misses += 1;
+        CacheClaim::Lead
+    }
+
+    fn complete(&self, key: &str, result: SharedMarketResult) {
+        let sender = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|mut state| state.in_flight.remove(key));
+        if let Some(sender) = sender {
+            let _ = sender.send(Some(result));
+        }
+    }
+
+    fn cancel(&self, key: &str) {
+        if let Ok(mut state) = self.state.lock() {
+            state.in_flight.remove(key);
+        }
+    }
+
+    pub fn stats(&self) -> MarketCacheStats {
+        let Ok(state) = self.state.lock() else {
+            return MarketCacheStats::default();
+        };
+        MarketCacheStats {
+            entries: state.entries.len(),
+            hits: state.hits,
+            misses: state.misses,
+            coalesced: state.coalesced,
+        }
+    }
+}
+
+struct PendingMarket<'a> {
+    cache: &'a MarketCache,
+    key: String,
+    finished: bool,
+}
+
+impl PendingMarket<'_> {
+    fn finish(mut self, result: SharedMarketResult) {
+        self.cache.complete(&self.key, result);
+        self.finished = true;
+    }
+}
+
+impl Drop for PendingMarket<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.cache.cancel(&self.key);
         }
     }
 }
@@ -191,23 +334,43 @@ async fn fetch(
     method: &str,
     params: Value,
 ) -> Result<Value, ApiError> {
-    if let Some(value) = state.market_cache().get(&key, ttl) {
-        return Ok(value);
+    let cache = state.market_cache();
+    match cache.claim(&key, ttl) {
+        CacheClaim::Hit(value) => return Ok(value),
+        CacheClaim::Wait(mut receiver) => loop {
+            let ready = receiver.borrow().clone();
+            if let Some(result) = ready {
+                return match result.as_ref() {
+                    Ok(value) => Ok(value.clone()),
+                    Err(error) => Err(error.clone()),
+                };
+            }
+            if receiver.changed().await.is_err() {
+                return Err(ApiError::internal(format!(
+                    "市场雷达接口 {method} 的上游请求已取消"
+                )));
+            }
+        },
+        CacheClaim::Lead => {}
     }
-    let value = state
-        .gateway()
-        .call(method, params)
-        .await
-        .map_err(|error| {
-            ApiError::new(
-                error.status,
-                "market_gateway_error",
-                format!("市场雷达接口 {method} 失败：{}", error.message()),
-            )
-            .with_hint("稍后重试；若持续失败请检查网络、代理与设置页的市场雷达限流配置")
-        })?;
-    state.market_cache().put(key, value.clone());
-    Ok(value)
+    let pending = PendingMarket {
+        cache,
+        key: key.clone(),
+        finished: false,
+    };
+    let outcome = state.gateway().call(method, params).await.map_err(|error| {
+        ApiError::new(
+            error.status,
+            "market_gateway_error",
+            format!("市场雷达接口 {method} 失败：{}", error.message()),
+        )
+        .with_hint("稍后重试；若持续失败请检查网络、代理与设置页的市场雷达限流配置")
+    });
+    if let Ok(value) = &outcome {
+        cache.put(key, ttl, value.clone());
+    }
+    pending.finish(Arc::new(outcome.clone()));
+    outcome
 }
 
 async fn emotion(State(state): State<Arc<ConsoleState>>) -> Response {
@@ -355,7 +518,7 @@ async fn zt_reasons(State(state): State<Arc<ConsoleState>>) -> Response {
 
 async fn status(State(state): State<Arc<ConsoleState>>) -> Response {
     match state.gateway().call("market.diagnostics", json!({})).await {
-        Ok(value) => Json(value).into_response(),
+        Ok(value) => Json(attach_cache_stats(value, state.market_cache().stats())).into_response(),
         Err(error) => ApiError::new(
             error.status,
             "market_gateway_error",
@@ -363,6 +526,16 @@ async fn status(State(state): State<Arc<ConsoleState>>) -> Response {
         )
         .into_response(),
     }
+}
+
+fn attach_cache_stats(mut value: Value, stats: MarketCacheStats) -> Value {
+    if let Some(map) = value.as_object_mut() {
+        map.insert("cache_entries".to_owned(), json!(stats.entries));
+        map.insert("cache_hits".to_owned(), json!(stats.hits));
+        map.insert("cache_misses".to_owned(), json!(stats.misses));
+        map.insert("cache_coalesced".to_owned(), json!(stats.coalesced));
+    }
+    value
 }
 
 fn required_query(value: Option<String>, name: &str) -> Result<String, ApiError> {
@@ -849,13 +1022,99 @@ mod tests {
     #[test]
     fn cache_returns_fresh_values_and_expires_them() {
         let cache = MarketCache::new();
-        cache.put("emotion".to_owned(), json!({"market_degree": "59"}));
+        cache.put(
+            "emotion".to_owned(),
+            Duration::from_secs(60),
+            json!({"market_degree": "59"}),
+        );
         assert_eq!(
             cache.get("emotion", Duration::from_secs(60)).unwrap()["market_degree"],
             "59"
         );
         assert!(cache.get("emotion", Duration::ZERO).is_none());
         assert!(cache.get("missing", Duration::from_secs(60)).is_none());
+    }
+
+    #[test]
+    fn cache_is_bounded_and_prunes_expired_entries() {
+        let cache = MarketCache::new();
+        for index in 0..MAX_CACHE_ENTRIES + 8 {
+            cache.put(
+                format!("key-{index}"),
+                Duration::from_secs(60),
+                json!(index),
+            );
+        }
+        assert_eq!(cache.stats().entries, MAX_CACHE_ENTRIES);
+        assert!(cache.get("key-0", Duration::from_secs(60)).is_none());
+        assert!(cache
+            .get(
+                &format!("key-{}", MAX_CACHE_ENTRIES + 7),
+                Duration::from_secs(60)
+            )
+            .is_some());
+
+        let cache = MarketCache::new();
+        cache.put(
+            "expired".to_owned(),
+            Duration::from_millis(1),
+            json!({"old": true}),
+        );
+        thread::sleep(Duration::from_millis(8));
+        cache.put(
+            "fresh".to_owned(),
+            Duration::from_secs(60),
+            json!({"new": true}),
+        );
+        assert_eq!(cache.stats().entries, 1);
+        assert!(cache.get("expired", Duration::from_secs(60)).is_none());
+        assert!(cache.get("fresh", Duration::from_secs(60)).is_some());
+    }
+
+    #[test]
+    fn cache_claim_coalesces_waiters_and_reports_counters() {
+        let cache = MarketCache::new();
+        assert!(matches!(
+            cache.claim("shared", Duration::from_secs(15)),
+            CacheClaim::Lead
+        ));
+        let CacheClaim::Wait(receiver) = cache.claim("shared", Duration::from_secs(15)) else {
+            panic!("second claim must wait on the in-flight request");
+        };
+        assert!(receiver.borrow().is_none());
+        let result = Arc::new(Ok(json!({"ok": true})));
+        cache.complete("shared", Arc::clone(&result));
+        let ready = receiver.borrow().clone().unwrap();
+        assert_eq!(ready.as_ref().as_ref().unwrap()["ok"], true);
+
+        let stats = cache.stats();
+        assert_eq!(stats.entries, 0);
+        assert_eq!(stats.misses, 1);
+        assert_eq!(stats.coalesced, 1);
+        assert_eq!(stats.hits, 0);
+    }
+
+    #[test]
+    fn failed_result_is_shared_but_never_cached() {
+        let cache = MarketCache::new();
+        assert!(matches!(
+            cache.claim("failure", Duration::from_secs(15)),
+            CacheClaim::Lead
+        ));
+        let CacheClaim::Wait(receiver) = cache.claim("failure", Duration::from_secs(15)) else {
+            panic!("second claim must wait on the in-flight failure");
+        };
+        cache.complete(
+            "failure",
+            Arc::new(Err(ApiError::internal("upstream failed"))),
+        );
+        let ready = receiver.borrow().clone().unwrap();
+        assert!(ready.as_ref().is_err());
+        assert_eq!(cache.stats().entries, 0);
+        assert!(matches!(
+            cache.claim("failure", Duration::from_secs(15)),
+            CacheClaim::Lead
+        ));
     }
 
     #[tokio::test]
@@ -934,6 +1193,79 @@ mod tests {
         let status: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(status["completed_requests"], 1);
         assert_eq!(status["min_interval_ms"], 1);
+        assert_eq!(status["cache_entries"], 1);
+        assert_eq!(status["cache_hits"], 1);
+        assert_eq!(status["cache_misses"], 1);
+        assert_eq!(status["cache_coalesced"], 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_emotion_requests_share_one_upstream_call() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0_u8; 2048];
+            let _ = stream.read(&mut buffer);
+            thread::sleep(Duration::from_millis(150));
+            let body = r#"{"code":200,"data":{"market_degree":"61","up_ratio":"70.00%","up_down_dis":{"rise_num":3500,"fall_num":1900},"limit_up_board":{"row1":["一板","二板"],"row2":[45,28],"row3":["连板率","18%","22%"]}}}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+        let market = MarketClient::builder()
+            .with_cls_base_url(format!("http://{address}/"))
+            .with_min_interval(Duration::from_millis(1))
+            .with_jitter_percent(0)
+            .with_max_retries(0)
+            .with_retry_base_delay(Duration::from_millis(1))
+            .with_cooldown(Duration::from_millis(1))
+            .build()
+            .unwrap();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let state = crate::server::test_console_state_with_market(Arc::clone(&store), market);
+        let app = crate::server::router(Arc::clone(&state));
+        let request = || {
+            Request::builder()
+                .uri("/api/market/emotion")
+                .header("host", "127.0.0.1:8787")
+                .body(Body::empty())
+                .unwrap()
+        };
+        let (first, second) = tokio::join!(
+            app.clone().oneshot(request()),
+            app.clone().oneshot(request())
+        );
+        assert_eq!(first.unwrap().status(), StatusCode::OK);
+        assert_eq!(second.unwrap().status(), StatusCode::OK);
+        server.join().unwrap();
+
+        let stats = state.market_cache().stats();
+        assert_eq!(stats.entries, 1);
+        assert_eq!(stats.misses, 1);
+        assert_eq!(stats.coalesced, 1);
+        assert_eq!(stats.hits, 0);
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/market/status")
+                    .header("host", "127.0.0.1:8787")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let status: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(status["completed_requests"], 1);
+        assert_eq!(status["cache_entries"], 1);
+        assert_eq!(status["cache_hits"], 0);
+        assert_eq!(status["cache_misses"], 1);
+        assert_eq!(status["cache_coalesced"], 1);
     }
 
     #[tokio::test]

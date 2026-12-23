@@ -80,7 +80,7 @@ npm run build          # 产出 dist/index.html（单文件，约 615 KB）
 
 市场雷达页路由 `#/market`，十个 Tab（市场情绪/板块热度/指数板块/涨停池/跌停池/昨日涨停/历史复盘/盘口异动/人气榜/个股工具）按需查询公开行情源：
 财联社市场情绪/涨停原因/板块热度/轮动/今日风口/主线/行业板块/个股 K 线与分时，开盘啦情绪/板块排行/历史成分股/历史涨跌停/涨停梯队/盘面梳理/涨停复盘，东方财富涨跌停池/盘口异动/指数行情/板块排行/成分股/个股所属板块，同花顺人气榜，以及问财自然语言选股。只加载当前页签（历史复盘只加载当前子视图，个股工具只在手动提交后查询），不做自动轮询；
-页面顶部展示统一限流/重试/冷却诊断，手动刷新会清掉对应服务端缓存。问财依赖第三方 Cookie 服务，仅手动触发并受共享限流器约束。详细来源、字段与限制见 [`MARKET_RADAR.md`](MARKET_RADAR.md)。
+页面顶部展示统一限流/重试/冷却与缓存命中/合并计数诊断，手动刷新会失效对应客户端查询；默认不自动轮询，可选关闭 / 60 秒 / 180 秒自动刷新，开启后仅在页面可见时刷新当前激活 Tab 的查询与状态，不自动提交问财，页面隐藏时暂停计时。服务端同 key 并发请求合并、失败不缓存，进程内缓存最多 256 条。问财依赖第三方 Cookie 服务，仅手动触发并受共享限流器约束。详细来源、字段与限制见 [`MARKET_RADAR.md`](MARKET_RADAR.md)。
 
 ## Windows 单文件版
 
@@ -145,7 +145,7 @@ npm run build          # 产出 dist/index.html（单文件，约 615 KB）
 | `GET` | `/api/market/yesterday-limit-up` | 昨日涨停表现（东方财富）：`date` 同上；代理 `market.yesterday_limit_up`，缓存 15 秒 |
 | `GET` | `/api/market/hot-rank` | 同花顺人气榜：`limit` 1–100，默认 100；只返回榜单字段，不追加逐股行情请求；缓存 60 秒 |
 | `GET` | `/api/market/zt-reasons` | 当日涨停原因（财联社）；代理 `market.zt_reasons`，缓存 15 秒 |
-| `GET` | `/api/market/status` | 市场雷达限流/重试/冷却诊断；代理 `market.diagnostics`，不缓存 |
+| `GET` | `/api/market/status` | 市场雷达限流/重试/冷却诊断；代理 `market.diagnostics`，不缓存；附带 `cache_entries` / `cache_hits` / `cache_misses` / `cache_coalesced` |
 | `GET` | `/api/market/emotion-kph` | 开盘啦市场情绪：`date` 可选（缺省/上海今日走实时，历史日期走历史接口）；代理 `market.emotion_kph`，缓存 15 秒 |
 | `GET` | `/api/market/kph/sector-ranking` | 开盘啦板块排行：`date`、`zs_type=industry\|region\|selected`、`limit` 1–200（默认 50）；代理 `market.kph_sector_ranking`，缓存 15 秒 |
 | `GET` | `/api/market/kph/sector-stocks` | 开盘啦板块历史成分股：`plate_id` 必填、`date` 必填且早于上海今日；代理 `market.kph_sector_stocks`，缓存 300 秒 |
@@ -390,7 +390,7 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 | `market.timeout_ms` | 8000 | 1000–60000 | 市场雷达单次请求连接与读取总超时（毫秒） |
 | `market.proxy` | 空 | ≤512 字符 | 市场雷达可选 HTTP(S) 代理地址；留空直连；保存前校验 URL |
 
-当前运行中的限流参数、冷却剩余时间、成功/重试/失败计数与最近错误通过
+当前运行中的限流参数、冷却剩余时间、成功/重试/失败计数、最近错误与市场雷达进程内缓存条目/命中/未命中/合并计数通过
 `GET /api/news/telegraph/status`（财联社）、`GET /api/news/sina/status`（新浪）或 `GET /api/market/status`
 （市场雷达）查看，电报页与市场雷达页顶部也会展示。
 
