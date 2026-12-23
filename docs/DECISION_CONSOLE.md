@@ -190,7 +190,11 @@
 
 - 默认关闭；在「设置 → LLM 增强」配置 `decision.llm.base_url`、`decision.llm.model`、
   超时/输出长度/最小请求间隔/重试/代理、每日调用/token 上限、失败冷却、上下文长度与新闻条数，
-  并开启 `decision.llm.enabled`。API Key 只从 `ETDX_LLM_API_KEY` 读取（必填；本地无鉴权端点可填
+  并开启 `decision.llm.enabled`。默认参数按推理/多角色模型调整：`decision.llm.max_tokens` 默认
+  `8192`（范围 128–16384），`decision.llm.timeout_ms` 默认 `120000`，`decision.llm.daily_token_limit`
+  默认 `1000000`。推理型模型会先消耗 `reasoning` 输出 token，多角色团队还会叠加较长角色提示词；
+  额度过低会导致正式 JSON 被截断并返回 `llm_invalid_response`（仅返回 `reasoning_content` 未形成
+  最终 `content` 时也会给出可操作错误），超时/额度错误会提示调整对应设置。API Key 只从 `ETDX_LLM_API_KEY` 读取（必填；本地无鉴权端点可填
   任意非空占位值），`base_url`/`model` 也可由 `ETDX_LLM_BASE_URL`/`ETDX_LLM_MODEL` 作为空设置的回退；
   密钥不会写入 SQLite、日志或 API 响应；控制台不会自动读取 `.env`，需由系统环境或启动脚本注入。
 - 调用 OpenAI 兼容 `/chat/completions`，复用 F10 传输的 TLS/DNS/代理/超时栈；每次调用前按
@@ -203,6 +207,7 @@
   error_code/token/耗时/时间，不保存提示词、密钥或响应正文）。
 - 模型只收到本地确定性决策上下文与本地解释稿；返回 JSON 中的声明仍逐条经过
   `validate_claim` 的引用与政策校验，未通过者剔除正文，全部未通过则拒绝落库；
+  模型返回未知或缺失的 `claim_type` 时按 `observation` 展示处理，不跳过引用/政策校验；
   `research_runs.provider` 记为 `openai_compatible`，工具轨迹增加 `llm.chat`（不记录密钥）。
 - **本地上下文融合**（可选，需外部模型 provider）：`include_news` 只读取已落库的本地新闻
   （`decision.llm.news_max_items` 条，按决策交易日），`include_market` 只读取市场雷达短缓存中

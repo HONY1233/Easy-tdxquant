@@ -1,27 +1,30 @@
 @import "tailwindcss";
 
 /*
- * etdx 控制台设计 token —— 炭蓝终端 + 琥珀强调 + 行情语义色。
- * A 股约定：红涨 / 异常，绿跌 / 正常。
+ * etdx 控制台 · Local Data Desk / 值班台
+ * 炭黑底 + 纸面文字 + 琥珀强调；A 股约定红涨 / 绿跌。
+ * 浅色主题通过 html[data-theme="light"] 显式切换，避免浅底深面板混搭。
  */
 @theme {
-  --color-bg: #0b0e13;
-  --color-panel: #11151c;
-  --color-raised: #171c24;
-  --color-line: #232a34;
-  --color-line-soft: #1a2029;
-  --color-fg: #d9dee6;
-  --color-muted: #8a94a3;
-  --color-faint: #5c6673;
-  --color-primary: #e8a33d;
-  --color-primary-dim: #8a6423;
-  /* 强调色上的文字：深色主题用近黑，浅色主题在下方覆盖为白色 */
-  --color-primary-foreground: #10131a;
-  --color-up: #e35d4f;
-  --color-down: #3ba272;
+  --color-bg: #080b0f;
+  --color-panel: #0f1319;
+  --color-raised: #151b22;
+  --color-surface: #0f1319;
+  --color-line: rgba(236, 228, 214, 0.10);
+  --color-line-soft: rgba(236, 228, 214, 0.07);
+  --color-fg: #f0ebe2;
+  --color-muted: #b9bdc3;
+  --color-faint: #8d959e;
+  --color-primary: #e7a43b;
+  --color-primary-dim: rgba(231, 164, 59, 0.34);
+  --color-primary-foreground: #1a1308;
+  --color-up: #e36a5c;
+  --color-down: #56b083;
+  --color-warn: #d9a441;
 
-  --font-sans: "Segoe UI", system-ui, "PingFang SC", "Noto Sans SC", sans-serif;
-  --font-mono: Consolas, "Cascadia Mono", ui-monospace, Menlo, monospace;
+  --font-sans: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Hiragino Sans GB", "Segoe UI", sans-serif;
+  --font-display: "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --font-mono: "Cascadia Mono", Consolas, "SFMono-Regular", Menlo, "DejaVu Sans Mono", monospace;
 
   --radius-panel: 4px;
 }
@@ -36,7 +39,7 @@
   --popover: var(--color-raised);
   --popover-foreground: var(--color-fg);
   --primary: var(--color-primary);
-  --primary-foreground: #10131a;
+  --primary-foreground: var(--color-primary-foreground);
   --secondary: var(--color-raised);
   --secondary-foreground: var(--color-fg);
   --muted: var(--color-raised);
@@ -49,60 +52,112 @@
   --input: var(--color-line);
   --ring: var(--color-primary);
   --radius: 4px;
+  --radius-sm: 2px;
+  --radius-md: 4px;
 }
 
-/* 浅色跟随系统：整套 --color-* 一起翻转，避免出现浅底 + 深面板的混搭。
-   强调色在浅底上加深一档，否则琥珀在白底上对比不足。 */
-@media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
-    --color-bg: #f6f7f9;
-    --color-panel: #ffffff;
-    --color-raised: #f0f2f5;
-    --color-line: #d7dbe2;
-    --color-line-soft: #e7eaef;
-    --color-fg: #1a2029;
-    --color-muted: #5b6674;
-    --color-faint: #8a94a2;
-    --color-primary: #a86c15;
-    --color-primary-dim: #e6cda6;
-    --color-primary-foreground: #ffffff;
-    --color-up: #c4453a;
-    --color-down: #227a52;
+/* 浅色（纸面）theme：整组 token 一起翻转，强调色加深保证对比。 */
+html[data-theme="light"] {
+  color-scheme: light;
+  --color-bg: #f1eee7;
+  --color-panel: #fbf9f4;
+  --color-raised: #f0ece4;
+  --color-surface: #fbf9f4;
+  --color-line: rgba(27, 32, 38, 0.14);
+  --color-line-soft: rgba(27, 32, 38, 0.08);
+  --color-fg: #1b2026;
+  --color-muted: #47515b;
+  --color-faint: #5f6a74;
+  --color-primary: #8d5c0a;
+  --color-primary-dim: rgba(141, 92, 10, 0.34);
+  --color-primary-foreground: #fffaf2;
+  --color-up: #b63b30;
+  --color-down: #1c7650;
+  --color-warn: #855a0a;
+  --background: var(--color-bg);
+  --foreground: var(--color-fg);
+  --card: var(--color-panel);
+  --card-foreground: var(--color-fg);
+  --popover: var(--color-panel);
+  --popover-foreground: var(--color-fg);
+  --primary: var(--color-primary);
+  --primary-foreground: var(--color-primary-foreground);
+}
 
-    --background: var(--color-bg);
-    --foreground: var(--color-fg);
-    --card: var(--color-panel);
-    --card-foreground: var(--color-fg);
-    --popover: var(--color-panel);
-    --popover-foreground: var(--color-fg);
-    --primary: var(--color-primary);
-    --primary-foreground: #ffffff;
-    --secondary: var(--color-raised);
-    --secondary-foreground: var(--color-fg);
-    --muted: var(--color-raised);
-    --muted-foreground: var(--color-muted);
-    --accent: var(--color-raised);
-    --accent-foreground: var(--color-fg);
-    --destructive: var(--color-up);
-    --border: var(--color-line);
-    --input: var(--color-line);
-    --ring: var(--color-primary);
+/* 未显式设置主题时回退系统浅色 */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --color-bg: #f1eee7;
+    --color-panel: #fbf9f4;
+    --color-raised: #f0ece4;
+    --color-surface: #fbf9f4;
+    --color-line: rgba(27, 32, 38, 0.14);
+    --color-line-soft: rgba(27, 32, 38, 0.08);
+    --color-fg: #1b2026;
+    --color-muted: #47515b;
+    --color-faint: #5f6a74;
+    --color-primary: #8d5c0a;
+    --color-primary-dim: rgba(141, 92, 10, 0.34);
+    --color-primary-foreground: #fffaf2;
+    --color-up: #b63b30;
+    --color-down: #1c7650;
+    --color-warn: #855a0a;
   }
 }
 
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+table {
+  font-variant-numeric: tabular-nums;
+}
+
+th {
+  font-family: var(--font-mono);
+  letter-spacing: 0.05em;
+}
+
 body {
-  background: var(--background);
-  color: var(--foreground);
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
   font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 1.7;
+  font-size: 13px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
 }
 
 /* 全局键盘焦点：琥珀 ring */
 :focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* 滚动条保持低存在感 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
 }
 
 /* 骨架 shimmer（出库中） */
@@ -132,8 +187,8 @@ body {
 
 /* 状态点脉冲（落库中 / 顶栏活跃） */
 @keyframes pulse-dot {
-  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(232, 163, 61, 0.35); }
-  50% { transform: scale(1.3); box-shadow: 0 0 0 5px rgba(232, 163, 61, 0); }
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(231, 164, 59, 0.35); }
+  50% { transform: scale(1.3); box-shadow: 0 0 0 5px rgba(231, 164, 59, 0); }
 }
 .status-pulse {
   animation: pulse-dot 1.6s ease-in-out infinite;
@@ -173,10 +228,8 @@ body {
 .rail-wait .rail-flow { animation-duration: 1.5s; }
 
 /* 浅底上同样亮度会糊掉，链的三段各自提一档，保持层次不变 */
-@media (prefers-color-scheme: light) {
-  .rail-done { opacity: 0.9; }
-  .rail-wait { opacity: 0.52; }
-}
+html[data-theme="light"] .rail-done { opacity: 0.9; }
+html[data-theme="light"] .rail-wait { opacity: 0.52; }
 
 /* 结果行渐入（已出库） */
 /* 结果行渐入只用位移，不碰透明度：任何时刻首帧都可见，

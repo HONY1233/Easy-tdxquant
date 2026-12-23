@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { ErrorLine, Panel } from "@/components/panel";
+import { ErrorLine, PageHeader, Panel } from "@/components/panel";
 import { DataTable } from "@/components/data-table";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
@@ -86,7 +86,9 @@ export function SqlConsole() {
   };
 
   return (
-    <div className="grid grid-cols-[210px_1fr] gap-3 max-xl:grid-cols-1">
+    <div className="space-y-4">
+      <PageHeader eyebrow="15 / SQL 查询" title="只读 SQL 查询" note="只读连接查询本地 SQLite；写语句由数据库直接拒绝，最多 500 行、5 秒超时。" />
+      <div className="grid grid-cols-[210px_1fr] gap-3 max-xl:grid-cols-1">
       <Panel title="表结构" hint={schema.data ? `${schema.data.length} 表` : undefined} bodyClassName="p-0">
         <div className="border-b border-line-soft p-2">
           <Input
@@ -202,6 +204,7 @@ export function SqlConsole() {
           </Panel>
         )}
       </div>
+    </div>
     </div>
   );
 }

@@ -177,6 +177,7 @@ export interface TelegraphHistoryItem {
   first_seen_at: string;
   last_seen_at: string;
   has_body: boolean;
+  stocks?: TelegraphStock[];
 }
 
 export interface TelegraphHistoryPage {
@@ -221,6 +222,7 @@ export interface TelegraphDetail {
   first_seen_at: string;
   last_seen_at: string;
   body_fetched_at: string | null;
+  stocks?: TelegraphStock[];
 }
 
 export function useTelegraphDetail(id: number | null) {

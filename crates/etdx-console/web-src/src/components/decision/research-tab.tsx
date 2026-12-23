@@ -82,7 +82,7 @@ function citationLabel(raw: string): string {
 
 function ClaimItem({ claim }: { claim: ResearchClaimItem }) {
   return (
-    <li className="rounded-[3px] border border-line-soft bg-raised/30 px-3 py-2">
+    <li className="rounded-[4px] border border-line bg-bg/40 px-3.5 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-mono text-[11px] text-faint">#{claim.seq}</span>
         <span className="text-[12px] text-fg">{claimTypeLabel(claim.claim_type)}</span>
@@ -166,7 +166,7 @@ function ResearchDetailView({ detail }: { detail: ResearchDetail }) {
               {detail.claims.length === 0 ? (
                 <p className="text-[11.5px] text-muted">本次没有生成声明。</p>
               ) : (
-                <ul className="space-y-2">
+                <ul className="grid gap-2.5 md:grid-cols-2">
                   {detail.claims.map((claim) => (
                     <ClaimItem key={claim.id} claim={claim} />
                   ))}
@@ -395,7 +395,7 @@ function StreamPreview({
           </p>
         )}
         {roles.length > 0 && (
-          <ul className="space-y-1" aria-label="多角色进度">
+          <ul className="grid gap-1.5 sm:grid-cols-2" aria-label="多角色进度">
             {roles.map((role, index) => (
               <li
                 key={`${role.role}-${role.phase}-${index}`}
@@ -530,7 +530,7 @@ export function ResearchTab({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end gap-2 rounded-[4px] border border-line-soft bg-panel px-3.5 py-2.5">
+      <div className="flex flex-wrap items-end gap-2.5 rounded-[4px] border border-line bg-panel px-4 py-3">
         <div>
           <label htmlFor="research-date" className="mb-1 block text-[11px] text-faint">
             交易日（研判对象）

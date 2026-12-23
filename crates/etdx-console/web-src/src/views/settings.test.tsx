@@ -322,4 +322,50 @@ describe("SettingsView", () => {
       expect(put?.body).toEqual({ items: { "market.timeout_ms": 15000 } });
     });
   });
+
+  it("scrolls to a requested section from the hash query", async () => {
+    const scrollSpy = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollSpy;
+    window.location.hash = "#/settings?section=settings-llm";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/health")) {
+          return jsonResponse({
+            service: "etdx-console",
+            version: "3.3.8",
+            schema_version: 23,
+            db: { writable: true, auto_vacuum: 2, path: "/data/console.db", portable: false },
+          });
+        }
+        if (url.endsWith("/api/backups")) return jsonResponse({ directory: "/data/backups", backups: [] });
+        if (url.endsWith("/api/settings")) return jsonResponse(settingsSnapshot);
+        if (url.endsWith("/api/maintenance/policy")) return jsonResponse({ policy });
+        if (url.endsWith("/api/security")) {
+          return jsonResponse({
+            remote: false,
+            active_remote: false,
+            token_set: false,
+            port: 8787,
+            requires_restart: false,
+          });
+        }
+        if (url.endsWith("/api/selfcheck")) {
+          return jsonResponse({ ok: true, checked_at: "2026-12-03T00:00:00Z", items: [] });
+        }
+        return jsonResponse({});
+      }),
+    );
+    try {
+      renderSettings();
+      await waitFor(() => {
+        expect(scrollSpy).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+      });
+    } finally {
+      Element.prototype.scrollIntoView = original;
+      window.location.hash = "";
+    }
+  });
 });

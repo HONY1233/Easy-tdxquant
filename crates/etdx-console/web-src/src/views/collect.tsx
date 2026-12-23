@@ -150,7 +150,7 @@ export function CollectView() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="02 / 采集"
+        eyebrow="05 / 采集"
         title="采集工作台"
         note="任务定义抓什么、怎么抓；运行与数据状态显示每一批写了多少行、数据是否还新鲜。"
         actions={

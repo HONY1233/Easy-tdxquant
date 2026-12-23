@@ -77,6 +77,7 @@ function common(url: string): Response | null {
 
 afterEach(() => {
   cleanup();
+  window.location.hash = "";
   vi.unstubAllGlobals();
 });
 
@@ -118,6 +119,8 @@ describe("TelegraphView", () => {
     fireEvent.click(screen.getByText("加载更早电报"));
     expect(await screen.findByText("第二条电报")).toBeTruthy();
     expect(screen.getByText("浦发银行")).toBeTruthy();
+    const stockLink = screen.getByText("浦发银行").closest("a");
+    expect(stockLink?.getAttribute("href")).toMatch(/^#\/data\?code=/);
     await waitFor(() =>
       expect(calls.some((url) => url.includes("last_time=1700000000"))).toBe(true),
     );
@@ -262,6 +265,7 @@ describe("TelegraphView", () => {
                 first_seen_at: "2026-12-22T01:30:00.000Z",
                 last_seen_at: "2026-12-22T01:30:00.000Z",
                 has_body: true,
+                stocks: [{ code: "sh600000", name: "浦发银行", change_percent: 1.23 }],
               },
             ],
             total: 1,
@@ -282,6 +286,7 @@ describe("TelegraphView", () => {
             first_seen_at: "2026-12-22T01:30:00.000Z",
             last_seen_at: "2026-12-22T01:30:00.000Z",
             body_fetched_at: "2026-12-22T01:30:01.000Z",
+            stocks: [{ code: "sz000001", name: "平安银行", change_percent: -0.5 }],
           });
         }
         return jsonResponse({
@@ -296,8 +301,13 @@ describe("TelegraphView", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "已采集" }));
     const title = await screen.findByText("已存电报标题");
+    const historyStock = screen.getByRole("link", { name: /浦发银行/ });
+    expect(historyStock.getAttribute("href")).toBe("#/data?code=600000&from=telegraph");
+    expect(within(historyStock).getByText("600000")).toBeTruthy();
     fireEvent.click(title);
     expect(await screen.findByText("完整已存正文")).toBeTruthy();
+    const detailStock = await screen.findByRole("link", { name: /平安银行/ });
+    expect(detailStock.getAttribute("href")).toBe("#/data?code=000001&from=telegraph");
     expect(calls.some((url) => url.includes("/api/news/telegraph/history"))).toBe(true);
     expect(calls.some((url) => url.endsWith("/api/news/telegraph/42"))).toBe(true);
 
@@ -369,5 +379,43 @@ describe("TelegraphView", () => {
     fireEvent.click(screen.getByRole("button", { name: "加载下一页" }));
     expect(await screen.findByText("新浪上一页快讯")).toBeTruthy();
     await waitFor(() => expect(calls.some((url) => url.includes("/api/news/sina?page=2"))).toBe(true));
+  });
+
+  it("restores tab, category and filters from its hash query and keeps them in the URL", async () => {
+    window.location.hash = "#/telegraph?category=red&keyword=红色&important=1";
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        calls.push(url);
+        const shared = common(url);
+        if (shared) return shared;
+        return jsonResponse({
+          category: "red",
+          rn: 20,
+          next_last_time: null,
+          items: [
+            item("1", "红色重要电报", { category: "red", is_important: true }),
+            item("2", "蓝色普通电报", { category: "red" }),
+            item("3", "其它重要电报", { is_important: true }),
+          ],
+        });
+      }),
+    );
+    renderView();
+
+    expect(await screen.findByText("红色重要电报")).toBeTruthy();
+    expect(screen.queryByText("蓝色普通电报")).toBeNull();
+    expect(screen.queryByText("其它重要电报")).toBeNull();
+    expect(calls.some((url) => url.includes("category=red"))).toBe(true);
+
+    fireEvent.click(screen.getByRole("tab", { name: "已采集" }));
+    await waitFor(() => {
+      expect(window.location.hash).toContain("tab=history");
+      expect(window.location.hash).toContain("category=red");
+      expect(window.location.hash).toContain("keyword=");
+      expect(window.location.hash).toContain("important=1");
+    });
   });
 });

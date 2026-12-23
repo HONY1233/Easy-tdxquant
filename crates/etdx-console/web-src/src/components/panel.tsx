@@ -16,18 +16,23 @@ export function PageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="mb-4 flex flex-wrap items-end gap-x-4 gap-y-2 border-b border-line-soft pb-3">
-      <div className="min-w-0 flex-1">
-        <p className="font-mono text-[11px] tracking-[0.18em] text-primary uppercase">{eyebrow}</p>
-        <h1 className="mt-0.5 text-[17px] leading-tight font-semibold text-fg">{title}</h1>
-        {note && <p className="mt-1 text-xs text-muted">{note}</p>}
+    <div className="mb-5 flex flex-wrap items-end gap-x-5 gap-y-3 border-b border-line pb-4">
+      <div className="min-w-0 flex-1 basis-[340px]">
+        <p className="flex items-center gap-2 font-mono text-[10px] tracking-[0.16em] text-faint uppercase before:block before:h-px before:w-4 before:bg-line">
+          {eyebrow}
+        </p>
+        <h1 className="mt-1.5 font-display text-[34px] leading-[1.16] font-semibold tracking-[-0.015em] text-fg">
+          {title}
+        </h1>
+        {note && <p className="mt-2 max-w-[74ch] text-[12.5px] leading-[1.75] text-muted">{note}</p>}
       </div>
-      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2 pb-0.5">{actions}</div>}
     </div>
   );
 }
 
 export function Panel({
+  id,
   title,
   hint,
   actions,
@@ -35,6 +40,7 @@ export function Panel({
   bodyClassName,
   children,
 }: {
+  id?: string;
   title?: string;
   hint?: React.ReactNode;
   actions?: React.ReactNode;
@@ -43,15 +49,15 @@ export function Panel({
   children: React.ReactNode;
 }) {
   return (
-    <section className={cn("rounded-[4px] border border-line-soft bg-panel", className)}>
+    <section id={id} className={cn("min-w-0 scroll-mt-4 rounded-[4px] border border-line bg-panel", className)}>
       {(title || actions) && (
-        <header className="flex items-center gap-3 border-b border-line-soft px-3.5 py-2">
-          {title && <h2 className="text-[13px] font-semibold text-fg">{title}</h2>}
-          {hint && <span className="text-[11.5px] text-faint">{hint}</span>}
-          {actions && <div className="ml-auto flex items-center gap-2">{actions}</div>}
+        <header className="flex min-h-[42px] flex-wrap items-center gap-2.5 border-b border-line px-4 py-2">
+          {title && <h2 className="text-[13px] font-semibold tracking-[0.01em] text-fg">{title}</h2>}
+          {hint && <span className="text-[11px] text-faint">{hint}</span>}
+          {actions && <div className="ml-auto flex flex-wrap items-center gap-1.5">{actions}</div>}
         </header>
       )}
-      <div className={cn("p-3.5", bodyClassName)}>{children}</div>
+      <div className={cn("p-4", bodyClassName)}>{children}</div>
     </section>
   );
 }
@@ -69,7 +75,7 @@ export function EmptyState({ title, hint }: { title: string; hint?: string }) {
 export function ErrorLine({ error }: { error: unknown }) {
   if (!error) return null;
   return (
-    <div className="rounded-[3px] border border-up/40 bg-up/5 px-2.5 py-1.5 text-[12px] text-up">
+    <div className="rounded-[3px] border border-up/40 bg-up/10 px-3 py-2 text-[12px] text-up">
       <p>{error instanceof Error ? error.message : String(error)}</p>
       {error instanceof ApiError && error.hint && (
         <p className="mt-0.5 text-[11px] text-muted">{error.hint}</p>

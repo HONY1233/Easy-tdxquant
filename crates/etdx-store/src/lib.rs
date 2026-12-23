@@ -28,8 +28,13 @@ pub use model::{
     NewResearchReport, NewResearchRun, NewResearchStep, NewResearchToolCall, NewTask, NewsArticle,
     NewsArticleInput, NewsBody, NewsChannel, NewsMediaCacheEntry, PaperPosition,
     PaperPositionUpdate, PayloadRow, QuoteSnapshotRow, ResearchClaim, ResearchReport, ResearchRun,
-    ResearchStep, ResearchToolCall, RunStart, RunStatus, RunSummary, StockLimitDailyFact,
-    SymbolDataset, ThemeDailyFact, TickRow,
+    ResearchStep, ResearchToolCall, RunStart, RunStatus, RunSummary, StockBusinessCompositionRow,
+    StockBuybackRow, StockCapitalChangeRow, StockControllerRow, StockDividendRow,
+    StockFinancialMetricRow, StockFinancialPeriodRow, StockFinancialStatementRow,
+    StockLimitDailyFact, StockProfileRow, StockRestrictedDetailRow, StockRestrictedListingRow,
+    StockShareCapitalRow, StockShareholderChangePlanRow, StockShareholderChangeRow,
+    StockShareholderCountRow, StockTopShareholderRow, StockValuationSnapshotRow, SymbolDataset,
+    ThemeDailyFact, TickRow,
 };
 pub use store::{Result, Store};
 
@@ -1044,6 +1049,131 @@ mod tests {
         let rows = store.list_news_page_range(None, None, Some(day), Some(day), 10, 0)?;
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].title, "只有月日的公司新闻");
+        Ok(())
+    }
+
+    #[test]
+    fn news_articles_persist_stock_tags_and_track_changes() -> Result<()> {
+        use crate::model::NewsStock;
+
+        let store = store();
+        let mut article = NewsArticleInput::new(
+            "news.market",
+            "cls",
+            "telegraph",
+            "news:cls:all",
+            "telegraph",
+            "rec-stock-1",
+            "rec-stock-1",
+            "半导体板块拉升",
+        );
+        article.published_at = Some("2026-12-22 09:30:00".to_owned());
+        article.stocks = vec![
+            NewsStock {
+                code: "sh600519".to_owned(),
+                name: "贵州茅台".to_owned(),
+                change_percent: Some(1.23),
+            },
+            NewsStock {
+                code: "tsla".to_owned(),
+                name: "特斯拉".to_owned(),
+                change_percent: None,
+            },
+        ];
+
+        let id = store.upsert_news_article(&article)?;
+        let seq = store.latest_change_seq()?;
+        assert_eq!(store.upsert_news_article(&article)?, id);
+        assert_eq!(store.latest_change_seq()?, seq);
+
+        let loaded = store
+            .get_news_article_by_key("cls", "news:cls:all", "rec-stock-1")?
+            .ok_or_else(|| StoreError::Invalid("stored article is missing".to_owned()))?;
+        assert_eq!(loaded.stocks, article.stocks);
+
+        let mut changed = article.clone();
+        changed.stocks = vec![NewsStock {
+            code: "sz000001".to_owned(),
+            name: "平安银行".to_owned(),
+            change_percent: Some(-0.5),
+        }];
+        assert_eq!(store.upsert_news_article(&changed)?, id);
+        assert_eq!(store.latest_change_seq()?, seq + 1);
+        let loaded = store
+            .get_news_article_by_key("cls", "news:cls:all", "rec-stock-1")?
+            .ok_or_else(|| StoreError::Invalid("stored article is missing".to_owned()))?;
+        assert_eq!(loaded.stocks, changed.stocks);
+
+        let mut defaulted = NewsArticleInput::new(
+            "news.market",
+            "cls",
+            "telegraph",
+            "news:cls:all",
+            "telegraph",
+            "rec-stock-2",
+            "rec-stock-2",
+            "无标签电报",
+        );
+        defaulted.published_at = Some("2026-12-22 09:31:00".to_owned());
+        assert!(defaulted.stocks.is_empty());
+        store.upsert_news_article(&defaulted)?;
+        let empty = store
+            .get_news_article_by_key("cls", "news:cls:all", "rec-stock-2")?
+            .ok_or_else(|| StoreError::Invalid("stored article is missing".to_owned()))?;
+        assert!(empty.stocks.is_empty());
+
+        let mut invalid = article.clone();
+        invalid.rec_id = "rec-invalid".to_owned();
+        invalid.article_key = "rec-invalid".to_owned();
+        invalid.stocks = vec![NewsStock {
+            code: " ".to_owned(),
+            name: "空代码".to_owned(),
+            change_percent: None,
+        }];
+        assert!(matches!(
+            store.upsert_news_article(&invalid),
+            Err(StoreError::Invalid(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn upgrading_v25_news_articles_adds_stocks_without_data_loss() -> Result<()> {
+        use rusqlite::Connection;
+
+        let path = temp_path("migrate-v26-stocks.db");
+        let mut article = NewsArticleInput::new(
+            "news.market",
+            "cls",
+            "telegraph",
+            "news:cls:all",
+            "telegraph",
+            "rec-old",
+            "rec-old",
+            "升级前电报",
+        );
+        article.published_at = Some("2026-12-22 09:30:00".to_owned());
+        {
+            let store = Store::open(&path)?;
+            store.upsert_news_article(&article)?;
+        }
+        {
+            let conn = Connection::open(&path)?;
+            conn.execute_batch(
+                "ALTER TABLE news_articles DROP COLUMN stocks_json;
+                 DELETE FROM schema_migrations WHERE version > 25;
+                 PRAGMA user_version = 25;",
+            )?;
+        }
+        let upgraded = Store::open(&path)?;
+        assert_eq!(upgraded.schema_version()?, crate::schema::SCHEMA_VERSION);
+        let loaded = upgraded
+            .get_news_article_by_key("cls", "news:cls:all", "rec-old")?
+            .ok_or_else(|| StoreError::Invalid("old article is missing".to_owned()))?;
+        assert_eq!(loaded.title, "升级前电报");
+        assert!(loaded.stocks.is_empty());
+        drop(upgraded);
+        remove_database(&path);
         Ok(())
     }
 

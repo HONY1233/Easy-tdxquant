@@ -27,7 +27,7 @@ export function OpsView() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="08 / 运维与日志"
+        eyebrow="09 / 运维与日志"
         title="备份、渠道与问题"
         note="这里放需要手动配置或排查的内容；日常使用只需要首页和采集页。"
       />

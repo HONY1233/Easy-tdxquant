@@ -288,16 +288,16 @@ const SPECS: &[Spec] = &[
             min: 3_000,
             max: 120_000,
         },
-        default: "30000",
+        default: "120000",
         restart_required: false,
     },
     Spec {
         key: "decision.llm.max_tokens",
         kind: Kind::Int {
             min: 128,
-            max: 4_096,
+            max: 16_384,
         },
-        default: "1024",
+        default: "8192",
         restart_required: false,
     },
     Spec {
@@ -336,7 +336,7 @@ const SPECS: &[Spec] = &[
             min: 1_000,
             max: 100_000_000,
         },
-        default: "500000",
+        default: "1000000",
         restart_required: false,
     },
     Spec {

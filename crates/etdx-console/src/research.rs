@@ -650,18 +650,14 @@ pub fn parse_claims(
     }
     let mut claims = Vec::new();
     for (index, raw) in raw_claims.iter().take(16).enumerate() {
+        // claim_type 只决定展示标签。模型偶尔会给出未授权名称；归为
+        // observation 继续走引用/政策校验，避免因展示字段丢弃整份研判。
         let claim_type: &'static str =
             match raw.get("claim_type").and_then(Value::as_str).map(str::trim) {
-                Some("observation") => "observation",
                 Some("rule_explanation") => "rule_explanation",
                 Some("counter_review") => "counter_review",
                 Some("checklist") => "checklist",
-                _ => {
-                    return Err(LlmError::InvalidResponse(format!(
-                        "第 {} 条声明 claim_type 非法",
-                        index + 1
-                    )))
-                }
+                None | Some("") | Some("observation") | Some(_) => "observation",
             };
         let text = raw
             .get("text")
@@ -1148,6 +1144,31 @@ mod tests {
             .unwrap();
         assert_eq!(llm_call.args["mode"], "digest");
         assert_eq!(llm_call.args["context_chars"], 40);
+    }
+
+    #[test]
+    fn parse_claims_normalizes_unknown_claim_type_and_keeps_validation() {
+        let decision = sample_decision();
+        let valid = valid_citations(&decision);
+        let response = json!({
+            "claims": [
+                {
+                    "claim_type": "risk_assessment",
+                    "text": "阶段判断仍需核对证据缺口。",
+                    "citations": ["field:limit_up_count"]
+                },
+                {
+                    "claim_type": "checklist",
+                    "text": "建议买入该股。",
+                    "citations": ["field:limit_up_count"]
+                }
+            ]
+        });
+        let claims = parse_claims(&response, &valid).unwrap();
+        assert_eq!(claims[0].claim_type, "observation");
+        assert_eq!(claims[0].verdict, "supported");
+        assert_eq!(claims[1].claim_type, "checklist");
+        assert_eq!(claims[1].verdict, "unsupported");
     }
 
     #[test]

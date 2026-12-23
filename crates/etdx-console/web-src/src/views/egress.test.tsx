@@ -1,4 +1,4 @@
-// 接出页：四个“给谁用”的卡片必须由后端快照驱动，开关必须真的发 PUT。
+// 接出页：所有“给谁用”的卡片必须由后端快照驱动，开关必须真的发 PUT。
 // 这里最怕的两件事是：界面看起来关了但没发请求，以及发了请求却没有重新读状态。
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -45,7 +45,7 @@ afterEach(() => {
 });
 
 describe("EgressView", () => {
-  it("renders the four tool cards and turns one channel off with a real request", async () => {
+  it("renders all channel cards and turns one channel off with a real request", async () => {
     let csvEnabled = true;
     const calls: { url: string; method: string; body?: unknown }[] = [];
     vi.stubGlobal(
@@ -71,6 +71,7 @@ describe("EgressView", () => {
     await screen.findByText("Excel / WPS 表格");
     expect(screen.getByText("Python / 自己的程序")).toBeTruthy();
     expect(screen.getByText("AI 助手（Claude / Cursor）")).toBeTruthy();
+    expect(screen.getByText("本地变更推送")).toBeTruthy();
     expect(screen.getByText("实时行情大屏")).toBeTruthy();
     expect(screen.getByText("5/5 已开启")).toBeTruthy();
 

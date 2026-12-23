@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use etdx_store::model::NewsStock;
 use etdx_store::NewsArticleInput;
 use serde_json::{json, Map, Value};
 
@@ -404,6 +405,53 @@ pub fn parse_sina_page(scope: &NewsScope, response: &Value, run_id: Option<i64>)
     page
 }
 
+fn stocks_from_row(row: &Map<String, Value>) -> Vec<NewsStock> {
+    let mut stocks = Vec::new();
+    let Some(entries) = row.get("stocks").and_then(Value::as_array) else {
+        return stocks;
+    };
+    for entry in entries {
+        if stocks.len() >= 32 {
+            break;
+        }
+        let code = text(entry.get("code"))
+            .or_else(|| text(entry.get("symbol")))
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if code.is_empty() || code.chars().count() > 32 {
+            continue;
+        }
+        let name = text(entry.get("name"))
+            .or_else(|| text(entry.get("key")))
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(80)
+            .collect::<String>();
+        let change_percent = entry
+            .get("change_percent")
+            .and_then(Value::as_f64)
+            .or_else(|| {
+                text(entry.get("change_percent"))
+                    .and_then(|value| value.trim().trim_end_matches('%').parse::<f64>().ok())
+            })
+            .filter(|value| value.is_finite());
+        if stocks
+            .iter()
+            .any(|existing: &NewsStock| existing.code.eq_ignore_ascii_case(&code))
+        {
+            continue;
+        }
+        stocks.push(NewsStock {
+            code,
+            name,
+            change_percent,
+        });
+    }
+    stocks
+}
+
 fn article_from_sina_item(
     scope: &NewsScope,
     row: &Value,
@@ -446,6 +494,7 @@ fn article_from_sina_item(
     article.url = url;
     article.is_research = false;
     article.run_id = run_id;
+    article.stocks = stocks_from_row(row);
     Some(article)
 }
 
@@ -503,6 +552,7 @@ fn article_from_cls_item(
     article.url = url;
     article.is_research = false;
     article.run_id = run_id;
+    article.stocks = stocks_from_row(row);
     Some(article)
 }
 
@@ -1155,7 +1205,12 @@ mod tests {
             "brief": "摘要",
             "content": "完整正文",
             "published_at": "2026-12-22 09:30:00",
-            "url": "https://www.cls.cn/detail/2568465"
+            "url": "https://www.cls.cn/detail/2568465",
+            "stocks": [
+                {"code": "sh600519", "name": "贵州茅台", "change_percent": 1.23},
+                {"code": "sh600519", "name": "重复", "change_percent": 9.9},
+                {"symbol": "sz000001", "key": "平安银行", "change_percent": "-0.5%"}
+            ]
         }, {"title": "缺少 id"}]});
         let page = parse_cls_page(&scope, &response, Some(9));
         assert_eq!(page.items.len(), 1);
@@ -1171,6 +1226,13 @@ mod tests {
         assert_eq!(article.title, "半导体板块拉升");
         assert_eq!(article.info_src.as_deref(), Some("财联社"));
         assert_eq!(article.run_id, Some(9));
+        assert_eq!(article.stocks.len(), 2);
+        assert_eq!(article.stocks[0].code, "sh600519");
+        assert_eq!(article.stocks[0].name, "贵州茅台");
+        assert_eq!(article.stocks[0].change_percent, Some(1.23));
+        assert_eq!(article.stocks[1].code, "sz000001");
+        assert_eq!(article.stocks[1].name, "平安银行");
+        assert_eq!(article.stocks[1].change_percent, Some(-0.5));
         assert_eq!(
             cls_content_for(&response, "2568465").as_deref(),
             Some("完整正文")
@@ -1205,7 +1267,8 @@ mod tests {
             "brief": "摘要",
             "content": "完整正文",
             "published_at": "2026-12-22 11:57:50",
-            "url": "https://finance.sina.com.cn/7x24/doc-1.shtml"
+            "url": "https://finance.sina.com.cn/7x24/doc-1.shtml",
+            "stocks": [{"code": "sz000001", "name": "平安银行", "change_percent": null}]
         }, {"title": "缺少 id"}]});
         let page = parse_sina_page(&scope, &response, Some(9));
         assert_eq!(page.items.len(), 1);
@@ -1217,6 +1280,10 @@ mod tests {
         assert_eq!(article.article_key, "5295554");
         assert_eq!(article.title, "测试标题");
         assert_eq!(article.info_src.as_deref(), Some("新浪财经"));
+        assert_eq!(article.stocks.len(), 1);
+        assert_eq!(article.stocks[0].code, "sz000001");
+        assert_eq!(article.stocks[0].name, "平安银行");
+        assert_eq!(article.stocks[0].change_percent, None);
         assert_eq!(
             sina_content_for(&response, "5295554").as_deref(),
             Some("完整正文")

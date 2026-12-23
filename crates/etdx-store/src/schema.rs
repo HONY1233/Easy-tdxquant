@@ -1,6 +1,6 @@
 //! Forward-only SQLite schema for the local console.
 
-pub const SCHEMA_VERSION: i64 = 25;
+pub const SCHEMA_VERSION: i64 = 32;
 
 pub const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -1294,4 +1294,352 @@ DROP TABLE decision_briefs;
 ALTER TABLE decision_briefs_new RENAME TO decision_briefs;
 CREATE INDEX IF NOT EXISTS idx_decision_briefs_date
     ON decision_briefs(brief_date DESC, id DESC);
+"#;
+
+/// v26: persist normalized stock tags returned with public telegraph items.
+/// Empty or older rows read as an empty list; the JSON payload is capped by
+/// the collector and contains only code/name/change_percent.
+pub const MIGRATION_26: &str = r#"
+ALTER TABLE news_articles ADD COLUMN stocks_json TEXT;
+"#;
+
+/// v27: normalized stock-level projections rebuilt from stored raw F10
+/// documents and corporate finance snapshots. Raw payloads remain the source
+/// of truth; these tables only add queryable, provenance-carrying projections.
+pub const MIGRATION_27: &str = r#"
+CREATE TABLE IF NOT EXISTS stock_profiles (
+    code          TEXT PRIMARY KEY,
+    name          TEXT,
+    market        TEXT,
+    industry_code INTEGER,
+    industry_name TEXT,
+    province_code INTEGER,
+    ipo_date      TEXT,
+    total_shares  REAL,
+    float_shares  REAL,
+    shareholders  INTEGER,
+    stock_type    TEXT,
+    themes_json   TEXT,
+    source        TEXT NOT NULL,
+    fetched_at    TEXT NOT NULL,
+    run_id        INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS stock_financial_periods (
+    code         TEXT NOT NULL,
+    report_date  TEXT NOT NULL,
+    period_type  TEXT NOT NULL,
+    announced_at TEXT,
+    available_at TEXT,
+    source       TEXT NOT NULL,
+    fetched_at   TEXT NOT NULL,
+    run_id       INTEGER,
+    PRIMARY KEY (code, report_date, period_type, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_financial_periods_code
+    ON stock_financial_periods(code, report_date DESC);
+
+CREATE TABLE IF NOT EXISTS stock_financial_metrics (
+    code               TEXT NOT NULL,
+    report_date        TEXT NOT NULL,
+    period_type        TEXT NOT NULL,
+    metric_key         TEXT NOT NULL,
+    value_num          REAL,
+    value_text         TEXT,
+    unit               TEXT,
+    source             TEXT NOT NULL,
+    source_field       TEXT,
+    normalizer_version TEXT NOT NULL,
+    fetched_at         TEXT NOT NULL,
+    run_id             INTEGER,
+    PRIMARY KEY (code, report_date, period_type, metric_key, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_financial_metrics_code
+    ON stock_financial_metrics(code, report_date DESC, metric_key);
+
+CREATE TABLE IF NOT EXISTS stock_valuation_snapshots (
+    code             TEXT NOT NULL,
+    as_of_date       TEXT NOT NULL,
+    pe_ttm           REAL,
+    pe_percentile    REAL,
+    pb_mrq           REAL,
+    pb_percentile    REAL,
+    pcf_ttm          REAL,
+    ps_ttm           REAL,
+    peg              REAL,
+    float_market_cap REAL,
+    total_market_cap REAL,
+    source           TEXT NOT NULL,
+    fetched_at       TEXT NOT NULL,
+    run_id           INTEGER,
+    PRIMARY KEY (code, as_of_date, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_valuation_code
+    ON stock_valuation_snapshots(code, as_of_date DESC);
+"#;
+
+/// v28: normalized F10 financial statement cells (balance sheet, income
+/// statement, cash flow) keyed by report period and validated field labels.
+/// Labels identify source semantics; units remain unknown and are not invented.
+pub const MIGRATION_28: &str = r#"
+CREATE TABLE IF NOT EXISTS stock_financial_statements (
+    code                TEXT NOT NULL,
+    report_date         TEXT NOT NULL,
+    report_type         TEXT NOT NULL,
+    industry_template   INTEGER NOT NULL,
+    field_key           TEXT NOT NULL,
+    field_label         TEXT,
+    field_note          TEXT,
+    value_num           REAL,
+    value_text          TEXT,
+    unit                TEXT,
+    source              TEXT NOT NULL,
+    normalizer_version  TEXT NOT NULL,
+    fetched_at          TEXT NOT NULL,
+    run_id              INTEGER,
+    PRIMARY KEY (code, report_date, report_type, industry_template, field_key, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_financial_statements_code
+    ON stock_financial_statements(code, report_type, report_date DESC);
+"#;
+
+/// v29: normalized share-capital snapshots, shareholder-count history and
+/// dividend plans projected from documented F10 response fields.
+pub const MIGRATION_29: &str = r#"
+CREATE TABLE IF NOT EXISTS stock_share_capital (
+    code                      TEXT NOT NULL,
+    as_of_date                TEXT NOT NULL,
+    total_shares              REAL,
+    circulating_shares        REAL,
+    restricted_shares         REAL,
+    a_shares                  REAL,
+    unrestricted_circulating  REAL,
+    circulating_total         REAL,
+    source                    TEXT NOT NULL,
+    fetched_at                TEXT NOT NULL,
+    run_id                    INTEGER,
+    PRIMARY KEY (code, as_of_date, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_share_capital_code
+    ON stock_share_capital(code, as_of_date DESC);
+
+CREATE TABLE IF NOT EXISTS stock_shareholder_counts (
+    code                      TEXT NOT NULL,
+    report_date               TEXT NOT NULL,
+    shareholder_count         REAL,
+    avg_shares                REAL,
+    shareholders_change_pct   REAL,
+    avg_shares_change_pct     REAL,
+    avg_market_value_wan      REAL,
+    shareholders_change       REAL,
+    source                    TEXT NOT NULL,
+    fetched_at                TEXT NOT NULL,
+    run_id                    INTEGER,
+    PRIMARY KEY (code, report_date, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_shareholder_counts_code
+    ON stock_shareholder_counts(code, report_date DESC);
+
+CREATE TABLE IF NOT EXISTS stock_dividends (
+    code                  TEXT NOT NULL,
+    report_date           TEXT NOT NULL,
+    board_date            TEXT NOT NULL DEFAULT '',
+    plan_text             TEXT,
+    eps                   REAL,
+    roe_weighted          REAL,
+    record_date           TEXT,
+    ex_dividend_date      TEXT,
+    progress              TEXT,
+    progress_code         TEXT,
+    payout_ratio          REAL,
+    distribution_target   TEXT,
+    source                TEXT NOT NULL,
+    fetched_at            TEXT NOT NULL,
+    run_id                INTEGER,
+    PRIMARY KEY (code, report_date, board_date, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_dividends_code
+    ON stock_dividends(code, report_date DESC, board_date DESC);
+"#;
+
+/// v30: normalized main-business composition rows from F10 business analysis.
+pub const MIGRATION_30: &str = r#"
+CREATE TABLE IF NOT EXISTS stock_business_compositions (
+    code                TEXT NOT NULL,
+    report_date         TEXT NOT NULL,
+    category            TEXT NOT NULL DEFAULT '',
+    sequence            TEXT NOT NULL DEFAULT '',
+    item_name           TEXT NOT NULL,
+    revenue             REAL,
+    revenue_share_pct   REAL,
+    cost                REAL,
+    cost_share_pct      REAL,
+    gross_profit        REAL,
+    profit_share_pct    REAL,
+    gross_margin_pct    REAL,
+    source              TEXT NOT NULL,
+    fetched_at          TEXT NOT NULL,
+    run_id              INTEGER,
+    PRIMARY KEY (code, report_date, category, sequence, item_name, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_business_compositions_code
+    ON stock_business_compositions(code, report_date DESC, category, sequence);
+"#;
+
+/// v31: normalized capital-structure history rows (share changes, buybacks,
+/// restricted-listing summaries and unlock details) from documented F10 fields.
+pub const MIGRATION_31: &str = r#"
+CREATE TABLE IF NOT EXISTS stock_capital_changes (
+    code                  TEXT NOT NULL,
+    change_date           TEXT NOT NULL,
+    total_shares_after    REAL,
+    total_shares_before   REAL,
+    change_shares         REAL,
+    change_pct            REAL,
+    reason_code           TEXT NOT NULL DEFAULT '',
+    source                TEXT NOT NULL,
+    fetched_at            TEXT NOT NULL,
+    run_id                INTEGER,
+    PRIMARY KEY (code, change_date, reason_code, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_capital_changes_code
+    ON stock_capital_changes(code, change_date DESC, reason_code);
+
+CREATE TABLE IF NOT EXISTS stock_buybacks (
+    code                        TEXT NOT NULL,
+    latest_announcement_date    TEXT NOT NULL,
+    first_announcement_date     TEXT NOT NULL DEFAULT '',
+    progress                    TEXT,
+    repurchased_shares          REAL,
+    repurchased_share_pct       REAL,
+    avg_price                   REAL,
+    planned_amount_cap          REAL,
+    start_date                  TEXT,
+    end_date                    TEXT,
+    purpose                     TEXT,
+    latest_close_price          REAL,
+    source                      TEXT NOT NULL,
+    fetched_at                  TEXT NOT NULL,
+    run_id                      INTEGER,
+    PRIMARY KEY (code, latest_announcement_date, first_announcement_date, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_buybacks_code
+    ON stock_buybacks(code, latest_announcement_date DESC, first_announcement_date DESC);
+
+CREATE TABLE IF NOT EXISTS stock_restricted_listings (
+    code                    TEXT NOT NULL,
+    unlock_date             TEXT NOT NULL,
+    announcement_date       TEXT,
+    start_date              TEXT,
+    unlock_shares           REAL,
+    unlock_shares_wan       REAL,
+    unlock_market_value_wan REAL,
+    query_date              TEXT,
+    status                  TEXT,
+    share_source            TEXT NOT NULL DEFAULT '',
+    price                   REAL,
+    source                  TEXT NOT NULL,
+    fetched_at              TEXT NOT NULL,
+    run_id                  INTEGER,
+    PRIMARY KEY (code, unlock_date, share_source, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_restricted_listings_code
+    ON stock_restricted_listings(code, unlock_date DESC, share_source);
+
+CREATE TABLE IF NOT EXISTS stock_restricted_details (
+    code                TEXT NOT NULL,
+    unlock_date         TEXT NOT NULL,
+    shareholder_name    TEXT NOT NULL,
+    unlock_quantity     REAL,
+    announcement_date   TEXT,
+    reason              TEXT,
+    query_date          TEXT,
+    source              TEXT NOT NULL,
+    fetched_at          TEXT NOT NULL,
+    run_id              INTEGER,
+    PRIMARY KEY (code, unlock_date, shareholder_name, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_restricted_details_code
+    ON stock_restricted_details(code, unlock_date DESC, shareholder_name);
+"#;
+
+/// v32: normalized shareholder-research rows (controller, top shareholders,
+/// major-shareholder changes and change plans) from documented F10 fields.
+pub const MIGRATION_32: &str = r#"
+CREATE TABLE IF NOT EXISTS stock_controllers (
+    code                      TEXT NOT NULL,
+    report_date               TEXT NOT NULL,
+    controlling_shareholder   TEXT,
+    actual_controller         TEXT,
+    ultimate_controller       TEXT,
+    controlling_share_pct     REAL,
+    controlling_total_pct     REAL,
+    controlling_shares        REAL,
+    control_chain             TEXT,
+    control_chain_detail      TEXT,
+    controller_summary        TEXT,
+    company_full_name         TEXT,
+    source                    TEXT NOT NULL,
+    fetched_at                TEXT NOT NULL,
+    run_id                    INTEGER,
+    PRIMARY KEY (code, report_date, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_controllers_code
+    ON stock_controllers(code, report_date DESC);
+
+CREATE TABLE IF NOT EXISTS stock_top_shareholders (
+    code                TEXT NOT NULL,
+    report_date         TEXT NOT NULL,
+    shareholder_name    TEXT NOT NULL,
+    rank                TEXT NOT NULL DEFAULT '',
+    shares              REAL,
+    holding_pct         REAL,
+    share_nature        TEXT,
+    shareholder_type    TEXT,
+    source              TEXT NOT NULL,
+    fetched_at          TEXT NOT NULL,
+    run_id              INTEGER,
+    PRIMARY KEY (code, report_date, shareholder_name, rank, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_top_shareholders_code
+    ON stock_top_shareholders(code, report_date DESC, rank, shareholder_name);
+
+CREATE TABLE IF NOT EXISTS stock_shareholder_changes (
+    code                TEXT NOT NULL,
+    start_date          TEXT NOT NULL,
+    end_date            TEXT NOT NULL DEFAULT '',
+    shareholder_name    TEXT NOT NULL,
+    avg_price           REAL,
+    change_shares       REAL,
+    shares_after        REAL,
+    change_method       TEXT NOT NULL DEFAULT '',
+    identity            TEXT,
+    source              TEXT NOT NULL,
+    fetched_at          TEXT NOT NULL,
+    run_id              INTEGER,
+    PRIMARY KEY (code, start_date, end_date, shareholder_name, change_method, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_shareholder_changes_code
+    ON stock_shareholder_changes(code, start_date DESC, end_date DESC, shareholder_name);
+
+CREATE TABLE IF NOT EXISTS stock_shareholder_change_plans (
+    code                        TEXT NOT NULL,
+    latest_announcement_date    TEXT NOT NULL,
+    shareholder_name            TEXT NOT NULL,
+    detail_record_id            TEXT NOT NULL DEFAULT '',
+    direction                   TEXT,
+    shareholder_identity        TEXT,
+    planned_max_shares          REAL,
+    planned_max_pct             REAL,
+    planned_max_amount          REAL,
+    start_date                  TEXT,
+    end_date                    TEXT,
+    progress                    TEXT,
+    source                      TEXT NOT NULL,
+    fetched_at                  TEXT NOT NULL,
+    run_id                      INTEGER,
+    PRIMARY KEY (code, latest_announcement_date, shareholder_name, detail_record_id, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_shareholder_change_plans_code
+    ON stock_shareholder_change_plans(code, latest_announcement_date DESC, shareholder_name);
 "#;

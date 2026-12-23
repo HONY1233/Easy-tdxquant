@@ -376,12 +376,15 @@ fn persist_f10(
         .and_then(Value::as_str)
         .unwrap_or("default")
         .to_owned();
-    batch.upsert_f10_document(
+    let fetched_at = format_iso_utc(now_epoch());
+    batch.upsert_f10_document(&code, &entry, &section, payload, &fetched_at, Some(run_id))?;
+    crate::stock_data::project_f10_payload_in_batch(
+        batch,
         &code,
         &entry,
         &section,
         payload,
-        &format_iso_utc(now_epoch()),
+        &fetched_at,
         Some(run_id),
     )?;
     Ok(TypedOutcome {
@@ -544,6 +547,7 @@ fn persist_financials(
     };
     let mut rows = 0_i64;
     let mut watermark: Option<String> = None;
+    let fetched_at = format_iso_utc(now_epoch());
     for record in records {
         let exchange = record.get("exchange").and_then(Value::as_str).unwrap_or("");
         let raw_code = record.get("code").and_then(Value::as_str).unwrap_or("");
@@ -564,25 +568,28 @@ fn persist_financials(
             .and_then(Value::as_str)
             .filter(|value| value.len() >= 10)
             .map(|value| value[..10].to_owned());
-        batch.upsert_financial_snapshot(
-            &FinancialSnapshotRow {
-                code: code.clone(),
-                updated_date: updated.to_owned(),
-                ipo_date: ipo.clone(),
-                eps: number_opt(record, "eps_raw"),
-                bvps: number_opt(record, "mei_gu_jing_zi_chan_raw_float"),
-                total_assets: scaled(record, "zong_zi_chan_raw_float", 1_000.0),
-                net_assets: scaled(record, "jing_zi_chan_raw_float", 1_000.0),
-                revenue: scaled(record, "zhu_ying_shou_ru_raw_float", 1_000.0),
-                net_profit: scaled(record, "jing_li_run_raw_float", 1_000.0),
-                operating_profit: scaled(record, "ying_ye_li_run_raw_float", 1_000.0),
-                total_shares: scaled(record, "zong_gu_ben_raw_float", 10_000.0),
-                float_shares: scaled(record, "liu_tong_gu_ben_raw_float", 10_000.0),
-                shareholders: number_opt(record, "gu_dong_ren_shu_raw_float")
-                    .map(|value| value as i64),
-                province_code: number_opt(record, "province_raw").map(|value| value as i64),
-                industry_code: number_opt(record, "industry_raw").map(|value| value as i64),
-            },
+        let snapshot = FinancialSnapshotRow {
+            code: code.clone(),
+            updated_date: updated.to_owned(),
+            ipo_date: ipo.clone(),
+            eps: number_opt(record, "eps_raw"),
+            bvps: number_opt(record, "mei_gu_jing_zi_chan_raw_float"),
+            total_assets: scaled(record, "zong_zi_chan_raw_float", 1_000.0),
+            net_assets: scaled(record, "jing_zi_chan_raw_float", 1_000.0),
+            revenue: scaled(record, "zhu_ying_shou_ru_raw_float", 1_000.0),
+            net_profit: scaled(record, "jing_li_run_raw_float", 1_000.0),
+            operating_profit: scaled(record, "ying_ye_li_run_raw_float", 1_000.0),
+            total_shares: scaled(record, "zong_gu_ben_raw_float", 10_000.0),
+            float_shares: scaled(record, "liu_tong_gu_ben_raw_float", 10_000.0),
+            shareholders: number_opt(record, "gu_dong_ren_shu_raw_float").map(|value| value as i64),
+            province_code: number_opt(record, "province_raw").map(|value| value as i64),
+            industry_code: number_opt(record, "industry_raw").map(|value| value as i64),
+        };
+        batch.upsert_financial_snapshot(&snapshot, Some(run_id))?;
+        crate::stock_data::project_financial_snapshot_in_batch(
+            batch,
+            &snapshot,
+            &fetched_at,
             Some(run_id),
         )?;
         rows += 1;

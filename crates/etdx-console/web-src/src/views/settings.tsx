@@ -376,7 +376,11 @@ function NewsRatePanel({
   const { prefix, labels, hints, saveLabels } = config;
   const key = (field: string) => `${prefix}.${field}`;
   return (
-    <Panel title={config.title} hint={config.panelHint}>
+    <Panel
+      id={config.prefix === "news.cls" ? "settings-cls-rate" : "settings-sina-rate"}
+      title={config.title}
+      hint={config.panelHint}
+    >
       {!snapshot ? (
         <Skeleton className="h-24 w-full" />
       ) : (
@@ -462,6 +466,7 @@ function LlmPanel({
   const enabled = Boolean(settingValue(snapshot, "decision.llm.enabled"));
   return (
     <Panel
+      id="settings-llm"
       title="LLM 增强（可选）"
       hint="OpenAI 兼容接口；默认关闭；API Key 只从环境变量读取"
     >
@@ -501,27 +506,28 @@ function LlmPanel({
           />
           <ClsNumberRow
             label="模型请求超时"
-            hint="单次模型请求的连接与读取总超时；超时后按重试策略处理"
-            value={Number(settingValue(snapshot, "decision.llm.timeout_ms") ?? 30000)}
+            hint="单次模型请求的连接与读取总超时；推理模型常超过 30 秒，建议 120 秒"
+            value={Number(settingValue(snapshot, "decision.llm.timeout_ms") ?? 120000)}
             disabled={disabled}
             options={[
               { value: 15000, label: "15 秒" },
-              { value: 30000, label: "30 秒（推荐）" },
+              { value: 30000, label: "30 秒" },
               { value: 60000, label: "60 秒" },
-              { value: 120000, label: "120 秒" },
+              { value: 120000, label: "120 秒（推荐）" },
             ]}
             onPick={(value) => onSave("decision.llm.timeout_ms", value, "模型请求超时")}
           />
           <ClsNumberRow
             label="最大输出 tokens"
-            hint="限制单次回答长度，避免成本与延迟失控"
-            value={Number(settingValue(snapshot, "decision.llm.max_tokens") ?? 1024)}
+            hint="限制单次回答长度；推理/多角色模型会先用一部分额度思考，建议 8192"
+            value={Number(settingValue(snapshot, "decision.llm.max_tokens") ?? 8192)}
             disabled={disabled}
             options={[
-              { value: 512, label: "512" },
-              { value: 1024, label: "1024（推荐）" },
+              { value: 1024, label: "1024" },
               { value: 2048, label: "2048" },
               { value: 4096, label: "4096" },
+              { value: 8192, label: "8192（推荐）" },
+              { value: 16384, label: "16384" },
             ]}
             onPick={(value) => onSave("decision.llm.max_tokens", value, "最大输出 tokens")}
           />
@@ -575,13 +581,13 @@ function LlmPanel({
           />
           <ClsNumberRow
             label="每日 token 上限"
-            hint="依据模型响应 usage 统计；缺失 usage 时记为 0，但仍受调用次数约束"
-            value={Number(settingValue(snapshot, "decision.llm.daily_token_limit") ?? 500000)}
+            hint="依据模型响应 usage 统计；推理/多角色调用 token 较多，建议 1M"
+            value={Number(settingValue(snapshot, "decision.llm.daily_token_limit") ?? 1000000)}
             disabled={disabled}
             options={[
               { value: 100000, label: "100k" },
-              { value: 500000, label: "500k（推荐）" },
-              { value: 1000000, label: "1M" },
+              { value: 500000, label: "500k" },
+              { value: 1000000, label: "1M（推荐）" },
               { value: 5000000, label: "5M" },
             ]}
             onPick={(value) => onSave("decision.llm.daily_token_limit", value, "每日 token 上限")}
@@ -719,6 +725,23 @@ export function SettingsView() {
   const selfcheck = useSelfCheck();
   const selfcheckFix = useSelfCheckFix();
 
+  useEffect(() => {
+    const scrollToSection = () => {
+      const hash = window.location.hash;
+      const index = hash.indexOf("?");
+      if (index < 0) return;
+      const section = new URLSearchParams(hash.slice(index + 1)).get("section");
+      if (!section) return;
+      const target = document.getElementById(section);
+      if (!target) return;
+      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      target.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+    };
+    scrollToSection();
+    window.addEventListener("hashchange", scrollToSection);
+    return () => window.removeEventListener("hashchange", scrollToSection);
+  }, []);
+
   const snapshot = settings.data;
   const backupEnabled = Boolean(settingValue(snapshot, "backup.enabled"));
   const backupKeep = Number(settingValue(snapshot, "backup.keep") ?? 5);
@@ -777,7 +800,7 @@ export function SettingsView() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="07 / 设置"
+        eyebrow="08 / 设置"
         title="设置"
         note="全部点选，不用手填。改完即时生效，标注“重启”的除外。"
         actions={
@@ -796,7 +819,29 @@ export function SettingsView() {
       <ErrorLine error={updateRetention.isError ? updateRetention.error : null} />
       <ErrorLine error={security.isError ? security.error : null} />
 
-      <div className="grid grid-cols-2 gap-4 max-xl:grid-cols-1">
+      <div className="flex flex-wrap items-center gap-2 rounded-[4px] border border-line bg-panel px-3 py-2">
+        <span className="font-mono text-[10px] tracking-[0.14em] text-faint uppercase">设置分区</span>
+        {[
+          ["数据与通用", "settings-general"],
+          ["新闻限流", "settings-cls-rate"],
+          ["市场雷达", "settings-market"],
+          ["LLM 增强", "settings-llm"],
+          ["备份恢复", "settings-backup"],
+          ["运行自检", "settings-selfcheck"],
+        ].map(([label, id]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+            className="rounded-full border border-line px-2.5 py-1 text-[11px] text-muted transition-colors hover:border-primary hover:bg-primary/5 hover:text-fg"
+          >
+            {label}
+          </button>
+        ))}
+        <span className="ml-auto text-[11px] text-faint">修改后即时保存；标注重启项的需重启控制台</span>
+      </div>
+
+      <div id="settings-general" className="grid scroll-mt-4 grid-cols-2 gap-4 max-xl:grid-cols-1">
         <Panel title="数据位置">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -1005,7 +1050,11 @@ export function SettingsView() {
           disabled={update.isPending}
           onSave={saveSetting}
         />
-        <Panel title="市场雷达" hint="情绪/板块/涨跌停池/人气榜/开盘啦/财联社风口/东财异动共用同一限流器，修改后需重启控制台生效">
+        <Panel
+          id="settings-market"
+          title="市场雷达"
+          hint="情绪/板块/涨跌停池/人气榜/开盘啦/财联社风口/东财异动共用同一限流器，修改后需重启控制台生效"
+        >
           {!snapshot ? (
             <Skeleton className="h-24 w-full" />
           ) : (
@@ -1123,6 +1172,7 @@ export function SettingsView() {
       />
 
       <Panel
+        id="settings-backup"
         title="备份与恢复"
         hint={backups.data ? `${backups.data.backups.length} 份` : "恢复会用备份覆盖当前数据库"}
         actions={
@@ -1207,6 +1257,7 @@ export function SettingsView() {
       </Panel>
 
       <Panel
+        id="settings-selfcheck"
         title="运行自检"
         hint={
           selfcheck.data

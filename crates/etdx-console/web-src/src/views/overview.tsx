@@ -3,6 +3,7 @@
 // 先给一句状态，再给四个数字，最后是"接出是否通畅"和"最近采集了什么"。
 // 明细（存储构成、审计、失败堆栈）都在高级页，首页不堆信息。
 import { useState } from "react";
+import { cn } from "@/components/ui/utils";
 import { PageHeader, Panel, ErrorLine } from "@/components/panel";
 import { StatusDot, type PipelinePhase } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +30,7 @@ const TONE: Record<Tone, { label: string; phase: PipelinePhase; badge: "default"
 const EGRESS_ROWS = [
   { key: "csv", name: "Excel / WPS 表格" },
   { key: "rest", name: "Python / 自己的程序" },
+  { key: "stream", name: "本地变更推送" },
   { key: "mcp", name: "AI 助手" },
   { key: "quotes", name: "实时行情大屏" },
 ] as const;
@@ -52,10 +54,12 @@ function go(path: string) {
 
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <div className="px-4 py-3.5">
-      <p className="text-[11.5px] text-muted">{label}</p>
-      <p className="mt-1 text-[21px] leading-tight text-fg">{value}</p>
-      {hint && <p className="mt-0.5 text-[11px] text-faint">{hint}</p>}
+    <div className="min-w-0 px-[18px] py-[15px]">
+      <p className="text-[11px] tracking-[0.02em] text-faint">{label}</p>
+      <p className="mt-1.5 font-display text-[27px] leading-[1.18] font-semibold tracking-[-0.02em] text-fg tabular-nums">
+        {value}
+      </p>
+      {hint && <p className="mt-1 text-[10.5px] text-faint">{hint}</p>}
     </div>
   );
 }
@@ -147,6 +151,10 @@ export function OverviewView() {
   const backupOff = settingValue(settings.data, "backup.enabled") !== true;
   const nameOf = (taskId: number) =>
     tasks.data?.find((task) => task.id === taskId)?.name ?? `任务 #${taskId}`;
+  const running = (overview.data?.runs ?? []).filter((run) => run.status === "running").length;
+  const egressChannels = Object.values(egress.data ?? {});
+  const egressOn = egressChannels.filter((channel) => channel.enabled).length;
+  const stampDate = latestAt ? latestAt.slice(5, 10).replace("-", " / ") : "-- / --";
 
   return (
     <div className="space-y-4">
@@ -164,45 +172,78 @@ export function OverviewView() {
         }
       />
 
-      <Panel bodyClassName="p-4">
-        <div className="flex flex-wrap items-start gap-4">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
+      <Panel bodyClassName="p-0">
+        <div className="flex flex-wrap items-start gap-6 px-6 pt-[22px]">
+          <div className="min-w-0 flex-[1_1_420px]">
+            <div className="flex flex-wrap items-center gap-2">
               <StatusDot phase={TONE[tone].phase} />
               <Badge tone={TONE[tone].badge}>{TONE[tone].label}</Badge>
+              <span className="font-mono text-[10px] tracking-[0.12em] text-faint uppercase">
+                系统状态 · 调度器心跳
+              </span>
             </div>
-            <h2 className="mt-2 text-[20px] font-semibold leading-snug text-fg">{title}</h2>
-            <p className="mt-1 text-[12.5px] text-muted">{detail}</p>
+            <h2 className="mt-2.5 font-display text-[38px] leading-[1.14] font-semibold tracking-[-0.02em] text-fg max-md:text-[31px]">
+              {title}
+            </h2>
+            <p className="mt-2 max-w-[68ch] text-[12.5px] leading-[1.75] text-muted">{detail}</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={() => go(primary.path)}>
-              {primary.label}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy || totalTasks === 0}
-              onClick={() => void setAll(!anyEnabled)}
-            >
-              {busy ? "处理中…" : anyEnabled ? "暂停全部采集" : "恢复全部采集"}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={backup.isPending}
-              onClick={() => backup.mutate("")}
-            >
-              {backup.isPending ? "备份中…" : "立即备份"}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => go("/settings")}>
-              自检修复
-            </Button>
+          <div className="flex flex-none flex-col items-end gap-3 border-l border-line pl-5 max-sm:w-full max-sm:items-start max-sm:border-t max-sm:border-l-0 max-sm:pt-4 max-sm:pl-0">
+            <div className="text-right max-sm:text-left">
+              <div className="font-display text-[26px] leading-[1.1] tracking-[-0.02em] text-fg">
+                {stampDate}
+              </div>
+              <div className="mt-1 font-mono text-[10px] tracking-[0.1em] text-faint uppercase">
+                最新数据日
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 max-sm:justify-start">
+              <Button size="sm" variant="ghost" disabled={busy || totalTasks === 0} onClick={() => void setAll(!anyEnabled)}>
+                {busy ? "处理中…" : anyEnabled ? "暂停全部采集" : "恢复全部采集"}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={backup.isPending}
+                onClick={() => backup.mutate("")}
+              >
+                {backup.isPending ? "备份中…" : "立即备份"}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => go("/settings")}>
+                自检修复
+              </Button>
+              <Button size="sm" onClick={() => go(primary.path)}>
+                {primary.label}
+              </Button>
+            </div>
           </div>
+        </div>
+
+        <div className="mt-5 grid grid-cols-4 border-t border-line max-md:grid-cols-2">
+          {[
+            { label: "采集", value: `${running} 个运行中 · ${totalTasks} 项任务`, live: running > 0 },
+            { label: "入库", value: `${formatCount(todayRows)} 行 · 今日` },
+            { label: "接出", value: `${egressOn} / ${EGRESS_ROWS.length} 通道开启` },
+            { label: "决策", value: "规则只读 · P0 规则" },
+          ].map((step, index) => (
+            <div
+              key={step.label}
+              className={cn(
+                "relative border-r border-line px-6 py-3 last:border-r-0 max-md:border-b max-md:nth-[2n]:border-r-0",
+                index === 0 && "border-t border-t-primary",
+              )}
+            >
+              <div className="flex items-center gap-1.5 font-mono text-[10px] tracking-[0.12em] text-faint uppercase">
+                {step.live && <StatusDot phase="persisting" />}
+                {step.label}
+              </div>
+              <div className="mt-0.5 text-[12.5px] text-fg">{step.value}</div>
+            </div>
+          ))}
         </div>
       </Panel>
 
       <Panel bodyClassName="p-0">
-        <div className="grid grid-cols-4 divide-x divide-line-soft max-xl:grid-cols-2 max-xl:divide-y max-xl:divide-x-0">
+        <div className="grid grid-cols-4 divide-x divide-line max-xl:grid-cols-2 max-xl:divide-y max-xl:divide-x-0">
           <Stat
             label="覆盖股票"
             value={typeof symbols === "number" ? formatCount(symbols) : "—"}

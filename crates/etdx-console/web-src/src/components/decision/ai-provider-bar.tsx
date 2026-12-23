@@ -24,7 +24,11 @@ export function AiProviderBar({ className = "" }: { className?: string }) {
   const usage = data.usage_today;
   const cooldown = data.cooldown_remaining_seconds ?? 0;
   return (
-    <div className={`flex flex-wrap items-center gap-1.5 text-[10.5px] text-faint ${className}`}>
+    <div className={`flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-[3px] border border-line bg-raised/40 px-2.5 py-1.5 text-[10.5px] text-faint ${className}`}>
+      <span
+        aria-hidden="true"
+        className={`inline-block h-1.5 w-1.5 flex-none rounded-full ${data.ready ? "bg-down" : data.enabled ? "bg-warn" : "bg-faint"}`}
+      />
       <Badge tone={data.ready ? "ok" : data.enabled ? "warn" : "default"}>
         {data.ready ? "外部模型已就绪" : data.enabled ? "外部模型未就绪" : "本地模式"}
       </Badge>

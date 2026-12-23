@@ -126,15 +126,45 @@ function formatUnix(seconds: number | null): string {
   return formatDateTime(new Date(seconds * 1000).toISOString());
 }
 
+interface TelegraphUiState {
+  tab: TabId;
+  liveSource: LiveSource;
+  category: string;
+  keyword: string;
+  importantOnly: boolean;
+  autoRefresh?: boolean;
+}
+
+/** 把电报的页签/来源/筛选放进 Hash 查询串，从个股详情返回时恢复现场。 */
+function readTelegraphUi(): Partial<TelegraphUiState> {
+  const hash = window.location.hash;
+  if (!hash.startsWith("#/telegraph")) return {};
+  const index = hash.indexOf("?");
+  if (index < 0) return {};
+  const params = new URLSearchParams(hash.slice(index + 1));
+  const tab = params.get("tab") === "history" ? "history" : params.get("tab") === "live" ? "live" : undefined;
+  const source = params.get("source") === "sina" ? "sina" : params.get("source") === "cls" ? "cls" : undefined;
+  return {
+    ...(tab ? { tab } : {}),
+    ...(source ? { liveSource: source } : {}),
+    ...(params.has("category") ? { category: params.get("category") ?? "" } : {}),
+    ...(params.has("keyword") ? { keyword: params.get("keyword") ?? "" } : {}),
+    ...(params.has("important") ? { importantOnly: params.get("important") === "1" } : {}),
+    ...(params.has("auto") ? { autoRefresh: params.get("auto") === "1" } : {}),
+  };
+}
+
 export function TelegraphView() {
-  const [tab, setTab] = useState<TabId>("live");
-  const [liveSource, setLiveSource] = useState<LiveSource>("cls");
-  const [category, setCategory] = useState("");
-  const [keyword, setKeyword] = useState("");
-  const [importantOnly, setImportantOnly] = useState(false);
+  const [initialUi] = useState(readTelegraphUi);
+  const [tab, setTab] = useState<TabId>(initialUi.tab ?? "live");
+  const [liveSource, setLiveSource] = useState<LiveSource>(initialUi.liveSource ?? "cls");
+  const [category, setCategory] = useState(initialUi.category ?? "");
+  const [keyword, setKeyword] = useState(initialUi.keyword ?? "");
+  const [importantOnly, setImportantOnly] = useState(initialUi.importantOnly ?? false);
   const [newIds, setNewIds] = useState<Set<string>>(new Set());
   const seenRef = useRef<{ key: string; ids: Set<string>; maxTimestamp: number } | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(() => {
+    if (initialUi.autoRefresh !== undefined) return initialUi.autoRefresh;
     try {
       return window.localStorage.getItem("etdx.telegraph.autoRefresh") === "1";
     } catch {
@@ -162,6 +192,22 @@ export function TelegraphView() {
       // 本地存储不可用时只影响偏好记忆，不影响功能。
     }
   }, [autoRefresh]);
+
+  useEffect(() => {
+    if (!window.location.hash.startsWith("#/telegraph")) return;
+    const params = new URLSearchParams();
+    if (tab !== "live") params.set("tab", tab);
+    if (liveSource !== "cls") params.set("source", liveSource);
+    if (category) params.set("category", category);
+    if (keyword) params.set("keyword", keyword);
+    if (importantOnly) params.set("important", "1");
+    if (autoRefresh) params.set("auto", "1");
+    const query = params.toString();
+    const next = `#/telegraph${query ? `?${query}` : ""}`;
+    if (window.location.hash !== next) {
+      window.history.replaceState(null, "", next);
+    }
+  }, [tab, liveSource, category, keyword, importantOnly, autoRefresh]);
 
   // 自动刷新只重取第一页，避免把已经翻出的历史页全部重新请求一遍。
   useEffect(() => {
@@ -266,7 +312,7 @@ export function TelegraphView() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="03 / 7×24 快讯"
+        eyebrow="04 / 7×24 快讯"
         title="电报快讯"
         note="公网 HTTPS 直连财联社电报与新浪财经 7×24；内置请求间隔、重试与冷却限流。仅作个人研究参考，请以原文为准。"
         actions={
@@ -292,6 +338,7 @@ export function TelegraphView() {
         idPrefix="telegraph"
       />
 
+      <div className="grid grid-cols-2 items-start gap-4 max-xl:grid-cols-1">
       <Panel
         title="限流与接口状态"
         hint={`${liveSource === "cls" ? "财联社" : "新浪"}使用独立限流设置；修改请到「设置 → ${liveSource === "cls" ? "财联社 7×24" : "新浪财经 7×24"}」，重启控制台后生效`}
@@ -418,6 +465,7 @@ export function TelegraphView() {
           </p>
         )}
       </Panel>
+      </div>
 
       {tab === "live" ? (
         <LivePanel
@@ -740,27 +788,29 @@ function HistoryPanel() {
         )}
         <div className="divide-y divide-line-soft/60">
           {history.data?.items.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setSelectedId(item.id)}
-              className="block w-full px-3.5 py-2.5 text-left hover:bg-raised"
-            >
-              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-faint">
-                <span>{item.published_at ?? "—"}</span>
-                {item.source && (
-                  <Badge>{item.source === "sina" ? "新浪" : item.source === "cls" ? "财联社" : item.source}</Badge>
+            <div key={item.id} className="px-3.5 py-2.5 hover:bg-raised">
+              <button
+                type="button"
+                onClick={() => setSelectedId(item.id)}
+                className="block w-full text-left"
+              >
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-faint">
+                  <span>{item.published_at ?? "—"}</span>
+                  {item.source && (
+                    <Badge>{item.source === "sina" ? "新浪" : item.source === "cls" ? "财联社" : item.source}</Badge>
+                  )}
+                  {item.category && <Badge>{telegraphCategoryLabel(item.category)}</Badge>}
+                  {item.news_category && <Badge tone="run">{item.news_category}</Badge>}
+                  {item.importance > 0 && <Badge tone="warn">重要度 {item.importance}</Badge>}
+                  {item.has_body && <Badge tone="ok">有正文</Badge>}
+                </div>
+                <p className="mt-1 text-[13px] font-medium text-fg">{item.title}</p>
+                {item.summary && (
+                  <p className="mt-0.5 line-clamp-2 text-[11.5px] text-muted">{item.summary}</p>
                 )}
-                {item.category && <Badge>{telegraphCategoryLabel(item.category)}</Badge>}
-                {item.news_category && <Badge tone="run">{item.news_category}</Badge>}
-                {item.importance > 0 && <Badge tone="warn">重要度 {item.importance}</Badge>}
-                {item.has_body && <Badge tone="ok">有正文</Badge>}
-              </div>
-              <p className="mt-1 text-[13px] font-medium text-fg">{item.title}</p>
-              {item.summary && (
-                <p className="mt-0.5 line-clamp-2 text-[11.5px] text-muted">{item.summary}</p>
-              )}
-            </button>
+              </button>
+              <StockPills stocks={item.stocks ?? []} className="mt-1.5" />
+            </div>
           ))}
         </div>
         {total > limit && (
@@ -840,9 +890,59 @@ function TelegraphDetailPanel({ id, onClose }: { id: number; onClose: () => void
           <p className="text-[12.5px] leading-relaxed whitespace-pre-wrap text-muted">
             {detail.data.content ?? detail.data.summary ?? "暂无正文"}
           </p>
+          <StockPills stocks={detail.data.stocks ?? []} className="pt-1" />
         </div>
       )}
     </Panel>
+  );
+}
+
+/** 个股胶囊跳转数据页；A 股代码去掉交易所前缀，方便本地检索。 */
+export function stockSearchCode(code: string): string {
+  const trimmed = code.trim();
+  const match = /^(?:sh|sz|bj)(\d{6})$/i.exec(trimmed);
+  return match ? match[1] : trimmed;
+}
+
+function StockPills({
+  stocks,
+  className,
+}: {
+  stocks: { code: string; name?: string | null; change_percent?: number | null }[];
+  className?: string;
+}) {
+  if (stocks.length === 0) return null;
+  return (
+    <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
+      {stocks.map((stock) => {
+        const code = stockSearchCode(stock.code);
+        const change = stock.change_percent ?? null;
+        return (
+          <a
+            key={stock.code}
+            href={`#/data?code=${encodeURIComponent(code)}&from=telegraph`}
+            title={`查看 ${stock.name ?? code} 的数据明细`}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[11px] transition-colors hover:border-primary hover:bg-primary/5",
+              change !== null && change > 0
+                ? "text-up"
+                : change !== null && change < 0
+                  ? "text-down"
+                  : "text-muted",
+            )}
+          >
+            <span className="font-mono">{code}</span>
+            {stock.name && <span>{stock.name}</span>}
+            {change !== null && (
+              <span className="font-mono">
+                {change > 0 ? "+" : ""}
+                {change.toFixed(2)}%
+              </span>
+            )}
+          </a>
+        );
+      })}
+    </div>
   );
 }
 
@@ -854,8 +954,8 @@ function TelegraphCard({ item, isNew }: { item: TelegraphItem; isNew: boolean })
   return (
     <article
       className={cn(
-        "rounded-[4px] border border-line-soft bg-panel px-4 py-3",
-        important && "border-up/40",
+        "rounded-[4px] border border-line bg-panel px-4 py-3 transition-colors hover:border-line",
+        important && "border-l-2 border-l-up border-up/40",
         isNew && "border-primary/60",
       )}
     >
@@ -912,31 +1012,7 @@ function TelegraphCard({ item, isNew }: { item: TelegraphItem; isNew: boolean })
       )}
       {(item.stocks.length > 0 || item.subjects.length > 0) && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          {item.stocks.map((stock) => {
-            const change = stock.change_percent;
-            return (
-              <span
-                key={stock.code}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-[3px] border border-line-soft px-1.5 py-0.5 text-[11px]",
-                  change !== null && change > 0
-                    ? "text-up"
-                    : change !== null && change < 0
-                      ? "text-down"
-                      : "text-muted",
-                )}
-              >
-                <span className="font-mono">{stock.code}</span>
-                <span>{stock.name}</span>
-                {change !== null && (
-                  <span className="font-mono">
-                    {change > 0 ? "+" : ""}
-                    {change.toFixed(2)}%
-                  </span>
-                )}
-              </span>
-            );
-          })}
+          <StockPills stocks={item.stocks} />
           {item.subjects.map((subject) => (
             <Badge key={subject}>{subject}</Badge>
           ))}

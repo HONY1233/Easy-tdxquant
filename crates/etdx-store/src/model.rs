@@ -511,6 +511,13 @@ pub struct NewsChannel {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewsStock {
+    pub code: String,
+    pub name: String,
+    pub change_percent: Option<f64>,
+}
+
 #[derive(Debug, Clone)]
 pub struct NewsArticleInput {
     pub dataset: String,
@@ -531,6 +538,7 @@ pub struct NewsArticleInput {
     pub is_research: bool,
     pub content_hash: Option<String>,
     pub run_id: Option<i64>,
+    pub stocks: Vec<NewsStock>,
 }
 
 impl NewsArticleInput {
@@ -564,6 +572,7 @@ impl NewsArticleInput {
             is_research: false,
             content_hash: None,
             run_id: None,
+            stocks: Vec::new(),
         }
     }
 }
@@ -591,6 +600,7 @@ pub struct NewsArticle {
     pub first_seen_at: String,
     pub last_seen_at: String,
     pub run_id: Option<i64>,
+    pub stocks: Vec<NewsStock>,
 }
 
 #[derive(Debug, Clone)]
@@ -1091,4 +1101,309 @@ pub struct PaperPositionUpdate {
     pub weight_pct: f64,
     pub note: String,
     pub updated_at: String,
+}
+
+/// Normalized stock profile projected from F10 / corporate finance data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockProfileRow {
+    pub code: String,
+    pub name: Option<String>,
+    pub market: Option<String>,
+    pub industry_code: Option<i64>,
+    pub industry_name: Option<String>,
+    pub province_code: Option<i64>,
+    pub ipo_date: Option<String>,
+    pub total_shares: Option<f64>,
+    pub float_shares: Option<f64>,
+    pub shareholders: Option<i64>,
+    pub stock_type: Option<String>,
+    pub themes_json: Option<String>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One normalized stock financial period descriptor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockFinancialPeriodRow {
+    pub code: String,
+    pub report_date: String,
+    pub period_type: String,
+    pub announced_at: Option<String>,
+    pub available_at: Option<String>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One named financial metric for a stock period and source.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockFinancialMetricRow {
+    pub code: String,
+    pub report_date: String,
+    pub period_type: String,
+    pub metric_key: String,
+    pub value_num: Option<f64>,
+    pub value_text: Option<String>,
+    pub unit: Option<String>,
+    pub source: String,
+    pub source_field: Option<String>,
+    pub normalizer_version: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One stock valuation snapshot proxied from F10 valuation history.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockValuationSnapshotRow {
+    pub code: String,
+    pub as_of_date: String,
+    pub pe_ttm: Option<f64>,
+    pub pe_percentile: Option<f64>,
+    pub pb_mrq: Option<f64>,
+    pub pb_percentile: Option<f64>,
+    pub pcf_ttm: Option<f64>,
+    pub ps_ttm: Option<f64>,
+    pub peg: Option<f64>,
+    pub float_market_cap: Option<f64>,
+    pub total_market_cap: Option<f64>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One normalized cell from an F10 financial statement row. `field_label`
+/// comes only from validated field dictionaries; `unit` stays NULL because
+/// labels alone do not establish a numeric currency/scale.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockFinancialStatementRow {
+    pub code: String,
+    pub report_date: String,
+    pub report_type: String,
+    pub industry_template: i64,
+    pub field_key: String,
+    pub field_label: Option<String>,
+    pub field_note: Option<String>,
+    pub value_num: Option<f64>,
+    pub value_text: Option<String>,
+    pub unit: Option<String>,
+    pub source: String,
+    pub normalizer_version: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One share-capital snapshot from F10 capital structure (`structure`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockShareCapitalRow {
+    pub code: String,
+    pub as_of_date: String,
+    pub total_shares: Option<f64>,
+    pub circulating_shares: Option<f64>,
+    pub restricted_shares: Option<f64>,
+    pub a_shares: Option<f64>,
+    pub unrestricted_circulating: Option<f64>,
+    pub circulating_total: Option<f64>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One shareholder-count history point from F10 shareholder research.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockShareholderCountRow {
+    pub code: String,
+    pub report_date: String,
+    pub shareholder_count: Option<f64>,
+    pub avg_shares: Option<f64>,
+    pub shareholders_change_pct: Option<f64>,
+    pub avg_shares_change_pct: Option<f64>,
+    pub avg_market_value_wan: Option<f64>,
+    pub shareholders_change: Option<f64>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One dividend plan row from F10 dividend/financing (`fh`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockDividendRow {
+    pub code: String,
+    pub report_date: String,
+    pub board_date: String,
+    pub plan_text: Option<String>,
+    pub eps: Option<f64>,
+    pub roe_weighted: Option<f64>,
+    pub record_date: Option<String>,
+    pub ex_dividend_date: Option<String>,
+    pub progress: Option<String>,
+    pub progress_code: Option<String>,
+    pub payout_ratio: Option<f64>,
+    pub distribution_target: Option<String>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One normalized main-business composition row (revenue/cost/margin by
+/// industry, product or region) from F10 business analysis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockBusinessCompositionRow {
+    pub code: String,
+    pub report_date: String,
+    pub category: String,
+    pub sequence: String,
+    pub item_name: String,
+    pub revenue: Option<f64>,
+    pub revenue_share_pct: Option<f64>,
+    pub cost: Option<f64>,
+    pub cost_share_pct: Option<f64>,
+    pub gross_profit: Option<f64>,
+    pub profit_share_pct: Option<f64>,
+    pub gross_margin_pct: Option<f64>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One normalized share-capital change row from F10 capital structure.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockCapitalChangeRow {
+    pub code: String,
+    pub change_date: String,
+    pub total_shares_after: Option<f64>,
+    pub total_shares_before: Option<f64>,
+    pub change_shares: Option<f64>,
+    pub change_pct: Option<f64>,
+    pub reason_code: String,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One normalized share-buyback row from F10 capital structure.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockBuybackRow {
+    pub code: String,
+    pub latest_announcement_date: String,
+    pub first_announcement_date: String,
+    pub progress: Option<String>,
+    pub repurchased_shares: Option<f64>,
+    pub repurchased_share_pct: Option<f64>,
+    pub avg_price: Option<f64>,
+    pub planned_amount_cap: Option<f64>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+    pub purpose: Option<String>,
+    pub latest_close_price: Option<f64>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One normalized restricted-share listing summary from F10 capital structure.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockRestrictedListingRow {
+    pub code: String,
+    pub unlock_date: String,
+    pub announcement_date: Option<String>,
+    pub start_date: Option<String>,
+    pub unlock_shares: Option<f64>,
+    pub unlock_shares_wan: Option<f64>,
+    pub unlock_market_value_wan: Option<f64>,
+    pub query_date: Option<String>,
+    pub status: Option<String>,
+    pub share_source: String,
+    pub price: Option<f64>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One normalized restricted-share unlock detail row (per shareholder).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockRestrictedDetailRow {
+    pub code: String,
+    pub unlock_date: String,
+    pub shareholder_name: String,
+    pub unlock_quantity: Option<f64>,
+    pub announcement_date: Option<String>,
+    pub reason: Option<String>,
+    pub query_date: Option<String>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One normalized controller/actual-controller row from F10 shareholder research.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockControllerRow {
+    pub code: String,
+    pub report_date: String,
+    pub controlling_shareholder: Option<String>,
+    pub actual_controller: Option<String>,
+    pub ultimate_controller: Option<String>,
+    pub controlling_share_pct: Option<f64>,
+    pub controlling_total_pct: Option<f64>,
+    pub controlling_shares: Option<f64>,
+    pub control_chain: Option<String>,
+    pub control_chain_detail: Option<String>,
+    pub controller_summary: Option<String>,
+    pub company_full_name: Option<String>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One normalized top-shareholder row from F10 shareholder research (`top`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockTopShareholderRow {
+    pub code: String,
+    pub report_date: String,
+    pub shareholder_name: String,
+    pub rank: String,
+    pub shares: Option<f64>,
+    pub holding_pct: Option<f64>,
+    pub share_nature: Option<String>,
+    pub shareholder_type: Option<String>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One normalized major-shareholder change row from F10 shareholder research.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockShareholderChangeRow {
+    pub code: String,
+    pub start_date: String,
+    pub end_date: String,
+    pub shareholder_name: String,
+    pub avg_price: Option<f64>,
+    pub change_shares: Option<f64>,
+    pub shares_after: Option<f64>,
+    pub change_method: String,
+    pub identity: Option<String>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One normalized shareholder change-plan row from F10 shareholder research.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockShareholderChangePlanRow {
+    pub code: String,
+    pub latest_announcement_date: String,
+    pub shareholder_name: String,
+    pub detail_record_id: String,
+    pub direction: Option<String>,
+    pub shareholder_identity: Option<String>,
+    pub planned_max_shares: Option<f64>,
+    pub planned_max_pct: Option<f64>,
+    pub planned_max_amount: Option<f64>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+    pub progress: Option<String>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
 }

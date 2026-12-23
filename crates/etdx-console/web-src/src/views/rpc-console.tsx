@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { ErrorLine, Panel } from "@/components/panel";
+import { ErrorLine, PageHeader, Panel } from "@/components/panel";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { rpcCall } from "@/api/platform";
@@ -52,7 +52,9 @@ export function RpcConsole() {
   };
 
   return (
-    <div className="grid grid-cols-2 gap-3 max-xl:grid-cols-1">
+    <div className="space-y-4">
+      <PageHeader eyebrow="14 / RPC 控制台" title="RPC 探索台" note="直接调用数据面方法，不落库；用于核对原始返回，不做业务封装。" />
+      <div className="grid grid-cols-2 gap-3 max-xl:grid-cols-1">
       <Panel bodyClassName="p-3">
         <div className="space-y-2.5">
           <div>
@@ -132,6 +134,7 @@ export function RpcConsole() {
           {mutation.isPending ? "等待响应…" : raw || "还没有调用。左侧选一个方法，点「发送」。"}
         </pre>
       </Panel>
+    </div>
     </div>
   );
 }

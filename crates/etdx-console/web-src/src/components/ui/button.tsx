@@ -5,15 +5,16 @@ type Variant = "primary" | "ghost" | "outline" | "danger";
 type Size = "sm" | "md";
 
 const variants: Record<Variant, string> = {
-  primary: "bg-primary text-primary-foreground font-semibold hover:opacity-90",
-  ghost: "bg-transparent text-fg border border-line hover:bg-raised",
-  outline: "bg-raised text-fg border border-line hover:border-muted",
-  danger: "bg-up text-white font-semibold hover:opacity-90",
+  primary:
+    "border border-primary bg-primary text-primary-foreground font-semibold hover:border-primary/90 hover:bg-primary/90",
+  ghost: "border border-transparent bg-transparent text-muted hover:border-line hover:bg-raised hover:text-fg",
+  outline: "border border-line bg-transparent text-fg hover:border-muted hover:bg-raised",
+  danger: "border border-up bg-up text-white font-semibold hover:opacity-90",
 };
 
 const sizes: Record<Size, string> = {
-  sm: "h-7 px-2.5 text-xs",
-  md: "h-8 px-3 text-[13px]",
+  sm: "min-h-7 px-2.5 text-[11.5px]",
+  md: "min-h-8 px-3 text-[12.5px]",
 };
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -30,8 +31,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       type={type}
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-[3px] transition-colors",
-        "disabled:opacity-50 disabled:cursor-not-allowed",
+        "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] tracking-[0.02em] transition-colors active:translate-y-px",
+        "disabled:cursor-not-allowed disabled:opacity-45 disabled:active:translate-y-0",
         variants[variant],
         sizes[size],
         className,

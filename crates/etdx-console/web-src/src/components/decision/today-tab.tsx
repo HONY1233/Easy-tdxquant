@@ -297,7 +297,7 @@ export function TodayTab({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end gap-2 rounded-[4px] border border-line-soft bg-panel px-3.5 py-2.5">
+      <div className="flex flex-wrap items-end gap-2.5 rounded-[4px] border border-line bg-panel px-4 py-3">
         <div>
           <label htmlFor="decision-date" className="mb-1 block text-[11px] text-faint">
             交易日

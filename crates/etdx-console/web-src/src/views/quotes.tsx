@@ -114,7 +114,7 @@ export function QuotesView() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="06 / 行情大屏"
+        eyebrow="10 / 行情大屏"
         title="自选池"
         note={`实时推送。每 ${MAX_CODES_PER_SUBSCRIBE} 只占用一条预留连接，同一份连接预算由所有标签页共用。`}
         actions={

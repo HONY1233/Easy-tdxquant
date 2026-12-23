@@ -3,7 +3,7 @@
 // 默认手动刷新，可选低频自动刷新且仅在页面可见时作用于当前页签。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { PageHeader, Panel, ErrorLine } from "@/components/panel";
+import { PageHeader, ErrorLine } from "@/components/panel";
 import { Skeleton } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/input";
@@ -131,7 +131,7 @@ export function MarketView() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="03 / 市场雷达"
+        eyebrow="02 / 市场雷达"
         title="市场雷达"
         note="只读聚合公开行情源：财联社、东方财富、开盘啦、同花顺与问财。服务端短缓存与同 key 请求合并 + 统一限流；默认手动刷新，可选低频自动刷新且仅作用于当前可见页签；问财依赖第三方 Cookie 服务，仅手动查询；数据仅供参考。"
         actions={
@@ -175,18 +175,22 @@ export function MarketView() {
 
       <TabBar tabs={TABS} value={tab} onChange={setTab} label="市场雷达视图" idPrefix="market" />
 
-      <Panel
-        title="限流与接口状态"
-        hint="与新闻源独立计限；修改请到「设置 → 市场雷达」，重启控制台后生效"
-        actions={
-          <Button size="sm" variant="ghost" onClick={() => void status.refetch()}>
-            刷新状态
-          </Button>
-        }
+      <div
+        className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[4px] border border-line bg-panel px-4 py-2.5 text-[11.5px] text-muted"
+        aria-label="限流与接口状态"
       >
-        <ErrorLine error={status.isError ? status.error : null} />
-        {status.isLoading ? <Skeleton className="h-5 w-full" /> : <StatusPanel status={status.data} />}
-      </Panel>
+        <div className="min-w-0 flex-1">
+          <ErrorLine error={status.isError ? status.error : null} />
+          {status.isLoading ? <Skeleton className="h-5 w-full" /> : <StatusPanel status={status.data} />}
+        </div>
+        <button
+          type="button"
+          onClick={() => void status.refetch()}
+          className="shrink-0 font-mono text-[10px] tracking-[0.08em] text-faint uppercase transition-colors hover:text-fg"
+        >
+          刷新状态 · 设置 → 市场雷达
+        </button>
+      </div>
 
       <div
         role="tabpanel"

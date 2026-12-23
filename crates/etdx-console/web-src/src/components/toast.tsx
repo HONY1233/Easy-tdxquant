@@ -39,8 +39,8 @@ function useNotice(): Notice | null {
 }
 
 const TONES: Record<Tone, string> = {
-  ok: "border-down/50 text-down",
-  err: "border-up/50 text-up",
+  ok: "border-down/50 bg-raised text-down",
+  err: "border-up/50 bg-raised text-up",
   info: "border-line text-fg",
 };
 

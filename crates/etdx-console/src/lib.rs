@@ -1,3 +1,5 @@
+#![recursion_limit = "512"]
+
 //! Collection orchestration and local admin console for Easy-tdxquant.
 //!
 //! The news slice normalizes 7615 news pages into storage inputs, decides
@@ -64,6 +66,7 @@ pub mod runs;
 pub mod schedule;
 pub mod scheduler;
 pub mod server;
+pub mod stock_data;
 pub mod ws_ticket;
 
 pub use clock::{format_iso_utc, now_epoch, parse_iso_utc, shanghai_date};

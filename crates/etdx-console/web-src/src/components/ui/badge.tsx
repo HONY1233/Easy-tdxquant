@@ -11,15 +11,15 @@ export function Badge({
 }) {
   const tones: Record<string, string> = {
     default: "border-line text-muted",
-    ok: "border-down/40 text-down",
-    err: "border-up/40 text-up",
-    run: "border-primary-dim text-primary",
-    warn: "border-primary-dim text-primary",
+    ok: "border-down/35 bg-down/10 text-down",
+    err: "border-up/40 bg-up/10 text-up",
+    run: "border-primary/40 bg-primary/10 text-primary",
+    warn: "border-warn/35 bg-warn/10 text-warn",
   };
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-[3px] border px-2 text-[11.5px] leading-5",
+        "inline-flex min-h-[22px] items-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-[10.5px] leading-none tracking-[0.02em]",
         tones[tone],
         className,
       )}

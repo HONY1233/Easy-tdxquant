@@ -151,9 +151,11 @@ export function plainValue(value: unknown): string {
 
 export function Metric({ label, value, tone }: { label: string; value: string; tone?: string }) {
   return (
-    <div className="rounded-[3px] border border-line-soft bg-raised px-2.5 py-2">
-      <p className="text-[10.5px] text-faint">{label}</p>
-      <p className={cn("mt-0.5 font-mono text-[15px] text-fg", tone)}>{value}</p>
+    <div className="min-w-0 rounded-[4px] border border-line bg-bg/40 px-3.5 py-3">
+      <p className="text-[10.5px] tracking-[0.02em] text-faint">{label}</p>
+      <p className={cn("mt-1.5 font-mono text-[20px] leading-tight text-fg tabular-nums", tone)}>
+        {value}
+      </p>
     </div>
   );
 }

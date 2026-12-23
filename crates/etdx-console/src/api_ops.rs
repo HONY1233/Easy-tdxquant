@@ -165,6 +165,12 @@ fn telegraph_category_from_scope(scope_key: &str) -> String {
     }
 }
 
+fn stocks_from_json_column(raw: Option<String>) -> Value {
+    raw.and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .filter(Value::is_array)
+        .unwrap_or_else(|| json!([]))
+}
+
 fn readonly_db(path: &std::path::Path) -> Result<Connection, String> {
     Connection::open_with_flags(
         path,
@@ -263,7 +269,7 @@ async fn telegraph_history(
         let sql = format!(
             "SELECT a.id, a.rec_id, a.scope_key, a.title, a.published_at, a.summary, a.url, \
                     a.first_seen_at, a.last_seen_at, (b.content IS NOT NULL), \
-                    a.category, a.importance, a.source \
+                    a.category, a.importance, a.source, a.stocks_json \
              FROM news_articles a {body_join} {where_sql} \
              ORDER BY COALESCE(a.published_at, a.first_seen_at) DESC, a.id DESC \
              LIMIT ?7 OFFSET ?8"
@@ -295,6 +301,7 @@ async fn telegraph_history(
                     let news_category: Option<String> = row.get(10)?;
                     let importance: i64 = row.get(11)?;
                     let source: String = row.get(12)?;
+                    let stocks: Option<String> = row.get(13)?;
                     Ok(json!({
                         "id": id,
                         "rec_id": rec_id,
@@ -309,6 +316,7 @@ async fn telegraph_history(
                         "first_seen_at": first_seen_at,
                         "last_seen_at": last_seen_at,
                         "has_body": has_body != 0,
+                        "stocks": stocks_from_json_column(stocks),
                     }))
                 },
             )
@@ -354,7 +362,7 @@ async fn telegraph_detail(
         conn.query_row(
             "SELECT a.id, a.rec_id, a.scope_key, a.title, a.published_at, a.summary, a.url, \
                     a.first_seen_at, a.last_seen_at, b.content, b.fetched_at, \
-                    a.category, a.importance, a.source \
+                    a.category, a.importance, a.source, a.stocks_json \
              FROM news_articles a \
              LEFT JOIN news_bodies b ON b.article_id = a.id \
                   AND b.detail_type = CASE WHEN a.source = 'sina' THEN 'sina_content' ELSE 'cls_content' END \
@@ -375,6 +383,7 @@ async fn telegraph_detail(
                 let news_category: Option<String> = row.get(11)?;
                 let importance: i64 = row.get(12)?;
                 let source: String = row.get(13)?;
+                let stocks: Option<String> = row.get(14)?;
                 Ok(json!({
                     "id": id,
                     "rec_id": rec_id,
@@ -390,6 +399,7 @@ async fn telegraph_detail(
                     "first_seen_at": first_seen_at,
                     "last_seen_at": last_seen_at,
                     "body_fetched_at": body_fetched_at,
+                    "stocks": stocks_from_json_column(stocks),
                 }))
             },
         )
@@ -1456,6 +1466,97 @@ mod tests {
         for bad in ["", "  ", "../etc/passwd", "a/b", "a\\b", ".hidden", "a b"] {
             assert!(backup_file_name(bad).is_err(), "{bad}");
         }
+    }
+
+    #[tokio::test]
+    async fn telegraph_history_and_detail_return_persisted_stocks() {
+        use axum::body::{to_bytes, Body};
+        use axum::http::Request;
+        use etdx_store::model::NewsStock;
+        use etdx_store::NewsArticleInput;
+        use tower::ServiceExt;
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "etdx-console-telegraph-stocks-{}-{nanos}.db",
+            std::process::id()
+        ));
+        let store = Arc::new(Store::open(&path).unwrap());
+        let mut article = NewsArticleInput::new(
+            "news.market",
+            "cls",
+            "telegraph",
+            "news:cls:all",
+            "telegraph",
+            "2569100",
+            "2569100",
+            "带个股标签的电报",
+        );
+        article.published_at = Some("2026-12-22 10:00:00".to_owned());
+        article.summary = Some("摘要".to_owned());
+        article.stocks = vec![
+            NewsStock {
+                code: "sh600519".to_owned(),
+                name: "贵州茅台".to_owned(),
+                change_percent: Some(1.25),
+            },
+            NewsStock {
+                code: "tsla".to_owned(),
+                name: "特斯拉".to_owned(),
+                change_percent: None,
+            },
+        ];
+        let id = store.upsert_news_article(&article).unwrap();
+
+        let state = crate::server::test_console_state(Arc::clone(&store));
+        let history = Request::builder()
+            .method("GET")
+            .uri("/api/news/telegraph/history?source=cls&limit=10")
+            .header("host", "127.0.0.1:8787")
+            .body(Body::empty())
+            .unwrap();
+        let response = crate::server::router(Arc::clone(&state))
+            .oneshot(history)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let payload: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(payload["items"][0]["stocks"][0]["code"], "sh600519");
+        assert_eq!(payload["items"][0]["stocks"][0]["name"], "贵州茅台");
+        assert_eq!(payload["items"][0]["stocks"][0]["change_percent"], 1.25);
+        assert_eq!(payload["items"][0]["stocks"][1]["code"], "tsla");
+        assert_eq!(
+            payload["items"][0]["stocks"][1]["change_percent"],
+            Value::Null
+        );
+
+        let detail = Request::builder()
+            .method("GET")
+            .uri(format!("/api/news/telegraph/{id}"))
+            .header("host", "127.0.0.1:8787")
+            .body(Body::empty())
+            .unwrap();
+        let response = crate::server::router(Arc::clone(&state))
+            .oneshot(detail)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let payload: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            payload["stocks"],
+            serde_json::to_value(&article.stocks).unwrap()
+        );
+
+        drop(state);
+        drop(store);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
     }
 
     #[tokio::test]

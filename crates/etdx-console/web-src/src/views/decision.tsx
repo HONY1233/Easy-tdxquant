@@ -64,7 +64,7 @@ export function DecisionView() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="02 / 决策"
+        eyebrow="03 / 决策台"
         title="交易决策台"
         note="规则先算：市场事实 → 确定性规则（D39 M4 / R-E / D38 / 硬门）。今日页附本地受限只读问答与规则事件提醒；研判为本地离线解释稿（append-only），附本地确定性盘后/盘前简报；历史页附 D40 纸面回放与导出；组合页为本地手工纸面仓位与规则 cap 对照；数据页支持收盘后网关手动/定时汇总、历史区间回填与本地 JSON 导入 T1 事实/sh000001 指数日线；不接外部模型改规则、不改参数、不下单。"
         actions={

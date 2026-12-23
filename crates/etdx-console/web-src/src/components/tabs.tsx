@@ -52,7 +52,7 @@ export function TabBar<T extends string>({
     <div
       role="tablist"
       aria-label={label}
-      className="flex flex-wrap items-center gap-1 border-b border-line-soft"
+      className="flex flex-wrap items-center gap-1 border-b border-line"
     >
       {tabs.map((item, index) => (
         <button
@@ -69,7 +69,7 @@ export function TabBar<T extends string>({
           onClick={() => onChange(item.id)}
           onKeyDown={(event) => onKeyDown(event, index)}
           className={cn(
-            "-mb-px border-b-2 px-3 py-2 text-[12.5px] transition-colors",
+            "-mb-px border-b-2 px-3.5 py-2.5 text-[12.5px] tracking-[0.01em] transition-colors",
             value === item.id
               ? "border-primary text-fg"
               : "border-transparent text-muted hover:text-fg",

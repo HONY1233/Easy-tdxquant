@@ -78,15 +78,15 @@ impl LlmConfig {
             .ok()
             .flatten()
             .and_then(|value| value.trim().parse::<u64>().ok())
-            .unwrap_or(30_000)
+            .unwrap_or(120_000)
             .clamp(3_000, 120_000);
         let max_tokens = store
             .get_setting("decision.llm.max_tokens")
             .ok()
             .flatten()
             .and_then(|value| value.trim().parse::<u32>().ok())
-            .unwrap_or(1024)
-            .clamp(128, 4096);
+            .unwrap_or(8192)
+            .clamp(128, 16_384);
         let min_interval_ms = store
             .get_setting("decision.llm.min_interval_ms")
             .ok()
@@ -117,7 +117,7 @@ impl LlmConfig {
         };
         let daily_call_limit = int_setting("decision.llm.daily_call_limit", 100).clamp(1, 10_000);
         let daily_token_limit =
-            int_setting("decision.llm.daily_token_limit", 500_000).clamp(1, 100_000_000);
+            int_setting("decision.llm.daily_token_limit", 1_000_000).clamp(1, 100_000_000);
         let cooldown_seconds =
             int_setting("decision.llm.cooldown_seconds", 60).clamp(5, 3_600) as u64;
         let context_max_chars =
@@ -375,7 +375,7 @@ impl LlmError {
                 "llm_invalid_response",
                 self.message(),
             )
-            .with_hint("模型需返回 JSON 对象；可更换模型或降低 max_tokens 后重试"),
+            .with_hint("模型需返回完整 JSON 对象；推理/多角色场景建议将最大输出 tokens 设为 8192，仍失败可更换模型"),
             Self::Policy(_) => ApiError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "llm_policy_rejected",
@@ -685,10 +685,36 @@ impl<'a> LlmClient<'a> {
                         LlmError::InvalidResponse(format!("响应不是 JSON：{error}"))
                     })?;
                     let usage = extract_usage(&value);
-                    let content = extract_content(&value).ok_or_else(|| {
-                        LlmError::InvalidResponse("响应缺少 choices[0].message.content".to_owned())
-                    })?;
-                    let parsed = parse_json_content(&content)?;
+                    let truncated = finish_reason(&value) == Some("length");
+                    let content = extract_content(&value);
+                    let parsed = match content {
+                        Some(content) if !content.trim().is_empty() => {
+                            match parse_json_content(&content) {
+                                Ok(parsed) => parsed,
+                                Err(_) if truncated => {
+                                    return Err(truncated_output_error(self.config.max_tokens));
+                                }
+                                Err(error) => return Err(error),
+                            }
+                        }
+                        _ if truncated => {
+                            return Err(truncated_output_error(self.config.max_tokens));
+                        }
+                        _ if has_reasoning_content(&value) => {
+                            return Err(LlmError::InvalidResponse(
+                                "模型只返回了 reasoning_content，未形成最终 content；请提高 decision.llm.max_tokens（推理/多角色场景建议 8192）或更换模型"
+                                    .to_owned(),
+                            ));
+                        }
+                        Some(_) => {
+                            return Err(LlmError::InvalidResponse("模型返回空内容".to_owned()));
+                        }
+                        None => {
+                            return Err(LlmError::InvalidResponse(
+                                "响应缺少 choices[0].message.content".to_owned(),
+                            ));
+                        }
+                    };
                     return Ok(LlmChatResult {
                         value: parsed,
                         prompt_tokens: usage.0,
@@ -855,6 +881,32 @@ fn extract_usage(value: &Value) -> (i64, i64, i64) {
     let completion = field("completion_tokens");
     let total = field("total_tokens").max(prompt + completion);
     (prompt, completion, total)
+}
+
+fn finish_reason(value: &Value) -> Option<&str> {
+    value
+        .get("choices")?
+        .as_array()?
+        .first()?
+        .get("finish_reason")?
+        .as_str()
+}
+
+fn has_reasoning_content(value: &Value) -> bool {
+    value
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|choices| choices.first())
+        .and_then(|choice| choice.get("message"))
+        .and_then(|message| message.get("reasoning_content"))
+        .and_then(Value::as_str)
+        .is_some_and(|text| !text.trim().is_empty())
+}
+
+fn truncated_output_error(max_tokens: u32) -> LlmError {
+    LlmError::InvalidResponse(format!(
+        "模型输出达到 max_tokens={max_tokens} 上限而被截断，未形成完整 JSON；请提高 decision.llm.max_tokens（推理/多角色场景建议 8192，上限 16384）或简化上下文"
+    ))
 }
 
 fn extract_content(value: &Value) -> Option<String> {
@@ -1296,6 +1348,60 @@ mod tests {
             "ok"
         );
         assert!(parse_json_content("not json").is_err());
+    }
+
+    #[test]
+    fn reports_truncated_output_as_actionable_invalid_response() {
+        let body = json!({
+            "choices": [{
+                "finish_reason": "length",
+                "message": {"role": "assistant", "content": "{\"title\":\"被截断"}
+            }]
+        })
+        .to_string();
+        let server = MockOpenAi::start(vec![(200, body)]);
+        let cfg = config(server.base_url.clone());
+        let limiter = LlmRateLimiter::new();
+        let client = LlmClient::new(&cfg, &limiter);
+        let error = client.chat_json("s", "u").unwrap_err();
+        let message = error.message();
+        assert!(message.contains("max_tokens=256"), "{message}");
+        assert!(message.contains("8192"), "{message}");
+        assert_eq!(server.requests.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn default_config_uses_reasoning_model_output_budget() {
+        let store = Store::open_in_memory().unwrap();
+        store.set_setting("decision.llm.enabled", "true").unwrap();
+        let cfg = LlmConfig::from_store(&store);
+        assert_eq!(cfg.max_tokens, 8192);
+        assert_eq!(cfg.timeout, Duration::from_secs(120));
+        assert_eq!(cfg.daily_token_limit, 1_000_000);
+    }
+
+    #[test]
+    fn reports_reasoning_only_response_as_actionable_invalid_response() {
+        let body = json!({
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning_content": "先分析规则输出，再整理证据。"
+                }
+            }]
+        })
+        .to_string();
+        let server = MockOpenAi::start(vec![(200, body)]);
+        let cfg = config(server.base_url.clone());
+        let limiter = LlmRateLimiter::new();
+        let client = LlmClient::new(&cfg, &limiter);
+        let error = client.chat_json("s", "u").unwrap_err();
+        let message = error.message();
+        assert!(message.contains("reasoning_content"), "{message}");
+        assert!(message.contains("8192"), "{message}");
+        assert_eq!(server.requests.lock().unwrap().len(), 1);
     }
 
     #[test]

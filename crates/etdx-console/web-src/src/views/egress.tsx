@@ -118,7 +118,7 @@ export function EgressView() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="03 / 接出"
+        eyebrow="07 / 接出"
         title="把数据交给你的工具"
         note="打开开关，复制地址，粘到你平时用的软件里。接出永远是只读的，不会改动数据，也不会拖慢采集。"
         actions={
@@ -128,6 +128,33 @@ export function EgressView() {
 
       <ErrorLine error={egress.isError ? egress.error : null} />
       <ErrorLine error={toggle.isError ? toggle.error : null} />
+
+      {data && (
+        <div
+          className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[4px] border border-line bg-panel px-4 py-2.5 text-[11.5px] text-muted"
+          aria-label="接出状态"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className={
+                "inline-block h-1.5 w-1.5 rounded-full " +
+                (security.data?.active_remote ? "bg-primary" : "bg-down")
+              }
+            />
+            {security.data?.active_remote ? "局域网开放" : "仅本机"}
+            <code className="font-mono text-[10.5px] text-faint">
+              {security.data?.active_remote ? `:${security.data.port}` : restBase || "127.0.0.1"}
+            </code>
+          </span>
+          <span className="h-3 w-px bg-line" />
+          <span>接入频率 {perMinute} 次/分钟</span>
+          <span className="h-3 w-px bg-line" />
+          <span>只限制接出与实时通道，控制台页面不受影响</span>
+          <span className="ml-auto font-mono text-[10px] tracking-[0.1em] text-faint uppercase">
+            {enabledCount}/5 通道开启
+          </span>
+        </div>
+      )}
 
       {!data && !egress.isError && (
         <div className="grid grid-cols-2 gap-4 max-xl:grid-cols-1">
@@ -196,6 +223,21 @@ export function EgressView() {
                 Windows 用 etdx.exe；macOS / Linux 换成 etdx。工具清单在「MCP」页可逐个启停。
               </span>
             </div>
+          </ChannelCard>
+
+          <ChannelCard
+            title="本地变更推送"
+            note="用 WebSocket 订阅本地数据变更与采集进度，适合自己写实时同步程序。"
+            enabled={data.stream.enabled}
+            pending={toggle.isPending}
+            calls={data.stream.calls_7d}
+            onToggle={(enabled) => change("stream", enabled)}
+          >
+            <Address value={data.stream.url ?? ""} enabled={data.stream.enabled} />
+            <p className="text-[11px] text-faint">
+              只读本地变更日志，不占行情连接；订阅协议见接口目录中的
+              <code className="mx-1 font-mono">/api/data/stream</code>。
+            </p>
           </ChannelCard>
 
           <ChannelCard

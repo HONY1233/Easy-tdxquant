@@ -41,6 +41,8 @@ cargo build -p etdx-console --release
 `vite-plugin-singlefile` 把所有 JS/CSS 内联成一个 `dist/index.html`。`build.rs` 检测到该文件
 就把内嵌进二进制的页面换成它，没有则回退到 `web/index.html` 旧页面——因此**没有 Node 也能
 `cargo build`**，只是界面停在旧版。发布流水线一定会先跑 `npm ci && npm run build` 再编译
+
+桌面控制台采用本地面板（Local Data Desk）布局：左侧按「值守 / 情报 / 数据」分组导航，底部固定设置与可展开的高级工具，顶栏常驻管线心跳、版本/schema、更新时间与主题切换；按 `Ctrl/⌘+K` 可打开命令面板搜索并跳转页面或工具，也可直达设置的数据、限流、LLM 增强、备份与自检分区。界面支持深色/浅色两套完整 token（选择保存在本机 `localStorage`），窄屏时导航收为抽屉。页面样式延续炭黑底、琥珀强调、A 股红涨绿跌与等宽诊断数值。
 EXE，缺少产物时该步骤直接失败。
 
 ```bash
@@ -72,11 +74,14 @@ npm run build          # 产出 dist/index.html（单文件，约 615 KB）
 电报页路由 `#/telegraph`，展示财联社 7×24 与新浪财经 7×24 快讯：分为「实时电报」与「已采集」两个 Tab。
 实时页可在财联社 / 新浪 7×24 间切换；财联社支持全部/加红/公司/看盘/港美股/基金/提醒分类筛选、关键词过滤、
 仅看加红、手动/60 秒自动刷新，以及按 `next_last_time` 游标加载更早电报；新浪按 `page` 分页加载下一页。
-刷新后新到达的电报会标记「新」，页面顶部展示当前来源的限流/重试/冷却诊断，并可一键启用或暂停对应定时采集。
+刷新后新到达的电报会标记「新」，页面顶部展示当前来源的限流/重试/冷却诊断，并可一键启用或暂停对应定时采集。电报中的个股胶囊可点击，直接带 `code` 与来源参数跳到「我的数据」个股详情（`#/data?code=...&from=telegraph`），详情页可返回电报；电报的 Tab、来源、分类、关键词、仅看加红与自动刷新状态保存在 `#/telegraph?...` 查询串中，返回时自动恢复。
 「已采集」Tab 支持来源、分类、资讯分类、关键词、日期检索（3 个字符以上关键词走 FTS5 trigram 全文索引，
-更短关键词回落 `LIKE`）、分类结果/重要度展示、正文详情，以及按当前筛选导出 CSV。电报正文直接来自接口，
+更短关键词回落 `LIKE`）、分类结果/重要度展示、正文详情，以及按当前筛选导出 CSV。实时卡片、已采集列表与详情都会展示
+接口/落库的个股标签胶囊，点击同样跳到「我的数据」个股详情（A 股代码自动去掉交易所前缀）。电报正文直接来自接口，
 不依赖 `f10.detail`；财联社电报图片通过本地 `GET /api/news/media` 按需缓存后展示（失败回退原图）。我的数据页选中个股后，也会用该股名称检索已入库新闻/电报并展示「相关快讯与电报」；
 决策台「今日」页展示当日本地已落库新闻/电报的只读上下文，不参与规则计算。
+
+我的数据页路由 `#/data`：搜索并选中个股后，除原有 7 类明细、日期范围导出、补齐任务与相关新闻外，还展示 **核心画像**（名称/市场/行业/地区/上市日期/股本/股东户数/证券类别/主题概念）、**最新财务指标**、**估值快照**、**财务报表（资产负债表/利润表/现金流量表）**、**主营业务构成**、**股本结构/股东户数/分红方案**、**股本变动与回购**、**限售解禁** 与**数据完整度**；缺失字段与缺失报表类型明确列出，抓取超过 7 天标记为较旧，读取仅查本地规范化投影、不访问网关。页面可直接导出画像/财务指标/估值/财务报表/主营构成/股本/股东户数/分红/股本变动/回购/限售流通/解禁明细，并可点「重建本地投影」从已有本地 F10 文档与财务快照重算。
 
 市场雷达页路由 `#/market`，十个 Tab（市场情绪/板块热度/指数板块/涨停池/跌停池/昨日涨停/历史复盘/盘口异动/人气榜/个股工具）按需查询公开行情源：
 财联社市场情绪/涨停原因/板块热度/轮动/今日风口/主线/行业板块/个股 K 线与分时，开盘啦情绪/板块排行/历史成分股/历史涨跌停/涨停梯队/盘面梳理/涨停复盘，东方财富涨跌停池/盘口异动/指数行情/板块排行/成分股/个股所属板块，同花顺人气榜，以及问财自然语言选股。只加载当前页签（历史复盘只加载当前子视图，个股工具只在手动提交后查询），不做自动轮询；
@@ -84,7 +89,7 @@ npm run build          # 产出 dist/index.html（单文件，约 615 KB）
 
 ## Windows 单文件版
 
-`etdx.exe` 是单文件程序。无参数启动时，它在本进程内用后台运行时启动控制台服务（监听 `127.0.0.1`，端口从 8787 起取第一个空闲值，数据库落在 `%APPDATA%\etdx\console.db`），前台线程用内嵌 WebView2 打开该页面。窗口里是 8 个常用视图（首页、决策、市场雷达、电报、采集、接出、我的数据、设置）加 7 个高级视图（行情大屏、MCP、运维与日志、操作审计、接口目录、RPC 控制台、SQL 查询），没有额外的原生工具栏。
+`etdx.exe` 是单文件程序。无参数启动时，它在本进程内用后台运行时启动控制台服务（监听 `127.0.0.1`，端口从 8787 起取第一个空闲值，数据库落在 `%APPDATA%\etdx\console.db`），前台线程用内嵌 WebView2 打开该页面。窗口里是 8 个常用视图（首页、市场雷达、决策台、电报、采集、我的数据、接出、设置）加 7 个高级视图（运维与日志、行情大屏、MCP、操作审计、接口目录、RPC 控制台、SQL 查询），没有额外的原生工具栏。
 
 不想开窗口时用 `etdx.exe console --no-open --port 8787`：只起服务并打印带令牌的访问地址，自己用浏览器打开；每次启动的令牌只对本次进程有效。
 
@@ -110,7 +115,7 @@ npm run build          # 产出 dist/index.html（单文件，约 615 KB）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/` | 控制台页面（常用：首页/决策/市场雷达/电报/采集/接出/我的数据/设置；高级：行情大屏/MCP/运维与日志/操作审计/接口目录/RPC 控制台/SQL 查询） |
+| `GET` | `/` | 控制台页面（常用：首页/市场雷达/决策台/电报/采集/我的数据/接出/设置；高级：运维与日志/行情大屏/MCP/操作审计/接口目录/RPC 控制台/SQL 查询） |
 | `GET` | `/api/health` | 版本、schema 版本、数据库路径/可写性/便携标记 |
 | `GET` | `/api/methods` | 网关方法名列表 |
 | `GET` | `/api/overview` | 计数、最近运行、审计摘要 |
@@ -135,8 +140,8 @@ npm run build          # 产出 dist/index.html（单文件，约 615 KB）
 | `GET` | `/api/news/telegraph/status` | 财联社限流/重试/冷却诊断与最近成功/错误时间；代理 `news.cls_diagnostics` |
 | `GET` | `/api/news/sina` | 新浪财经 7×24 实时页：`page`（默认 1）、`rn`（1–50，默认 20）；代理内嵌网关 `news.sina_7x24` |
 | `GET` | `/api/news/sina/status` | 新浪限流/重试/冷却诊断；代理 `news.sina_diagnostics` |
-| `GET` | `/api/news/telegraph/history` | 已采集电报检索：`source`（空/`cls`/`sina`）、`category`、`news_category`（规则分类前缀）、`keyword`（≥3 字符走 FTS5，短词走 `LIKE`）、`from`、`to`、`limit`（1–200，默认 50）、`offset`；返回 `{items,total,limit,offset}`，每条附 `source`、分类结果 `news_category` 与 `importance` |
-| `GET` | `/api/news/telegraph/{id}` | 已采集电报详情：元数据、来源、分类结果与正文（`cls_content` 或 `sina_content`）；不存在返回 404 `telegraph_not_found` |
+| `GET` | `/api/news/telegraph/history` | 已采集电报检索：`source`（空/`cls`/`sina`）、`category`、`news_category`（规则分类前缀）、`keyword`（≥3 字符走 FTS5，短词走 `LIKE`）、`from`、`to`、`limit`（1–200，默认 50）、`offset`；返回 `{items,total,limit,offset}`，每条附 `source`、分类结果 `news_category`、`importance` 与个股标签 `stocks`（`code`/`name`/`change_percent`，无为空数组） |
+| `GET` | `/api/news/telegraph/{id}` | 已采集电报详情：元数据、来源、分类结果、正文（`cls_content` 或 `sina_content`）与个股标签 `stocks`（无为空数组）；不存在返回 404 `telegraph_not_found` |
 | `GET` | `/api/market/emotion` | 市场情绪（财联社）：市场温度、涨跌分布、涨停梯队等；代理 `market.emotion`，缓存 15 秒 |
 | `GET` | `/api/market/sector-heat` | 板块热度排行（财联社）；代理 `market.sector_heat`，缓存 15 秒 |
 | `GET` | `/api/market/sector-rotation` | 板块轮动（财联社）：`days` 1–10，默认 4；代理 `market.sector_rotation`，缓存 15 秒 |
@@ -244,8 +249,22 @@ npm run build          # 产出 dist/index.html（单文件，约 615 KB）
 | `GET` | `/api/selfcheck` | 自检：数据库可写、数据源连通、备份新鲜度 |
 | `POST` | `/api/selfcheck/fix` | 一键修复 `{"action":"gateway"\|"clear_cache"\|"backup"}`，写入审计 |
 | `GET` | `/api/stocks/search` | 代码/中文名称搜索（名称索引启动预热，缓存 10 分钟） |
-| `GET` | `/api/stocks/{code}` | 个股摘要与 7 类明细 |
-| `GET` | `/api/export/{dataset}` | 统一导出 CSV；可选 `from`/`to`（`YYYY-MM-DD`，含端点，可只传一端）按各数据集业务日期过滤；新闻优先用完整发布日期，缺失或不完整时按首次发现日期；非法或倒置区间返回 400；多数据集或 `format=zip` 打包，带 RFC 5987 中文文件名；原有 `limit`/`offset` 仍有效 |
+| `GET` | `/api/stocks/{code}` | 个股原始表摘要与 7 类明细 |
+| `GET` | `/api/stocks/{code}/overview` | 个股核心画像、最新财务指标/估值与完整度（只读本地投影，空数据也返回 200 与空状态） |
+| `GET` | `/api/stocks/{code}/financials` | 财务期间与规范化指标分页（`limit`/`offset`，按报告期倒序） |
+| `GET` | `/api/stocks/{code}/valuation` | 估值快照分页（`limit`/`offset`，按日期倒序） |
+| `GET` | `/api/stocks/{code}/statements` | F10 三大报表规范化单元格（可选 `report_type=zcfzb\|lyb\|xjllb`，`limit`/`offset`，按报告期倒序）；非法报表类型 400 |
+| `GET` | `/api/stocks/{code}/share-capital` | F10 股本结构快照分页（`limit`/`offset`，按截止日期倒序） |
+| `GET` | `/api/stocks/{code}/shareholder-counts` | F10 股东户数历史分页（`limit`/`offset`，按报告期倒序） |
+| `GET` | `/api/stocks/{code}/dividends` | F10 分红方案历史分页（`limit`/`offset`，按报告期/董事会日期倒序） |
+| `GET` | `/api/stocks/{code}/business-composition` | F10 主营业务构成分页（可选 `report_date=YYYY-MM-DD\|YYYYMMDD`，`limit`/`offset`，按报告期/分类/序号/项目名称排序）；非法日期 400 |
+| `GET` | `/api/stocks/{code}/capital-changes` | F10 股本变动历史分页（`limit`/`offset`，按变动日期倒序） |
+| `GET` | `/api/stocks/{code}/buybacks` | F10 股票回购历史分页（`limit`/`offset`，按最新公告日倒序） |
+| `GET` | `/api/stocks/{code}/restricted-listings` | F10 限售流通历史分页（`limit`/`offset`，按解禁日倒序） |
+| `GET` | `/api/stocks/{code}/restricted-details` | F10 限售解禁明细分页（`limit`/`offset`，按解禁日/股东名称排序） |
+| `GET` | `/api/stocks/{code}/data-status` | 画像/财务/估值/报表/股本/股东/分红/主营构成/股本变动/回购/限售流通/解禁明细存在性、缺失字段与报表类型、抓取时间、是否超过 7 天、规范化版本与只读策略 |
+| `POST` | `/api/stocks/{code}/projection/rebuild` | 从已有本地 F10 文档/财务快照重建该股规范化投影并返回计数；不访问外网 |
+| `GET` | `/api/export/{dataset}` | 统一导出 CSV；可选 `from`/`to`（`YYYY-MM-DD`，含端点，可只传一端）按各数据集业务日期过滤；新闻优先用完整发布日期，缺失或不完整时按首次发现日期；非法或倒置区间返回 400；多数据集或 `format=zip` 打包，带 RFC 5987 中文文件名；原有 `limit`/`offset` 仍有效；个股投影另支持 `stock-profile` / `stock-financials` / `stock-valuation` / `stock-statements` / `stock-share-capital` / `stock-shareholder-counts` / `stock-dividends` / `stock-business-composition` / `stock-capital-changes` / `stock-buybacks` / `stock-restricted-listings` / `stock-restricted-details`（需 `code`，财务报表可选 `report_type=zcfzb\|lyb\|xjllb`，主营构成可按 `report_date` 过滤；缺失值导出为空单元格） |
 
 错误响应统一为 `{"error":{"code","message","hint"}}`；`hint` 是给普通用户的下一步建议，
 前端只展示 `message` 与 `hint`，不解析错误码。
@@ -312,6 +331,21 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 
   其他 dataset 只保留原始载荷。`f10` 文档不含交易日期，因此不参与水位推进；
   分时/逐笔用任务参数里的 `trading_date`/`trade_date`/`date` 作为交易日，缺省取当日。
+  F10 与财务快照落库时还会在同一事务内更新个股规范化投影（见下节），原始载荷仍是唯一事实来源。
+
+### 个股数据投影（schema v27）
+
+`f10` 落库与 `financial_snapshots` 写入会投影到 `stock_profiles`、`stock_financial_periods`、`stock_financial_metrics`、`stock_valuation_snapshots`；
+所有投影行带 `source`、`fetched_at`、`run_id`，缺失字段保持 `NULL`，不以 0 或猜测值填充：
+
+- **画像**：`CWServ.tdxf10_gg_comreq` 的 `request_body.Params[0]="gpquery"` 取名称/市场（`T003`/`sc`）；`"rdtcgn"` 取主题概念（`t001`/`t002`）；`CWServ.tdxf10_gg_gsgk` 的 section `8` 取证券类别/上市日期（`T035`/`T031`）；`corporate.finance_batch` 财务快照补充行业/地区/上市日期/股本/股东户数。未确认字段的 section（如 `gsgk` section 0）不解析、不猜测；同名文档冲突时以最新原始载荷为准。
+- **财务**：`corporate.finance_batch` 快照按 `(code, updated_date, "snapshot")` 建立财务期间，并把已换算为元/股/户的字段写成命名指标（`eps`/`bvps`/`total_assets`/`net_assets`/`revenue`/`net_profit`/`operating_profit`/`total_shares`/`float_shares`/`shareholders`）；未提供公告日/可用日时保持 `NULL`，不伪造时间点。gpcw 位置化财报仍原样保留，不强行映射字段名。
+- **估值**：`HQServ.hq_nlp_gpsj` 的 `result_sets` 行按 `DATE`（`YYYYMMDD`/`YYYY-MM-DD`）归一日期，投影 `PETTM`/`PEBFW`/`PBMRQ`/`PBBFW`/`PCFOCFTTM`/`PSTTM`/`PEG`/`AVGMVM`/`ALIQMV` 到估值快照；整行均无可识别估值字段则跳过。
+- **财务报表**：`CWServ.tdxf10_gg_cwfx` 的 `request_body.Params[1]`（`zcfzb`/`lyb`/`xjllb`）与行内 `nhytype`（0 通用企业、1 银行、2 券商、3 保险）决定模板；仅复用已验证的 `etdx::f10::fields` 字典生成 `field_label`，重复列保留 `field_key` 的 `__2` 投影名，未映射列保留原始键并把 `field_label` 置空，`unit` 不猜测保持 `NULL`，`field_note` 保留口径说明。缺少 `nhytype`、未知模板或 `rtype` 与请求类型冲突时整份报表跳过，原始文档仍保留；gpcw 位置化财报仍原样保留。
+- **主营业务构成**：`CWServ.tdxf10_gg_jyfx` 仅在请求动作为 `zygc`/`composition` 时投影主营构成（报告期取行内 `rq`，缺失时回退请求参数；`N000` 分类、`N001` 序号、`N002` 构成名称、`N003` 主营收入、`N004` 收入占比、`N005` 主营成本、`N006` 成本占比、`N007` 毛利、`N008` 利润占比、`N009` 毛利率）。缺少构成名称或全部数值字段均为空的行跳过，其他分区不解析，缺失字段保持 `NULL`。
+- **股本结构扩展**：`CWServ.tdxf10_gg_gbjg` 在动作 `gbbd`/`changes` 时投影股本变动（`T002` 变动日期；`T003` 变动后总股本、`T004` 变动前总股本、`T006` 变动数量、`T007` 变动比例、`T008` 变动原因码），在 `gphg`/`buyback` 时投影股票回购（`N001` 最新公告日缺省回退 `N004`；`N002` 进度、`N004` 首次公告日、`N005` 已回购数量、`N006` 已回购占比、`N007` 回购均价、`N008` 拟回购金额上限、`N009`/`N010` 起止日、`N021` 用途、`closep` 最新收盘价），在 `xslt`/`restricted` 时投影限售流通（`T003` 解禁日、`T011` 公告日、`T013` 起始日、`T010` 解禁股份数、`T014` 解禁数量（万股）、`T004` 解禁市值（万元）、`cur` 查询日期、`T012` 状态、`T006` 股份来源、`price` 相关价格）；`CWServ.tdxf10_gg_gbjg_xsjjmx` 投影限售解禁明细（`T007` 股东名称必填，`T003` 解禁日缺省回退请求日期；`T004` 解禁数量、`T011` 公告日、`xsyy` 解禁原因、`cur` 查询日期），明细数量按原始数值保存、不推断单位。缺少关键日期/名称或全部数据字段为空的行跳过，其他动作不解析，缺失值保持 `NULL`。
+- **股本、股东与分红**：`CWServ.tdxf10_gg_gbjg` 仅在请求动作为 `gbjg`/`structure` 时投影股本结构快照（`T002` 截止日期；`T003` 总股本、`T004` 已流通股份、`T005` 未流通/待流通、`T010` 流通 A 股、`T011` 无限售流通股、`T019` 流通股份合计）；`CWServ.tdxf10_gg_gdyj` 仅在动作 `gdrs`/`count` 时投影股东户数历史（`T002` 报告期；`T003` 股东户数、`T004` 户均持股、`T005`/`T006` 环比、`T007` 户均持股市值、`T012` 股东人数变动）；`CWServ.tdxf10_gg_fhrz` 仅在动作 `fh` 时投影分红方案（`rq` 报告期；`T003` 董事会日期、`T004` 方案、`T006` 每股收益、`T026` 加权 ROE、`T021`/`T023` 登记与除权派息日、`T036`/`aT036` 进度、`glzfl` 股利支付率、`jdcode` 派发对象）。其他分区不解析，缺失字段保持 `NULL`。
+- **重建与读取**：`POST /api/stocks/{code}/projection/rebuild` 只读取本地 `f10_documents` 与 `financial_snapshots`，兼容裸 6 位/带交易所前缀代码拼写；状态接口按画像/财务/估值/报表存在性给出 `complete`/`partial`/`empty`、缺失字段与缺失报表类型、`stale` 判断（7 天）。所有新增接口只读本地库，不触发采集或网关调用，也不改变规则、门控、订单或决策逻辑。
 - **水位**：`dataset_state.watermark` 在 `watermark_type` 非空且整轮成功时推进——
   K 线取最大 `trade_date`，快照取最大时间戳，分时/逐笔取交易日；`collection_runs.watermark_after` 同步记录。
 - **收尾**：全部分片成功 → `success` 并更新 `dataset_state`（`full` 模式记 `last_full_at`）；
@@ -397,13 +431,13 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 | `decision.llm.enabled` | `false` | bool | 可选 LLM 增强总开关；关闭时研判/问答保持本地确定性 |
 | `decision.llm.base_url` | 空 | ≤512 字符 | OpenAI 兼容接口地址（如 `https://api.openai.com/v1`）；空值回退 `ETDX_LLM_BASE_URL`；不含查询参数 |
 | `decision.llm.model` | 空 | ≤128 字符 | 模型名；空值回退 `ETDX_LLM_MODEL` |
-| `decision.llm.timeout_ms` | 30000 | 3000–120000 | 单次模型请求总超时（毫秒） |
-| `decision.llm.max_tokens` | 1024 | 128–4096 | 单次模型输出 token 上限 |
+| `decision.llm.timeout_ms` | 120000 | 3000–120000 | 单次模型请求总超时（毫秒）；推理型模型单次常超过 30 秒 |
+| `decision.llm.max_tokens` | 8192 | 128–16384 | 单次模型输出 token 上限；推理/多角色场景建议 8192 |
 | `decision.llm.min_interval_ms` | 1200 | 500–60000 | 相邻模型请求最小间隔（毫秒），与新闻/市场限流独立 |
 | `decision.llm.max_retries` | 1 | 0–3 | 仅对 429/5xx/超时/连接失败重试；鉴权/参数错误不重试 |
 | `decision.llm.proxy` | 空 | ≤512 字符 | 可选模型 HTTP(S) 代理；留空直连；保存前校验 URL |
 | `decision.llm.daily_call_limit` | 100 | 1–10000 | 每个 Asia/Shanghai 自然日最多模型调用次数；超出返回 `429 llm_daily_limit` |
-| `decision.llm.daily_token_limit` | 500000 | 1000–100000000 | 每日 token 用量上限（依据响应 `usage` 累计） |
+| `decision.llm.daily_token_limit` | 1000000 | 1000–100000000 | 每日 token 用量上限（依据响应 `usage` 累计）；推理/多角色场景建议 1M |
 | `decision.llm.cooldown_seconds` | 60 | 5–3600 | 429/5xx/超时/连接失败后的冷却秒数；期间返回 `429 llm_cooldown` |
 | `decision.llm.context_max_chars` | 6000 | 500–20000 | 新闻/市场缓存上下文最大字符数；超出返回 `400 llm_context_too_large` |
 | `decision.llm.news_max_items` | 8 | 1–30 | 单次研判/问答附带本地新闻的最大条数（只读已落库数据） |
@@ -431,7 +465,14 @@ Schema v22 为 `stock_limit_daily` 追加可选 `theme_code`（显式个股→�
 诊断结果不接入 P0 动作许可、门控、摘要、回放、纸面或问答，不写库/审计、不调用外部模型、不下单。
 Schema v23 增加财联社电报图片按需缓存表 `news_media_cache`（按 URL SHA-256 主键保存字节、类型、大小与抓取时间；
 最多 512 条/64 MiB，超出按抓取时间淘汰最旧条目）。Schema v24 增加仅元数据的模型调用日志表 `llm_call_log`；
-Schema v25 重建 `decision_briefs` 增加 `provider`/`citations_json` 并把唯一键扩展到包含 `provider`，使本地与外部简报共存。
+Schema v25 重建 `decision_briefs` 增加 `provider`/`citations_json` 并把唯一键扩展到包含 `provider`，使本地与外部简报共存；
+Schema v26 为 `news_articles` 追加可空 `stocks_json`，持久化财联社/新浪公开电报的归一化个股标签（空值读为空列表）；
+Schema v27 增加 `stock_profiles`、`stock_financial_periods`、`stock_financial_metrics`、`stock_valuation_snapshots`
+用于从本地 F10/财务快照派生的个股画像与估值投影（原始载荷仍是事实来源）；
+Schema v28 增加 `stock_financial_statements`，按代码/报告期/报表类型/行业模板/字段保存 F10 三大报表的规范化单元格与已验证字段标签（缺失标签保持 NULL，单位不猜测）；
+Schema v29 增加 `stock_share_capital`、`stock_shareholder_counts`、`stock_dividends`，规范化 F10 股本结构、股东户数与分红方案（只投影文档确认字段，其他分区与缺失字段保持空值）；
+Schema v30 增加 `stock_business_compositions`，规范化 F10 经营分析（主营构成）的收入、成本、毛利与占比字段（缺少构成名称或全部数值为空的行跳过，原始载荷仍是事实来源）；
+Schema v31 增加 `stock_capital_changes`、`stock_buybacks`、`stock_restricted_listings`、`stock_restricted_details`，规范化 F10 股本变动、股票回购、限售流通与限售解禁明细（缺少关键日期/名称或全部数据字段为空的行跳过，缺失字段保持空值）。
 
 ### 电报图片缓存
 
@@ -504,13 +545,15 @@ Schema v25 重建 `decision_briefs` 增加 `provider`/`citations_json` 并把唯
 `news_media_cache`、
 `watch_codes`、`change_log`、`mcp_tools`、`mcp_call_log`、`audit_log`、`market_daily_fact`、
 `research_runs`、`research_steps`、`research_reports`、`research_claims`、`research_tool_calls`、
-`decision_replays`、`decision_briefs`、`decision_paper_positions`、`llm_call_log`。
+`decision_replays`、`decision_briefs`、`decision_paper_positions`、`llm_call_log`、
+`stock_profiles`、`stock_financial_periods`、`stock_financial_metrics`、`stock_valuation_snapshots`、
+`stock_financial_statements`、`stock_share_capital`、`stock_shareholder_counts`、`stock_dividends`、`stock_business_compositions`、`stock_capital_changes`、`stock_buybacks`、`stock_restricted_listings`、`stock_restricted_details`。
 
 `admin_users` 与 `admin_sessions` 是 3.4.8 之前登录体系留下的历史表，代码中已无任何读写。
 schema v6 迁移会 `DROP TABLE IF EXISTS` 把两者删掉；升级前 `Store` 会在数据库旁写入
 `<库名>.pre-v6.bak`，删除不可撤销时仍有一份可回退的副本。
 
-schema 版本当前为 **25**，迁移只向前。v3–v6 增加财务/股本/索引与运行分片快照；
+schema 版本当前为 **31**，迁移只向前。v3–v6 增加财务/股本/索引与运行分片快照；
 v7 增加数据集尝试与新鲜度字段、`dataset_expectations`；v8 增加 `watch_codes`、行情明细保留策略与索引清理；
 v9 增加资讯分类字典/标签/规则与未分类视图；v10 把 `kline_bars` 重建为双时态表（`kline_bars_v2` + 视图）；
 v11 增加载荷压缩（`payload_enc` / `payload_raw_bytes`）；v12 播种资讯分类开关；
@@ -530,7 +573,13 @@ v21 增加只读分层事实表 `theme_daily_fact` / `stock_limit_daily` / `new_
 v22 为 `stock_limit_daily` 追加可选 `theme_code`（列已存在时跳过，兼容滞后版本号升级）；
 v23 增加财联社电报图片本地缓存表 `news_media_cache`（按 URL 哈希保存字节与元数据，按条数/总字节上限淘汰最旧项）；
 v24 增加模型调用元数据日志表 `llm_call_log`（不含提示词、密钥或响应正文）；
-v25 重建 `decision_briefs` 增加 `provider`/`citations_json` 并把唯一键扩展为包含 `provider`。
+v25 重建 `decision_briefs` 增加 `provider`/`citations_json` 并把唯一键扩展为包含 `provider`；
+v26 为 `news_articles` 追加 `stocks_json`（已采集电报个股标签，旧行读出为空列表）；
+v27 增加个股画像/财务期间/财务指标/估值投影表（`stock_profiles` 等，原始 F10/财务载荷仍是事实来源）；
+v28 增加 F10 三大报表规范化表 `stock_financial_statements`（按行业模板校验字段标签，未知标签/单位保持空值，原始载荷仍是事实来源）；
+v29 增加 F10 股本结构/股东户数/分红方案规范化表 `stock_share_capital` / `stock_shareholder_counts` / `stock_dividends`（其他分区不解析，缺失值保持空）；
+v30 增加 F10 主营业务构成规范化表 `stock_business_compositions`（仅投影经营分析主营构成动作，缺少构成名称或全部数值为空的行跳过）；
+v31 增加 F10 股本结构扩展规范化表 `stock_capital_changes` / `stock_buybacks` / `stock_restricted_listings` / `stock_restricted_details`（仅投影对应股本结构动作与解禁明细 Entry，缺少关键日期/名称或全部数据字段为空的行跳过）。
 升级前自动写 `<库名>.pre-vN.bak`，已有快照则复用。
 
 财务与股本的单位口径按 [`methods/7709-财务基础信息.md`](methods/7709-财务基础信息.md) 与

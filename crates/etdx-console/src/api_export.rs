@@ -17,6 +17,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 use crate::api_data::{self, DateRange, NewsQuery, PayloadQuery, RangeQuery, TypedQuery};
+use crate::api_stocks::normalize_code;
 use crate::clock::{civil_from_days, days_from_civil, now_epoch, shanghai_date};
 use crate::server::{ApiError, ConsoleState};
 
@@ -32,6 +33,7 @@ pub(crate) struct ExportQuery {
     entry: Option<String>,
     dataset: Option<String>,
     source: Option<String>,
+    report_type: Option<String>,
     scope_key: Option<String>,
     category: Option<String>,
     cls_category: Option<String>,
@@ -111,6 +113,18 @@ fn label(name: &str) -> Option<(&'static str, &'static str)> {
         "capital-changes" => ("股本变动", "capital-changes"),
         "financial-reports" => ("财报", "financial-reports"),
         "news" => ("新闻", "news"),
+        "stock-profile" => ("个股画像", "stock-profile"),
+        "stock-financials" => ("个股财务指标", "stock-financials"),
+        "stock-valuation" => ("个股估值", "stock-valuation"),
+        "stock-statements" => ("个股财务报表", "stock-statements"),
+        "stock-share-capital" => ("个股股本结构", "stock-share-capital"),
+        "stock-shareholder-counts" => ("个股股东户数", "stock-shareholder-counts"),
+        "stock-dividends" => ("个股分红方案", "stock-dividends"),
+        "stock-business-composition" => ("个股主营构成", "stock-business-composition"),
+        "stock-capital-changes" => ("个股股本变动", "stock-capital-changes"),
+        "stock-buybacks" => ("个股股票回购", "stock-buybacks"),
+        "stock-restricted-listings" => ("个股限售流通", "stock-restricted-listings"),
+        "stock-restricted-details" => ("个股解禁明细", "stock-restricted-details"),
         _ => return None,
     })
 }
@@ -300,6 +314,20 @@ async fn render(
             )
             .await
         }
+        "stock-profile"
+        | "stock-financials"
+        | "stock-valuation"
+        | "stock-statements"
+        | "stock-share-capital"
+        | "stock-shareholder-counts"
+        | "stock-dividends"
+        | "stock-business-composition"
+        | "stock-capital-changes"
+        | "stock-buybacks"
+        | "stock-restricted-listings"
+        | "stock-restricted-details" => {
+            return render_stock_export(state, name, query, range).await;
+        }
         _ => return Err(ApiError::bad_request(format!("未知的数据集 {name}")).into_response()),
     };
     if response.status() != StatusCode::OK {
@@ -331,6 +359,437 @@ fn typed(
         format,
         range: range.clone(),
     }
+}
+
+fn csv_cell(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
+}
+
+fn csv_number(value: Option<f64>) -> String {
+    value.map(|value| value.to_string()).unwrap_or_default()
+}
+
+/// Stock projection exports are read directly from the normalized tables so
+/// missing values stay empty cells rather than becoming zeroes.
+async fn render_stock_export(
+    state: &Arc<ConsoleState>,
+    name: &str,
+    query: &ExportQuery,
+    range: &DateRange,
+) -> Result<String, Response> {
+    let raw_code = query
+        .code
+        .as_deref()
+        .ok_or_else(|| ApiError::bad_request("导出个股数据需要 code 参数").into_response())?;
+    let code = normalize_code(raw_code)
+        .ok_or_else(|| ApiError::bad_request("code 必须是 6 位股票代码").into_response())?;
+    let limit = query.limit.unwrap_or(2000).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let from = range.from.clone();
+    let to = range.to.clone();
+    let report_type = query.report_type.clone();
+    if let Some(value) = report_type.as_deref() {
+        if !matches!(value, "zcfzb" | "lyb" | "xjllb") {
+            return Err(
+                ApiError::bad_request("report_type 必须是 zcfzb、lyb 或 xjllb").into_response(),
+            );
+        }
+    }
+    let kind = name.to_owned();
+    let store = state.store_handle();
+    let csv = tokio::task::spawn_blocking(move || -> Result<String, etdx_store::StoreError> {
+        let mut out = String::new();
+        match kind.as_str() {
+            "stock-profile" => {
+                out.push_str("code,name,market,industry_code,industry_name,province_code,ipo_date,total_shares,float_shares,shareholders,stock_type,themes_json,source,fetched_at,run_id\n");
+                if let Some(row) = store.get_stock_profile(&code)? {
+                    let cells = [
+                        row.code,
+                        row.name.unwrap_or_default(),
+                        row.market.unwrap_or_default(),
+                        row.industry_code.map(|value| value.to_string()).unwrap_or_default(),
+                        row.industry_name.unwrap_or_default(),
+                        row.province_code.map(|value| value.to_string()).unwrap_or_default(),
+                        row.ipo_date.unwrap_or_default(),
+                        csv_number(row.total_shares),
+                        csv_number(row.float_shares),
+                        row.shareholders.map(|value| value.to_string()).unwrap_or_default(),
+                        row.stock_type.unwrap_or_default(),
+                        row.themes_json.unwrap_or_default(),
+                        row.source,
+                        row.fetched_at,
+                        row.run_id.map(|value| value.to_string()).unwrap_or_default(),
+                    ];
+                    out.push_str(&cells.iter().map(|cell| csv_cell(cell)).collect::<Vec<_>>().join(","));
+                    out.push('\n');
+                }
+            }
+            "stock-financials" => {
+                out.push_str("code,report_date,period_type,metric_key,value_num,value_text,unit,source,source_field,normalizer_version,fetched_at,run_id\n");
+                for row in store.list_stock_financial_metrics(&code, limit, offset)? {
+                    if from.as_deref().is_some_and(|from| row.report_date.as_str() < from)
+                        || to.as_deref().is_some_and(|to| row.report_date.as_str() > to)
+                    {
+                        continue;
+                    }
+                    let cells = [
+                        row.code,
+                        row.report_date,
+                        row.period_type,
+                        row.metric_key,
+                        csv_number(row.value_num),
+                        row.value_text.unwrap_or_default(),
+                        row.unit.unwrap_or_default(),
+                        row.source,
+                        row.source_field.unwrap_or_default(),
+                        row.normalizer_version,
+                        row.fetched_at,
+                        row.run_id.map(|value| value.to_string()).unwrap_or_default(),
+                    ];
+                    out.push_str(&cells.iter().map(|cell| csv_cell(cell)).collect::<Vec<_>>().join(","));
+                    out.push('\n');
+                }
+            }
+            "stock-valuation" => {
+                out.push_str("code,as_of_date,pe_ttm,pe_percentile,pb_mrq,pb_percentile,pcf_ttm,ps_ttm,peg,float_market_cap,total_market_cap,source,fetched_at,run_id\n");
+                for row in store.list_stock_valuation_snapshots(&code, limit, offset)? {
+                    if from.as_deref().is_some_and(|from| row.as_of_date.as_str() < from)
+                        || to.as_deref().is_some_and(|to| row.as_of_date.as_str() > to)
+                    {
+                        continue;
+                    }
+                    let cells = [
+                        row.code,
+                        row.as_of_date,
+                        csv_number(row.pe_ttm),
+                        csv_number(row.pe_percentile),
+                        csv_number(row.pb_mrq),
+                        csv_number(row.pb_percentile),
+                        csv_number(row.pcf_ttm),
+                        csv_number(row.ps_ttm),
+                        csv_number(row.peg),
+                        csv_number(row.float_market_cap),
+                        csv_number(row.total_market_cap),
+                        row.source,
+                        row.fetched_at,
+                        row.run_id.map(|value| value.to_string()).unwrap_or_default(),
+                    ];
+                    out.push_str(&cells.iter().map(|cell| csv_cell(cell)).collect::<Vec<_>>().join(","));
+                    out.push('\n');
+                }
+            }
+            "stock-statements" => {
+                out.push_str("code,report_date,report_type,industry_template,field_key,field_label,field_note,value_num,value_text,unit,source,normalizer_version,fetched_at,run_id\n");
+                for row in store.list_stock_financial_statements(
+                    &code,
+                    report_type.as_deref(),
+                    limit,
+                    offset,
+                )? {
+                    if from.as_deref().is_some_and(|from| row.report_date.as_str() < from)
+                        || to.as_deref().is_some_and(|to| row.report_date.as_str() > to)
+                    {
+                        continue;
+                    }
+                    let cells = [
+                        row.code,
+                        row.report_date,
+                        row.report_type,
+                        row.industry_template.to_string(),
+                        row.field_key,
+                        row.field_label.unwrap_or_default(),
+                        row.field_note.unwrap_or_default(),
+                        csv_number(row.value_num),
+                        row.value_text.unwrap_or_default(),
+                        row.unit.unwrap_or_default(),
+                        row.source,
+                        row.normalizer_version,
+                        row.fetched_at,
+                        row.run_id.map(|value| value.to_string()).unwrap_or_default(),
+                    ];
+                    out.push_str(
+                        &cells
+                            .iter()
+                            .map(|cell| csv_cell(cell))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                    );
+                    out.push('\n');
+                }
+            }
+            "stock-share-capital" => {
+                out.push_str("code,as_of_date,total_shares,circulating_shares,restricted_shares,a_shares,unrestricted_circulating,circulating_total,source,fetched_at,run_id\n");
+                for row in store.list_stock_share_capital(&code, limit, offset)? {
+                    if from.as_deref().is_some_and(|from| row.as_of_date.as_str() < from)
+                        || to.as_deref().is_some_and(|to| row.as_of_date.as_str() > to)
+                    {
+                        continue;
+                    }
+                    let cells = [
+                        row.code,
+                        row.as_of_date,
+                        csv_number(row.total_shares),
+                        csv_number(row.circulating_shares),
+                        csv_number(row.restricted_shares),
+                        csv_number(row.a_shares),
+                        csv_number(row.unrestricted_circulating),
+                        csv_number(row.circulating_total),
+                        row.source,
+                        row.fetched_at,
+                        row.run_id.map(|value| value.to_string()).unwrap_or_default(),
+                    ];
+                    out.push_str(
+                        &cells
+                            .iter()
+                            .map(|cell| csv_cell(cell))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                    );
+                    out.push('\n');
+                }
+            }
+            "stock-shareholder-counts" => {
+                out.push_str("code,report_date,shareholder_count,avg_shares,shareholders_change_pct,avg_shares_change_pct,avg_market_value_wan,shareholders_change,source,fetched_at,run_id\n");
+                for row in store.list_stock_shareholder_counts(&code, limit, offset)? {
+                    if from.as_deref().is_some_and(|from| row.report_date.as_str() < from)
+                        || to.as_deref().is_some_and(|to| row.report_date.as_str() > to)
+                    {
+                        continue;
+                    }
+                    let cells = [
+                        row.code,
+                        row.report_date,
+                        csv_number(row.shareholder_count),
+                        csv_number(row.avg_shares),
+                        csv_number(row.shareholders_change_pct),
+                        csv_number(row.avg_shares_change_pct),
+                        csv_number(row.avg_market_value_wan),
+                        csv_number(row.shareholders_change),
+                        row.source,
+                        row.fetched_at,
+                        row.run_id.map(|value| value.to_string()).unwrap_or_default(),
+                    ];
+                    out.push_str(
+                        &cells
+                            .iter()
+                            .map(|cell| csv_cell(cell))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                    );
+                    out.push('\n');
+                }
+            }
+            "stock-dividends" => {
+                out.push_str("code,report_date,board_date,plan_text,eps,roe_weighted,record_date,ex_dividend_date,progress,progress_code,payout_ratio,distribution_target,source,fetched_at,run_id\n");
+                for row in store.list_stock_dividends(&code, limit, offset)? {
+                    if from.as_deref().is_some_and(|from| row.report_date.as_str() < from)
+                        || to.as_deref().is_some_and(|to| row.report_date.as_str() > to)
+                    {
+                        continue;
+                    }
+                    let cells = [
+                        row.code,
+                        row.report_date,
+                        row.board_date,
+                        row.plan_text.unwrap_or_default(),
+                        csv_number(row.eps),
+                        csv_number(row.roe_weighted),
+                        row.record_date.unwrap_or_default(),
+                        row.ex_dividend_date.unwrap_or_default(),
+                        row.progress.unwrap_or_default(),
+                        row.progress_code.unwrap_or_default(),
+                        csv_number(row.payout_ratio),
+                        row.distribution_target.unwrap_or_default(),
+                        row.source,
+                        row.fetched_at,
+                        row.run_id.map(|value| value.to_string()).unwrap_or_default(),
+                    ];
+                    out.push_str(
+                        &cells
+                            .iter()
+                            .map(|cell| csv_cell(cell))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                    );
+                    out.push('\n');
+                }
+            }
+            "stock-business-composition" => {
+                out.push_str("code,report_date,category,sequence,item_name,revenue,revenue_share_pct,cost,cost_share_pct,gross_profit,profit_share_pct,gross_margin_pct,source,fetched_at,run_id\n");
+                for row in store.list_stock_business_compositions(&code, None, limit, offset)? {
+                    if from.as_deref().is_some_and(|from| row.report_date.as_str() < from)
+                        || to.as_deref().is_some_and(|to| row.report_date.as_str() > to)
+                    {
+                        continue;
+                    }
+                    let cells = [
+                        row.code,
+                        row.report_date,
+                        row.category,
+                        row.sequence,
+                        row.item_name,
+                        csv_number(row.revenue),
+                        csv_number(row.revenue_share_pct),
+                        csv_number(row.cost),
+                        csv_number(row.cost_share_pct),
+                        csv_number(row.gross_profit),
+                        csv_number(row.profit_share_pct),
+                        csv_number(row.gross_margin_pct),
+                        row.source,
+                        row.fetched_at,
+                        row.run_id.map(|value| value.to_string()).unwrap_or_default(),
+                    ];
+                    out.push_str(
+                        &cells
+                            .iter()
+                            .map(|cell| csv_cell(cell))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                    );
+                    out.push('\n');
+                }
+            }
+            "stock-capital-changes" => {
+                out.push_str("code,change_date,total_shares_after,total_shares_before,change_shares,change_pct,reason_code,source,fetched_at,run_id\n");
+                for row in store.list_stock_capital_changes(&code, limit, offset)? {
+                    if from.as_deref().is_some_and(|from| row.change_date.as_str() < from)
+                        || to.as_deref().is_some_and(|to| row.change_date.as_str() > to)
+                    {
+                        continue;
+                    }
+                    let cells = [
+                        row.code,
+                        row.change_date,
+                        csv_number(row.total_shares_after),
+                        csv_number(row.total_shares_before),
+                        csv_number(row.change_shares),
+                        csv_number(row.change_pct),
+                        row.reason_code,
+                        row.source,
+                        row.fetched_at,
+                        row.run_id.map(|value| value.to_string()).unwrap_or_default(),
+                    ];
+                    out.push_str(
+                        &cells
+                            .iter()
+                            .map(|cell| csv_cell(cell))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                    );
+                    out.push('\n');
+                }
+            }
+            "stock-buybacks" => {
+                out.push_str("code,latest_announcement_date,first_announcement_date,progress,repurchased_shares,repurchased_share_pct,avg_price,planned_amount_cap,start_date,end_date,purpose,latest_close_price,source,fetched_at,run_id\n");
+                for row in store.list_stock_buybacks(&code, limit, offset)? {
+                    if from.as_deref().is_some_and(|from| row.latest_announcement_date.as_str() < from)
+                        || to.as_deref().is_some_and(|to| row.latest_announcement_date.as_str() > to)
+                    {
+                        continue;
+                    }
+                    let cells = [
+                        row.code,
+                        row.latest_announcement_date,
+                        row.first_announcement_date,
+                        row.progress.unwrap_or_default(),
+                        csv_number(row.repurchased_shares),
+                        csv_number(row.repurchased_share_pct),
+                        csv_number(row.avg_price),
+                        csv_number(row.planned_amount_cap),
+                        row.start_date.unwrap_or_default(),
+                        row.end_date.unwrap_or_default(),
+                        row.purpose.unwrap_or_default(),
+                        csv_number(row.latest_close_price),
+                        row.source,
+                        row.fetched_at,
+                        row.run_id.map(|value| value.to_string()).unwrap_or_default(),
+                    ];
+                    out.push_str(
+                        &cells
+                            .iter()
+                            .map(|cell| csv_cell(cell))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                    );
+                    out.push('\n');
+                }
+            }
+            "stock-restricted-listings" => {
+                out.push_str("code,unlock_date,announcement_date,start_date,unlock_shares,unlock_shares_wan,unlock_market_value_wan,query_date,status,share_source,price,source,fetched_at,run_id\n");
+                for row in store.list_stock_restricted_listings(&code, limit, offset)? {
+                    if from.as_deref().is_some_and(|from| row.unlock_date.as_str() < from)
+                        || to.as_deref().is_some_and(|to| row.unlock_date.as_str() > to)
+                    {
+                        continue;
+                    }
+                    let cells = [
+                        row.code,
+                        row.unlock_date,
+                        row.announcement_date.unwrap_or_default(),
+                        row.start_date.unwrap_or_default(),
+                        csv_number(row.unlock_shares),
+                        csv_number(row.unlock_shares_wan),
+                        csv_number(row.unlock_market_value_wan),
+                        row.query_date.unwrap_or_default(),
+                        row.status.unwrap_or_default(),
+                        row.share_source,
+                        csv_number(row.price),
+                        row.source,
+                        row.fetched_at,
+                        row.run_id.map(|value| value.to_string()).unwrap_or_default(),
+                    ];
+                    out.push_str(
+                        &cells
+                            .iter()
+                            .map(|cell| csv_cell(cell))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                    );
+                    out.push('\n');
+                }
+            }
+            "stock-restricted-details" => {
+                out.push_str("code,unlock_date,shareholder_name,unlock_quantity,announcement_date,reason,query_date,source,fetched_at,run_id\n");
+                for row in store.list_stock_restricted_details(&code, limit, offset)? {
+                    if from.as_deref().is_some_and(|from| row.unlock_date.as_str() < from)
+                        || to.as_deref().is_some_and(|to| row.unlock_date.as_str() > to)
+                    {
+                        continue;
+                    }
+                    let cells = [
+                        row.code,
+                        row.unlock_date,
+                        row.shareholder_name,
+                        csv_number(row.unlock_quantity),
+                        row.announcement_date.unwrap_or_default(),
+                        row.reason.unwrap_or_default(),
+                        row.query_date.unwrap_or_default(),
+                        row.source,
+                        row.fetched_at,
+                        row.run_id.map(|value| value.to_string()).unwrap_or_default(),
+                    ];
+                    out.push_str(
+                        &cells
+                            .iter()
+                            .map(|cell| csv_cell(cell))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                    );
+                    out.push('\n');
+                }
+            }
+            _ => {}
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|error| ApiError::internal(error.to_string()).into_response())?
+    .map_err(|error| ApiError::internal(error.to_string()).into_response())?;
+    Ok(csv)
 }
 
 async fn build_zip(files: Vec<(&'static str, String)>, date: String) -> Result<Vec<u8>, String> {
@@ -392,6 +851,8 @@ fn percent_encode(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
     use super::*;
 
     #[test]
@@ -407,11 +868,270 @@ mod tests {
             "capital-changes",
             "financial-reports",
             "news",
+            "stock-profile",
+            "stock-financials",
+            "stock-valuation",
+            "stock-statements",
+            "stock-share-capital",
+            "stock-shareholder-counts",
+            "stock-dividends",
+            "stock-business-composition",
+            "stock-capital-changes",
+            "stock-buybacks",
+            "stock-restricted-listings",
+            "stock-restricted-details",
         ] {
             let pair = label(name);
             assert!(pair.is_some(), "{name} is missing a label");
         }
         assert!(label("nope").is_none());
+    }
+
+    #[tokio::test]
+    async fn stock_projection_exports_validate_code_and_keep_missing_cells_empty() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use etdx_store::{
+            StockBuybackRow, StockCapitalChangeRow, StockFinancialStatementRow, StockProfileRow,
+            StockRestrictedDetailRow, StockRestrictedListingRow, StockShareCapitalRow, Store,
+        };
+        use serde_json::Value;
+        use tower::ServiceExt;
+
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store
+            .upsert_stock_profile(&StockProfileRow {
+                code: "sz000001".to_owned(),
+                name: Some("平安银行".to_owned()),
+                market: Some("sz".to_owned()),
+                industry_code: None,
+                industry_name: None,
+                province_code: None,
+                ipo_date: Some("1991-04-03".to_owned()),
+                total_shares: None,
+                float_shares: None,
+                shareholders: None,
+                stock_type: None,
+                themes_json: None,
+                source: "f10.stock_info".to_owned(),
+                fetched_at: "2026-12-23T00:00:00.000Z".to_owned(),
+                run_id: None,
+            })
+            .unwrap();
+        store
+            .upsert_stock_share_capital(&StockShareCapitalRow {
+                code: "sz000001".to_owned(),
+                as_of_date: "2026-06-30".to_owned(),
+                total_shares: Some(80_088_000.0),
+                circulating_shares: Some(80_088_000.0),
+                restricted_shares: None,
+                a_shares: Some(80_088_000.0),
+                unrestricted_circulating: Some(80_088_000.0),
+                circulating_total: Some(80_088_000.0),
+                source: "f10.capital_structure:structure".to_owned(),
+                fetched_at: "2026-12-23T00:00:00.000Z".to_owned(),
+                run_id: None,
+            })
+            .unwrap();
+        store
+            .upsert_stock_capital_change(&StockCapitalChangeRow {
+                code: "sz000001".to_owned(),
+                change_date: "2026-03-31".to_owned(),
+                total_shares_after: Some(500_000_000.0),
+                total_shares_before: Some(480_000_000.0),
+                change_shares: Some(20_000_000.0),
+                change_pct: Some(4.1667),
+                reason_code: "1".to_owned(),
+                source: "f10.capital_structure:changes".to_owned(),
+                fetched_at: "2026-12-23T00:00:00.000Z".to_owned(),
+                run_id: None,
+            })
+            .unwrap();
+        store
+            .upsert_stock_buyback(&StockBuybackRow {
+                code: "sz000001".to_owned(),
+                latest_announcement_date: "2025-10-10".to_owned(),
+                first_announcement_date: "2024-10-09".to_owned(),
+                progress: Some("回购完成".to_owned()),
+                repurchased_shares: Some(1_332_623.0),
+                repurchased_share_pct: Some(1.6639),
+                avg_price: Some(37.52),
+                planned_amount_cap: Some(50_000_000.0),
+                start_date: Some("2024-10-07".to_owned()),
+                end_date: Some("2025-10-06".to_owned()),
+                purpose: Some("员工持股计划".to_owned()),
+                latest_close_price: Some(42.73),
+                source: "f10.capital_structure:buyback".to_owned(),
+                fetched_at: "2026-12-23T00:00:00.000Z".to_owned(),
+                run_id: None,
+            })
+            .unwrap();
+        store
+            .upsert_stock_restricted_listing(&StockRestrictedListingRow {
+                code: "sz000001".to_owned(),
+                unlock_date: "2023-06-12".to_owned(),
+                announcement_date: Some("2023-06-05".to_owned()),
+                start_date: Some("2020-06-12".to_owned()),
+                unlock_shares: Some(5680.0),
+                unlock_shares_wan: Some(28.77),
+                unlock_market_value_wan: Some(1695.668),
+                query_date: Some("2026-10-13".to_owned()),
+                status: Some("实施".to_owned()),
+                share_source: "首发、公开增发网下配售股份".to_owned(),
+                price: Some(39.1),
+                source: "f10.capital_structure:restricted".to_owned(),
+                fetched_at: "2026-12-23T00:00:00.000Z".to_owned(),
+                run_id: None,
+            })
+            .unwrap();
+        store
+            .upsert_stock_restricted_detail(&StockRestrictedDetailRow {
+                code: "sz000001".to_owned(),
+                unlock_date: "2026-06-30".to_owned(),
+                shareholder_name: "股东A".to_owned(),
+                unlock_quantity: Some(123_456.0),
+                announcement_date: Some("2026-01-01".to_owned()),
+                reason: Some("首发限售".to_owned()),
+                query_date: Some("2026-06-30".to_owned()),
+                source: "f10.capital_structure:restricted_detail".to_owned(),
+                fetched_at: "2026-12-23T00:00:00.000Z".to_owned(),
+                run_id: None,
+            })
+            .unwrap();
+        store
+            .upsert_stock_financial_statement(&StockFinancialStatementRow {
+                code: "sz000001".to_owned(),
+                report_date: "2026-03-31".to_owned(),
+                report_type: "zcfzb".to_owned(),
+                industry_template: 0,
+                field_key: "T039".to_owned(),
+                field_label: Some("资产总计".to_owned()),
+                field_note: None,
+                value_num: Some(56_061_255_922.07),
+                value_text: None,
+                unit: None,
+                source: "f10.finance_report".to_owned(),
+                normalizer_version: "stock-normalizer-v1".to_owned(),
+                fetched_at: "2026-12-23T00:00:00.000Z".to_owned(),
+                run_id: None,
+            })
+            .unwrap();
+        let state = crate::server::test_console_state(store);
+
+        let request = Request::builder()
+            .uri("/api/export/stock-profile?code=000001")
+            .header("host", "127.0.0.1:8787")
+            .body(Body::empty())
+            .unwrap();
+        let response = crate::server::router(state.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let csv = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(csv.contains("sz000001"), "{csv}");
+        assert!(csv.contains("平安银行"), "{csv}");
+        assert!(csv.contains("1991-04-03"), "{csv}");
+        // stock_type/themes/run_id are missing and must stay empty cells, not zeroes.
+        assert!(!csv.contains(",A股,"));
+        assert!(csv.lines().count() == 2, "{csv}");
+
+        let request = Request::builder()
+            .uri("/api/export/stock-financials")
+            .header("host", "127.0.0.1:8787")
+            .body(Body::empty())
+            .unwrap();
+        let response = crate::server::router(state.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let error: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(error["error"]["code"], "invalid_request");
+
+        let request = Request::builder()
+            .uri("/api/export/stock-statements?code=000001&report_type=zcfzb")
+            .header("host", "127.0.0.1:8787")
+            .body(Body::empty())
+            .unwrap();
+        let response = crate::server::router(state.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let csv = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(csv.contains("资产总计"), "{csv}");
+        assert!(csv.contains("56061255922.07"), "{csv}");
+        assert!(csv.contains(",T039,"), "{csv}");
+
+        let request = Request::builder()
+            .uri("/api/export/stock-share-capital?code=000001")
+            .header("host", "127.0.0.1:8787")
+            .body(Body::empty())
+            .unwrap();
+        let response = crate::server::router(state.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let csv = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(csv.contains("2026-06-30"), "{csv}");
+        assert!(csv.contains("80088000"), "{csv}");
+
+        for (uri, expected) in [
+            (
+                "/api/export/stock-capital-changes?code=000001",
+                "2026-03-31,500000000,480000000,20000000,4.1667,1",
+            ),
+            (
+                "/api/export/stock-buybacks?code=000001",
+                "2025-10-10,2024-10-09,回购完成,1332623",
+            ),
+            (
+                "/api/export/stock-restricted-listings?code=000001",
+                "2023-06-12,2023-06-05,2020-06-12,5680,28.77,1695.668",
+            ),
+            (
+                "/api/export/stock-restricted-details?code=000001",
+                "2026-06-30,股东A,123456,2026-01-01,首发限售",
+            ),
+        ] {
+            let request = Request::builder()
+                .uri(uri)
+                .header("host", "127.0.0.1:8787")
+                .body(Body::empty())
+                .unwrap();
+            let response = crate::server::router(state.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let csv = String::from_utf8(bytes.to_vec()).unwrap();
+            assert!(csv.contains(expected), "{uri}: {csv}");
+        }
+
+        let request = Request::builder()
+            .uri("/api/export/stock-statements?code=000001&report_type=bad")
+            .header("host", "127.0.0.1:8787")
+            .body(Body::empty())
+            .unwrap();
+        let response = crate::server::router(state).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
     #[test]
