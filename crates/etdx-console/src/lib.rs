@@ -37,6 +37,7 @@ pub mod api_selfcheck;
 pub mod api_settings;
 pub mod api_stocks;
 pub mod api_watchlist;
+pub mod api_workbench;
 pub mod auth;
 pub mod briefs;
 pub mod call_stats;

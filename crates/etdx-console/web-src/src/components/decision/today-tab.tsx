@@ -24,6 +24,7 @@ import {
   StatusStrip,
 } from "@/components/decision/shared";
 import { EvidenceDrawer } from "@/components/decision/evidence-drawer";
+import { LayerSplit } from "@/components/layer-split";
 import { AskPanel } from "@/components/decision/ask-panel";
 import { AlertsPanel } from "@/components/decision/alerts-panel";
 import { NewsPanel } from "@/components/decision/news-panel";
@@ -323,7 +324,9 @@ export function TodayTab({
         </p>
       </div>
 
-      <AskPanel date={date} />
+      <LayerSplit layer="explanation" title="只读问答" provider="本地 / 可选 LLM">
+        <AskPanel date={date} />
+      </LayerSplit>
 
       <StockFactsPanel date={date} />
 
@@ -356,6 +359,7 @@ export function TodayTab({
       )}
 
       {decision && data && (
+        <LayerSplit layer="rule" title="P0 确定性规则输出">
         <>
           <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-muted">
             <span className="font-mono text-faint">{decision.trade_date}</span>
@@ -489,6 +493,7 @@ export function TodayTab({
             />
           )}
         </>
+        </LayerSplit>
       )}
     </div>
   );

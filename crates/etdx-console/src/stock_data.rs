@@ -4828,6 +4828,38 @@ mod tests {
     }
 
     #[test]
+    fn numeric_detail_placeholder_stays_raw_only() {
+        let store = projection_store();
+        let payload = json!({
+            "entry": "CWServ.tdxf10_gg_idreq",
+            "error_code": 0,
+            "request_body": {"Params": ["xw", "9003"]},
+            "result_sets": [{"columns": ["0"], "rows": [{"0": 0}]}]
+        });
+        let outcome = store
+            .write_batch(|batch| {
+                project_f10_payload_in_batch(
+                    batch,
+                    "",
+                    "CWServ.tdxf10_gg_idreq",
+                    "default",
+                    &payload,
+                    "2026-12-24T12:00:00.000Z",
+                    Some(95),
+                )
+            })
+            .unwrap();
+        assert_eq!(outcome.detail_bodies, 0);
+        assert_eq!(outcome.raw_rows, 1);
+        assert!(store.get_stock_detail_body("xw", "9003").unwrap().is_none());
+        let raw = store
+            .list_stock_f10_raw_rows("", Some("CWServ.tdxf10_gg_idreq"), Some("xw"), None, 10, 0)
+            .unwrap();
+        assert_eq!(raw.len(), 1);
+        assert_eq!(raw[0].row_json, r#"{"0":0}"#);
+    }
+
+    #[test]
     fn rebuild_reprojects_company_news_cache_and_detail_documents_idempotently() {
         let store = projection_store();
         for (entry, section, payload) in [

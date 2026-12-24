@@ -39,6 +39,12 @@ const TABS = [
   { id: "stock", label: "个股工具" },
 ] as const satisfies readonly { id: TabId; label: string }[];
 
+const VIEW_PRESETS = [
+  { id: "pre", label: "盘前", tab: "emotion", desc: "情绪 / 板块热度" },
+  { id: "intra", label: "盘中", tab: "limit_up", desc: "涨停池 / 盘口异动" },
+  { id: "post", label: "盘后", tab: "review", desc: "历史复盘 / 昨日涨停" },
+] as const satisfies readonly { id: string; label: string; tab: TabId; desc: string }[];
+
 function readMarketTabFromHash(): TabId {
   const match = /^#\/market(?:\?(.*))?$/.exec(window.location.hash);
   if (!match) return "emotion";
@@ -198,6 +204,40 @@ export function MarketView() {
           </div>
         }
       />
+
+      <div
+        className="flex flex-wrap items-center gap-2"
+        role="group"
+        aria-label="盘前盘中盘后视图预设"
+      >
+        <span className="font-mono text-[10px] tracking-[0.12em] text-faint uppercase">
+          时段预设
+        </span>
+        {VIEW_PRESETS.map((preset) => {
+          const active = tab === preset.tab;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              aria-pressed={active}
+              title={preset.desc}
+              onClick={() => changeTab(preset.tab)}
+              className={
+                "inline-flex items-center gap-1.5 rounded-[2px] border px-2.5 py-1 text-[11px] transition-colors " +
+                (active
+                  ? "border-primary/50 bg-primary/10 text-primary"
+                  : "border-line text-muted hover:bg-raised hover:text-fg")
+              }
+            >
+              <span>{preset.label}</span>
+              <span className="hidden text-[10px] text-faint sm:inline">{preset.desc}</span>
+            </button>
+          );
+        })}
+        <span className="ml-auto text-[10.5px] text-faint">
+          预设只切换页签，不自动请求或轮询
+        </span>
+      </div>
 
       <TabBar tabs={TABS} value={tab} onChange={changeTab} label="市场雷达视图" idPrefix="market" />
 

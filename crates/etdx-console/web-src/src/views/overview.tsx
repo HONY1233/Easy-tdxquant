@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { cn } from "@/components/ui/utils";
 import { PageHeader, Panel, ErrorLine } from "@/components/panel";
+import { GateStrip } from "@/components/gate-strip";
 import { StatusDot, type PipelinePhase } from "@/components/status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import { useEgress } from "@/api/egress";
 import { usePresets, usePresetToggle } from "@/api/presets";
 import { settingValue, useSettings } from "@/api/settings";
 import { useCreateBackup } from "@/api/maintenance";
+import { useWorkbenchGates } from "@/api/workbench";
 import { formatBytes, formatCount } from "@/lib/format";
 
 type Tone = "loading" | "idle" | "ok" | "warn" | "err";
@@ -71,6 +73,7 @@ export function OverviewView() {
   const presets = usePresets();
   const egress = useEgress();
   const settings = useSettings();
+  const gates = useWorkbenchGates();
   const toggle = usePresetToggle();
   const backup = useCreateBackup();
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -170,6 +173,12 @@ export function OverviewView() {
                 ? overview.error
                 : null
         }
+      />
+
+      <GateStrip
+        gates={gates.data?.gates}
+        loading={gates.isLoading}
+        error={gates.isError ? gates.error : null}
       />
 
       <Panel bodyClassName="p-0">

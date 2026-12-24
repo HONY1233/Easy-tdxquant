@@ -1,5 +1,7 @@
 import { useSearchParams } from "react-router";
 import { PageHeader } from "@/components/panel";
+import { LayerSplit } from "@/components/layer-split";
+import { useWorkbenchGates } from "@/api/workbench";
 import { Badge } from "@/components/ui/badge";
 import { TabBar } from "@/components/tabs";
 import { TodayTab } from "@/components/decision/today-tab";
@@ -31,8 +33,10 @@ function normalizeDate(value: string | null): string {
 
 export function DecisionView() {
   const [params, setParams] = useSearchParams();
+  const gates = useWorkbenchGates();
   const tab = normalizeTab(params.get("tab"));
   const date = normalizeDate(params.get("date"));
+  const g3 = gates.data?.gates.find((gate) => gate.id === "G3");
 
   const updateParams = (mutate: (next: URLSearchParams) => void) => {
     const next = new URLSearchParams(params);
@@ -83,6 +87,24 @@ export function DecisionView() {
         idPrefix="decision"
       />
 
+      {g3 && g3.status !== "ready" && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 rounded-[4px] border border-warn/35 bg-warn/10 px-3 py-2 text-[11.5px] text-warn"
+        >
+          <Badge tone={g3.status === "blocked" ? "err" : "warn"}>
+            G3 {g3.status === "gated" ? "等待上游" : g3.status === "blocked" ? "阻塞" : "部分就绪"}
+          </Badge>
+          <span className="min-w-0 flex-1">
+            规则判定：{g3.readiness}
+            {g3.gap ? ` · ${g3.gap}` : ""}
+          </span>
+          <a href="#/overview" className="shrink-0 text-primary hover:underline">
+            查看 G1–G5 门控 →
+          </a>
+        </div>
+      )}
+
       <div
         role="tabpanel"
         id={`decision-panel-${tab}`}
@@ -96,7 +118,11 @@ export function DecisionView() {
             onGoHistory={() => setTab("history")}
           />
         )}
-        {tab === "research" && <ResearchTab date={date} onDateChange={setDate} />}
+        {tab === "research" && (
+          <LayerSplit layer="explanation" title="P1 研判与简报" provider="LLM 可选">
+            <ResearchTab date={date} onDateChange={setDate} />
+          </LayerSplit>
+        )}
         {tab === "history" && <HistoryTab onOpenDate={openDay} />}
         {tab === "paper" && <PaperTab date={date} onDateChange={setDate} />}
         {tab === "rules" && <RulesTab />}

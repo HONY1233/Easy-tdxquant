@@ -18,6 +18,7 @@ import {
   Settings,
   Share2,
   ShieldCheck,
+  Star,
   Sun,
   Terminal,
   X,
@@ -33,6 +34,7 @@ import { NoticeBar } from "@/components/toast";
 import { OverviewView } from "@/views/overview";
 import { CollectView } from "@/views/collect";
 import { DataView } from "@/views/data";
+import { WatchlistView } from "@/views/watchlist";
 import { DecisionView } from "@/views/decision";
 import { MarketView } from "@/views/market";
 import { SectorsView } from "@/views/sectors";
@@ -48,8 +50,8 @@ import { SettingsView } from "@/views/settings";
 import { RpcConsole } from "@/views/rpc-console";
 import { SqlConsole } from "@/views/sql-console";
 
-// 值班台导航：值守 / 情报 / 数据三段；系统与高级工具收在底部。
-// 路由保持原样，只改信息架构与外观，不改变任何既有页面的读写边界。
+// 值班台导航：值守 / 研究 / 决策 / 情报 / 数据；系统与高级工具收在底部。
+// 路由保持既有深链，只按投研动线重排信息架构，不改变页面读写边界。
 interface NavItem {
   path: string;
   label: string;
@@ -67,6 +69,18 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { path: "/overview", label: "首页", code: "01", icon: Home, desc: "今天的数据底座状态与下一步" },
       { path: "/market", label: "市场雷达", code: "02", icon: Radar, desc: "市场阶段、题材梯队与诊断", keywords: "market radar" },
       { path: "/sectors", label: "板块中心", code: "02b", icon: Layers, desc: "板块目录、七日总览、资金流与观察列表", keywords: "sector 板块 资金流 七日 观察" },
+    ],
+  },
+  {
+    label: "研究",
+    items: [
+      { path: "/stock", label: "个股工作台", code: "02c", icon: Activity, desc: "个股行情、F10 投影、板块、快讯与只读诊断", keywords: "stock 个股 工作台 F10" },
+      { path: "/watchlist", label: "自选与选股", code: "02d", icon: Star, desc: "本地自选分组与条件筛选", keywords: "watchlist 自选 选股 筛选" },
+    ],
+  },
+  {
+    label: "决策",
+    items: [
       { path: "/decision", label: "决策台", code: "03", icon: Compass, desc: "今日规则、研判、历史、组合、规则与数据", keywords: "decision research llm" },
     ],
   },
@@ -312,6 +326,8 @@ function ConsoleShell() {
               <Route path="/collect" element={<CollectView />} />
               <Route path="/egress" element={<EgressView />} />
               <Route path="/data" element={<DataView />} />
+              <Route path="/stock" element={<DataView workbench />} />
+              <Route path="/watchlist" element={<WatchlistView />} />
               <Route path="/mcp" element={<McpView />} />
               <Route path="/audit" element={<AuditView />} />
               <Route path="/quotes" element={<QuotesView />} />

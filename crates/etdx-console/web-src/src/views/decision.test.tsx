@@ -514,6 +514,15 @@ function stubApi(calls: { url: string }[], overrides: { day?: () => Response } =
       if (url.startsWith("/api/decision/stocks/")) {
         return jsonResponse(stockPayload);
       }
+      if (url.endsWith("/api/workbench/gates")) {
+        return jsonResponse({
+          source: "local",
+          generated_at: "2026-04-02T07:00:00.000Z",
+          trade_date: "2026-04-02",
+          rule_version: "test",
+          gates: [],
+        });
+      }
       if (url.startsWith("/api/decision/day")) {
         if (overrides.day) return overrides.day();
         return jsonResponse(dayPayload);

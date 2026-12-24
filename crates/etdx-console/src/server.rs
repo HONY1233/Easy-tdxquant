@@ -673,6 +673,7 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
         .merge(events)
         .merge(mcp)
         .merge(crate::api_monitor::routes())
+        .merge(crate::api_workbench::routes())
         .merge(crate::api_ops::routes())
         .merge(crate::api_market::routes())
         .merge(crate::api_sectors::routes())

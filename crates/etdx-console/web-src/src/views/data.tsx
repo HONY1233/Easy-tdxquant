@@ -11,6 +11,10 @@ import { notify } from "@/components/toast";
 import { CninfoStockPanel } from "@/components/cninfo-stock-panel";
 import { StockSectorPanel } from "@/components/stock-sector-panel";
 import { StockF10Panels } from "@/components/stock-f10-panels";
+import { ProvenanceTag } from "@/components/provenance-tag";
+import { StockInfoBar } from "@/components/stock-info-bar";
+import { StockCharts } from "@/components/stock-charts";
+import { StockDiagnosticsPanel, StockWorkbenchNav } from "@/components/stock-workbench-parts";
 import { useTaskActions, useTasks } from "@/api/collect";
 import {
   useMarketCoverage,
@@ -72,7 +76,7 @@ function fromSectorsHash(): boolean {
   return /[?&]from=sectors(?:&|$)/.test(window.location.hash);
 }
 
-function stockCodeFromHash(): string {
+export function stockCodeFromHash(): string {
   const match = /[?&]code=([^&#]+)/.exec(window.location.hash);
   if (!match) return "";
   try {
@@ -214,7 +218,7 @@ function dataStatusLabel(status: string): { label: string; tone: "default" | "ok
   return { label: "暂无核心数据", tone: "default" };
 }
 
-export function DataView() {
+export function DataView({ workbench = false }: { workbench?: boolean } = {}) {
   const [initialCode] = useState(stockCodeFromHash);
   const [query, setQuery] = useState(initialCode);
   const [open, setOpen] = useState(false);
@@ -420,9 +424,13 @@ export function DataView() {
   return (
     <div className="space-y-4">
       <PageHeader
-        eyebrow="06 / 我的数据"
-        title="我的数据"
-        note="搜一只票，看它有哪些数据、缺什么；能补的直接补，能导的直接导。"
+        eyebrow={workbench ? "02C / 个股工作台" : "06 / 我的数据"}
+        title={workbench ? "个股工作台" : "我的数据"}
+        note={
+          workbench
+            ? "行情、本地 F10 投影、板块、快讯与只读诊断集中在一页；只读本地，不自动触网。"
+            : "搜一只票，看它有哪些数据、缺什么；能补的直接补，能导的直接导。"
+        }
         actions={
           fromTelegraph ? (
             <Button size="sm" variant="ghost" onClick={() => window.history.back()}>
@@ -551,13 +559,7 @@ export function DataView() {
           <Panel bodyClassName="p-4">
             <div className="flex flex-wrap items-start gap-4">
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-baseline gap-2.5">
-                  <h2 className="font-display text-[30px] leading-tight font-semibold tracking-[-0.015em] text-fg">
-                    {selected.name ?? summary.data?.name ?? "名称未知"}
-                  </h2>
-                  <span className="font-mono text-[12px] text-faint">{selected.code}</span>
-                </div>
-                <p className="mt-1 text-[12px] text-muted">
+                <p className="text-[12px] text-muted">
                   {summary.data
                     ? `${have}/${datasets.length} 类数据有记录 · 最近更新 ${latest ?? "—"}`
                     : "正在读取这只票的数据…"}
@@ -648,7 +650,20 @@ export function DataView() {
 
           <ErrorLine error={summary.isError ? summary.error : null} />
 
+          {workbench && <StockWorkbenchNav />}
+
+          <div id="stock-quote" className="scroll-mt-4 space-y-4">
+            <StockInfoBar
+              code={selected.code}
+              name={selected.name ?? summary.data?.name}
+              profile={profile}
+            />
+
+            <StockCharts code={selected.code} name={selected.name ?? summary.data?.name} />
+          </div>
+
           <Panel
+            id="stock-f10"
             title="核心画像与数据完整度"
             hint={
               dataStatus
@@ -790,9 +805,9 @@ export function DataView() {
                   </div>
                   <div>
                     <p className="text-[10.5px] text-faint">来源 / 抓取时间</p>
-                    <p className="mt-0.5 truncate font-mono text-[11px] text-muted">
-                      {profile.source} · {profile.fetched_at}
-                    </p>
+                    <div className="mt-0.5">
+                      <ProvenanceTag source={profile.source} fetchedAt={profile.fetched_at} />
+                    </div>
                   </div>
                 </div>
                 {profile.themes.length > 0 && (
@@ -2279,7 +2294,9 @@ export function DataView() {
             dataStatus={dataStatus}
           />
 
-          <Panel title="数据明细" hint="缺什么、旧不旧，一眼能看到" bodyClassName="p-0">
+          <StockDiagnosticsPanel code={selected.code} />
+
+          <Panel id="stock-data" title="数据明细" hint="缺什么、旧不旧，一眼能看到" bodyClassName="p-0">
             <div className="divide-y divide-line-soft/60">
               {datasets.map((dataset) => {
                 const status = statusOf(dataset);
@@ -2344,10 +2361,11 @@ export function DataView() {
 
           <StockSectorPanel code={selected.code} name={selected.name ?? summary.data?.name} />
 
-          <CninfoStockPanel code={selected.code} name={selected.name ?? summary.data?.name} />
+          <div id="stock-news" className="scroll-mt-4 space-y-4">
+            <CninfoStockPanel code={selected.code} name={selected.name ?? summary.data?.name} />
 
-          <Panel
-            title="相关快讯与电报"
+            <Panel
+              title="相关快讯与电报"
             hint={
               relatedKeyword
                 ? `已入库新闻中搜索「${relatedKeyword}」最近 ${formatCount(relatedNews.data?.length ?? 0)} 条`
@@ -2390,6 +2408,7 @@ export function DataView() {
               ))}
             </div>
           </Panel>
+          </div>
 
           <p className="text-[11.5px] text-faint">
             「补齐」会立即运行包含这只票的采集任务；任务缺失或被停用时，先去「采集」打开对应套餐。

@@ -64,6 +64,15 @@ describe("App shell", () => {
           });
         }
         if (url.endsWith("/api/overview")) return jsonResponse({ runs: [] });
+        if (url.endsWith("/api/workbench/gates")) {
+          return jsonResponse({
+            source: "local",
+            generated_at: "2026-04-02T07:00:00.000Z",
+            trade_date: null,
+            rule_version: "test",
+            gates: [],
+          });
+        }
         if (url.endsWith("/api/tasks")) return jsonResponse({ tasks: [] });
         if (url.endsWith("/api/presets")) return jsonResponse({ presets: [] });
         if (url.endsWith("/api/egress")) return jsonResponse({});
@@ -76,9 +85,13 @@ describe("App shell", () => {
     expect(await screen.findByRole("heading", { name: "今天的数据底座" })).toBeTruthy();
     const nav = screen.getByRole("navigation", { name: "页面" });
     expect(within(nav).getByText("值守")).toBeTruthy();
+    expect(within(nav).getByText("研究")).toBeTruthy();
+    expect(within(nav).getByText("决策")).toBeTruthy();
     expect(within(nav).getByText("情报")).toBeTruthy();
     expect(within(nav).getByText("数据")).toBeTruthy();
     expect(within(nav).getByRole("link", { name: /市场雷达/ }).getAttribute("href")).toBe("#/market");
+    expect(within(nav).getByRole("link", { name: /个股工作台/ }).getAttribute("href")).toBe("#/stock");
+    expect(within(nav).getByRole("link", { name: /自选与选股/ }).getAttribute("href")).toBe("#/watchlist");
     expect(within(nav).queryByRole("link", { name: /运维与日志/ })).toBeNull();
 
     const advancedToggle = within(nav).getByRole("button", { name: "显示高级页面" });
@@ -120,6 +133,15 @@ describe("App shell", () => {
           });
         }
         if (url.endsWith("/api/overview")) return jsonResponse({ runs: [] });
+        if (url.endsWith("/api/workbench/gates")) {
+          return jsonResponse({
+            source: "local",
+            generated_at: "2026-04-02T07:00:00.000Z",
+            trade_date: null,
+            rule_version: "test",
+            gates: [],
+          });
+        }
         if (url.endsWith("/api/tasks")) return jsonResponse({ tasks: [] });
         if (url.endsWith("/api/presets")) return jsonResponse({ presets: [] });
         if (url.endsWith("/api/egress")) return jsonResponse({});

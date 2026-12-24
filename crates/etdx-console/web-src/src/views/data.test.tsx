@@ -445,6 +445,38 @@ describe("DataView export date range", () => {
             offset: 0,
           });
         }
+        if (url.includes("/api/decision/stocks/")) {
+          return jsonResponse({
+            code: "000001",
+            as_of_date: "2026-04-02",
+            context_version: "test",
+            rule_version: "stock-diag-rules-test",
+            param_version: "stock-diag-params-test",
+            diagnostic_only: true,
+            availability: { decision_date: "2026-04-02", rule: "test" },
+            rules: [],
+            missing_inputs: [],
+            raw_only_sections: [],
+            missing_sections: [],
+            policy: {
+              read_only: true,
+              local_only: true,
+              external_model: false,
+              diagnostic_only: true,
+              affects_rules: false,
+              affects_gates: false,
+              affects_orders: false,
+              affects_paper: false,
+              orders: false,
+            },
+          });
+        }
+        if (url.includes("/api/watchlist")) {
+          return jsonResponse({ codes: [], capacity: 100, mounted: true });
+        }
+        if (url.includes("/api/data/quotes")) return jsonResponse({ items: [], limit: 1, offset: 0 });
+        if (url.includes("/api/data/klines")) return jsonResponse({ items: [], limit: 60, offset: 0 });
+        if (url.includes("/api/data/minutes")) return jsonResponse({ items: [], limit: 500, offset: 0 });
         const emptyF10 = emptyF10Response(url);
         if (emptyF10) return emptyF10;
         throw new Error(`unexpected ${url}`);
@@ -585,6 +617,38 @@ describe("DataView export date range", () => {
         if (url.includes("/api/data/news")) {
           return jsonResponse({ items: [], total: 0, limit: 5, offset: 0 });
         }
+        if (url.includes("/api/decision/stocks/")) {
+          return jsonResponse({
+            code: "000001",
+            as_of_date: "2026-04-02",
+            context_version: "test",
+            rule_version: "stock-diag-rules-test",
+            param_version: "stock-diag-params-test",
+            diagnostic_only: true,
+            availability: { decision_date: "2026-04-02", rule: "test" },
+            rules: [],
+            missing_inputs: [],
+            raw_only_sections: [],
+            missing_sections: [],
+            policy: {
+              read_only: true,
+              local_only: true,
+              external_model: false,
+              diagnostic_only: true,
+              affects_rules: false,
+              affects_gates: false,
+              affects_orders: false,
+              affects_paper: false,
+              orders: false,
+            },
+          });
+        }
+        if (url.includes("/api/watchlist")) {
+          return jsonResponse({ codes: [], capacity: 100, mounted: true });
+        }
+        if (url.includes("/api/data/quotes")) return jsonResponse({ items: [], limit: 1, offset: 0 });
+        if (url.includes("/api/data/klines")) return jsonResponse({ items: [], limit: 60, offset: 0 });
+        if (url.includes("/api/data/minutes")) return jsonResponse({ items: [], limit: 500, offset: 0 });
         const emptyF10 = emptyF10Response(url);
         if (emptyF10) return emptyF10;
         throw new Error(`unexpected ${url}`);
@@ -1974,6 +2038,38 @@ describe("DataView export date range", () => {
         if (url.includes("/api/data/news")) {
           return jsonResponse({ items: [], total: 0, limit: 5, offset: 0 });
         }
+        if (url.includes("/api/decision/stocks/")) {
+          return jsonResponse({
+            code: "000001",
+            as_of_date: "2026-04-02",
+            context_version: "test",
+            rule_version: "stock-diag-rules-test",
+            param_version: "stock-diag-params-test",
+            diagnostic_only: true,
+            availability: { decision_date: "2026-04-02", rule: "test" },
+            rules: [],
+            missing_inputs: [],
+            raw_only_sections: [],
+            missing_sections: [],
+            policy: {
+              read_only: true,
+              local_only: true,
+              external_model: false,
+              diagnostic_only: true,
+              affects_rules: false,
+              affects_gates: false,
+              affects_orders: false,
+              affects_paper: false,
+              orders: false,
+            },
+          });
+        }
+        if (url.includes("/api/watchlist")) {
+          return jsonResponse({ codes: [], capacity: 100, mounted: true });
+        }
+        if (url.includes("/api/data/quotes")) return jsonResponse({ items: [], limit: 1, offset: 0 });
+        if (url.includes("/api/data/klines")) return jsonResponse({ items: [], limit: 60, offset: 0 });
+        if (url.includes("/api/data/minutes")) return jsonResponse({ items: [], limit: 500, offset: 0 });
         const emptyF10 = emptyF10Response(url);
         if (emptyF10) return emptyF10;
         throw new Error(`unexpected ${url}`);
@@ -1982,7 +2078,7 @@ describe("DataView export date range", () => {
 
     renderData();
     expect(await screen.findByText("核心画像与数据完整度")).toBeTruthy();
-    expect(await screen.findByText("银行")).toBeTruthy();
+    expect((await screen.findAllByText("银行")).length).toBeGreaterThan(0);
     expect((await screen.findAllByText("跨境支付")).length).toBeGreaterThan(0);
     expect(await screen.findByText("1.25元/股")).toBeTruthy();
     expect(await screen.findByText("1200.00 亿元")).toBeTruthy();

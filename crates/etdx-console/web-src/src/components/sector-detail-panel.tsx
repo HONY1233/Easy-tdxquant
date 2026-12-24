@@ -9,6 +9,7 @@ import { SectorSevenDayChart } from "@/components/sector-seven-day-chart";
 import { SectorFlowPanel } from "@/components/sector-flow-panel";
 import { SectorMemberTable } from "@/components/sector-member-table";
 import { SectorNewsPanel } from "@/components/sector-news-panel";
+import { ProvenanceTag } from "@/components/provenance-tag";
 import { notify } from "@/components/toast";
 import {
   sectorExportUrl,
@@ -311,6 +312,18 @@ export function SectorDetailPanel({
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-muted">
           <span>入库时间：{sector.fetched_at ?? "—"}</span>
+          <ProvenanceTag
+            source={data.series_source ?? data.flow_source ?? "local"}
+            fetchedAt={sector.fetched_at}
+            stale={data.meta.stale}
+          />
+          {data.flow_source && data.series_source && data.flow_source !== data.series_source && (
+            <ProvenanceTag
+              source={data.flow_source}
+              fetchedAt={sector.fetched_at}
+              stale={data.meta.stale}
+            />
+          )}
           <span>别名：{sector.aliases.length > 0 ? sector.aliases.join("、") : "无"}</span>
           <span>提示：备注与别名可在下方编辑</span>
         </div>
