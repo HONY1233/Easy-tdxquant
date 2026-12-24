@@ -965,6 +965,8 @@ mod tests {
 
     use super::*;
 
+    static LLM_API_KEY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     fn fact(date: &str, zt: i64) -> MarketDailyFact {
         MarketDailyFact {
             trade_date: date.to_owned(),
@@ -1101,6 +1103,7 @@ mod tests {
     #[tokio::test]
     async fn external_research_passes_include_sectors_and_cites_local_sector_facts() {
         use crate::llm::test_support::{chat_body, MockOpenAi};
+        let _api_key_guard = LLM_API_KEY_LOCK.lock().await;
 
         let store = seeded_store();
         store
@@ -1402,6 +1405,7 @@ mod tests {
     #[tokio::test]
     async fn research_stream_is_external_only_validates_and_keeps_preview_unpersisted() {
         use crate::llm::test_support::MockOpenAi;
+        let _api_key_guard = LLM_API_KEY_LOCK.lock().await;
 
         let state = crate::server::test_console_state(seeded_store());
         let (status, body) = request_json(
@@ -1500,6 +1504,7 @@ mod tests {
     #[tokio::test]
     async fn research_team_stream_emits_role_progress_and_validated_done() {
         use crate::llm::test_support::{chat_body, MockOpenAi};
+        let _api_key_guard = LLM_API_KEY_LOCK.lock().await;
 
         let state = crate::server::test_console_state(seeded_store());
         let reply = |claim: &str| -> String {

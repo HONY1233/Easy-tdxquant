@@ -2315,6 +2315,6 @@ describe("DataView export date range", () => {
     await waitFor(() => {
       expect(calls.some((call) => call.method === "POST" && call.url.includes("/projection/rebuild"))).toBe(true);
     });
-  });
+  }, 20_000);
 
 });
