@@ -1239,7 +1239,7 @@ pub(crate) fn legacy_bar_series(
             return Err(query_error(
                 "command",
                 "legacy bars require an OHLC request",
-            ))
+            ));
         }
     };
     if !collect {
@@ -1358,7 +1358,7 @@ fn align_legacy_bars(response: &mut CommandResponse, bar_time: &LegacyBarTime) -
         LegacyBarTime::Start => return Ok(()),
         LegacyBarTime::DeferredInvalid(message) => {
             return Err(Error::new(ErrorKind::InvalidArgument, message.clone())
-                .with_context("field", "bar_time"))
+                .with_context("field", "bar_time"));
         }
         LegacyBarTime::End => {}
     }

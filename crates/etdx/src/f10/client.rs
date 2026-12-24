@@ -54,6 +54,7 @@ pub struct F10ClientBuilder {
     close_timeout: Duration,
     cleanup_timeout: Duration,
     local_date_clock: super::clock::LocalDateClockHandle,
+    pacer: Option<crate::pacing::SharedPacer>,
 }
 impl Default for F10ClientBuilder {
     fn default() -> Self {
@@ -80,6 +81,7 @@ impl F10ClientBuilder {
             close_timeout: Duration::from_secs(1),
             cleanup_timeout: Duration::from_secs(1),
             local_date_clock: super::clock::LocalDateClockHandle::default(),
+            pacer: None,
         }
     }
     pub fn with_base_url(mut self, value: impl Into<String>) -> Self {
@@ -151,6 +153,13 @@ impl F10ClientBuilder {
     /// Used only when a ladder query omits both dates; never called by build.
     pub fn with_local_date_clock(mut self, value: Arc<dyn super::LocalDateClock>) -> Self {
         self.local_date_clock = super::clock::LocalDateClockHandle(value);
+        self
+    }
+    /// Installs a shared outbound pacer at the actual HTTP request boundary.
+    /// Every initial request, redirect and transport attempt acquires a fresh
+    /// permit, so pagination/retry loops cannot bypass the shared queue.
+    pub fn with_request_pacer(mut self, value: crate::pacing::SharedPacer) -> Self {
+        self.pacer = Some(value);
         self
     }
 
@@ -229,6 +238,7 @@ impl F10ClientBuilder {
         config.proxy = self.proxy;
         config.tls = self.tls;
         config.resolver = self.resolver;
+        config.pacer = self.pacer;
         for header in &config.headers {
             hyper::header::HeaderName::from_bytes(header.name().as_bytes()).map_err(|error| {
                 Error::new(ErrorKind::InvalidArgument, "invalid HTTP header name")
@@ -373,7 +383,7 @@ impl F10Client {
 
     /// Crate-internal POST transport for public form-encoded APIs. The caller
     /// supplies the complete body and configures `Content-Type` on the client.
-    #[cfg(feature = "market")]
+    #[cfg(any(feature = "market", feature = "cninfo"))]
     pub(crate) fn post_bytes(
         &self,
         url: Url,

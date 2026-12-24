@@ -1,4 +1,5 @@
 #![recursion_limit = "512"]
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 //! Collection orchestration and local admin console for Easy-tdxquant.
 //!
@@ -13,6 +14,7 @@ pub mod alerts;
 pub mod api_alerts;
 pub mod api_boards;
 pub mod api_briefs;
+pub mod api_cninfo;
 pub mod api_data;
 pub mod api_decision;
 pub mod api_egress;
@@ -29,6 +31,7 @@ pub mod api_presets;
 pub mod api_qa;
 pub mod api_replay;
 pub mod api_research;
+pub mod api_sectors;
 pub mod api_security;
 pub mod api_selfcheck;
 pub mod api_settings;
@@ -66,6 +69,7 @@ pub mod runs;
 pub mod schedule;
 pub mod scheduler;
 pub mod server;
+pub mod stock_context;
 pub mod stock_data;
 pub mod ws_ticket;
 

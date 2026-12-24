@@ -16,7 +16,7 @@ use crate::briefs::BriefKind;
 use crate::clock::{
     format_iso_utc, now_epoch, parse_iso_utc, shanghai_date, shanghai_seconds_of_day,
 };
-use crate::collect::{execute_run_controlled, start_run, Rpc, RunOptions};
+use crate::collect::{execute_run_controlled_with_context, start_run, Rpc, RunOptions};
 use crate::retention::{prune, RetentionPolicy};
 use crate::schedule::{is_due, Schedule};
 use crate::server::ConsoleState;
@@ -160,9 +160,18 @@ pub async fn scheduled_tick(state: &Arc<ConsoleState>, reported: &mut HashSet<i6
             let store = Arc::clone(&background.store_handle());
             // Gated handle: a scheduled run must not outbid a manual one.
             let gateway = background.rpc();
-            let _ =
-                execute_run_controlled(store, gateway, pending.clone(), run_id, flag, pause, None)
-                    .await;
+            let sector_context = background.sector_context();
+            let _ = execute_run_controlled_with_context(
+                store,
+                gateway,
+                pending.clone(),
+                run_id,
+                flag,
+                pause,
+                None,
+                Some(sector_context),
+            )
+            .await;
             background.runs().finish_run(run_id);
             background.runs().release_task(pending.id);
         });

@@ -143,6 +143,36 @@ impl Error {
     pub fn context(&self) -> &[(String, String)] {
         &self.context
     }
+
+    /// First value recorded for a context key, if any.
+    pub fn context_value(&self, key: &str) -> Option<&str> {
+        self.context
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// HTTP status carried by a transport error, when this error is one.
+    /// Unknown errors return `None` rather than a guessed status.
+    pub fn http_status(&self) -> Option<u16> {
+        self.context_value("http_status")?.trim().parse().ok()
+    }
+
+    /// Retry metadata carried by a transport or pacing error, in milliseconds.
+    /// Supports the explicit `retry_after_ms` key and the HTTP `retry_after`
+    /// key expressed as integer seconds; unparseable headers return `None`.
+    pub fn retry_after_ms(&self) -> Option<u64> {
+        if let Some(value) = self.context_value("retry_after_ms") {
+            if let Ok(ms) = value.trim().parse::<u64>() {
+                return Some(ms);
+            }
+        }
+        self.context_value("retry_after")?
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .and_then(|seconds| seconds.checked_mul(1_000))
+    }
 }
 
 impl fmt::Debug for Error {

@@ -102,6 +102,20 @@ impl ClientBuilder {
         self
     }
 
+    /// Installs the shared outbound pacer on this client's embedded F10/7615
+    /// transport (used by `f10.*` gateway methods). The same pacer can also be
+    /// installed on a `MarketClient` so all public sources share one queue.
+    #[cfg(feature = "f10")]
+    pub fn with_request_pacer(mut self, pacer: crate::pacing::SharedPacer) -> Self {
+        let builder = self
+            .f10
+            .take()
+            .unwrap_or_default()
+            .with_request_pacer(pacer);
+        self.f10 = Some(builder);
+        self
+    }
+
     pub fn build(self) -> Result<TdxClient> {
         let config = self.draft.validate()?;
         let hosts = configured_hosts(&config);

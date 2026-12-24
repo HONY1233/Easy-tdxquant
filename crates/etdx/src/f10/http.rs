@@ -552,11 +552,96 @@ enum HttpResult {
     Redirect(StatusCode, String),
 }
 
+fn pace_error(error: crate::pacing::PaceError) -> Error {
+    let mut mapped =
+        Error::new(ErrorKind::Connection, error.to_string()).with_context("pace_error", "true");
+    if error.is_cooldown() {
+        mapped = mapped.with_context("pace_cooldown", "true");
+    }
+    if let Some(remaining) = error.remaining_ms() {
+        mapped = mapped.with_context("cooldown_remaining_ms", remaining.to_string());
+    }
+    if error.is_budget_exceeded() {
+        mapped = mapped.with_context("pace_budget_exceeded", "true");
+    }
+    if let Some(retry_after) = error.retry_after_ms() {
+        mapped = mapped.with_context("retry_after_ms", retry_after.to_string());
+    }
+    mapped
+}
+
+fn pace_outcome(result: &Result<HttpResult>) -> crate::pacing::PaceOutcome {
+    use crate::pacing::PaceOutcome;
+    match result {
+        Ok(HttpResult::Body(_)) => PaceOutcome::Success,
+        Ok(HttpResult::Redirect(status, _)) => {
+            if matches!(status.as_u16(), 403 | 429) {
+                PaceOutcome::RateLimited {
+                    retry_after_ms: None,
+                }
+            } else {
+                PaceOutcome::Success
+            }
+        }
+        Err(error) => match error.http_status() {
+            Some(429 | 403) => PaceOutcome::RateLimited {
+                retry_after_ms: error.retry_after_ms(),
+            },
+            Some(status) if status >= 500 => PaceOutcome::Retryable,
+            Some(status) if (400..500).contains(&status) => PaceOutcome::Permanent,
+            _ => PaceOutcome::Retryable,
+        },
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "Keep the checked operation context, query and source provenance explicit."
 )]
 async fn request_once(
+    config: &F10Config,
+    url: &Url,
+    method: hyper::Method,
+    body: Option<Bytes>,
+    authorization: Arc<dyn AttemptAuthorization>,
+    attempt: &mut u32,
+    control: &Control,
+    retain_payload: bool,
+    retain_wire: bool,
+) -> Result<HttpResult> {
+    // One permit per actual HTTP request. Redirects call request_once again and
+    // therefore queue separately, matching the shared public-source cadence.
+    let permit = match config.pacer.as_ref() {
+        Some(pacer) => Some(
+            pacer
+                .before_request(crate::pacing::UpstreamSource::F10)
+                .map_err(pace_error)?,
+        ),
+        None => None,
+    };
+    let result = request_once_inner(
+        config,
+        url,
+        method,
+        body,
+        authorization,
+        attempt,
+        control,
+        retain_payload,
+        retain_wire,
+    )
+    .await;
+    if let Some(permit) = permit {
+        permit.finish(pace_outcome(&result));
+    }
+    result
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the checked operation context, query and source provenance explicit."
+)]
+async fn request_once_inner(
     config: &F10Config,
     url: &Url,
     method: hyper::Method,

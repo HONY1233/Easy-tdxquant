@@ -523,4 +523,176 @@ describe("ResearchTab", () => {
     expect(screen.getByText("决策台只读取已落库的 T1 事实，不生成模拟数据")).toBeTruthy();
     expect(screen.queryByText(/规则解释稿（本地离线）/)).toBeNull();
   });
+
+  it("links read-only local stock facts for external research, compare and stream", async () => {
+    const calls: { url: string; method: string; body?: unknown }[] = [];
+    const stockContext = {
+      news_items: 0,
+      market_items: 0,
+      sector_items: 1,
+      stock_items: 1,
+      stock_codes: ["000034"],
+      stock_missing_sections: 2,
+      stock_raw_only_sections: 1,
+      chars: 180,
+    };
+    const compareWithStock = {
+      ...compareResponse,
+      external: {
+        ...compareResponse.external,
+        citations: ["rule:R-M-05", "stock:000034:profile:latest", "sector:tdx:880472"],
+      },
+      context: stockContext,
+    };
+    const meta = {
+      trade_date: "2026-04-02",
+      mode: "explain",
+      provider: "openai_compatible",
+      model: "mock-model",
+      prompt_version: "2026-12-23.1",
+      policy: {
+        read_only: true,
+        external_model: true,
+        persisted: false,
+        unvalidated_preview: true,
+        boundary: "流式预览",
+      },
+    };
+    const done = {
+      trade_date: "2026-04-02",
+      mode: "explain",
+      draft: compareWithStock.external,
+      context: stockContext,
+      policy: {
+        read_only: true,
+        external_model: true,
+        persisted: false,
+        unvalidated_preview: false,
+        boundary: "不落库",
+      },
+      disclaimer: "不构成投资建议",
+    };
+    let created = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ url, method, body });
+        if (method === "POST" && url === "/api/decision/research") {
+          created = true;
+          return jsonResponse(detail, 201);
+        }
+        if (method === "POST" && url === "/api/decision/research/compare") {
+          return jsonResponse(compareWithStock);
+        }
+        if (method === "POST" && url === "/api/decision/research/stream") {
+          return sseResponse([
+            `event: meta\ndata: ${JSON.stringify(meta)}\n\n`,
+            `event: done\ndata: ${JSON.stringify(done)}\n\n`,
+          ]);
+        }
+        if (url === "/api/decision/llm") {
+          return jsonResponse({ enabled: true, ready: true, provider: "openai_compatible", model: "mock" });
+        }
+        if (url === "/api/settings") {
+          return jsonResponse({
+            items: [
+              { key: "decision.brief.post_close_enabled", value: false, type: "bool", restart_required: false },
+              { key: "decision.brief.post_close_hour", value: 16, type: "int", restart_required: false },
+              { key: "decision.brief.pre_open_enabled", value: false, type: "bool", restart_required: false },
+              { key: "decision.brief.pre_open_hour", value: 8, type: "int", restart_required: false },
+            ],
+            restart_pending: false,
+          });
+        }
+        if (url.startsWith("/api/decision/briefs?")) {
+          return jsonResponse({
+            items: [],
+            total: 0,
+            limit: 20,
+            kind: null,
+            source: "local_deterministic",
+            external_model: false,
+          });
+        }
+        if (url.startsWith("/api/decision/research/5")) return jsonResponse(detail);
+        if (url.startsWith("/api/decision/research?")) {
+          return jsonResponse({
+            items: created ? [listItem] : [],
+            total: created ? 1 : 0,
+            trade_date: "2026-04-02",
+            limit: 20,
+            provider: "local_explainer",
+            external_model: false,
+          });
+        }
+        throw new Error(`unexpected ${method} ${url}`);
+      }),
+    );
+
+    renderTab();
+    await screen.findByText("尚无研判稿");
+    const stockToggle = screen.getByLabelText("研判附本地个股事实") as HTMLInputElement;
+    const sectorToggle = screen.getByLabelText("研判附本地板块事实") as HTMLInputElement;
+    const stockInput = screen.getByLabelText("研判个股代码（最多 3 个）") as HTMLInputElement;
+    expect(stockToggle.disabled).toBe(true);
+    expect(sectorToggle.disabled).toBe(true);
+    expect(stockInput.disabled).toBe(true);
+
+    fireEvent.click(screen.getByLabelText("使用外部模型"));
+    expect(stockToggle.disabled).toBe(false);
+    expect(sectorToggle.disabled).toBe(false);
+    expect(stockInput.disabled).toBe(true);
+    fireEvent.click(stockToggle);
+    fireEvent.click(sectorToggle);
+    expect(stockInput.disabled).toBe(false);
+    fireEvent.change(stockInput, { target: { value: "000034, 600519" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "生成研判稿" }));
+    await waitFor(() =>
+      expect(calls.filter((call) => call.method === "POST" && call.url === "/api/decision/research")).toHaveLength(1),
+    );
+    expect(
+      calls.find((call) => call.method === "POST" && call.url === "/api/decision/research")?.body,
+    ).toEqual({
+      trade_date: "2026-04-02",
+      provider: "openai_compatible",
+      include_sectors: true,
+      include_stock: true,
+      stock_codes: ["000034", "600519"],
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "对比本地/外部" }));
+    expect(await screen.findByText("本地 / 外部模型对比")).toBeTruthy();
+    expect(
+      calls.find((call) => call.method === "POST" && call.url === "/api/decision/research/compare")?.body,
+    ).toEqual({
+      trade_date: "2026-04-02",
+      include_sectors: true,
+      include_stock: true,
+      stock_codes: ["000034", "600519"],
+    });
+    expect(screen.getByText("个股 000034 profile")).toBeTruthy();
+    expect(screen.getByText("板块 tdx:880472")).toBeTruthy();
+    expect(
+      screen.getByText(/新闻 0 \/ 市场 0 \/ 板块 1 \/ 个股 1 \/ 180 字符 \/ 代码 000034 \/ 缺失 2 区 \/ 仅原始行 1 区/),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "流式预览" }));
+    expect(await screen.findByText("最终已校验草稿")).toBeTruthy();
+    expect(
+      calls.find((call) => call.method === "POST" && call.url === "/api/decision/research/stream")?.body,
+    ).toEqual({
+      provider: "openai_compatible",
+      trade_date: "2026-04-02",
+      include_sectors: true,
+      include_stock: true,
+      stock_codes: ["000034", "600519"],
+    });
+    expect(
+      screen.getAllByText(/上下文：新闻 0 \/ 市场 0 \/ 板块 1 \/ 个股 1 \/ 180 字符/).length,
+    ).toBeGreaterThan(0);
+  });
 });

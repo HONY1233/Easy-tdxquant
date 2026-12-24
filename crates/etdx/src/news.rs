@@ -126,12 +126,12 @@ pub struct ClsTelegraphPage {
 /// Runtime rate-limit, retry and cooldown policy. Clones of a client share the
 /// limiter and diagnostic state, so concurrent callers cannot bypass it.
 #[derive(Clone, Copy, Debug)]
-struct NewsRatePolicy {
-    min_interval: Duration,
-    jitter_percent: u8,
-    max_retries: u32,
-    retry_base_delay: Duration,
-    cooldown: Duration,
+pub(crate) struct NewsRatePolicy {
+    pub(crate) min_interval: Duration,
+    pub(crate) jitter_percent: u8,
+    pub(crate) max_retries: u32,
+    pub(crate) retry_base_delay: Duration,
+    pub(crate) cooldown: Duration,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -262,24 +262,36 @@ impl RateLimiter {
 }
 
 #[derive(Debug)]
-struct NewsRateControl {
+pub(crate) struct NewsRateControl {
     policy: NewsRatePolicy,
     rate_limit: RateLimiter,
     state: Mutex<NewsRateState>,
+    /// Serializes the whole request attempt loop. The spacing limiter only
+    /// schedules start times; without this guard concurrent callers could
+    /// still overlap while a request is in flight, violating the one-at-a-time
+    /// public-source contract and bypassing shared cooldown observation.
+    in_flight: Mutex<()>,
 }
 
 impl NewsRateControl {
-    fn new(policy: NewsRatePolicy, rate_limit: RateLimiter) -> Self {
+    pub(crate) fn new(policy: NewsRatePolicy, rate_limit: RateLimiter) -> Self {
         Self {
             policy,
             rate_limit,
             state: Mutex::new(NewsRateState::default()),
+            in_flight: Mutex::new(()),
         }
     }
 
     /// Run one request attempt loop with shared pacing, retries and cooldown.
     /// `label` is only used in operator-facing cooldown messages.
-    fn run<T>(&self, label: &str, mut request: impl FnMut() -> Result<T>) -> Result<T> {
+    pub(crate) fn run<T>(&self, label: &str, mut request: impl FnMut() -> Result<T>) -> Result<T> {
+        let _serial = self.in_flight.lock().map_err(|_| {
+            Error::new(
+                ErrorKind::Internal,
+                "public API serial request lock is poisoned",
+            )
+        })?;
         for attempt in 0..=self.policy.max_retries {
             if let Some(remaining) = self.cooldown_remaining()? {
                 return Err(cooldown_error_with_label(remaining, label));
@@ -329,7 +341,7 @@ impl NewsRateControl {
         ))
     }
 
-    fn diagnostics(&self) -> Result<NewsDiagnostics> {
+    pub(crate) fn diagnostics(&self) -> Result<NewsDiagnostics> {
         let state = self.state_lock()?;
         let now = Instant::now();
         let cooldown_remaining_ms = state
@@ -2212,6 +2224,45 @@ mod tests {
         assert_eq!(bytes, b"fake-image-bytes");
         server.join().unwrap();
         client.close().unwrap();
+    }
+
+    #[test]
+    fn rate_control_serializes_concurrent_requests() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let control = Arc::new(NewsRateControl::new(
+            NewsRatePolicy {
+                min_interval: Duration::from_millis(5),
+                jitter_percent: 0,
+                max_retries: 0,
+                retry_base_delay: Duration::from_millis(5),
+                cooldown: Duration::from_secs(1),
+            },
+            RateLimiter::new(Duration::from_millis(5), 0),
+        ));
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let control = Arc::clone(&control);
+                let active = Arc::clone(&active);
+                let max_active = Arc::clone(&max_active);
+                thread::spawn(move || {
+                    control
+                        .run("CNINFO", || {
+                            let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                            max_active.fetch_max(now, Ordering::SeqCst);
+                            thread::sleep(Duration::from_millis(30));
+                            active.fetch_sub(1, Ordering::SeqCst);
+                            Ok::<_, Error>(())
+                        })
+                        .unwrap();
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        assert_eq!(max_active.load(Ordering::SeqCst), 1);
     }
 
     #[test]

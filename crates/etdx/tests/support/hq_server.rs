@@ -148,7 +148,7 @@ impl Server {
                                 let request = match read_request(&mut stream) {
                                     Ok(request) => request,
                                     Err(_) if connection.disconnected.load(Ordering::Acquire) => {
-                                        return Ok(())
+                                        return Ok(());
                                     }
                                     Err(error)
                                         if matches!(
@@ -156,7 +156,7 @@ impl Server {
                                             io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                                         ) =>
                                     {
-                                        continue
+                                        continue;
                                     }
                                     Err(error)
                                         if matches!(
@@ -167,7 +167,7 @@ impl Server {
                                                 | io::ErrorKind::NotConnected
                                         ) =>
                                     {
-                                        return Ok(())
+                                        return Ok(());
                                     }
                                     Err(error) => return Err(error),
                                 };

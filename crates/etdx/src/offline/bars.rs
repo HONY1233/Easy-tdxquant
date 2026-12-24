@@ -489,7 +489,7 @@ pub(crate) fn write_encoded<'a>(
                         bytes,
                         accepted,
                         skipped,
-                    ))
+                    ));
                 }
                 Ok(count) => {
                     offset += count;
@@ -502,7 +502,7 @@ pub(crate) fn write_encoded<'a>(
                         bytes,
                         accepted,
                         skipped,
-                    ))
+                    ));
                 }
             }
         }

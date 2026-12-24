@@ -20,7 +20,8 @@ ex = ["dep:serde_json", "dep:tokio", "dep:flate2"]
 mac = ["ex"]
 news = ["f10", "dep:md-5", "dep:sha1"]
 market = ["news"]
-full = ["serde", "offline", "f10", "ex", "mac", "news", "market"]
+cninfo = ["news"]
+full = ["serde", "offline", "f10", "ex", "mac", "news", "market", "cninfo"]
 
 [dependencies]
 bytes.workspace = true

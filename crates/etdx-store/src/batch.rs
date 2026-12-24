@@ -23,11 +23,22 @@ use serde_json::Value;
 use crate::error::StoreError;
 use crate::model::{
     CapitalChangeRow, FinancialSnapshotRow, KlineRow, MarketDailyFact, MinuteRow,
-    NewHighLeaderDailyFact, QuoteSnapshotRow, StockBusinessCompositionRow, StockBuybackRow,
-    StockCapitalChangeRow, StockDividendRow, StockFinancialMetricRow, StockFinancialPeriodRow,
-    StockFinancialStatementRow, StockLimitDailyFact, StockProfileRow, StockRestrictedDetailRow,
-    StockRestrictedListingRow, StockShareCapitalRow, StockShareholderCountRow,
-    StockValuationSnapshotRow, ThemeDailyFact, TickRow,
+    NewHighLeaderDailyFact, QuoteSnapshotRow, StockAllotmentDateRow, StockAllotmentDetailRow,
+    StockBondHolderRow, StockBusinessCompositionRow, StockBuybackRow, StockCapitalChangeRow,
+    StockControllerRow, StockDetailBodyRow, StockDividendRow, StockF10RawRow,
+    StockFinanceDiagnosisRow, StockFinanceReviewRow, StockFinancialMetricRow,
+    StockFinancialPeriodRow, StockFinancialStatementRow, StockGuaranteeRow, StockIndexChangeRow,
+    StockInstitutionRow, StockInstitutionTypeRow, StockLimitDailyFact, StockNewsCacheRow,
+    StockNorthboundHoldingRow, StockOverallRatingRow, StockProfileRow,
+    StockProfitForecastActualRow, StockProfitForecastRow, StockResearchReportRow,
+    StockRestrictedDetailRow, StockRestrictedListingRow, StockShareCapitalRow,
+    StockShareholderChangePlanRow, StockShareholderChangeRow, StockShareholderCountRow,
+    StockShareholderRankingRow, StockSupervisionMeasureRow, StockTopCirculatingSnapshotRow,
+    StockTopShareholderRow, StockValuationSnapshotRow, StockViolationRow, ThemeDailyFact, TickRow,
+};
+use crate::model::{
+    SectorAliasRow, SectorCatalogRow, SectorFlowRow, SectorMemberRow, SectorSnapshotRow,
+    SectorWatchRow,
 };
 use crate::store::Result;
 
@@ -317,6 +328,297 @@ const SQL_STOCK_RESTRICTED_DETAIL: &str =
      reason = COALESCE(excluded.reason, stock_restricted_details.reason), \
      query_date = COALESCE(excluded.query_date, stock_restricted_details.query_date), \
      fetched_at = excluded.fetched_at, run_id = excluded.run_id";
+
+const SQL_STOCK_CONTROLLER: &str =
+    "INSERT INTO stock_controllers(code, report_date, controlling_shareholder, \
+     actual_controller, ultimate_controller, controlling_share_pct, controlling_total_pct, \
+     controlling_shares, control_chain, control_chain_detail, controller_summary, \
+     company_full_name, source, fetched_at, run_id) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) \
+     ON CONFLICT(code, report_date, source) DO UPDATE SET \
+     controlling_shareholder = COALESCE(excluded.controlling_shareholder, stock_controllers.controlling_shareholder), \
+     actual_controller = COALESCE(excluded.actual_controller, stock_controllers.actual_controller), \
+     ultimate_controller = COALESCE(excluded.ultimate_controller, stock_controllers.ultimate_controller), \
+     controlling_share_pct = COALESCE(excluded.controlling_share_pct, stock_controllers.controlling_share_pct), \
+     controlling_total_pct = COALESCE(excluded.controlling_total_pct, stock_controllers.controlling_total_pct), \
+     controlling_shares = COALESCE(excluded.controlling_shares, stock_controllers.controlling_shares), \
+     control_chain = COALESCE(excluded.control_chain, stock_controllers.control_chain), \
+     control_chain_detail = COALESCE(excluded.control_chain_detail, stock_controllers.control_chain_detail), \
+     controller_summary = COALESCE(excluded.controller_summary, stock_controllers.controller_summary), \
+     company_full_name = COALESCE(excluded.company_full_name, stock_controllers.company_full_name), \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id";
+
+const SQL_STOCK_TOP_SHAREHOLDER: &str =
+    "INSERT INTO stock_top_shareholders(code, report_date, shareholder_name, rank, shares, \
+     holding_pct, share_nature, shareholder_type, source, fetched_at, run_id) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
+     ON CONFLICT(code, report_date, shareholder_name, rank, source) DO UPDATE SET \
+     shares = COALESCE(excluded.shares, stock_top_shareholders.shares), \
+     holding_pct = COALESCE(excluded.holding_pct, stock_top_shareholders.holding_pct), \
+     share_nature = COALESCE(excluded.share_nature, stock_top_shareholders.share_nature), \
+     shareholder_type = COALESCE(excluded.shareholder_type, stock_top_shareholders.shareholder_type), \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id";
+
+const SQL_STOCK_SHAREHOLDER_CHANGE: &str =
+    "INSERT INTO stock_shareholder_changes(code, start_date, end_date, shareholder_name, \
+     avg_price, change_shares, shares_after, change_method, identity, source, fetched_at, run_id) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
+     ON CONFLICT(code, start_date, end_date, shareholder_name, change_method, source) DO UPDATE SET \
+     avg_price = COALESCE(excluded.avg_price, stock_shareholder_changes.avg_price), \
+     change_shares = COALESCE(excluded.change_shares, stock_shareholder_changes.change_shares), \
+     shares_after = COALESCE(excluded.shares_after, stock_shareholder_changes.shares_after), \
+     identity = COALESCE(excluded.identity, stock_shareholder_changes.identity), \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id";
+
+const SQL_STOCK_SHAREHOLDER_CHANGE_PLAN: &str =
+    "INSERT INTO stock_shareholder_change_plans(code, latest_announcement_date, \
+     shareholder_name, detail_record_id, direction, shareholder_identity, planned_max_shares, \
+     planned_max_pct, planned_max_amount, start_date, end_date, progress, source, fetched_at, run_id) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) \
+     ON CONFLICT(code, latest_announcement_date, shareholder_name, detail_record_id, source) \
+     DO UPDATE SET direction = COALESCE(excluded.direction, stock_shareholder_change_plans.direction), \
+     shareholder_identity = COALESCE(excluded.shareholder_identity, stock_shareholder_change_plans.shareholder_identity), \
+     planned_max_shares = COALESCE(excluded.planned_max_shares, stock_shareholder_change_plans.planned_max_shares), \
+     planned_max_pct = COALESCE(excluded.planned_max_pct, stock_shareholder_change_plans.planned_max_pct), \
+     planned_max_amount = COALESCE(excluded.planned_max_amount, stock_shareholder_change_plans.planned_max_amount), \
+     start_date = COALESCE(excluded.start_date, stock_shareholder_change_plans.start_date), \
+     end_date = COALESCE(excluded.end_date, stock_shareholder_change_plans.end_date), \
+     progress = COALESCE(excluded.progress, stock_shareholder_change_plans.progress), \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id";
+
+const SQL_STOCK_INSTITUTION: &str =
+    "INSERT INTO stock_institutions(code, report_date, institution_count, total_shares, \
+     change_shares, market_value, holding_pct, market_value_pct, avg_shares, source, \
+     fetched_at, run_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
+     ON CONFLICT(code, report_date, source) DO UPDATE SET \
+     institution_count = COALESCE(excluded.institution_count, stock_institutions.institution_count), \
+     total_shares = COALESCE(excluded.total_shares, stock_institutions.total_shares), \
+     change_shares = COALESCE(excluded.change_shares, stock_institutions.change_shares), \
+     market_value = COALESCE(excluded.market_value, stock_institutions.market_value), \
+     holding_pct = COALESCE(excluded.holding_pct, stock_institutions.holding_pct), \
+     market_value_pct = COALESCE(excluded.market_value_pct, stock_institutions.market_value_pct), \
+     avg_shares = COALESCE(excluded.avg_shares, stock_institutions.avg_shares), \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id";
+
+const SQL_STOCK_INSTITUTION_TYPE: &str =
+    "INSERT INTO stock_institution_types(code, report_date, institution_type, shares, \
+     holding_pct, change_value, change_text, source, fetched_at, run_id) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+     ON CONFLICT(code, report_date, institution_type, source) DO UPDATE SET \
+     shares = COALESCE(excluded.shares, stock_institution_types.shares), \
+     holding_pct = COALESCE(excluded.holding_pct, stock_institution_types.holding_pct), \
+     change_value = COALESCE(excluded.change_value, stock_institution_types.change_value), \
+     change_text = COALESCE(excluded.change_text, stock_institution_types.change_text), \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id";
+
+const SQL_STOCK_PROFIT_FORECAST: &str =
+    "INSERT INTO stock_profit_forecasts(code, base_year, alignment_flag, eps_year1, eps_year2, \
+     eps_year3, net_profit_year1, net_profit_year2, net_profit_year3, revenue_year1, \
+     revenue_year2, revenue_year3, institution_count, source, fetched_at, run_id) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) \
+     ON CONFLICT(code, base_year, source) DO UPDATE SET \
+     alignment_flag = COALESCE(excluded.alignment_flag, stock_profit_forecasts.alignment_flag), \
+     eps_year1 = COALESCE(excluded.eps_year1, stock_profit_forecasts.eps_year1), \
+     eps_year2 = COALESCE(excluded.eps_year2, stock_profit_forecasts.eps_year2), \
+     eps_year3 = COALESCE(excluded.eps_year3, stock_profit_forecasts.eps_year3), \
+     net_profit_year1 = COALESCE(excluded.net_profit_year1, stock_profit_forecasts.net_profit_year1), \
+     net_profit_year2 = COALESCE(excluded.net_profit_year2, stock_profit_forecasts.net_profit_year2), \
+     net_profit_year3 = COALESCE(excluded.net_profit_year3, stock_profit_forecasts.net_profit_year3), \
+     revenue_year1 = COALESCE(excluded.revenue_year1, stock_profit_forecasts.revenue_year1), \
+     revenue_year2 = COALESCE(excluded.revenue_year2, stock_profit_forecasts.revenue_year2), \
+     revenue_year3 = COALESCE(excluded.revenue_year3, stock_profit_forecasts.revenue_year3), \
+     institution_count = COALESCE(excluded.institution_count, stock_profit_forecasts.institution_count), \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id";
+
+const SQL_STOCK_PROFIT_FORECAST_ACTUAL: &str =
+    "INSERT INTO stock_profit_forecast_actuals(code, year, eps_actual, net_profit_actual, source, \
+     fetched_at, run_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+     ON CONFLICT(code, year, source) DO UPDATE SET \
+     eps_actual = COALESCE(excluded.eps_actual, stock_profit_forecast_actuals.eps_actual), \
+     net_profit_actual = COALESCE(excluded.net_profit_actual, stock_profit_forecast_actuals.net_profit_actual), \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id";
+
+const SQL_STOCK_FINANCE_DIAGNOSIS: &str =
+    "INSERT INTO stock_finance_diagnoses(code, section, report_date, stock_name, benchmark, rank, \
+     rank_change, grade_code, score, percentile, z_value, source, fetched_at, run_id) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) \
+     ON CONFLICT(code, section, report_date, source) DO UPDATE SET \
+     stock_name = COALESCE(excluded.stock_name, stock_finance_diagnoses.stock_name), \
+     benchmark = COALESCE(excluded.benchmark, stock_finance_diagnoses.benchmark), \
+     rank = COALESCE(excluded.rank, stock_finance_diagnoses.rank), \
+     rank_change = COALESCE(excluded.rank_change, stock_finance_diagnoses.rank_change), \
+     grade_code = COALESCE(excluded.grade_code, stock_finance_diagnoses.grade_code), \
+     score = COALESCE(excluded.score, stock_finance_diagnoses.score), \
+     percentile = COALESCE(excluded.percentile, stock_finance_diagnoses.percentile), \
+     z_value = COALESCE(excluded.z_value, stock_finance_diagnoses.z_value), \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id";
+
+const SQL_STOCK_VIOLATION: &str =
+    "INSERT INTO stock_violations(code, row_key, detail_id, filing_date, progress, \
+     penalty_decision, penalty_published_date, case_type, extension, query_key, source, \
+     fetched_at, run_id, raw_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) \
+     ON CONFLICT(code, row_key, query_key, source) DO UPDATE SET \
+     detail_id = excluded.detail_id, filing_date = excluded.filing_date, \
+     progress = excluded.progress, penalty_decision = excluded.penalty_decision, \
+     penalty_published_date = excluded.penalty_published_date, \
+     case_type = excluded.case_type, extension = excluded.extension, \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id, raw_json = excluded.raw_json";
+
+const SQL_STOCK_GUARANTEE: &str =
+    "INSERT INTO stock_guarantees(code, row_key, report_date, guarantor, guaranteed_party, \
+     amount, currency, guarantee_type, completed_text, related_party_text, actual_date, term, \
+     query_key, source, fetched_at, run_id, raw_json) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) \
+     ON CONFLICT(code, row_key, query_key, source) DO UPDATE SET \
+     report_date = excluded.report_date, guarantor = excluded.guarantor, \
+     guaranteed_party = excluded.guaranteed_party, amount = excluded.amount, \
+     currency = excluded.currency, guarantee_type = excluded.guarantee_type, \
+     completed_text = excluded.completed_text, related_party_text = excluded.related_party_text, \
+     actual_date = excluded.actual_date, term = excluded.term, \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id, raw_json = excluded.raw_json";
+
+const SQL_STOCK_NORTHBOUND_HOLDING: &str =
+    "INSERT INTO stock_northbound_holdings(code, metric_date, holding_pct, holding_shares, \
+     change_shares, change_pct, close_price, query_key, source, fetched_at, run_id, raw_json) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
+     ON CONFLICT(code, metric_date, query_key, source) DO UPDATE SET \
+     holding_pct = excluded.holding_pct, holding_shares = excluded.holding_shares, \
+     change_shares = excluded.change_shares, change_pct = excluded.change_pct, \
+     close_price = excluded.close_price, fetched_at = excluded.fetched_at, \
+     run_id = excluded.run_id, raw_json = excluded.raw_json";
+
+const SQL_STOCK_ALLOTMENT_DATE: &str =
+    "INSERT INTO stock_allotment_dates(code, allotment_date, query_key, source, fetched_at, \
+     run_id, raw_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+     ON CONFLICT(code, allotment_date, query_key, source) DO UPDATE SET \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id, raw_json = excluded.raw_json";
+
+const SQL_STOCK_ALLOTMENT_DETAIL: &str =
+    "INSERT INTO stock_allotment_details(code, allotment_date, row_key, institution_name, \
+     shareholder_id, detail_param, detail_flag, allotted_shares, subscribed_shares, \
+     allotted_amount, lockup_months, institution_type, unlock_date, query_key, source, \
+     fetched_at, run_id, raw_json) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18) \
+     ON CONFLICT(code, allotment_date, row_key, query_key, source) DO UPDATE SET \
+     institution_name = excluded.institution_name, shareholder_id = excluded.shareholder_id, \
+     detail_param = excluded.detail_param, detail_flag = excluded.detail_flag, \
+     allotted_shares = excluded.allotted_shares, subscribed_shares = excluded.subscribed_shares, \
+     allotted_amount = excluded.allotted_amount, lockup_months = excluded.lockup_months, \
+     institution_type = excluded.institution_type, unlock_date = excluded.unlock_date, \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id, raw_json = excluded.raw_json";
+
+const SQL_STOCK_INDEX_CHANGE: &str =
+    "INSERT INTO stock_index_changes(code, row_key, announce_date, direction, index_name, \
+     announce_day_pct, adjust_date, adjust_day_pct, query_key, source, fetched_at, run_id, raw_json) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+     ON CONFLICT(code, row_key, query_key, source) DO UPDATE SET \
+     announce_date = excluded.announce_date, direction = excluded.direction, \
+     index_name = excluded.index_name, announce_day_pct = excluded.announce_day_pct, \
+     adjust_date = excluded.adjust_date, adjust_day_pct = excluded.adjust_day_pct, \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id, raw_json = excluded.raw_json";
+
+const SQL_STOCK_F10_RAW_ROW: &str =
+    "INSERT INTO stock_f10_raw_rows(code, entry, section, query_key, result_set, row_ordinal, \
+     row_key, columns_json, row_cells_json, row_json, source, fetched_at, run_id) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+     ON CONFLICT(code, entry, section, query_key, result_set, row_ordinal, source) DO UPDATE SET \
+     row_key = excluded.row_key, columns_json = excluded.columns_json, \
+     row_cells_json = excluded.row_cells_json, row_json = excluded.row_json, \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id";
+
+const SQL_STOCK_SHAREHOLDER_RANKING: &str =
+    "INSERT INTO stock_shareholder_rankings(code, peer_code, peer_name, market, \
+     shareholder_count, change_pct, row_order, query_key, source, fetched_at, run_id, raw_json) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
+     ON CONFLICT(code, peer_code, query_key, source) DO UPDATE SET \
+     peer_name = excluded.peer_name, market = excluded.market, \
+     shareholder_count = excluded.shareholder_count, change_pct = excluded.change_pct, \
+     row_order = excluded.row_order, fetched_at = excluded.fetched_at, \
+     run_id = excluded.run_id, raw_json = excluded.raw_json";
+
+const SQL_STOCK_TOP_CIRCULATING_SNAPSHOT: &str =
+    "INSERT INTO stock_top_circulating_snapshots(code, report_date, total_shares, \
+     circulating_shares, query_key, source, fetched_at, run_id, raw_json) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+     ON CONFLICT(code, report_date, query_key, source) DO UPDATE SET \
+     total_shares = excluded.total_shares, circulating_shares = excluded.circulating_shares, \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id, raw_json = excluded.raw_json";
+
+const SQL_STOCK_BOND_HOLDER: &str =
+    "INSERT INTO stock_bond_holders(code, row_key, bond_code, bond_name, holding_count, \
+     holding_pct, query_key, source, fetched_at, run_id, raw_json) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
+     ON CONFLICT(code, row_key, query_key, source) DO UPDATE SET \
+     bond_code = excluded.bond_code, bond_name = excluded.bond_name, \
+     holding_count = excluded.holding_count, holding_pct = excluded.holding_pct, \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id, raw_json = excluded.raw_json";
+
+const SQL_STOCK_OVERALL_RATING: &str =
+    "INSERT INTO stock_overall_ratings(code, as_of_date, total_score, industry_rank, \
+     industry_total, market_rank, market_total, beat_market_pct, capital_score, \
+     fundamental_score, news_score, theme_score, industry_name, stock_name, query_key, \
+     source, fetched_at, run_id, raw_json) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19) \
+     ON CONFLICT(code, as_of_date, query_key, source) DO UPDATE SET \
+     total_score = excluded.total_score, industry_rank = excluded.industry_rank, \
+     industry_total = excluded.industry_total, market_rank = excluded.market_rank, \
+     market_total = excluded.market_total, beat_market_pct = excluded.beat_market_pct, \
+     capital_score = excluded.capital_score, fundamental_score = excluded.fundamental_score, \
+     news_score = excluded.news_score, theme_score = excluded.theme_score, \
+     industry_name = excluded.industry_name, stock_name = excluded.stock_name, \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id, raw_json = excluded.raw_json";
+
+const SQL_STOCK_RESEARCH_REPORT: &str =
+    "INSERT INTO stock_research_reports(code, row_key, detail_id, title, rating, analyst, \
+     report_date, server_flag, attachment, query_key, source, fetched_at, run_id, raw_json) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) \
+     ON CONFLICT(code, row_key, query_key, source) DO UPDATE SET \
+     detail_id = excluded.detail_id, title = excluded.title, rating = excluded.rating, \
+     analyst = excluded.analyst, report_date = excluded.report_date, \
+     server_flag = excluded.server_flag, attachment = excluded.attachment, \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id, raw_json = excluded.raw_json";
+
+const SQL_STOCK_SUPERVISION_MEASURE: &str =
+    "INSERT INTO stock_supervision_measures(code, row_key, publish_date, target, measure, \
+     content, link, query_key, source, fetched_at, run_id, raw_json) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
+     ON CONFLICT(code, row_key, query_key, source) DO UPDATE SET \
+     publish_date = excluded.publish_date, target = excluded.target, \
+     measure = excluded.measure, content = excluded.content, link = excluded.link, \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id, raw_json = excluded.raw_json";
+
+const SQL_STOCK_FINANCE_REVIEW: &str =
+    "INSERT INTO stock_finance_reviews(code, row_key, detail_id, title, institution, \
+     review_date, query_key, source, fetched_at, run_id, raw_json) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
+     ON CONFLICT(code, row_key, query_key, source) DO UPDATE SET \
+     detail_id = excluded.detail_id, title = excluded.title, \
+     institution = excluded.institution, review_date = excluded.review_date, \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id, raw_json = excluded.raw_json";
+
+const SQL_STOCK_NEWS_CACHE: &str =
+    "INSERT INTO stock_news_cache(code, kind, row_key, rec_id, title, issue_date, redistime, \
+     tableid, typecode, typename, url, source_name, relatecolumn, roadshow_type, start_date, \
+     start_time, end_time, summary, query_key, source, fetched_at, run_id, raw_json) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, \
+     ?19, ?20, ?21, ?22, ?23) \
+     ON CONFLICT(code, kind, row_key, query_key, source) DO UPDATE SET \
+     rec_id = excluded.rec_id, title = excluded.title, issue_date = excluded.issue_date, \
+     redistime = excluded.redistime, tableid = excluded.tableid, typecode = excluded.typecode, \
+     typename = excluded.typename, url = excluded.url, source_name = excluded.source_name, \
+     relatecolumn = excluded.relatecolumn, roadshow_type = excluded.roadshow_type, \
+     start_date = excluded.start_date, start_time = excluded.start_time, \
+     end_time = excluded.end_time, summary = excluded.summary, \
+     fetched_at = excluded.fetched_at, run_id = excluded.run_id, raw_json = excluded.raw_json";
+
+const SQL_STOCK_DETAIL_BODY: &str =
+    "INSERT INTO stock_detail_bodies(detail_type, record_id, title, content, content_hash, \
+     query_key, source, fetched_at, run_id, raw_json) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+     ON CONFLICT(detail_type, record_id, query_key, source) DO UPDATE SET \
+     title = excluded.title, content = excluded.content, \
+     content_hash = excluded.content_hash, fetched_at = excluded.fetched_at, \
+     run_id = excluded.run_id, raw_json = excluded.raw_json";
 
 const SQL_STOCK_VALUATION_SNAPSHOT: &str =
     "INSERT INTO stock_valuation_snapshots(code, as_of_date, pe_ttm, pe_percentile, pb_mrq, \
@@ -958,6 +1260,372 @@ impl Batch<'_> {
     pub fn upsert_stock_restricted_detail(&self, row: &StockRestrictedDetailRow) -> Result<()> {
         write_stock_restricted_detail(self.conn, row)
     }
+
+    pub fn upsert_stock_controller(&self, row: &StockControllerRow) -> Result<()> {
+        write_stock_controller(self.conn, row)
+    }
+
+    pub fn upsert_stock_top_shareholder(&self, row: &StockTopShareholderRow) -> Result<()> {
+        write_stock_top_shareholder(self.conn, row)
+    }
+
+    pub fn upsert_stock_shareholder_change(&self, row: &StockShareholderChangeRow) -> Result<()> {
+        write_stock_shareholder_change(self.conn, row)
+    }
+
+    pub fn upsert_stock_shareholder_change_plan(
+        &self,
+        row: &StockShareholderChangePlanRow,
+    ) -> Result<()> {
+        write_stock_shareholder_change_plan(self.conn, row)
+    }
+
+    pub fn upsert_stock_institution(&self, row: &StockInstitutionRow) -> Result<()> {
+        write_stock_institution(self.conn, row)
+    }
+
+    pub fn upsert_stock_institution_type(&self, row: &StockInstitutionTypeRow) -> Result<()> {
+        write_stock_institution_type(self.conn, row)
+    }
+
+    pub fn upsert_stock_profit_forecast(&self, row: &StockProfitForecastRow) -> Result<()> {
+        write_stock_profit_forecast(self.conn, row)
+    }
+
+    pub fn upsert_stock_profit_forecast_actual(
+        &self,
+        row: &StockProfitForecastActualRow,
+    ) -> Result<()> {
+        write_stock_profit_forecast_actual(self.conn, row)
+    }
+
+    pub fn upsert_stock_finance_diagnosis(&self, row: &StockFinanceDiagnosisRow) -> Result<()> {
+        write_stock_finance_diagnosis(self.conn, row)
+    }
+
+    pub fn upsert_stock_violation(&self, row: &StockViolationRow) -> Result<()> {
+        write_stock_violation(self.conn, row)
+    }
+
+    pub fn upsert_stock_guarantee(&self, row: &StockGuaranteeRow) -> Result<()> {
+        write_stock_guarantee(self.conn, row)
+    }
+
+    pub fn upsert_stock_northbound_holding(&self, row: &StockNorthboundHoldingRow) -> Result<()> {
+        write_stock_northbound_holding(self.conn, row)
+    }
+
+    pub fn upsert_stock_allotment_date(&self, row: &StockAllotmentDateRow) -> Result<()> {
+        write_stock_allotment_date(self.conn, row)
+    }
+
+    pub fn upsert_stock_allotment_detail(&self, row: &StockAllotmentDetailRow) -> Result<()> {
+        write_stock_allotment_detail(self.conn, row)
+    }
+
+    pub fn upsert_stock_index_change(&self, row: &StockIndexChangeRow) -> Result<()> {
+        write_stock_index_change(self.conn, row)
+    }
+
+    pub fn upsert_stock_f10_raw_row(&self, row: &StockF10RawRow) -> Result<()> {
+        write_stock_f10_raw_row(self.conn, row)
+    }
+
+    pub fn upsert_stock_shareholder_ranking(&self, row: &StockShareholderRankingRow) -> Result<()> {
+        write_stock_shareholder_ranking(self.conn, row)
+    }
+
+    pub fn upsert_stock_top_circulating_snapshot(
+        &self,
+        row: &StockTopCirculatingSnapshotRow,
+    ) -> Result<()> {
+        write_stock_top_circulating_snapshot(self.conn, row)
+    }
+
+    pub fn upsert_stock_bond_holder(&self, row: &StockBondHolderRow) -> Result<()> {
+        write_stock_bond_holder(self.conn, row)
+    }
+
+    pub fn upsert_stock_overall_rating(&self, row: &StockOverallRatingRow) -> Result<()> {
+        write_stock_overall_rating(self.conn, row)
+    }
+
+    pub fn upsert_stock_research_report(&self, row: &StockResearchReportRow) -> Result<()> {
+        write_stock_research_report(self.conn, row)
+    }
+
+    pub fn upsert_stock_supervision_measure(&self, row: &StockSupervisionMeasureRow) -> Result<()> {
+        write_stock_supervision_measure(self.conn, row)
+    }
+
+    pub fn upsert_stock_finance_review(&self, row: &StockFinanceReviewRow) -> Result<()> {
+        write_stock_finance_review(self.conn, row)
+    }
+
+    pub fn upsert_stock_news_cache(&self, row: &StockNewsCacheRow) -> Result<()> {
+        write_stock_news_cache(self.conn, row)
+    }
+
+    pub fn upsert_stock_detail_body(&self, row: &StockDetailBodyRow) -> Result<()> {
+        write_stock_detail_body(self.conn, row)
+    }
+
+    pub fn clear_stock_research_reports(
+        &self,
+        code: &str,
+        query_key: &str,
+        source: &str,
+    ) -> Result<()> {
+        clear_stock_variant(self.conn, "stock_research_reports", code, query_key, source)
+    }
+
+    pub fn clear_stock_supervision_measures(
+        &self,
+        code: &str,
+        query_key: &str,
+        source: &str,
+    ) -> Result<()> {
+        clear_stock_variant(
+            self.conn,
+            "stock_supervision_measures",
+            code,
+            query_key,
+            source,
+        )
+    }
+
+    pub fn clear_stock_finance_reviews(
+        &self,
+        code: &str,
+        query_key: &str,
+        source: &str,
+    ) -> Result<()> {
+        clear_stock_variant(self.conn, "stock_finance_reviews", code, query_key, source)
+    }
+
+    pub fn clear_stock_news_cache(&self, code: &str, query_key: &str, source: &str) -> Result<()> {
+        clear_stock_variant(self.conn, "stock_news_cache", code, query_key, source)
+    }
+
+    pub fn clear_stock_detail_bodies(
+        &self,
+        detail_type: &str,
+        record_id: &str,
+        query_key: &str,
+        source: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM stock_detail_bodies WHERE detail_type = ?1 AND record_id = ?2 \
+             AND query_key = ?3 AND source = ?4",
+            params![detail_type, record_id, query_key, source],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_stock_violations(&self, code: &str, query_key: &str, source: &str) -> Result<()> {
+        clear_stock_variant(self.conn, "stock_violations", code, query_key, source)
+    }
+
+    pub fn clear_stock_guarantees(&self, code: &str, query_key: &str, source: &str) -> Result<()> {
+        clear_stock_variant(self.conn, "stock_guarantees", code, query_key, source)
+    }
+
+    pub fn clear_stock_northbound_holdings(
+        &self,
+        code: &str,
+        query_key: &str,
+        source: &str,
+    ) -> Result<()> {
+        clear_stock_variant(
+            self.conn,
+            "stock_northbound_holdings",
+            code,
+            query_key,
+            source,
+        )
+    }
+
+    pub fn clear_stock_allotment_dates(
+        &self,
+        code: &str,
+        query_key: &str,
+        source: &str,
+    ) -> Result<()> {
+        clear_stock_variant(self.conn, "stock_allotment_dates", code, query_key, source)
+    }
+
+    pub fn clear_stock_allotment_details(
+        &self,
+        code: &str,
+        query_key: &str,
+        source: &str,
+    ) -> Result<()> {
+        clear_stock_variant(
+            self.conn,
+            "stock_allotment_details",
+            code,
+            query_key,
+            source,
+        )
+    }
+
+    pub fn clear_stock_index_changes(
+        &self,
+        code: &str,
+        query_key: &str,
+        source: &str,
+    ) -> Result<()> {
+        clear_stock_variant(self.conn, "stock_index_changes", code, query_key, source)
+    }
+
+    pub fn clear_stock_shareholder_rankings(
+        &self,
+        code: &str,
+        query_key: &str,
+        source: &str,
+    ) -> Result<()> {
+        clear_stock_variant(
+            self.conn,
+            "stock_shareholder_rankings",
+            code,
+            query_key,
+            source,
+        )
+    }
+
+    pub fn clear_stock_top_circulating_snapshots(
+        &self,
+        code: &str,
+        query_key: &str,
+        source: &str,
+    ) -> Result<()> {
+        clear_stock_variant(
+            self.conn,
+            "stock_top_circulating_snapshots",
+            code,
+            query_key,
+            source,
+        )
+    }
+
+    pub fn clear_stock_bond_holders(
+        &self,
+        code: &str,
+        query_key: &str,
+        source: &str,
+    ) -> Result<()> {
+        clear_stock_variant(self.conn, "stock_bond_holders", code, query_key, source)
+    }
+
+    pub fn clear_stock_overall_ratings(
+        &self,
+        code: &str,
+        query_key: &str,
+        source: &str,
+    ) -> Result<()> {
+        clear_stock_variant(self.conn, "stock_overall_ratings", code, query_key, source)
+    }
+
+    pub fn clear_stock_f10_raw_rows(
+        &self,
+        code: &str,
+        entry: &str,
+        section: &str,
+        query_key: &str,
+        source: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM stock_f10_raw_rows WHERE code = ?1 AND entry = ?2 AND section = ?3 \
+             AND query_key = ?4 AND source = ?5",
+            params![code, entry, section, query_key, source],
+        )?;
+        Ok(())
+    }
+
+    /// Removes every prior raw row for one request variant regardless of how
+    /// its section/source was labelled by an older projection. `query_key`
+    /// already hashes the gateway `request_body`, so this cannot touch another
+    /// variant of the same endpoint.
+    pub fn clear_stock_f10_raw_rows_for_query(
+        &self,
+        code: &str,
+        entry: &str,
+        query_key: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM stock_f10_raw_rows WHERE code = ?1 AND entry = ?2 AND query_key = ?3",
+            params![code, entry, query_key],
+        )?;
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Sector Center
+    // -----------------------------------------------------------------------
+
+    pub fn upsert_sector_catalog(&self, row: &SectorCatalogRow) -> Result<()> {
+        crate::sector::write_sector_catalog(self.conn, row)
+    }
+
+    pub fn upsert_sector_catalog_minimal(&self, row: &SectorCatalogRow) -> Result<()> {
+        crate::sector::write_sector_catalog_minimal(self.conn, row)
+    }
+
+    pub fn replace_sector_members(
+        &self,
+        sector_id: &str,
+        source: &str,
+        rows: &[SectorMemberRow],
+    ) -> Result<usize> {
+        crate::sector::replace_sector_members(self.conn, sector_id, source, rows)
+    }
+
+    pub fn upsert_sector_snapshot(&self, row: &SectorSnapshotRow) -> Result<()> {
+        crate::sector::write_sector_snapshot(self.conn, row)
+    }
+
+    pub fn upsert_sector_flow(&self, row: &SectorFlowRow) -> Result<()> {
+        crate::sector::write_sector_flow(self.conn, row)
+    }
+
+    pub fn upsert_sector_watch(
+        &self,
+        sector_id: &str,
+        note: Option<&str>,
+    ) -> Result<(SectorWatchRow, bool)> {
+        crate::sector::upsert_sector_watch(self.conn, sector_id, note)
+    }
+
+    pub fn remove_sector_watch(&self, sector_id: &str) -> Result<bool> {
+        crate::sector::delete_sector_watch(self.conn, sector_id)
+    }
+
+    pub fn upsert_sector_alias(
+        &self,
+        sector_id: &str,
+        alias: &str,
+        note: Option<&str>,
+    ) -> Result<(SectorAliasRow, bool)> {
+        crate::sector::upsert_sector_alias(self.conn, sector_id, alias, note)
+    }
+
+    pub fn remove_sector_alias(&self, sector_id: &str, alias_key: &str) -> Result<bool> {
+        crate::sector::delete_sector_alias(self.conn, sector_id, alias_key)
+    }
+}
+
+/// Deletes the prior projection for one variant before a re-projection. Table
+/// names are compile-time constants from this module, never user input.
+fn clear_stock_variant(
+    conn: &Connection,
+    table: &str,
+    code: &str,
+    query_key: &str,
+    source: &str,
+) -> Result<()> {
+    let sql = format!("DELETE FROM {table} WHERE code = ?1 AND query_key = ?2 AND source = ?3");
+    conn.execute(&sql, params![code, query_key, source])?;
+    Ok(())
 }
 
 pub(crate) fn write_financial_snapshot(
@@ -1291,6 +1959,606 @@ pub(crate) fn write_stock_restricted_detail(
             row.source,
             row.fetched_at,
             row.run_id,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_controller(conn: &Connection, row: &StockControllerRow) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_CONTROLLER,
+        params![
+            row.code,
+            row.report_date,
+            row.controlling_shareholder,
+            row.actual_controller,
+            row.ultimate_controller,
+            row.controlling_share_pct,
+            row.controlling_total_pct,
+            row.controlling_shares,
+            row.control_chain,
+            row.control_chain_detail,
+            row.controller_summary,
+            row.company_full_name,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_top_shareholder(
+    conn: &Connection,
+    row: &StockTopShareholderRow,
+) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_TOP_SHAREHOLDER,
+        params![
+            row.code,
+            row.report_date,
+            row.shareholder_name,
+            row.rank,
+            row.shares,
+            row.holding_pct,
+            row.share_nature,
+            row.shareholder_type,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_shareholder_change(
+    conn: &Connection,
+    row: &StockShareholderChangeRow,
+) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_SHAREHOLDER_CHANGE,
+        params![
+            row.code,
+            row.start_date,
+            row.end_date,
+            row.shareholder_name,
+            row.avg_price,
+            row.change_shares,
+            row.shares_after,
+            row.change_method,
+            row.identity,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_shareholder_change_plan(
+    conn: &Connection,
+    row: &StockShareholderChangePlanRow,
+) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_SHAREHOLDER_CHANGE_PLAN,
+        params![
+            row.code,
+            row.latest_announcement_date,
+            row.shareholder_name,
+            row.detail_record_id,
+            row.direction,
+            row.shareholder_identity,
+            row.planned_max_shares,
+            row.planned_max_pct,
+            row.planned_max_amount,
+            row.start_date,
+            row.end_date,
+            row.progress,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_institution(conn: &Connection, row: &StockInstitutionRow) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_INSTITUTION,
+        params![
+            row.code,
+            row.report_date,
+            row.institution_count,
+            row.total_shares,
+            row.change_shares,
+            row.market_value,
+            row.holding_pct,
+            row.market_value_pct,
+            row.avg_shares,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_institution_type(
+    conn: &Connection,
+    row: &StockInstitutionTypeRow,
+) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_INSTITUTION_TYPE,
+        params![
+            row.code,
+            row.report_date,
+            row.institution_type,
+            row.shares,
+            row.holding_pct,
+            row.change_value,
+            row.change_text,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_profit_forecast(
+    conn: &Connection,
+    row: &StockProfitForecastRow,
+) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_PROFIT_FORECAST,
+        params![
+            row.code,
+            row.base_year,
+            row.alignment_flag,
+            row.eps_year1,
+            row.eps_year2,
+            row.eps_year3,
+            row.net_profit_year1,
+            row.net_profit_year2,
+            row.net_profit_year3,
+            row.revenue_year1,
+            row.revenue_year2,
+            row.revenue_year3,
+            row.institution_count,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_profit_forecast_actual(
+    conn: &Connection,
+    row: &StockProfitForecastActualRow,
+) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_PROFIT_FORECAST_ACTUAL,
+        params![
+            row.code,
+            row.year,
+            row.eps_actual,
+            row.net_profit_actual,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_finance_diagnosis(
+    conn: &Connection,
+    row: &StockFinanceDiagnosisRow,
+) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_FINANCE_DIAGNOSIS,
+        params![
+            row.code,
+            row.section,
+            row.report_date,
+            row.stock_name,
+            row.benchmark,
+            row.rank,
+            row.rank_change,
+            row.grade_code,
+            row.score,
+            row.percentile,
+            row.z_value,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_violation(conn: &Connection, row: &StockViolationRow) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_VIOLATION,
+        params![
+            row.code,
+            row.row_key,
+            row.detail_id,
+            row.filing_date,
+            row.progress,
+            row.penalty_decision,
+            row.penalty_published_date,
+            row.case_type,
+            row.extension,
+            row.query_key,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+            row.raw_json,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_guarantee(conn: &Connection, row: &StockGuaranteeRow) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_GUARANTEE,
+        params![
+            row.code,
+            row.row_key,
+            row.report_date,
+            row.guarantor,
+            row.guaranteed_party,
+            row.amount,
+            row.currency,
+            row.guarantee_type,
+            row.completed_text,
+            row.related_party_text,
+            row.actual_date,
+            row.term,
+            row.query_key,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+            row.raw_json,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_northbound_holding(
+    conn: &Connection,
+    row: &StockNorthboundHoldingRow,
+) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_NORTHBOUND_HOLDING,
+        params![
+            row.code,
+            row.metric_date,
+            row.holding_pct,
+            row.holding_shares,
+            row.change_shares,
+            row.change_pct,
+            row.close_price,
+            row.query_key,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+            row.raw_json,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_allotment_date(
+    conn: &Connection,
+    row: &StockAllotmentDateRow,
+) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_ALLOTMENT_DATE,
+        params![
+            row.code,
+            row.allotment_date,
+            row.query_key,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+            row.raw_json,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_allotment_detail(
+    conn: &Connection,
+    row: &StockAllotmentDetailRow,
+) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_ALLOTMENT_DETAIL,
+        params![
+            row.code,
+            row.allotment_date,
+            row.row_key,
+            row.institution_name,
+            row.shareholder_id,
+            row.detail_param,
+            row.detail_flag,
+            row.allotted_shares,
+            row.subscribed_shares,
+            row.allotted_amount,
+            row.lockup_months,
+            row.institution_type,
+            row.unlock_date,
+            row.query_key,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+            row.raw_json,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_index_change(conn: &Connection, row: &StockIndexChangeRow) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_INDEX_CHANGE,
+        params![
+            row.code,
+            row.row_key,
+            row.announce_date,
+            row.direction,
+            row.index_name,
+            row.announce_day_pct,
+            row.adjust_date,
+            row.adjust_day_pct,
+            row.query_key,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+            row.raw_json,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_f10_raw_row(conn: &Connection, row: &StockF10RawRow) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_F10_RAW_ROW,
+        params![
+            row.code,
+            row.entry,
+            row.section,
+            row.query_key,
+            row.result_set,
+            row.row_ordinal,
+            row.row_key,
+            row.columns_json,
+            row.row_cells_json,
+            row.row_json,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_research_report(
+    conn: &Connection,
+    row: &StockResearchReportRow,
+) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_RESEARCH_REPORT,
+        params![
+            row.code,
+            row.row_key,
+            row.detail_id,
+            row.title,
+            row.rating,
+            row.analyst,
+            row.report_date,
+            row.server_flag,
+            row.attachment,
+            row.query_key,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+            row.raw_json,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_supervision_measure(
+    conn: &Connection,
+    row: &StockSupervisionMeasureRow,
+) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_SUPERVISION_MEASURE,
+        params![
+            row.code,
+            row.row_key,
+            row.publish_date,
+            row.target,
+            row.measure,
+            row.content,
+            row.link,
+            row.query_key,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+            row.raw_json,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_finance_review(
+    conn: &Connection,
+    row: &StockFinanceReviewRow,
+) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_FINANCE_REVIEW,
+        params![
+            row.code,
+            row.row_key,
+            row.detail_id,
+            row.title,
+            row.institution,
+            row.review_date,
+            row.query_key,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+            row.raw_json,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_news_cache(conn: &Connection, row: &StockNewsCacheRow) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_NEWS_CACHE,
+        params![
+            row.code,
+            row.kind,
+            row.row_key,
+            row.rec_id,
+            row.title,
+            row.issue_date,
+            row.redistime,
+            row.tableid,
+            row.typecode,
+            row.typename,
+            row.url,
+            row.source_name,
+            row.relatecolumn,
+            row.roadshow_type,
+            row.start_date,
+            row.start_time,
+            row.end_time,
+            row.summary,
+            row.query_key,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+            row.raw_json,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_detail_body(conn: &Connection, row: &StockDetailBodyRow) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_DETAIL_BODY,
+        params![
+            row.detail_type,
+            row.record_id,
+            row.title,
+            row.content,
+            row.content_hash,
+            row.query_key,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+            row.raw_json,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_shareholder_ranking(
+    conn: &Connection,
+    row: &StockShareholderRankingRow,
+) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_SHAREHOLDER_RANKING,
+        params![
+            row.code,
+            row.peer_code,
+            row.peer_name,
+            row.market,
+            row.shareholder_count,
+            row.change_pct,
+            row.row_order,
+            row.query_key,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+            row.raw_json,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_top_circulating_snapshot(
+    conn: &Connection,
+    row: &StockTopCirculatingSnapshotRow,
+) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_TOP_CIRCULATING_SNAPSHOT,
+        params![
+            row.code,
+            row.report_date,
+            row.total_shares,
+            row.circulating_shares,
+            row.query_key,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+            row.raw_json,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_bond_holder(conn: &Connection, row: &StockBondHolderRow) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_BOND_HOLDER,
+        params![
+            row.code,
+            row.row_key,
+            row.bond_code,
+            row.bond_name,
+            row.holding_count,
+            row.holding_pct,
+            row.query_key,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+            row.raw_json,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write_stock_overall_rating(
+    conn: &Connection,
+    row: &StockOverallRatingRow,
+) -> Result<()> {
+    conn.execute(
+        SQL_STOCK_OVERALL_RATING,
+        params![
+            row.code,
+            row.as_of_date,
+            row.total_score,
+            row.industry_rank,
+            row.industry_total,
+            row.market_rank,
+            row.market_total,
+            row.beat_market_pct,
+            row.capital_score,
+            row.fundamental_score,
+            row.news_score,
+            row.theme_score,
+            row.industry_name,
+            row.stock_name,
+            row.query_key,
+            row.source,
+            row.fetched_at,
+            row.run_id,
+            row.raw_json,
         ],
     )?;
     Ok(())

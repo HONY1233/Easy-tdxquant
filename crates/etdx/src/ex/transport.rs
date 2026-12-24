@@ -165,7 +165,7 @@ async fn attempt(
             Ok(_) => {
                 return Err(super::protocol(
                     "unsolicited EX bytes precede the next request",
-                ))
+                ));
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
             Err(error) => return Err(connection(error)),

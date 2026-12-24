@@ -15,28 +15,45 @@ use crate::error::StoreError;
 use crate::maintenance::{CompressProgress, PageStats, PayloadStats, TableFootprint};
 use crate::model::{
     AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, Classification, ClassifyRule,
-    ClassifyTarget, CollectionMode, CollectionTask, CoverageBar, DatasetExpectation, DatasetState,
-    DecisionBrief, DecisionReplay, F10Row, FinancialArchiveRow, FinancialReportRow,
-    FinancialSnapshotRow, KlineRow, KlineVersion, LlmCallLog, LlmUsage, MarketDailyFact,
-    McpCallRow, McpToolState, MinuteRow, NewDecisionBrief, NewDecisionReplay,
-    NewHighLeaderDailyFact, NewLlmCallLog, NewPaperPosition, NewResearchBundle, NewTask,
-    NewsArticle, NewsArticleInput, NewsBody, NewsCategory, NewsChannel, NewsMediaCacheEntry,
-    NewsStock, PaperPosition, PaperPositionUpdate, PayloadRow, QuoteSnapshotRow, ResearchClaim,
-    ResearchReport, ResearchRun, ResearchStep, ResearchToolCall, RunStart, RunStatus, RunSummary,
-    StockBusinessCompositionRow, StockBuybackRow, StockCapitalChangeRow, StockDividendRow,
-    StockFinancialMetricRow, StockFinancialPeriodRow, StockFinancialStatementRow,
-    StockLimitDailyFact, StockProfileRow, StockRestrictedDetailRow, StockRestrictedListingRow,
-    StockShareCapitalRow, StockShareholderCountRow, StockValuationSnapshotRow, SymbolDataset,
+    ClassifyTarget, CninfoAnnouncementFilter, CninfoAnnouncementRow, CninfoCompanyProfileRow,
+    CninfoCompanyRow, CninfoDataCenterRecordRow, CninfoDataCenterSyncRow, CninfoDocumentCacheEntry,
+    CninfoIrmQuestionFilter, CninfoIrmQuestionRow, CninfoUpsertStats, CollectionMode,
+    CollectionTask, CoverageBar, DatasetExpectation, DatasetState, DecisionBrief, DecisionReplay,
+    F10Row, FinancialArchiveRow, FinancialReportRow, FinancialSnapshotRow, KlineRow, KlineVersion,
+    LlmCallLog, LlmUsage, MarketDailyFact, McpCallRow, McpToolState, MinuteRow, NewDecisionBrief,
+    NewDecisionReplay, NewHighLeaderDailyFact, NewLlmCallLog, NewPaperPosition, NewResearchBundle,
+    NewTask, NewsArticle, NewsArticleInput, NewsBody, NewsCategory, NewsChannel,
+    NewsMediaCacheEntry, NewsStock, PaperPosition, PaperPositionUpdate, PayloadRow,
+    QuoteSnapshotRow, ResearchClaim, ResearchReport, ResearchRun, ResearchStep, ResearchToolCall,
+    RunStart, RunStatus, RunSummary, StockAllotmentDateRow, StockAllotmentDetailRow,
+    StockBondHolderRow, StockBusinessCompositionRow, StockBuybackRow, StockCapitalChangeRow,
+    StockControllerRow, StockDetailBodyRow, StockDividendRow, StockF10RawRow,
+    StockFinanceDiagnosisRow, StockFinanceReviewRow, StockFinancialMetricRow,
+    StockFinancialPeriodRow, StockFinancialStatementRow, StockGuaranteeRow, StockIndexChangeRow,
+    StockInstitutionRow, StockInstitutionTypeRow, StockLimitDailyFact, StockNewsCacheRow,
+    StockNorthboundHoldingRow, StockOverallRatingRow, StockProfileRow,
+    StockProfitForecastActualRow, StockProfitForecastRow, StockResearchReportRow,
+    StockRestrictedDetailRow, StockRestrictedListingRow, StockShareCapitalRow,
+    StockShareholderChangePlanRow, StockShareholderChangeRow, StockShareholderCountRow,
+    StockShareholderRankingRow, StockSupervisionMeasureRow, StockTopCirculatingSnapshotRow,
+    StockTopShareholderRow, StockValuationSnapshotRow, StockViolationRow, SymbolDataset,
     ThemeDailyFact, TickRow,
+};
+use crate::model::{
+    SectorAliasRow, SectorCatalogFilter, SectorCatalogRow, SectorCounts, SectorDetailRow,
+    SectorFlowRow, SectorFlowScope, SectorFlowSeries, SectorMemberRow, SectorMembershipRow,
+    SectorNewsMatch, SectorNewsTerm, SectorOverviewQuery, SectorOverviewRow, SectorSeries,
+    SectorSnapshotRow, SectorWatchRow,
 };
 use crate::schema::{
     MIGRATION_1, MIGRATION_10, MIGRATION_11, MIGRATION_11_ADD_COLUMNS, MIGRATION_12, MIGRATION_13,
     MIGRATION_14, MIGRATION_15, MIGRATION_16, MIGRATION_17, MIGRATION_18, MIGRATION_19,
     MIGRATION_2, MIGRATION_20, MIGRATION_21, MIGRATION_22, MIGRATION_23, MIGRATION_24,
     MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29, MIGRATION_3,
-    MIGRATION_30, MIGRATION_31, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_6_ADD_SHARDS,
-    MIGRATION_7, MIGRATION_7_ADD_COLUMNS, MIGRATION_8, MIGRATION_9, MIGRATION_9_ADD_COLUMNS,
-    SCHEMA_VERSION,
+    MIGRATION_30, MIGRATION_31, MIGRATION_32, MIGRATION_33, MIGRATION_34, MIGRATION_35,
+    MIGRATION_36, MIGRATION_37, MIGRATION_38, MIGRATION_39, MIGRATION_4, MIGRATION_40, MIGRATION_5,
+    MIGRATION_6, MIGRATION_6_ADD_SHARDS, MIGRATION_7, MIGRATION_7_ADD_COLUMNS, MIGRATION_8,
+    MIGRATION_9, MIGRATION_9_ADD_COLUMNS, SCHEMA_VERSION,
 };
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -768,6 +785,78 @@ impl Store {
                 "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
                  VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
                 params![31],
+            )?;
+        }
+        if version < 32 {
+            tx.execute_batch(MIGRATION_32)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![32],
+            )?;
+        }
+        if version < 33 {
+            tx.execute_batch(MIGRATION_33)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![33],
+            )?;
+        }
+        if version < 34 {
+            tx.execute_batch(MIGRATION_34)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![34],
+            )?;
+        }
+        if version < 35 {
+            tx.execute_batch(MIGRATION_35)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![35],
+            )?;
+        }
+        if version < 36 {
+            tx.execute_batch(MIGRATION_36)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![36],
+            )?;
+        }
+        if version < 37 {
+            tx.execute_batch(MIGRATION_37)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![37],
+            )?;
+        }
+        if version < 38 {
+            tx.execute_batch(MIGRATION_38)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![38],
+            )?;
+        }
+        if version < 39 {
+            tx.execute_batch(MIGRATION_39)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![39],
+            )?;
+        }
+        if version < 40 {
+            tx.execute_batch(MIGRATION_40)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO schema_migrations(version, applied_at) \
+                 VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                params![40],
             )?;
         }
         tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
@@ -3065,6 +3154,115 @@ impl Store {
         self.write_batch(|batch| batch.upsert_stock_restricted_detail(row))
     }
 
+    pub fn upsert_stock_controller(&self, row: &StockControllerRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_controller(row))
+    }
+
+    pub fn upsert_stock_top_shareholder(&self, row: &StockTopShareholderRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_top_shareholder(row))
+    }
+
+    pub fn upsert_stock_shareholder_change(&self, row: &StockShareholderChangeRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_shareholder_change(row))
+    }
+
+    pub fn upsert_stock_shareholder_change_plan(
+        &self,
+        row: &StockShareholderChangePlanRow,
+    ) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_shareholder_change_plan(row))
+    }
+
+    pub fn upsert_stock_institution(&self, row: &StockInstitutionRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_institution(row))
+    }
+
+    pub fn upsert_stock_institution_type(&self, row: &StockInstitutionTypeRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_institution_type(row))
+    }
+
+    pub fn upsert_stock_profit_forecast(&self, row: &StockProfitForecastRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_profit_forecast(row))
+    }
+
+    pub fn upsert_stock_profit_forecast_actual(
+        &self,
+        row: &StockProfitForecastActualRow,
+    ) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_profit_forecast_actual(row))
+    }
+
+    pub fn upsert_stock_finance_diagnosis(&self, row: &StockFinanceDiagnosisRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_finance_diagnosis(row))
+    }
+
+    pub fn upsert_stock_violation(&self, row: &StockViolationRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_violation(row))
+    }
+
+    pub fn upsert_stock_guarantee(&self, row: &StockGuaranteeRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_guarantee(row))
+    }
+
+    pub fn upsert_stock_northbound_holding(&self, row: &StockNorthboundHoldingRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_northbound_holding(row))
+    }
+
+    pub fn upsert_stock_allotment_date(&self, row: &StockAllotmentDateRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_allotment_date(row))
+    }
+
+    pub fn upsert_stock_allotment_detail(&self, row: &StockAllotmentDetailRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_allotment_detail(row))
+    }
+
+    pub fn upsert_stock_index_change(&self, row: &StockIndexChangeRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_index_change(row))
+    }
+
+    pub fn upsert_stock_f10_raw_row(&self, row: &StockF10RawRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_f10_raw_row(row))
+    }
+
+    pub fn upsert_stock_shareholder_ranking(&self, row: &StockShareholderRankingRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_shareholder_ranking(row))
+    }
+
+    pub fn upsert_stock_top_circulating_snapshot(
+        &self,
+        row: &StockTopCirculatingSnapshotRow,
+    ) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_top_circulating_snapshot(row))
+    }
+
+    pub fn upsert_stock_bond_holder(&self, row: &StockBondHolderRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_bond_holder(row))
+    }
+
+    pub fn upsert_stock_overall_rating(&self, row: &StockOverallRatingRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_overall_rating(row))
+    }
+
+    pub fn upsert_stock_research_report(&self, row: &StockResearchReportRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_research_report(row))
+    }
+
+    pub fn upsert_stock_supervision_measure(&self, row: &StockSupervisionMeasureRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_supervision_measure(row))
+    }
+
+    pub fn upsert_stock_finance_review(&self, row: &StockFinanceReviewRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_finance_review(row))
+    }
+
+    pub fn upsert_stock_news_cache(&self, row: &StockNewsCacheRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_news_cache(row))
+    }
+
+    pub fn upsert_stock_detail_body(&self, row: &StockDetailBodyRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_stock_detail_body(row))
+    }
+
     pub fn get_stock_profile(&self, code: &str) -> Result<Option<StockProfileRow>> {
         use rusqlite::OptionalExtension;
         let conn = self.read()?;
@@ -3530,6 +3728,1032 @@ impl Store {
         Ok(out)
     }
 
+    pub fn list_stock_controllers(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockControllerRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, report_date, controlling_shareholder, actual_controller, \
+             ultimate_controller, controlling_share_pct, controlling_total_pct, \
+             controlling_shares, control_chain, control_chain_detail, controller_summary, \
+             company_full_name, source, fetched_at, run_id FROM stock_controllers \
+             WHERE code = ?1 ORDER BY report_date DESC, source ASC LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockControllerRow {
+                code: row.get(0)?,
+                report_date: row.get(1)?,
+                controlling_shareholder: row.get(2)?,
+                actual_controller: row.get(3)?,
+                ultimate_controller: row.get(4)?,
+                controlling_share_pct: row.get(5)?,
+                controlling_total_pct: row.get(6)?,
+                controlling_shares: row.get(7)?,
+                control_chain: row.get(8)?,
+                control_chain_detail: row.get(9)?,
+                controller_summary: row.get(10)?,
+                company_full_name: row.get(11)?,
+                source: row.get(12)?,
+                fetched_at: row.get(13)?,
+                run_id: row.get(14)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_top_shareholders(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockTopShareholderRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, report_date, shareholder_name, rank, shares, holding_pct, \
+             share_nature, shareholder_type, source, fetched_at, run_id \
+             FROM stock_top_shareholders WHERE code = ?1 \
+             ORDER BY report_date DESC, rank ASC, shareholder_name ASC, source ASC \
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockTopShareholderRow {
+                code: row.get(0)?,
+                report_date: row.get(1)?,
+                shareholder_name: row.get(2)?,
+                rank: row.get(3)?,
+                shares: row.get(4)?,
+                holding_pct: row.get(5)?,
+                share_nature: row.get(6)?,
+                shareholder_type: row.get(7)?,
+                source: row.get(8)?,
+                fetched_at: row.get(9)?,
+                run_id: row.get(10)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_shareholder_changes(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockShareholderChangeRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, start_date, end_date, shareholder_name, avg_price, change_shares, \
+             shares_after, change_method, identity, source, fetched_at, run_id \
+             FROM stock_shareholder_changes WHERE code = ?1 \
+             ORDER BY start_date DESC, end_date DESC, shareholder_name ASC, source ASC \
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockShareholderChangeRow {
+                code: row.get(0)?,
+                start_date: row.get(1)?,
+                end_date: row.get(2)?,
+                shareholder_name: row.get(3)?,
+                avg_price: row.get(4)?,
+                change_shares: row.get(5)?,
+                shares_after: row.get(6)?,
+                change_method: row.get(7)?,
+                identity: row.get(8)?,
+                source: row.get(9)?,
+                fetched_at: row.get(10)?,
+                run_id: row.get(11)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_shareholder_change_plans(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockShareholderChangePlanRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, latest_announcement_date, shareholder_name, detail_record_id, \
+             direction, shareholder_identity, planned_max_shares, planned_max_pct, \
+             planned_max_amount, start_date, end_date, progress, source, fetched_at, run_id \
+             FROM stock_shareholder_change_plans WHERE code = ?1 \
+             ORDER BY latest_announcement_date DESC, shareholder_name ASC, source ASC \
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockShareholderChangePlanRow {
+                code: row.get(0)?,
+                latest_announcement_date: row.get(1)?,
+                shareholder_name: row.get(2)?,
+                detail_record_id: row.get(3)?,
+                direction: row.get(4)?,
+                shareholder_identity: row.get(5)?,
+                planned_max_shares: row.get(6)?,
+                planned_max_pct: row.get(7)?,
+                planned_max_amount: row.get(8)?,
+                start_date: row.get(9)?,
+                end_date: row.get(10)?,
+                progress: row.get(11)?,
+                source: row.get(12)?,
+                fetched_at: row.get(13)?,
+                run_id: row.get(14)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_institutions(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockInstitutionRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, report_date, institution_count, total_shares, change_shares, \
+             market_value, holding_pct, market_value_pct, avg_shares, source, fetched_at, \
+             run_id FROM stock_institutions WHERE code = ?1 \
+             ORDER BY report_date DESC, source ASC LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockInstitutionRow {
+                code: row.get(0)?,
+                report_date: row.get(1)?,
+                institution_count: row.get(2)?,
+                total_shares: row.get(3)?,
+                change_shares: row.get(4)?,
+                market_value: row.get(5)?,
+                holding_pct: row.get(6)?,
+                market_value_pct: row.get(7)?,
+                avg_shares: row.get(8)?,
+                source: row.get(9)?,
+                fetched_at: row.get(10)?,
+                run_id: row.get(11)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_institution_types(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockInstitutionTypeRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, report_date, institution_type, shares, holding_pct, change_value, \
+             change_text, source, fetched_at, run_id FROM stock_institution_types \
+             WHERE code = ?1 ORDER BY report_date DESC, institution_type ASC, source ASC \
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockInstitutionTypeRow {
+                code: row.get(0)?,
+                report_date: row.get(1)?,
+                institution_type: row.get(2)?,
+                shares: row.get(3)?,
+                holding_pct: row.get(4)?,
+                change_value: row.get(5)?,
+                change_text: row.get(6)?,
+                source: row.get(7)?,
+                fetched_at: row.get(8)?,
+                run_id: row.get(9)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_profit_forecasts(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockProfitForecastRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, base_year, alignment_flag, eps_year1, eps_year2, eps_year3, \
+             net_profit_year1, net_profit_year2, net_profit_year3, revenue_year1, revenue_year2, \
+             revenue_year3, institution_count, source, fetched_at, run_id \
+             FROM stock_profit_forecasts WHERE code = ?1 \
+             ORDER BY base_year DESC, source ASC LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockProfitForecastRow {
+                code: row.get(0)?,
+                base_year: row.get(1)?,
+                alignment_flag: row.get(2)?,
+                eps_year1: row.get(3)?,
+                eps_year2: row.get(4)?,
+                eps_year3: row.get(5)?,
+                net_profit_year1: row.get(6)?,
+                net_profit_year2: row.get(7)?,
+                net_profit_year3: row.get(8)?,
+                revenue_year1: row.get(9)?,
+                revenue_year2: row.get(10)?,
+                revenue_year3: row.get(11)?,
+                institution_count: row.get(12)?,
+                source: row.get(13)?,
+                fetched_at: row.get(14)?,
+                run_id: row.get(15)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_profit_forecast_actuals(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockProfitForecastActualRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, year, eps_actual, net_profit_actual, source, fetched_at, run_id \
+             FROM stock_profit_forecast_actuals WHERE code = ?1 \
+             ORDER BY year DESC, source ASC LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockProfitForecastActualRow {
+                code: row.get(0)?,
+                year: row.get(1)?,
+                eps_actual: row.get(2)?,
+                net_profit_actual: row.get(3)?,
+                source: row.get(4)?,
+                fetched_at: row.get(5)?,
+                run_id: row.get(6)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_finance_diagnoses(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockFinanceDiagnosisRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, section, report_date, stock_name, benchmark, rank, rank_change, \
+             grade_code, score, percentile, z_value, source, fetched_at, run_id \
+             FROM stock_finance_diagnoses WHERE code = ?1 \
+             ORDER BY report_date DESC, section ASC, source ASC LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockFinanceDiagnosisRow {
+                code: row.get(0)?,
+                section: row.get(1)?,
+                report_date: row.get(2)?,
+                stock_name: row.get(3)?,
+                benchmark: row.get(4)?,
+                rank: row.get(5)?,
+                rank_change: row.get(6)?,
+                grade_code: row.get(7)?,
+                score: row.get(8)?,
+                percentile: row.get(9)?,
+                z_value: row.get(10)?,
+                source: row.get(11)?,
+                fetched_at: row.get(12)?,
+                run_id: row.get(13)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_violations(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockViolationRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, row_key, detail_id, filing_date, progress, penalty_decision, \
+             penalty_published_date, case_type, extension, query_key, source, fetched_at, \
+             run_id, raw_json FROM stock_violations WHERE code = ?1 \
+             ORDER BY COALESCE(filing_date, '') DESC, row_key ASC, query_key ASC, source ASC \
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockViolationRow {
+                code: row.get(0)?,
+                row_key: row.get(1)?,
+                detail_id: row.get(2)?,
+                filing_date: row.get(3)?,
+                progress: row.get(4)?,
+                penalty_decision: row.get(5)?,
+                penalty_published_date: row.get(6)?,
+                case_type: row.get(7)?,
+                extension: row.get(8)?,
+                query_key: row.get(9)?,
+                source: row.get(10)?,
+                fetched_at: row.get(11)?,
+                run_id: row.get(12)?,
+                raw_json: row.get(13)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_guarantees(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockGuaranteeRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, row_key, report_date, guarantor, guaranteed_party, amount, currency, \
+             guarantee_type, completed_text, related_party_text, actual_date, term, query_key, \
+             source, fetched_at, run_id, raw_json FROM stock_guarantees WHERE code = ?1 \
+             ORDER BY COALESCE(report_date, '') DESC, row_key ASC, query_key ASC, source ASC \
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockGuaranteeRow {
+                code: row.get(0)?,
+                row_key: row.get(1)?,
+                report_date: row.get(2)?,
+                guarantor: row.get(3)?,
+                guaranteed_party: row.get(4)?,
+                amount: row.get(5)?,
+                currency: row.get(6)?,
+                guarantee_type: row.get(7)?,
+                completed_text: row.get(8)?,
+                related_party_text: row.get(9)?,
+                actual_date: row.get(10)?,
+                term: row.get(11)?,
+                query_key: row.get(12)?,
+                source: row.get(13)?,
+                fetched_at: row.get(14)?,
+                run_id: row.get(15)?,
+                raw_json: row.get(16)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_northbound_holdings(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockNorthboundHoldingRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, metric_date, holding_pct, holding_shares, change_shares, change_pct, \
+             close_price, query_key, source, fetched_at, run_id, raw_json \
+             FROM stock_northbound_holdings WHERE code = ?1 \
+             ORDER BY metric_date DESC, query_key ASC, source ASC LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockNorthboundHoldingRow {
+                code: row.get(0)?,
+                metric_date: row.get(1)?,
+                holding_pct: row.get(2)?,
+                holding_shares: row.get(3)?,
+                change_shares: row.get(4)?,
+                change_pct: row.get(5)?,
+                close_price: row.get(6)?,
+                query_key: row.get(7)?,
+                source: row.get(8)?,
+                fetched_at: row.get(9)?,
+                run_id: row.get(10)?,
+                raw_json: row.get(11)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_allotment_dates(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockAllotmentDateRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, allotment_date, query_key, source, fetched_at, run_id, raw_json \
+             FROM stock_allotment_dates WHERE code = ?1 \
+             ORDER BY allotment_date DESC, query_key ASC, source ASC LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockAllotmentDateRow {
+                code: row.get(0)?,
+                allotment_date: row.get(1)?,
+                query_key: row.get(2)?,
+                source: row.get(3)?,
+                fetched_at: row.get(4)?,
+                run_id: row.get(5)?,
+                raw_json: row.get(6)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_allotment_details(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockAllotmentDetailRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, allotment_date, row_key, institution_name, shareholder_id, \
+             detail_param, detail_flag, allotted_shares, subscribed_shares, allotted_amount, \
+             lockup_months, institution_type, unlock_date, query_key, source, fetched_at, \
+             run_id, raw_json FROM stock_allotment_details WHERE code = ?1 \
+             ORDER BY allotment_date DESC, row_key ASC, query_key ASC, source ASC \
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockAllotmentDetailRow {
+                code: row.get(0)?,
+                allotment_date: row.get(1)?,
+                row_key: row.get(2)?,
+                institution_name: row.get(3)?,
+                shareholder_id: row.get(4)?,
+                detail_param: row.get(5)?,
+                detail_flag: row.get(6)?,
+                allotted_shares: row.get(7)?,
+                subscribed_shares: row.get(8)?,
+                allotted_amount: row.get(9)?,
+                lockup_months: row.get(10)?,
+                institution_type: row.get(11)?,
+                unlock_date: row.get(12)?,
+                query_key: row.get(13)?,
+                source: row.get(14)?,
+                fetched_at: row.get(15)?,
+                run_id: row.get(16)?,
+                raw_json: row.get(17)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_index_changes(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockIndexChangeRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, row_key, announce_date, direction, index_name, announce_day_pct, \
+             adjust_date, adjust_day_pct, query_key, source, fetched_at, run_id, raw_json \
+             FROM stock_index_changes WHERE code = ?1 \
+             ORDER BY COALESCE(adjust_date, '') DESC, row_key ASC, query_key ASC, source ASC \
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockIndexChangeRow {
+                code: row.get(0)?,
+                row_key: row.get(1)?,
+                announce_date: row.get(2)?,
+                direction: row.get(3)?,
+                index_name: row.get(4)?,
+                announce_day_pct: row.get(5)?,
+                adjust_date: row.get(6)?,
+                adjust_day_pct: row.get(7)?,
+                query_key: row.get(8)?,
+                source: row.get(9)?,
+                fetched_at: row.get(10)?,
+                run_id: row.get(11)?,
+                raw_json: row.get(12)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_shareholder_rankings(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockShareholderRankingRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, peer_code, peer_name, market, shareholder_count, change_pct, \
+             row_order, query_key, source, fetched_at, run_id, raw_json \
+             FROM stock_shareholder_rankings WHERE code = ?1 \
+             ORDER BY row_order ASC, peer_code ASC, query_key ASC, source ASC \
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockShareholderRankingRow {
+                code: row.get(0)?,
+                peer_code: row.get(1)?,
+                peer_name: row.get(2)?,
+                market: row.get(3)?,
+                shareholder_count: row.get(4)?,
+                change_pct: row.get(5)?,
+                row_order: row.get(6)?,
+                query_key: row.get(7)?,
+                source: row.get(8)?,
+                fetched_at: row.get(9)?,
+                run_id: row.get(10)?,
+                raw_json: row.get(11)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_top_circulating_snapshots(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockTopCirculatingSnapshotRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, report_date, total_shares, circulating_shares, query_key, source, \
+             fetched_at, run_id, raw_json FROM stock_top_circulating_snapshots WHERE code = ?1 \
+             ORDER BY report_date DESC, query_key ASC, source ASC LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockTopCirculatingSnapshotRow {
+                code: row.get(0)?,
+                report_date: row.get(1)?,
+                total_shares: row.get(2)?,
+                circulating_shares: row.get(3)?,
+                query_key: row.get(4)?,
+                source: row.get(5)?,
+                fetched_at: row.get(6)?,
+                run_id: row.get(7)?,
+                raw_json: row.get(8)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_bond_holders(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockBondHolderRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, row_key, bond_code, bond_name, holding_count, holding_pct, query_key, \
+             source, fetched_at, run_id, raw_json FROM stock_bond_holders WHERE code = ?1 \
+             ORDER BY COALESCE(bond_code, '') ASC, row_key ASC, query_key ASC, source ASC \
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockBondHolderRow {
+                code: row.get(0)?,
+                row_key: row.get(1)?,
+                bond_code: row.get(2)?,
+                bond_name: row.get(3)?,
+                holding_count: row.get(4)?,
+                holding_pct: row.get(5)?,
+                query_key: row.get(6)?,
+                source: row.get(7)?,
+                fetched_at: row.get(8)?,
+                run_id: row.get(9)?,
+                raw_json: row.get(10)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_overall_ratings(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockOverallRatingRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, as_of_date, total_score, industry_rank, industry_total, market_rank, \
+             market_total, beat_market_pct, capital_score, fundamental_score, news_score, \
+             theme_score, industry_name, stock_name, query_key, source, fetched_at, run_id, \
+             raw_json FROM stock_overall_ratings WHERE code = ?1 \
+             ORDER BY as_of_date DESC, query_key ASC, source ASC LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockOverallRatingRow {
+                code: row.get(0)?,
+                as_of_date: row.get(1)?,
+                total_score: row.get(2)?,
+                industry_rank: row.get(3)?,
+                industry_total: row.get(4)?,
+                market_rank: row.get(5)?,
+                market_total: row.get(6)?,
+                beat_market_pct: row.get(7)?,
+                capital_score: row.get(8)?,
+                fundamental_score: row.get(9)?,
+                news_score: row.get(10)?,
+                theme_score: row.get(11)?,
+                industry_name: row.get(12)?,
+                stock_name: row.get(13)?,
+                query_key: row.get(14)?,
+                source: row.get(15)?,
+                fetched_at: row.get(16)?,
+                run_id: row.get(17)?,
+                raw_json: row.get(18)?,
+            });
+        }
+        Ok(out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_stock_f10_raw_rows(
+        &self,
+        code: &str,
+        entry: Option<&str>,
+        section: Option<&str>,
+        query_key: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockF10RawRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, entry, section, query_key, result_set, row_ordinal, row_key, \
+             columns_json, row_cells_json, row_json, source, fetched_at, run_id \
+             FROM stock_f10_raw_rows WHERE code = ?1 AND (?2 IS NULL OR entry = ?2) \
+             AND (?3 IS NULL OR section = ?3) AND (?4 IS NULL OR query_key = ?4) \
+             ORDER BY entry ASC, section ASC, query_key ASC, result_set ASC, row_ordinal ASC \
+             LIMIT ?5 OFFSET ?6",
+        )?;
+        let mut rows = statement.query(params![
+            code,
+            entry,
+            section,
+            query_key,
+            limit.clamp(1, 2000),
+            offset.max(0)
+        ])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockF10RawRow {
+                code: row.get(0)?,
+                entry: row.get(1)?,
+                section: row.get(2)?,
+                query_key: row.get(3)?,
+                result_set: row.get(4)?,
+                row_ordinal: row.get(5)?,
+                row_key: row.get(6)?,
+                columns_json: row.get(7)?,
+                row_cells_json: row.get(8)?,
+                row_json: row.get(9)?,
+                source: row.get(10)?,
+                fetched_at: row.get(11)?,
+                run_id: row.get(12)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_research_reports(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockResearchReportRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, row_key, detail_id, title, rating, analyst, report_date, \
+             server_flag, attachment, query_key, source, fetched_at, run_id, raw_json \
+             FROM stock_research_reports WHERE code = ?1 \
+             ORDER BY COALESCE(report_date, '') DESC, row_key ASC, query_key ASC, source ASC \
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockResearchReportRow {
+                code: row.get(0)?,
+                row_key: row.get(1)?,
+                detail_id: row.get(2)?,
+                title: row.get(3)?,
+                rating: row.get(4)?,
+                analyst: row.get(5)?,
+                report_date: row.get(6)?,
+                server_flag: row.get(7)?,
+                attachment: row.get(8)?,
+                query_key: row.get(9)?,
+                source: row.get(10)?,
+                fetched_at: row.get(11)?,
+                run_id: row.get(12)?,
+                raw_json: row.get(13)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_supervision_measures(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockSupervisionMeasureRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, row_key, publish_date, target, measure, content, link, \
+             query_key, source, fetched_at, run_id, raw_json \
+             FROM stock_supervision_measures WHERE code = ?1 \
+             ORDER BY COALESCE(publish_date, '') DESC, row_key ASC, query_key ASC, source ASC \
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockSupervisionMeasureRow {
+                code: row.get(0)?,
+                row_key: row.get(1)?,
+                publish_date: row.get(2)?,
+                target: row.get(3)?,
+                measure: row.get(4)?,
+                content: row.get(5)?,
+                link: row.get(6)?,
+                query_key: row.get(7)?,
+                source: row.get(8)?,
+                fetched_at: row.get(9)?,
+                run_id: row.get(10)?,
+                raw_json: row.get(11)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn list_stock_finance_reviews(
+        &self,
+        code: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockFinanceReviewRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, row_key, detail_id, title, institution, review_date, \
+             query_key, source, fetched_at, run_id, raw_json \
+             FROM stock_finance_reviews WHERE code = ?1 \
+             ORDER BY COALESCE(review_date, '') DESC, row_key ASC, query_key ASC, source ASC \
+             LIMIT ?2 OFFSET ?3",
+        )?;
+        let mut rows = statement.query(params![code, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockFinanceReviewRow {
+                code: row.get(0)?,
+                row_key: row.get(1)?,
+                detail_id: row.get(2)?,
+                title: row.get(3)?,
+                institution: row.get(4)?,
+                review_date: row.get(5)?,
+                query_key: row.get(6)?,
+                source: row.get(7)?,
+                fetched_at: row.get(8)?,
+                run_id: row.get(9)?,
+                raw_json: row.get(10)?,
+            });
+        }
+        Ok(out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_stock_news_cache(
+        &self,
+        code: &str,
+        kind: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockNewsCacheRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, kind, row_key, rec_id, title, issue_date, redistime, tableid, \
+             typecode, typename, url, source_name, relatecolumn, roadshow_type, start_date, \
+             start_time, end_time, summary, query_key, source, fetched_at, run_id, raw_json \
+             FROM stock_news_cache WHERE code = ?1 AND (?2 IS NULL OR kind = ?2) \
+             AND (?3 IS NULL OR substr(COALESCE(issue_date, start_date, ''), 1, 10) >= ?3) \
+             AND (?4 IS NULL OR substr(COALESCE(issue_date, start_date, ''), 1, 10) <= ?4) \
+             ORDER BY COALESCE(issue_date, start_date, '') DESC, row_key ASC, query_key ASC, \
+             source ASC LIMIT ?5 OFFSET ?6",
+        )?;
+        let mut rows = statement.query(params![
+            code,
+            kind,
+            from,
+            to,
+            limit.clamp(1, 2000),
+            offset.max(0)
+        ])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockNewsCacheRow {
+                code: row.get(0)?,
+                kind: row.get(1)?,
+                row_key: row.get(2)?,
+                rec_id: row.get(3)?,
+                title: row.get(4)?,
+                issue_date: row.get(5)?,
+                redistime: row.get(6)?,
+                tableid: row.get(7)?,
+                typecode: row.get(8)?,
+                typename: row.get(9)?,
+                url: row.get(10)?,
+                source_name: row.get(11)?,
+                relatecolumn: row.get(12)?,
+                roadshow_type: row.get(13)?,
+                start_date: row.get(14)?,
+                start_time: row.get(15)?,
+                end_time: row.get(16)?,
+                summary: row.get(17)?,
+                query_key: row.get(18)?,
+                source: row.get(19)?,
+                fetched_at: row.get(20)?,
+                run_id: row.get(21)?,
+                raw_json: row.get(22)?,
+            });
+        }
+        Ok(out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_stock_detail_bodies(
+        &self,
+        detail_type: Option<&str>,
+        record_id: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockDetailBodyRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT detail_type, record_id, title, content, content_hash, query_key, \
+             source, fetched_at, run_id, raw_json FROM stock_detail_bodies \
+             WHERE (?1 IS NULL OR detail_type = ?1) AND (?2 IS NULL OR record_id = ?2) \
+             ORDER BY fetched_at DESC, detail_type ASC, record_id ASC, query_key ASC, source ASC \
+             LIMIT ?3 OFFSET ?4",
+        )?;
+        let mut rows = statement.query(params![
+            detail_type,
+            record_id,
+            limit.clamp(1, 2000),
+            offset.max(0)
+        ])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockDetailBodyRow {
+                detail_type: row.get(0)?,
+                record_id: row.get(1)?,
+                title: row.get(2)?,
+                content: row.get(3)?,
+                content_hash: row.get(4)?,
+                query_key: row.get(5)?,
+                source: row.get(6)?,
+                fetched_at: row.get(7)?,
+                run_id: row.get(8)?,
+                raw_json: row.get(9)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Most recently fetched body for one detail type and record id.
+    pub fn get_stock_detail_body(
+        &self,
+        detail_type: &str,
+        record_id: &str,
+    ) -> Result<Option<StockDetailBodyRow>> {
+        use rusqlite::OptionalExtension;
+        let conn = self.read()?;
+        conn.query_row(
+            "SELECT detail_type, record_id, title, content, content_hash, query_key, \
+             source, fetched_at, run_id, raw_json FROM stock_detail_bodies \
+             WHERE detail_type = ?1 AND record_id = ?2 \
+             ORDER BY fetched_at DESC, query_key ASC, source ASC LIMIT 1",
+            params![detail_type, record_id],
+            |row| {
+                Ok(StockDetailBodyRow {
+                    detail_type: row.get(0)?,
+                    record_id: row.get(1)?,
+                    title: row.get(2)?,
+                    content: row.get(3)?,
+                    content_hash: row.get(4)?,
+                    query_key: row.get(5)?,
+                    source: row.get(6)?,
+                    fetched_at: row.get(7)?,
+                    run_id: row.get(8)?,
+                    raw_json: row.get(9)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    /// Preserved raw rows for the digest entry (`zxts` / `zxtstzzhd`), served
+    /// as the read-only digest view without guessing column meanings.
+    pub fn list_stock_digest_rows(
+        &self,
+        code: &str,
+        section: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<StockF10RawRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, entry, section, query_key, result_set, row_ordinal, row_key, \
+             columns_json, row_cells_json, row_json, source, fetched_at, run_id \
+             FROM stock_f10_raw_rows WHERE code = ?1 \
+             AND entry IN ('CWServ.tdxf10_gg_zxts', 'CWServ.tdxf10_gg_zxtstzzhd') \
+             AND (?2 IS NULL OR section = ?2) \
+             ORDER BY section ASC, query_key ASC, result_set ASC, row_ordinal ASC \
+             LIMIT ?3 OFFSET ?4",
+        )?;
+        let mut rows =
+            statement.query(params![code, section, limit.clamp(1, 2000), offset.max(0)])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(StockF10RawRow {
+                code: row.get(0)?,
+                entry: row.get(1)?,
+                section: row.get(2)?,
+                query_key: row.get(3)?,
+                result_set: row.get(4)?,
+                row_ordinal: row.get(5)?,
+                row_key: row.get(6)?,
+                columns_json: row.get(7)?,
+                row_cells_json: row.get(8)?,
+                row_json: row.get(9)?,
+                source: row.get(10)?,
+                fetched_at: row.get(11)?,
+                run_id: row.get(12)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn count_stock_f10_raw_rows(&self, code: &str) -> Result<i64> {
+        let conn = self.read()?;
+        Ok(conn.query_row(
+            "SELECT COUNT(*) FROM stock_f10_raw_rows WHERE code = ?1",
+            params![code],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Distinct raw-row scopes for one security, used by the data status
+    /// endpoint to show which untyped sections still have preserved rows.
+    pub fn list_stock_f10_raw_sections(&self, code: &str) -> Result<Vec<(String, String, i64)>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT entry, section, COUNT(*) FROM stock_f10_raw_rows WHERE code = ?1 \
+             GROUP BY entry, section ORDER BY entry ASC, section ASC",
+        )?;
+        let mut rows = statement.query(params![code])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push((row.get(0)?, row.get(1)?, row.get(2)?));
+        }
+        Ok(out)
+    }
+
     /// Per-dataset row count and date span for one security.
     ///
     /// Every table is keyed by `code` first, so each lookup is an index range
@@ -3990,6 +5214,83 @@ impl Store {
             limit.clamp(1, 1_000),
             offset.max(0)
         ])?;
+        let mut articles = Vec::new();
+        while let Some(row) = rows.next()? {
+            articles.push(news_article_from_row(row)?);
+        }
+        Ok(articles)
+    }
+
+    /// News articles explicitly linked to one security (either the primary
+    /// `code` column or the `stocks_json` mentions). Read-only helper for the
+    /// decision console's local stock context; it never fetches upstream.
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_news_page_range_for_code(
+        &self,
+        code: &str,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<NewsArticle>> {
+        let trimmed = code.trim().to_ascii_lowercase();
+        let mut variants: Vec<String> = Vec::new();
+        if !trimmed.is_empty() {
+            variants.push(trimmed.clone());
+            if trimmed.len() == 8
+                && matches!(&trimmed[..2], "sh" | "sz" | "bj")
+                && trimmed[2..].bytes().all(|byte| byte.is_ascii_digit())
+            {
+                variants.push(trimmed[2..].to_owned());
+            }
+            if trimmed.len() == 6 && trimmed.bytes().all(|byte| byte.is_ascii_digit()) {
+                for prefix in ["sh", "sz", "bj"] {
+                    variants.push(format!("{prefix}{trimmed}"));
+                }
+            }
+        }
+        variants.sort();
+        variants.dedup();
+        if variants.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.read()?;
+        let mut clauses: Vec<String> = Vec::new();
+        let mut params_vec: Vec<SqlValue> = Vec::new();
+        for variant in &variants {
+            params_vec.push(SqlValue::Text(variant.clone()));
+            clauses.push(format!("code = ?{}", params_vec.len()));
+        }
+        for variant in &variants {
+            params_vec.push(SqlValue::Text(format!("%\"code\":\"{variant}\"%")));
+            clauses.push(format!("stocks_json LIKE ?{}", params_vec.len()));
+        }
+        let from_idx = params_vec.len() + 1;
+        params_vec.push(match from {
+            Some(value) => SqlValue::Text(value.to_owned()),
+            None => SqlValue::Null,
+        });
+        let to_idx = params_vec.len() + 1;
+        params_vec.push(match to {
+            Some(value) => SqlValue::Text(value.to_owned()),
+            None => SqlValue::Null,
+        });
+        let limit_idx = params_vec.len() + 1;
+        params_vec.push(SqlValue::Integer(limit.clamp(1, 1_000)));
+        let offset_idx = params_vec.len() + 1;
+        params_vec.push(SqlValue::Integer(offset.max(0)));
+        let day = "CASE WHEN date(substr(published_at, 1, 10)) IS NOT NULL \
+                   THEN substr(published_at, 1, 10) ELSE substr(first_seen_at, 1, 10) END";
+        let sql = format!(
+            "SELECT {NEWS_COLUMNS} FROM news_articles WHERE ({}) \
+             AND (?{from_idx} IS NULL OR {day} >= ?{from_idx}) \
+             AND (?{to_idx} IS NULL OR {day} <= ?{to_idx}) \
+             ORDER BY COALESCE(published_at, first_seen_at) DESC, id DESC \
+             LIMIT ?{limit_idx} OFFSET ?{offset_idx}",
+            clauses.join(" OR ")
+        );
+        let mut statement = conn.prepare(&sql)?;
+        let mut rows = statement.query(rusqlite::params_from_iter(params_vec))?;
         let mut articles = Vec::new();
         while let Some(row) = rows.next()? {
             articles.push(news_article_from_row(row)?);
@@ -5385,4 +6686,1348 @@ fn validate_news_article(article: &NewsArticleInput) -> Result<()> {
         }
     }
     Ok(())
+}
+
+const CNINFO_DOCUMENT_CACHE_MAX_ENTRIES: usize = 200;
+const CNINFO_DOCUMENT_CACHE_MAX_BYTES: usize = 256 * 1024 * 1024;
+const CNINFO_DOCUMENT_MAX_BYTES: usize = 10 * 1024 * 1024;
+
+impl Store {
+    pub fn upsert_cninfo_company(&self, row: &CninfoCompanyRow) -> Result<()> {
+        validate_cninfo_company(row)?;
+        let conn = self.conn()?;
+        conn.execute(
+            &format!(
+                "INSERT INTO cninfo_companies(code, name, pinyin, category, org_id, exchange, \
+                 delisted, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, {NOW}) \
+                 ON CONFLICT(code) DO UPDATE SET name = excluded.name, \
+                 pinyin = excluded.pinyin, category = excluded.category, \
+                 org_id = excluded.org_id, exchange = excluded.exchange, \
+                 delisted = excluded.delisted, updated_at = excluded.updated_at"
+            ),
+            params![
+                row.code.trim(),
+                row.name.trim(),
+                row.pinyin.trim(),
+                row.category.trim(),
+                row.org_id.trim(),
+                row.exchange.trim(),
+                i64::from(row.delisted),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn upsert_cninfo_companies(&self, rows: &[CninfoCompanyRow]) -> Result<usize> {
+        for row in rows {
+            validate_cninfo_company(row)?;
+        }
+        let mut conn = self.conn()?;
+        let tx = conn.transaction()?;
+        {
+            let mut statement = tx.prepare(&format!(
+                "INSERT INTO cninfo_companies(code, name, pinyin, category, org_id, exchange, \
+                 delisted, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, {NOW}) \
+                 ON CONFLICT(code) DO UPDATE SET name = excluded.name, \
+                 pinyin = excluded.pinyin, category = excluded.category, \
+                 org_id = excluded.org_id, exchange = excluded.exchange, \
+                 delisted = excluded.delisted, updated_at = excluded.updated_at"
+            ))?;
+            for row in rows {
+                statement.execute(params![
+                    row.code.trim(),
+                    row.name.trim(),
+                    row.pinyin.trim(),
+                    row.category.trim(),
+                    row.org_id.trim(),
+                    row.exchange.trim(),
+                    i64::from(row.delisted),
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(rows.len())
+    }
+
+    pub fn get_cninfo_company(&self, code: &str) -> Result<Option<CninfoCompanyRow>> {
+        let conn = self.read()?;
+        let row = conn
+            .query_row(
+                "SELECT code, name, pinyin, category, org_id, exchange, delisted, updated_at \
+                 FROM cninfo_companies WHERE code = ?1",
+                params![code.trim()],
+                cninfo_company_from_row,
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn list_cninfo_companies(
+        &self,
+        query: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<CninfoCompanyRow>> {
+        let limit = i64::try_from(limit.clamp(1, 200))
+            .map_err(|_| StoreError::Invalid("CNINFO company limit is invalid".to_owned()))?;
+        let needle = query.map(str::trim).unwrap_or_default();
+        let pattern = format!("%{}%", escape_like(needle));
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, name, pinyin, category, org_id, exchange, delisted, updated_at \
+             FROM cninfo_companies \
+             WHERE ?1 = '' OR code LIKE ?2 ESCAPE '\\' OR name LIKE ?2 ESCAPE '\\' \
+                OR pinyin LIKE ?2 ESCAPE '\\' \
+             ORDER BY code ASC LIMIT ?3",
+        )?;
+        let rows = statement.query_map(params![needle, pattern, limit], cninfo_company_from_row)?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row?);
+        }
+        Ok(items)
+    }
+
+    /// Upsert one CNINFO announcement and report whether its content changed.
+    /// Repeated observations update `last_seen_at`/`run_id` without counting as
+    /// an update.
+    pub fn upsert_cninfo_announcement(&self, row: &CninfoAnnouncementRow) -> Result<bool> {
+        validate_cninfo_announcement(row)?;
+        let mut conn = self.conn()?;
+        let tx = conn.transaction()?;
+        let existing = tx
+            .query_row(
+                "SELECT code, sec_name, title, published_at, announcement_type, pdf_url \
+                 FROM cninfo_announcements WHERE announcement_id = ?1",
+                params![row.announcement_id.trim()],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, Option<String>>(5)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let changed = match existing.as_ref() {
+            Some((code, sec_name, title, published_at, announcement_type, pdf_url)) => {
+                !(code == row.code.trim()
+                    && sec_name == row.sec_name.trim()
+                    && title == row.title.trim()
+                    && published_at == row.published_at.trim()
+                    && announcement_type.as_deref() == row.announcement_type.as_deref()
+                    && pdf_url.as_deref() == row.pdf_url.as_deref())
+            }
+            None => true,
+        };
+        if !changed {
+            tx.execute(
+                &format!(
+                    "UPDATE cninfo_announcements SET last_seen_at = {NOW}, run_id = ?2 \
+                     WHERE announcement_id = ?1"
+                ),
+                params![row.announcement_id.trim(), row.run_id],
+            )?;
+            tx.commit()?;
+            return Ok(false);
+        }
+        tx.execute(
+            &format!(
+                "INSERT INTO cninfo_announcements(announcement_id, code, sec_name, org_id, \
+                 title, published_at, timestamp_ms, category, column_id, page_column, \
+                 announcement_type, pdf_url, detail_url, adjunct_size, adjunct_type, \
+                 content_hash, first_seen_at, last_seen_at, run_id) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
+                 ?16, {NOW}, {NOW}, ?17) \
+                 ON CONFLICT(announcement_id) DO UPDATE SET code = excluded.code, \
+                 sec_name = excluded.sec_name, org_id = excluded.org_id, title = excluded.title, \
+                 published_at = excluded.published_at, timestamp_ms = excluded.timestamp_ms, \
+                 category = excluded.category, column_id = excluded.column_id, \
+                 page_column = excluded.page_column, announcement_type = excluded.announcement_type, \
+                 pdf_url = excluded.pdf_url, detail_url = excluded.detail_url, \
+                 adjunct_size = excluded.adjunct_size, adjunct_type = excluded.adjunct_type, \
+                 content_hash = excluded.content_hash, last_seen_at = excluded.last_seen_at, \
+                 run_id = excluded.run_id"
+            ),
+            params![
+                row.announcement_id.trim(),
+                row.code.trim(),
+                row.sec_name.trim(),
+                row.org_id.trim(),
+                row.title.trim(),
+                row.published_at.trim(),
+                row.timestamp_ms,
+                row.category.as_deref().map(str::trim).filter(|value| !value.is_empty()),
+                row.column_id.as_deref().map(str::trim).filter(|value| !value.is_empty()),
+                row.page_column.as_deref().map(str::trim).filter(|value| !value.is_empty()),
+                row.announcement_type
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty()),
+                row.pdf_url.as_deref().map(str::trim).filter(|value| !value.is_empty()),
+                row.detail_url.trim(),
+                row.adjunct_size,
+                row.adjunct_type
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty()),
+                row.content_hash
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty()),
+                row.run_id,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn upsert_cninfo_announcements(
+        &self,
+        rows: &[CninfoAnnouncementRow],
+    ) -> Result<CninfoUpsertStats> {
+        for row in rows {
+            validate_cninfo_announcement(row)?;
+        }
+        let mut stats = CninfoUpsertStats::default();
+        for row in rows {
+            let existed = self
+                .get_cninfo_announcement(&row.announcement_id)?
+                .is_some();
+            let changed = self.upsert_cninfo_announcement(row)?;
+            match (existed, changed) {
+                (false, _) => stats.inserted += 1,
+                (true, true) => stats.updated += 1,
+                (true, false) => stats.unchanged += 1,
+            }
+        }
+        Ok(stats)
+    }
+
+    pub fn get_cninfo_announcement(
+        &self,
+        announcement_id: &str,
+    ) -> Result<Option<CninfoAnnouncementRow>> {
+        let conn = self.read()?;
+        let row = conn
+            .query_row(
+                "SELECT announcement_id, code, sec_name, org_id, title, published_at, \
+                 timestamp_ms, category, column_id, page_column, announcement_type, pdf_url, \
+                 detail_url, adjunct_size, adjunct_type, content_hash, first_seen_at, \
+                 last_seen_at, run_id FROM cninfo_announcements WHERE announcement_id = ?1",
+                params![announcement_id.trim()],
+                cninfo_announcement_from_row,
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn list_cninfo_announcements(
+        &self,
+        filter: &CninfoAnnouncementFilter,
+    ) -> Result<Vec<CninfoAnnouncementRow>> {
+        let limit = i64::try_from(filter.limit.clamp(1, 10_000))
+            .map_err(|_| StoreError::Invalid("CNINFO announcement limit is invalid".to_owned()))?;
+        let offset = i64::try_from(filter.offset).unwrap_or(i64::MAX);
+        let code = filter.code.as_deref().map(str::trim).unwrap_or_default();
+        let keyword = filter.keyword.as_deref().map(str::trim).unwrap_or_default();
+        let pattern = format!("%{}%", escape_like(keyword));
+        let category = filter
+            .category
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default();
+        let announcement_type = filter
+            .announcement_type
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default();
+        let from = filter.from.as_deref().map(str::trim).unwrap_or_default();
+        let to = filter.to.as_deref().map(str::trim).unwrap_or_default();
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT announcement_id, code, sec_name, org_id, title, published_at, \
+             timestamp_ms, category, column_id, page_column, announcement_type, pdf_url, \
+             detail_url, adjunct_size, adjunct_type, content_hash, first_seen_at, \
+             last_seen_at, run_id FROM cninfo_announcements \
+             WHERE (?1 = '' OR code = ?1) \
+               AND (?2 = '' OR title LIKE ?3 ESCAPE '\\' OR sec_name LIKE ?3 ESCAPE '\\') \
+               AND (?4 = '' OR category = ?4 OR announcement_type LIKE ?5 ESCAPE '\\') \
+               AND (?6 = '' OR announcement_type LIKE ?7 ESCAPE '\\') \
+               AND (?8 = '' OR substr(published_at, 1, 10) >= ?8) \
+               AND (?9 = '' OR substr(published_at, 1, 10) <= ?9) \
+             ORDER BY published_at DESC, announcement_id DESC LIMIT ?10 OFFSET ?11",
+        )?;
+        let category_pattern = format!("%{}%", escape_like(category));
+        let type_pattern = format!("%{}%", escape_like(announcement_type));
+        let rows = statement.query_map(
+            params![
+                code,
+                keyword,
+                pattern,
+                category,
+                category_pattern,
+                announcement_type,
+                type_pattern,
+                from,
+                to,
+                limit,
+                offset,
+            ],
+            cninfo_announcement_from_row,
+        )?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row?);
+        }
+        Ok(items)
+    }
+
+    pub fn count_cninfo_announcements(&self, filter: &CninfoAnnouncementFilter) -> Result<i64> {
+        let code = filter.code.as_deref().map(str::trim).unwrap_or_default();
+        let keyword = filter.keyword.as_deref().map(str::trim).unwrap_or_default();
+        let pattern = format!("%{}%", escape_like(keyword));
+        let category = filter
+            .category
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default();
+        let category_pattern = format!("%{}%", escape_like(category));
+        let announcement_type = filter
+            .announcement_type
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default();
+        let type_pattern = format!("%{}%", escape_like(announcement_type));
+        let from = filter.from.as_deref().map(str::trim).unwrap_or_default();
+        let to = filter.to.as_deref().map(str::trim).unwrap_or_default();
+        let conn = self.read()?;
+        let count = conn.query_row(
+            "SELECT COUNT(*) FROM cninfo_announcements \
+             WHERE (?1 = '' OR code = ?1) \
+               AND (?2 = '' OR title LIKE ?3 ESCAPE '\\' OR sec_name LIKE ?3 ESCAPE '\\') \
+               AND (?4 = '' OR category = ?4 OR announcement_type LIKE ?5 ESCAPE '\\') \
+               AND (?6 = '' OR announcement_type LIKE ?7 ESCAPE '\\') \
+               AND (?8 = '' OR substr(published_at, 1, 10) >= ?8) \
+               AND (?9 = '' OR substr(published_at, 1, 10) <= ?9)",
+            params![
+                code,
+                keyword,
+                pattern,
+                category,
+                category_pattern,
+                announcement_type,
+                type_pattern,
+                from,
+                to,
+            ],
+            |row| row.get(0),
+        )?;
+        Ok(count)
+    }
+
+    pub fn get_cninfo_document_cache(
+        &self,
+        announcement_id: &str,
+    ) -> Result<Option<CninfoDocumentCacheEntry>> {
+        let conn = self.read()?;
+        let entry = conn
+            .query_row(
+                "SELECT announcement_id, url, content_type, byte_size, data, fetched_at \
+                 FROM cninfo_document_cache WHERE announcement_id = ?1",
+                params![announcement_id.trim()],
+                |row| {
+                    Ok(CninfoDocumentCacheEntry {
+                        announcement_id: row.get(0)?,
+                        url: row.get(1)?,
+                        content_type: row.get(2)?,
+                        byte_size: row.get(3)?,
+                        data: row.get(4)?,
+                        fetched_at: row.get(5)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(entry)
+    }
+
+    pub fn put_cninfo_document_cache(&self, entry: &CninfoDocumentCacheEntry) -> Result<()> {
+        if entry.announcement_id.trim().is_empty()
+            || entry.url.trim().is_empty()
+            || entry.content_type.trim().is_empty()
+            || entry.data.is_empty()
+        {
+            return Err(StoreError::Invalid(
+                "CNINFO document cache entry requires id, url, content type and data".to_owned(),
+            ));
+        }
+        let size = i64::try_from(entry.data.len())
+            .map_err(|_| StoreError::Invalid("CNINFO document size exceeds i64".to_owned()))?;
+        if entry.data.len() > CNINFO_DOCUMENT_MAX_BYTES {
+            return Err(StoreError::Invalid(
+                "CNINFO document exceeds 10 MiB cache limit".to_owned(),
+            ));
+        }
+        let max_entries = CNINFO_DOCUMENT_CACHE_MAX_ENTRIES as i64;
+        let max_bytes = CNINFO_DOCUMENT_CACHE_MAX_BYTES as i64;
+        let mut conn = self.conn()?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            &format!(
+                "INSERT INTO cninfo_document_cache(announcement_id, url, content_type, \
+                 byte_size, data, fetched_at) VALUES (?1, ?2, ?3, ?4, ?5, {NOW}) \
+                 ON CONFLICT(announcement_id) DO UPDATE SET url = excluded.url, \
+                 content_type = excluded.content_type, byte_size = excluded.byte_size, \
+                 data = excluded.data, fetched_at = excluded.fetched_at"
+            ),
+            params![
+                entry.announcement_id.trim(),
+                entry.url.trim(),
+                entry.content_type.trim(),
+                size,
+                entry.data,
+            ],
+        )?;
+        let existing: Vec<(String, i64)> = {
+            let mut statement = tx.prepare(
+                "SELECT announcement_id, byte_size FROM cninfo_document_cache \
+                 WHERE announcement_id <> ?1 ORDER BY fetched_at ASC, announcement_id ASC",
+            )?;
+            let rows = statement.query_map(params![entry.announcement_id.trim()], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut count = i64::try_from(existing.len())
+            .unwrap_or(i64::MAX)
+            .saturating_add(1);
+        let mut total = existing
+            .iter()
+            .fold(size, |acc, (_, old_size)| acc.saturating_add(*old_size));
+        for (old_id, old_size) in existing {
+            if count <= max_entries && total <= max_bytes {
+                break;
+            }
+            tx.execute(
+                "DELETE FROM cninfo_document_cache WHERE announcement_id = ?1",
+                params![old_id],
+            )?;
+            count = count.saturating_sub(1);
+            total = total.saturating_sub(old_size);
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn cninfo_company_count(&self) -> Result<i64> {
+        let conn = self.read()?;
+        Ok(
+            conn.query_row("SELECT COUNT(*) FROM cninfo_companies", [], |row| {
+                row.get(0)
+            })?,
+        )
+    }
+
+    pub fn cninfo_cache_stats(&self) -> Result<(i64, i64)> {
+        let conn = self.read()?;
+        let (entries, bytes) = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(byte_size), 0) FROM cninfo_document_cache",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok((entries, bytes))
+    }
+
+    pub fn upsert_cninfo_irm_question(&self, row: &CninfoIrmQuestionRow) -> Result<bool> {
+        validate_cninfo_irm_question(row)?;
+        let mut conn = self.conn()?;
+        let tx = conn.transaction()?;
+        let existing = tx
+            .query_row(
+                "SELECT sec_name, question, answer, asked_at, answered_at, asked_ms, \
+                 answered_ms, source_url FROM cninfo_irm_questions WHERE question_id = ?1",
+                params![row.question_id.trim()],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, i64>(5)?,
+                        row.get::<_, i64>(6)?,
+                        row.get::<_, String>(7)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let changed = match existing.as_ref() {
+            Some((
+                sec_name,
+                question,
+                answer,
+                asked_at,
+                answered_at,
+                asked_ms,
+                answered_ms,
+                source_url,
+            )) => {
+                !(sec_name == row.sec_name.trim()
+                    && question == row.question.trim()
+                    && answer == row.answer.trim()
+                    && asked_at == row.asked_at.trim()
+                    && answered_at == row.answered_at.trim()
+                    && *asked_ms == row.asked_ms
+                    && *answered_ms == row.answered_ms
+                    && source_url == row.source_url.trim())
+            }
+            None => true,
+        };
+        if !changed {
+            tx.execute(
+                &format!(
+                    "UPDATE cninfo_irm_questions SET last_seen_at = {NOW}, run_id = ?2 \
+                     WHERE question_id = ?1"
+                ),
+                params![row.question_id.trim(), row.run_id],
+            )?;
+            tx.commit()?;
+            return Ok(false);
+        }
+        tx.execute(
+            &format!(
+                "INSERT INTO cninfo_irm_questions(question_id, code, sec_name, question, \
+                 answer, answered, asked_at, answered_at, asked_ms, answered_ms, source_url, \
+                 first_seen_at, last_seen_at, run_id) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, {NOW}, {NOW}, ?12) \
+                 ON CONFLICT(question_id) DO UPDATE SET code = excluded.code, \
+                 sec_name = excluded.sec_name, question = excluded.question, \
+                 answer = excluded.answer, answered = excluded.answered, \
+                 asked_at = excluded.asked_at, answered_at = excluded.answered_at, \
+                 asked_ms = excluded.asked_ms, answered_ms = excluded.answered_ms, \
+                 source_url = excluded.source_url, last_seen_at = excluded.last_seen_at, \
+                 run_id = excluded.run_id"
+            ),
+            params![
+                row.question_id.trim(),
+                row.code.trim(),
+                row.sec_name.trim(),
+                row.question.trim(),
+                row.answer.trim(),
+                i64::from(row.answered),
+                row.asked_at.trim(),
+                row.answered_at.trim(),
+                row.asked_ms,
+                row.answered_ms,
+                row.source_url.trim(),
+                row.run_id,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn upsert_cninfo_irm_questions(
+        &self,
+        rows: &[CninfoIrmQuestionRow],
+    ) -> Result<CninfoUpsertStats> {
+        for row in rows {
+            validate_cninfo_irm_question(row)?;
+        }
+        let mut stats = CninfoUpsertStats::default();
+        for row in rows {
+            let existed = self.get_cninfo_irm_question(&row.question_id)?.is_some();
+            let changed = self.upsert_cninfo_irm_question(row)?;
+            match (existed, changed) {
+                (false, _) => stats.inserted += 1,
+                (true, true) => stats.updated += 1,
+                (true, false) => stats.unchanged += 1,
+            }
+        }
+        Ok(stats)
+    }
+
+    pub fn get_cninfo_irm_question(
+        &self,
+        question_id: &str,
+    ) -> Result<Option<CninfoIrmQuestionRow>> {
+        let conn = self.read()?;
+        let row = conn
+            .query_row(
+                "SELECT question_id, code, sec_name, question, answer, answered, asked_at, \
+                 answered_at, asked_ms, answered_ms, source_url, first_seen_at, last_seen_at, \
+                 run_id FROM cninfo_irm_questions WHERE question_id = ?1",
+                params![question_id.trim()],
+                cninfo_irm_question_from_row,
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn list_cninfo_irm_questions(
+        &self,
+        filter: &CninfoIrmQuestionFilter,
+    ) -> Result<Vec<CninfoIrmQuestionRow>> {
+        let limit = i64::try_from(filter.limit.clamp(1, 10_000))
+            .map_err(|_| StoreError::Invalid("CNINFO IRM limit is invalid".to_owned()))?;
+        let offset = i64::try_from(filter.offset).unwrap_or(i64::MAX);
+        let code = filter.code.as_deref().map(str::trim).unwrap_or_default();
+        let keyword = filter.keyword.as_deref().map(str::trim).unwrap_or_default();
+        let pattern = format!("%{}%", escape_like(keyword));
+        let answered = match filter.answered {
+            Some(true) => 1_i64,
+            Some(false) => 0_i64,
+            None => -1_i64,
+        };
+        let from = filter.from.as_deref().map(str::trim).unwrap_or_default();
+        let to = filter.to.as_deref().map(str::trim).unwrap_or_default();
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT question_id, code, sec_name, question, answer, answered, asked_at, \
+             answered_at, asked_ms, answered_ms, source_url, first_seen_at, last_seen_at, \
+             run_id FROM cninfo_irm_questions \
+             WHERE (?1 = '' OR code = ?1) \
+               AND (?2 = '' OR question LIKE ?3 ESCAPE '\\' OR answer LIKE ?3 ESCAPE '\\' \
+                    OR sec_name LIKE ?3 ESCAPE '\\') \
+               AND (?4 = -1 OR answered = ?4) \
+               AND (?5 = '' OR substr(asked_at, 1, 10) >= ?5) \
+               AND (?6 = '' OR substr(asked_at, 1, 10) <= ?6) \
+             ORDER BY asked_at DESC, question_id DESC LIMIT ?7 OFFSET ?8",
+        )?;
+        let rows = statement.query_map(
+            params![code, keyword, pattern, answered, from, to, limit, offset],
+            cninfo_irm_question_from_row,
+        )?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row?);
+        }
+        Ok(items)
+    }
+
+    pub fn count_cninfo_irm_questions(&self, filter: &CninfoIrmQuestionFilter) -> Result<i64> {
+        let code = filter.code.as_deref().map(str::trim).unwrap_or_default();
+        let keyword = filter.keyword.as_deref().map(str::trim).unwrap_or_default();
+        let pattern = format!("%{}%", escape_like(keyword));
+        let answered = match filter.answered {
+            Some(true) => 1_i64,
+            Some(false) => 0_i64,
+            None => -1_i64,
+        };
+        let from = filter.from.as_deref().map(str::trim).unwrap_or_default();
+        let to = filter.to.as_deref().map(str::trim).unwrap_or_default();
+        let conn = self.read()?;
+        let count = conn.query_row(
+            "SELECT COUNT(*) FROM cninfo_irm_questions \
+             WHERE (?1 = '' OR code = ?1) \
+               AND (?2 = '' OR question LIKE ?3 ESCAPE '\\' OR answer LIKE ?3 ESCAPE '\\' \
+                    OR sec_name LIKE ?3 ESCAPE '\\') \
+               AND (?4 = -1 OR answered = ?4) \
+               AND (?5 = '' OR substr(asked_at, 1, 10) >= ?5) \
+               AND (?6 = '' OR substr(asked_at, 1, 10) <= ?6)",
+            params![code, keyword, pattern, answered, from, to],
+            |row| row.get(0),
+        )?;
+        Ok(count)
+    }
+
+    pub fn upsert_cninfo_company_profile(&self, row: &CninfoCompanyProfileRow) -> Result<()> {
+        validate_cninfo_company_profile(row)?;
+        let conn = self.conn()?;
+        conn.execute(
+            &format!(
+                "INSERT INTO cninfo_company_profiles(code, name, short_name, full_name, org_id, \
+                 stock_type, industry, market, website, email, phone, address, office_address, \
+                 business_scope, company_intro, main_business, registered_capital, founded_at, \
+                 listed_at, legal_representative, chairman, controller, concepts, region, \
+                 raw_introduction, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, \
+                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, {NOW}) \
+                 ON CONFLICT(code) DO UPDATE SET name = excluded.name, \
+                 short_name = excluded.short_name, full_name = excluded.full_name, \
+                 org_id = excluded.org_id, stock_type = excluded.stock_type, \
+                 industry = excluded.industry, market = excluded.market, \
+                 website = excluded.website, email = excluded.email, phone = excluded.phone, \
+                 address = excluded.address, office_address = excluded.office_address, \
+                 business_scope = excluded.business_scope, company_intro = excluded.company_intro, \
+                 main_business = excluded.main_business, \
+                 registered_capital = excluded.registered_capital, \
+                 founded_at = excluded.founded_at, listed_at = excluded.listed_at, \
+                 legal_representative = excluded.legal_representative, \
+                 chairman = excluded.chairman, controller = excluded.controller, \
+                 concepts = excluded.concepts, region = excluded.region, \
+                 raw_introduction = excluded.raw_introduction, updated_at = excluded.updated_at"
+            ),
+            params![
+                row.code.trim(),
+                row.name.trim(),
+                row.short_name.trim(),
+                row.full_name.trim(),
+                row.org_id.trim(),
+                row.stock_type.trim(),
+                row.industry.trim(),
+                row.market.trim(),
+                row.website.trim(),
+                row.email.trim(),
+                row.phone.trim(),
+                row.address.trim(),
+                row.office_address.trim(),
+                row.business_scope.trim(),
+                row.company_intro.trim(),
+                row.main_business.trim(),
+                row.registered_capital.trim(),
+                row.founded_at.trim(),
+                row.listed_at.trim(),
+                row.legal_representative.trim(),
+                row.chairman.trim(),
+                row.controller.trim(),
+                row.concepts.trim(),
+                row.region.trim(),
+                row.raw_introduction.trim(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_cninfo_company_profile(
+        &self,
+        code: &str,
+    ) -> Result<Option<CninfoCompanyProfileRow>> {
+        let conn = self.read()?;
+        let row = conn
+            .query_row(
+                "SELECT code, name, short_name, full_name, org_id, stock_type, industry, \
+                 market, website, email, phone, address, office_address, business_scope, \
+                 company_intro, main_business, registered_capital, founded_at, listed_at, \
+                 legal_representative, chairman, controller, concepts, region, \
+                 raw_introduction, updated_at FROM cninfo_company_profiles WHERE code = ?1",
+                params![code.trim()],
+                cninfo_company_profile_from_row,
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn replace_cninfo_datacenter_records(
+        &self,
+        code: &str,
+        dataset: &str,
+        rows: &[CninfoDataCenterRecordRow],
+    ) -> Result<usize> {
+        let code = code.trim();
+        let dataset = dataset.trim();
+        if code.is_empty() || code.chars().count() > 16 {
+            return Err(StoreError::Invalid(
+                "CNINFO data-center code must be 1..=16 characters".to_owned(),
+            ));
+        }
+        if dataset.is_empty() || dataset.chars().count() > 64 {
+            return Err(StoreError::Invalid(
+                "CNINFO data-center dataset must be 1..=64 characters".to_owned(),
+            ));
+        }
+        for row in rows {
+            validate_cninfo_datacenter_record(row)?;
+            if row.code.trim() != code || row.dataset.trim() != dataset {
+                return Err(StoreError::Invalid(
+                    "CNINFO data-center row does not match the target code/dataset".to_owned(),
+                ));
+            }
+        }
+        let mut conn = self.conn()?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM cninfo_datacenter_records WHERE code = ?1 AND dataset = ?2",
+            params![code, dataset],
+        )?;
+        {
+            let mut statement = tx.prepare(&format!(
+                "INSERT INTO cninfo_datacenter_records(code, dataset, record_key, period, \
+                 payload_json, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, {NOW}) \
+                 ON CONFLICT(code, dataset, record_key) DO UPDATE SET period = excluded.period, \
+                 payload_json = excluded.payload_json, updated_at = excluded.updated_at"
+            ))?;
+            for row in rows {
+                statement.execute(params![
+                    row.code.trim(),
+                    row.dataset.trim(),
+                    row.record_key.trim(),
+                    row.period.trim(),
+                    row.payload_json.trim(),
+                ])?;
+            }
+        }
+        tx.execute(
+            &format!(
+                "INSERT INTO cninfo_datacenter_sync(code, dataset, fetched_at, record_count) \
+                 VALUES (?1, ?2, {NOW}, ?3) \
+                 ON CONFLICT(code, dataset) DO UPDATE SET fetched_at = excluded.fetched_at, \
+                 record_count = excluded.record_count"
+            ),
+            params![code, dataset, rows.len() as i64],
+        )?;
+        tx.commit()?;
+        Ok(rows.len())
+    }
+
+    pub fn list_cninfo_datacenter_records(
+        &self,
+        code: &str,
+        dataset: &str,
+    ) -> Result<Vec<CninfoDataCenterRecordRow>> {
+        let conn = self.read()?;
+        let mut statement = conn.prepare(
+            "SELECT code, dataset, record_key, period, payload_json, updated_at \
+             FROM cninfo_datacenter_records WHERE code = ?1 AND dataset = ?2 \
+             ORDER BY period DESC, record_key ASC",
+        )?;
+        let rows = statement.query_map(params![code.trim(), dataset.trim()], |row| {
+            Ok(CninfoDataCenterRecordRow {
+                code: row.get(0)?,
+                dataset: row.get(1)?,
+                record_key: row.get(2)?,
+                period: row.get(3)?,
+                payload_json: row.get(4)?,
+                updated_at: row.get(5)?,
+            })
+        })?;
+        let mut items = Vec::new();
+        for row in rows {
+            items.push(row?);
+        }
+        Ok(items)
+    }
+
+    pub fn get_cninfo_datacenter_sync(
+        &self,
+        code: &str,
+        dataset: &str,
+    ) -> Result<Option<CninfoDataCenterSyncRow>> {
+        let conn = self.read()?;
+        let row = conn
+            .query_row(
+                "SELECT code, dataset, fetched_at, record_count FROM cninfo_datacenter_sync \
+                 WHERE code = ?1 AND dataset = ?2",
+                params![code.trim(), dataset.trim()],
+                |row| {
+                    Ok(CninfoDataCenterSyncRow {
+                        code: row.get(0)?,
+                        dataset: row.get(1)?,
+                        fetched_at: row.get(2)?,
+                        record_count: row.get(3)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn cninfo_irm_question_count(&self) -> Result<i64> {
+        let conn = self.read()?;
+        Ok(
+            conn.query_row("SELECT COUNT(*) FROM cninfo_irm_questions", [], |row| {
+                row.get(0)
+            })?,
+        )
+    }
+
+    pub fn cninfo_profile_count(&self) -> Result<i64> {
+        let conn = self.read()?;
+        Ok(
+            conn.query_row("SELECT COUNT(*) FROM cninfo_company_profiles", [], |row| {
+                row.get(0)
+            })?,
+        )
+    }
+
+    pub fn cninfo_datacenter_record_count(&self) -> Result<i64> {
+        let conn = self.read()?;
+        Ok(conn.query_row(
+            "SELECT COUNT(*) FROM cninfo_datacenter_records",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    // -----------------------------------------------------------------------
+    // Sector Center
+    // -----------------------------------------------------------------------
+
+    pub fn upsert_sector_catalog(&self, row: &SectorCatalogRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_sector_catalog(row))
+    }
+
+    /// Inserts a minimal catalog row only when `sector_id` is missing. Never
+    /// overwrites an existing name/category.
+    pub fn upsert_sector_catalog_minimal(&self, row: &SectorCatalogRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_sector_catalog_minimal(row))
+    }
+
+    pub fn get_sector_catalog(&self, sector_id: &str) -> Result<Option<SectorCatalogRow>> {
+        let conn = self.read()?;
+        crate::sector::get_sector_catalog(&conn, sector_id)
+    }
+
+    pub fn list_sector_catalog(
+        &self,
+        filter: &SectorCatalogFilter,
+    ) -> Result<(Vec<SectorCatalogRow>, i64)> {
+        let conn = self.read()?;
+        crate::sector::list_sector_catalog(&conn, filter)
+    }
+
+    pub fn replace_sector_members(
+        &self,
+        sector_id: &str,
+        source: &str,
+        rows: &[SectorMemberRow],
+    ) -> Result<usize> {
+        self.write_batch(|batch| batch.replace_sector_members(sector_id, source, rows))
+    }
+
+    pub fn list_sector_members(
+        &self,
+        sector_id: &str,
+        q: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<SectorMemberRow>, i64)> {
+        let conn = self.read()?;
+        crate::sector::list_sector_members(&conn, sector_id, q, limit, offset)
+    }
+
+    pub fn list_sector_members_paged(
+        &self,
+        sector_id: &str,
+        q: Option<&str>,
+        source: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<SectorMemberRow>, i64)> {
+        let conn = self.read()?;
+        crate::sector::list_sector_members_paged(&conn, sector_id, q, source, limit, offset)
+    }
+
+    pub fn list_sectors_for_stock(&self, stock_code: &str) -> Result<Vec<SectorMembershipRow>> {
+        let conn = self.read()?;
+        crate::sector::list_sectors_for_stock(&conn, stock_code)
+    }
+
+    pub fn upsert_sector_snapshot(&self, row: &SectorSnapshotRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_sector_snapshot(row))
+    }
+
+    pub fn list_sector_snapshots(
+        &self,
+        sector_id: &str,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<SectorSnapshotRow>> {
+        let conn = self.read()?;
+        crate::sector::list_sector_snapshots(&conn, sector_id, from, to, limit)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_sector_snapshots_windowed(
+        &self,
+        sector_id: &str,
+        source: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        days: Option<i64>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<SectorSnapshotRow>> {
+        let conn = self.read()?;
+        crate::sector::list_sector_snapshots_windowed(
+            &conn, sector_id, source, from, to, days, limit, offset,
+        )
+    }
+
+    pub fn list_sector_series(
+        &self,
+        sector_id: &str,
+        as_of: &str,
+        days: i64,
+        source: Option<&str>,
+    ) -> Result<SectorSeries> {
+        let conn = self.read()?;
+        crate::sector::list_sector_series(&conn, sector_id, as_of, days, source)
+    }
+
+    pub fn upsert_sector_flow(&self, row: &SectorFlowRow) -> Result<()> {
+        self.write_batch(|batch| batch.upsert_sector_flow(row))
+    }
+
+    pub fn list_sector_flows(
+        &self,
+        sector_id: &str,
+        scope: SectorFlowScope,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<SectorFlowRow>> {
+        let conn = self.read()?;
+        crate::sector::list_sector_flows(&conn, sector_id, scope, from, to, limit)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn list_sector_flows_filtered(
+        &self,
+        sector_id: &str,
+        scope: SectorFlowScope,
+        source: Option<&str>,
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<SectorFlowRow>> {
+        let conn = self.read()?;
+        crate::sector::list_sector_flows_filtered(
+            &conn, sector_id, scope, source, from, to, limit, offset,
+        )
+    }
+
+    pub fn list_sector_flow_series(
+        &self,
+        sector_id: &str,
+        scope: SectorFlowScope,
+        as_of: &str,
+        days: i64,
+        source: Option<&str>,
+    ) -> Result<SectorFlowSeries> {
+        let conn = self.read()?;
+        crate::sector::list_sector_flow_series(&conn, sector_id, scope, as_of, days, source)
+    }
+
+    pub fn list_sector_overview(
+        &self,
+        query: &SectorOverviewQuery,
+    ) -> Result<(Vec<SectorOverviewRow>, i64)> {
+        let conn = self.read()?;
+        crate::sector::list_sector_overview(&conn, query)
+    }
+
+    pub fn add_sector_watch(
+        &self,
+        sector_id: &str,
+        note: Option<&str>,
+    ) -> Result<(SectorWatchRow, bool)> {
+        self.write_batch(|batch| batch.upsert_sector_watch(sector_id, note))
+    }
+
+    pub fn remove_sector_watch(&self, sector_id: &str) -> Result<bool> {
+        self.write_batch(|batch| batch.remove_sector_watch(sector_id))
+    }
+
+    pub fn list_sector_watch(&self) -> Result<Vec<SectorWatchRow>> {
+        let conn = self.read()?;
+        crate::sector::list_sector_watch(&conn)
+    }
+
+    pub fn get_sector_watch(&self, sector_id: &str) -> Result<Option<SectorWatchRow>> {
+        let conn = self.read()?;
+        crate::sector::get_sector_watch(&conn, sector_id)
+    }
+
+    pub fn add_sector_alias(
+        &self,
+        sector_id: &str,
+        alias: &str,
+        note: Option<&str>,
+    ) -> Result<(SectorAliasRow, bool)> {
+        self.write_batch(|batch| batch.upsert_sector_alias(sector_id, alias, note))
+    }
+
+    pub fn remove_sector_alias(&self, sector_id: &str, alias_key: &str) -> Result<bool> {
+        self.write_batch(|batch| batch.remove_sector_alias(sector_id, alias_key))
+    }
+
+    pub fn list_sector_aliases(&self, sector_id: &str) -> Result<Vec<SectorAliasRow>> {
+        let conn = self.read()?;
+        crate::sector::list_sector_aliases(&conn, sector_id)
+    }
+
+    pub fn list_all_sector_aliases(&self) -> Result<Vec<SectorAliasRow>> {
+        let conn = self.read()?;
+        crate::sector::list_all_sector_aliases(&conn)
+    }
+
+    pub fn find_sectors_by_alias_key(&self, alias_key: &str) -> Result<Vec<SectorAliasRow>> {
+        let conn = self.read()?;
+        crate::sector::find_sectors_by_alias_key(&conn, alias_key)
+    }
+
+    pub fn get_sector_detail(&self, sector_id: &str) -> Result<Option<SectorDetailRow>> {
+        let conn = self.read()?;
+        crate::sector::get_sector_detail(&conn, sector_id)
+    }
+
+    pub fn sector_counts(&self) -> Result<SectorCounts> {
+        let conn = self.read()?;
+        crate::sector::sector_counts(&conn)
+    }
+
+    pub fn list_recent_sector_ids(
+        &self,
+        limit: usize,
+        exclude_watched: bool,
+    ) -> Result<Vec<String>> {
+        let conn = self.read()?;
+        crate::sector::list_recent_sector_ids(&conn, limit, exclude_watched)
+    }
+
+    pub fn list_sector_news_matches(
+        &self,
+        terms: &[SectorNewsTerm],
+        from: Option<&str>,
+        to: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<(Vec<SectorNewsMatch>, i64)> {
+        let conn = self.read()?;
+        crate::sector_news::list_sector_news_matches(&conn, terms, from, to, limit, offset)
+    }
+
+    pub fn prune_sector_snapshots_before(&self, date: &str) -> Result<usize> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction()?;
+        let removed = crate::sector::prune_sector_snapshots_before(&tx, date)?;
+        tx.commit()?;
+        Ok(removed)
+    }
+
+    pub fn prune_sector_flows_before(&self, date: &str) -> Result<usize> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction()?;
+        let removed = crate::sector::prune_sector_flows_before(&tx, date)?;
+        tx.commit()?;
+        Ok(removed)
+    }
+}
+
+fn cninfo_irm_question_from_row(row: &Row<'_>) -> rusqlite::Result<CninfoIrmQuestionRow> {
+    Ok(CninfoIrmQuestionRow {
+        question_id: row.get(0)?,
+        code: row.get(1)?,
+        sec_name: row.get(2)?,
+        question: row.get(3)?,
+        answer: row.get(4)?,
+        answered: row.get::<_, i64>(5)? != 0,
+        asked_at: row.get(6)?,
+        answered_at: row.get(7)?,
+        asked_ms: row.get(8)?,
+        answered_ms: row.get(9)?,
+        source_url: row.get(10)?,
+        first_seen_at: row.get(11)?,
+        last_seen_at: row.get(12)?,
+        run_id: row.get(13)?,
+    })
+}
+
+fn cninfo_company_profile_from_row(row: &Row<'_>) -> rusqlite::Result<CninfoCompanyProfileRow> {
+    Ok(CninfoCompanyProfileRow {
+        code: row.get(0)?,
+        name: row.get(1)?,
+        short_name: row.get(2)?,
+        full_name: row.get(3)?,
+        org_id: row.get(4)?,
+        stock_type: row.get(5)?,
+        industry: row.get(6)?,
+        market: row.get(7)?,
+        website: row.get(8)?,
+        email: row.get(9)?,
+        phone: row.get(10)?,
+        address: row.get(11)?,
+        office_address: row.get(12)?,
+        business_scope: row.get(13)?,
+        company_intro: row.get(14)?,
+        main_business: row.get(15)?,
+        registered_capital: row.get(16)?,
+        founded_at: row.get(17)?,
+        listed_at: row.get(18)?,
+        legal_representative: row.get(19)?,
+        chairman: row.get(20)?,
+        controller: row.get(21)?,
+        concepts: row.get(22)?,
+        region: row.get(23)?,
+        raw_introduction: row.get(24)?,
+        updated_at: row.get(25)?,
+    })
+}
+
+fn validate_cninfo_irm_question(row: &CninfoIrmQuestionRow) -> Result<()> {
+    if row.question_id.trim().is_empty() || row.question_id.chars().count() > 64 {
+        return Err(StoreError::Invalid(
+            "CNINFO IRM question_id must be 1..=64 characters".to_owned(),
+        ));
+    }
+    if row.code.trim().is_empty() || row.code.chars().count() > 16 {
+        return Err(StoreError::Invalid(
+            "CNINFO IRM code must be 1..=16 characters".to_owned(),
+        ));
+    }
+    if row.question.trim().is_empty() || row.question.chars().count() > 20_000 {
+        return Err(StoreError::Invalid(
+            "CNINFO IRM question must be 1..=20000 characters".to_owned(),
+        ));
+    }
+    if row.answer.chars().count() > 20_000 {
+        return Err(StoreError::Invalid(
+            "CNINFO IRM answer must not exceed 20000 characters".to_owned(),
+        ));
+    }
+    if row.source_url.trim().is_empty() || row.source_url.chars().count() > 2048 {
+        return Err(StoreError::Invalid(
+            "CNINFO IRM source_url must be 1..=2048 characters".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_cninfo_company_profile(row: &CninfoCompanyProfileRow) -> Result<()> {
+    if row.code.trim().is_empty() || row.code.chars().count() > 16 {
+        return Err(StoreError::Invalid(
+            "CNINFO company profile code must be 1..=16 characters".to_owned(),
+        ));
+    }
+    if row.name.chars().count() > 128 || row.full_name.chars().count() > 256 {
+        return Err(StoreError::Invalid(
+            "CNINFO company profile name is too long".to_owned(),
+        ));
+    }
+    if row.org_id.chars().count() > 64 {
+        return Err(StoreError::Invalid(
+            "CNINFO company profile org_id is too long".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_cninfo_datacenter_record(row: &CninfoDataCenterRecordRow) -> Result<()> {
+    if row.record_key.trim().is_empty() || row.record_key.chars().count() > 256 {
+        return Err(StoreError::Invalid(
+            "CNINFO data-center record_key must be 1..=256 characters".to_owned(),
+        ));
+    }
+    if row.payload_json.trim().is_empty() {
+        return Err(StoreError::Invalid(
+            "CNINFO data-center payload_json must not be empty".to_owned(),
+        ));
+    }
+    serde_json::from_str::<Value>(&row.payload_json).map_err(|error| {
+        StoreError::Invalid(format!(
+            "CNINFO data-center payload_json is not valid JSON: {error}"
+        ))
+    })?;
+    Ok(())
+}
+
+fn cninfo_company_from_row(row: &Row<'_>) -> rusqlite::Result<CninfoCompanyRow> {
+    Ok(CninfoCompanyRow {
+        code: row.get(0)?,
+        name: row.get(1)?,
+        pinyin: row.get(2)?,
+        category: row.get(3)?,
+        org_id: row.get(4)?,
+        exchange: row.get(5)?,
+        delisted: row.get::<_, i64>(6)? != 0,
+        updated_at: row.get(7)?,
+    })
+}
+
+fn cninfo_announcement_from_row(row: &Row<'_>) -> rusqlite::Result<CninfoAnnouncementRow> {
+    Ok(CninfoAnnouncementRow {
+        announcement_id: row.get(0)?,
+        code: row.get(1)?,
+        sec_name: row.get(2)?,
+        org_id: row.get(3)?,
+        title: row.get(4)?,
+        published_at: row.get(5)?,
+        timestamp_ms: row.get(6)?,
+        category: row.get(7)?,
+        column_id: row.get(8)?,
+        page_column: row.get(9)?,
+        announcement_type: row.get(10)?,
+        pdf_url: row.get(11)?,
+        detail_url: row.get(12)?,
+        adjunct_size: row.get(13)?,
+        adjunct_type: row.get(14)?,
+        content_hash: row.get(15)?,
+        first_seen_at: row.get(16)?,
+        last_seen_at: row.get(17)?,
+        run_id: row.get(18)?,
+    })
+}
+
+fn validate_cninfo_company(row: &CninfoCompanyRow) -> Result<()> {
+    if row.code.trim().is_empty() || row.code.chars().count() > 16 {
+        return Err(StoreError::Invalid(
+            "CNINFO company code must be 1..=16 characters".to_owned(),
+        ));
+    }
+    if row.name.trim().is_empty() || row.name.chars().count() > 128 {
+        return Err(StoreError::Invalid(
+            "CNINFO company name must be 1..=128 characters".to_owned(),
+        ));
+    }
+    if row.org_id.trim().is_empty() || row.org_id.chars().count() > 64 {
+        return Err(StoreError::Invalid(
+            "CNINFO company org_id must be 1..=64 characters".to_owned(),
+        ));
+    }
+    if !matches!(row.exchange.trim(), "szse" | "sse" | "bj") {
+        return Err(StoreError::Invalid(
+            "CNINFO company exchange must be szse, sse or bj".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_cninfo_announcement(row: &CninfoAnnouncementRow) -> Result<()> {
+    if row.announcement_id.trim().is_empty() || row.announcement_id.chars().count() > 64 {
+        return Err(StoreError::Invalid(
+            "CNINFO announcement_id must be 1..=64 characters".to_owned(),
+        ));
+    }
+    if row.code.trim().is_empty() || row.code.chars().count() > 16 {
+        return Err(StoreError::Invalid(
+            "CNINFO announcement code must be 1..=16 characters".to_owned(),
+        ));
+    }
+    if row.title.trim().is_empty() || row.title.chars().count() > 1024 {
+        return Err(StoreError::Invalid(
+            "CNINFO announcement title must be 1..=1024 characters".to_owned(),
+        ));
+    }
+    if row.detail_url.trim().is_empty() || row.detail_url.chars().count() > 2048 {
+        return Err(StoreError::Invalid(
+            "CNINFO announcement detail_url must be 1..=2048 characters".to_owned(),
+        ));
+    }
+    if let Some(url) = row.pdf_url.as_deref() {
+        if !url.trim().is_empty() && url.chars().count() > 2048 {
+            return Err(StoreError::Invalid(
+                "CNINFO announcement pdf_url is too long".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn escape_like(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
 }

@@ -368,4 +368,70 @@ describe("SettingsView", () => {
       window.location.hash = "";
     }
   });
+
+  it("saves sector center limiter settings independently", async () => {
+    const calls: { url: string; method: string; body?: unknown }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        calls.push({ url, method, body });
+        if (url.endsWith("/api/health")) {
+          return jsonResponse({
+            service: "etdx-console",
+            version: "3.3.8",
+            schema_version: 38,
+            db: { writable: true, auto_vacuum: 2, path: "/data/console.db", portable: false },
+          });
+        }
+        if (url.endsWith("/api/backups")) return jsonResponse({ directory: "/data/backups", backups: [] });
+        if (url.endsWith("/api/settings") && method === "GET") return jsonResponse(settingsSnapshot);
+        if (url.endsWith("/api/settings") && method === "PUT") {
+          return jsonResponse({
+            applied: ["sector.min_interval_ms"],
+            restart_required: ["sector.min_interval_ms"],
+          });
+        }
+        if (url.endsWith("/api/maintenance/policy")) return jsonResponse({ policy });
+        if (url.endsWith("/api/security")) {
+          return jsonResponse({
+            remote: false,
+            active_remote: false,
+            token_set: false,
+            port: 8787,
+            requires_restart: false,
+          });
+        }
+        if (url.endsWith("/api/selfcheck")) {
+          return jsonResponse({ ok: true, checked_at: "2026-12-03T00:00:00Z", items: [] });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    renderSettings();
+
+    const interval = await screen.findByLabelText("板块请求最小间隔");
+    fireEvent.change(interval, { target: { value: "10000" } });
+    await waitFor(() => {
+      const put = calls.find((call) => call.method === "PUT" && call.url.endsWith("/api/settings"));
+      expect(put?.body).toEqual({ items: { "sector.min_interval_ms": 10000 } });
+    });
+
+    const budget = await screen.findByLabelText("板块单次操作预算");
+    fireEvent.change(budget, { target: { value: "180000" } });
+    await waitFor(() => {
+      const put = calls
+        .filter((call) => call.method === "PUT" && call.url.endsWith("/api/settings"))
+        .find(
+          (call) =>
+            (call.body as { items?: Record<string, number> } | undefined)?.items?.[
+              "sector.operation_budget_ms"
+            ] === 180000,
+        );
+      expect(put?.body).toEqual({ items: { "sector.operation_budget_ms": 180000 } });
+    });
+  });
 });

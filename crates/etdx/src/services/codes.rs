@@ -49,7 +49,7 @@ fn fetch_directory_reply(
             return Err(query_error(
                 "command",
                 "directory service requires count or list",
-            ))
+            ));
         }
     };
     context.check_boundary(TimeoutPhase::Admission)?;

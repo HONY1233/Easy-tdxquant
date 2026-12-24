@@ -325,7 +325,7 @@ impl HelperService {
                     return Err(Error::new(
                         ErrorKind::MissingData,
                         "suspension classification is missing its required status quote",
-                    ))
+                    ));
                 }
             }
         }

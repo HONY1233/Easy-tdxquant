@@ -122,7 +122,7 @@ async fn list(State(state): State<Arc<ConsoleState>>, Query(query): Query<ListQu
             Err(message) => {
                 return ApiError::new(StatusCode::BAD_GATEWAY, "boards_unavailable", message)
                     .with_hint("板块资料需要从数据源下载，请确认网络可用后重试")
-                    .into_response()
+                    .into_response();
             }
         },
     };

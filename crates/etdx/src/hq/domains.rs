@@ -132,7 +132,7 @@ pub(crate) fn retire_probe<T>(
             return Err(retirement_failure(
                 root.or_else(|| result.as_ref().err().cloned()),
                 Error::from_runtime(error),
-            ))
+            ));
         }
     };
     loop {
@@ -154,7 +154,7 @@ pub(crate) fn retire_probe<T>(
                 return match root {
                     Some(error) => Err(error),
                     None => result,
-                }
+                };
             }
             Err(error) => {
                 let cleanup = Error::from_runtime(error);

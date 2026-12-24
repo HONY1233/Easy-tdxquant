@@ -437,7 +437,9 @@ fn decode_bar_records(
     let diagnostics = if period.has_known_calendar_semantics() {
         Vec::new()
     } else {
-        vec![diagnostic("unknown explicit wire period: date layout follows the source decoder; time semantics remain unverified")]
+        vec![diagnostic(
+            "unknown explicit wire period: date layout follows the source decoder; time semantics remain unverified",
+        )]
     };
     Ok(finish(rows, diagnostics, ranges).with_wire_page(count, None))
 }

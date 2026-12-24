@@ -636,7 +636,7 @@ impl Control {
                         return Err(Error::new(
                             ErrorKind::PinLost,
                             "subscription source generation was replaced",
-                        ))
+                        ));
                     }
                     Ok(None) | Err(etdx_runtime::RuntimeError::PoolBusy { .. }) => {
                         confirmed = false
@@ -646,7 +646,7 @@ impl Control {
                             ErrorKind::PinLost,
                             "subscription source connection was lost",
                         )
-                        .with_source(error))
+                        .with_source(error));
                     }
                 }
             }

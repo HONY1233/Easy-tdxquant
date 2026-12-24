@@ -65,6 +65,8 @@ nav:
   - Rust 文档: rust-sdk/index.md
   - 本地控制台: CONSOLE.md
   - 市场雷达: MARKET_RADAR.md
+  - 板块中心: SECTOR_CENTER.md
+  - 巨潮资讯: CNINFO.md
   - 交易决策台: DECISION_CONSOLE.md
   - Android APK: ANDROID.md
   - v3.6.0 验收记录: acceptance/v3.6.0.md

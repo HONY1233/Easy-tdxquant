@@ -33,6 +33,7 @@ pub fn data_routes() -> Router<Arc<ConsoleState>> {
         .route("/api/data/ticks", get(ticks))
         .route("/api/data/f10", get(f10_list))
         .route("/api/data/f10/document", get(f10_document))
+        .route("/api/data/f10/detail", get(f10_detail_body))
         .route("/api/data/financials", get(financials))
         .route("/api/data/capital-changes", get(capital_changes))
         .route("/api/data/financial-reports", get(financial_reports))
@@ -635,6 +636,59 @@ async fn f10_document(
             StatusCode::NOT_FOUND,
             "document_not_found",
             "no stored document matches that code, entry and section",
+        )
+        .into_response(),
+        Ok(Err(error)) => store_error(error),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct F10DetailQuery {
+    detail_type: Option<String>,
+    record_id: Option<String>,
+}
+
+/// One locally stored `CWServ.tdxf10_gg_idreq` body by detail type and record id.
+async fn f10_detail_body(
+    State(state): State<Arc<ConsoleState>>,
+    _headers: HeaderMap,
+    Query(query): Query<F10DetailQuery>,
+) -> Response {
+    let detail_type = query
+        .detail_type
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let record_id = query
+        .record_id
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let (Some(detail_type), Some(record_id)) = (detail_type, record_id) else {
+        return ApiError::bad_request("detail_type and record_id are required").into_response();
+    };
+    let lookup_type = detail_type.clone();
+    let lookup_id = record_id.clone();
+    let store = state.store_handle();
+    match tokio::task::spawn_blocking(move || store.get_stock_detail_body(&lookup_type, &lookup_id))
+        .await
+    {
+        Ok(Ok(Some(row))) => Json(json!({
+            "detail_type": row.detail_type,
+            "record_id": row.record_id,
+            "title": row.title,
+            "content": row.content,
+            "content_hash": row.content_hash,
+            "query_key": row.query_key,
+            "source": row.source,
+            "fetched_at": row.fetched_at,
+            "run_id": row.run_id,
+            "raw": serde_json::from_str::<Value>(&row.raw_json).unwrap_or(Value::Null),
+        }))
+        .into_response(),
+        Ok(Ok(None)) => ApiError::new(
+            StatusCode::NOT_FOUND,
+            "detail_not_found",
+            "no stored detail body matches that detail_type and record_id",
         )
         .into_response(),
         Ok(Err(error)) => store_error(error),
@@ -1388,7 +1442,7 @@ mod tests {
 
     use axum::body::{to_bytes, Body};
     use axum::http::Request;
-    use etdx_store::{Classification, NewsArticleInput, Store};
+    use etdx_store::{Classification, NewsArticleInput, StockDetailBodyRow, Store};
     use tower::ServiceExt;
 
     use super::*;
@@ -1613,6 +1667,58 @@ mod tests {
             .contains(".csv"));
         assert!(body.contains("半导体加红电报"));
         assert!(!body.contains("看盘电报"));
+
+        drop(state);
+        drop(store);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
+    }
+
+    #[tokio::test]
+    async fn f10_detail_body_returns_title_and_content_by_detail_type_and_record_id() {
+        let path = temp_db_path();
+        let store = Arc::new(Store::open(&path).unwrap());
+        store
+            .upsert_stock_detail_body(&StockDetailBodyRow {
+                detail_type: "cwfx".to_owned(),
+                record_id: "9001".to_owned(),
+                title: Some("标题".to_owned()),
+                content: Some("详情正文".to_owned()),
+                content_hash: Some("hash".to_owned()),
+                query_key: "q1:d".to_owned(),
+                source: "f10.detail:cwfx".to_owned(),
+                fetched_at: "2026-12-24T00:00:00.000Z".to_owned(),
+                run_id: Some(7),
+                raw_json: r#"{"Title":"标题","Txt":"详情正文"}"#.to_owned(),
+            })
+            .unwrap();
+        let state = crate::server::test_console_state(Arc::clone(&store));
+
+        let (status, _headers, body) = get_raw(
+            state.clone(),
+            "/api/data/f10/detail?detail_type=cwfx&record_id=9001",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let payload: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(payload["detail_type"], "cwfx");
+        assert_eq!(payload["record_id"], "9001");
+        assert_eq!(payload["title"], "标题");
+        assert_eq!(payload["content"], "详情正文");
+        assert_eq!(payload["source"], "f10.detail:cwfx");
+        assert_eq!(payload["raw"]["Txt"], "详情正文");
+
+        let (status, _headers, _body) = get_raw(
+            state.clone(),
+            "/api/data/f10/detail?detail_type=cwfx&record_id=missing",
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, _headers, _body) =
+            get_raw(state.clone(), "/api/data/f10/detail?detail_type=cwfx").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
 
         drop(state);
         drop(store);

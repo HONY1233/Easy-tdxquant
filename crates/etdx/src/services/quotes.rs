@@ -61,7 +61,7 @@ pub(crate) fn fetch_quote_reply(
             return Err(Error::new(
                 ErrorKind::InvalidArgument,
                 "quote service requires legacy, category or refresh command",
-            ))
+            ));
         }
     };
     context.check_boundary(TimeoutPhase::Admission)?;
@@ -160,7 +160,7 @@ impl<'a> PinnedQuoteService<'a> {
                     return Err(Error::new(
                         ErrorKind::Internal,
                         "pin activation state is poisoned",
-                    ))
+                    ));
                 }
             }
         };

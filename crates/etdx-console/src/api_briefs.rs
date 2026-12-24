@@ -54,6 +54,12 @@ struct CreateRequest {
     include_news: bool,
     #[serde(default)]
     include_market: bool,
+    #[serde(default)]
+    include_sectors: bool,
+    #[serde(default)]
+    include_stock: bool,
+    #[serde(default)]
+    stock_codes: Vec<String>,
 }
 
 pub(crate) struct BriefCreation {
@@ -153,8 +159,13 @@ fn generate_on_demand(
     provider: &str,
     include_news: bool,
     include_market: bool,
+    include_sectors: bool,
+    include_stock: bool,
+    stock_codes: &[String],
 ) -> Result<BriefCreation, ApiError> {
-    if provider != EXTERNAL_PROVIDER && (include_news || include_market) {
+    if provider != EXTERNAL_PROVIDER
+        && (include_news || include_market || include_sectors || include_stock)
+    {
         return Err(crate::llm::LlmError::ContextRequiresExternal.into_api_error());
     }
     let evaluated = evaluate_day(store, target_date)?;
@@ -174,6 +185,9 @@ fn generate_on_demand(
             &ContextRequest {
                 include_news,
                 include_market,
+                include_sectors,
+                include_stock,
+                stock_codes: stock_codes.to_vec(),
             },
         )
         .map_err(|error| error.into_api_error())?;
@@ -373,6 +387,9 @@ async fn create(
     };
     let include_news = request.include_news;
     let include_market = request.include_market;
+    let include_sectors = request.include_sectors;
+    let include_stock = request.include_stock;
+    let stock_codes = request.stock_codes;
     match tokio::task::spawn_blocking(move || {
         generate_on_demand(
             &store,
@@ -385,6 +402,9 @@ async fn create(
             provider,
             include_news,
             include_market,
+            include_sectors,
+            include_stock,
+            &stock_codes,
         )
     })
     .await
@@ -619,6 +639,33 @@ mod tests {
             "POST",
             "/api/decision/briefs",
             Some(json!({"kind": "post_close", "date": "2026-04-02", "include_news": true})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "llm_context_requires_external");
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/briefs",
+            Some(json!({
+                "kind": "post_close",
+                "date": "2026-04-02",
+                "include_sectors": true
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "llm_context_requires_external");
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/briefs",
+            Some(json!({
+                "kind": "post_close",
+                "date": "2026-04-02",
+                "include_stock": true,
+                "stock_codes": ["000034"]
+            })),
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");

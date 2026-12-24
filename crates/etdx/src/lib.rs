@@ -129,6 +129,8 @@ pub mod helpers;
 mod hosts;
 mod hq;
 mod operation;
+/// Shared outbound request pacing used by public HTTP clients.
+pub mod pacing;
 mod policy;
 pub mod services;
 mod session;
@@ -145,6 +147,8 @@ pub mod equity {
 #[doc(hidden)]
 pub mod __python_compat;
 pub mod advanced;
+#[cfg(feature = "cninfo")]
+pub mod cninfo;
 pub mod error;
 #[cfg(feature = "ex")]
 pub mod ex;
@@ -161,6 +165,8 @@ mod metadata;
 pub mod news;
 #[cfg(feature = "offline")]
 pub mod offline;
+#[cfg(feature = "market")]
+pub mod sector;
 pub mod types;
 
 pub use client::{ClientBuilder, TdxClient};

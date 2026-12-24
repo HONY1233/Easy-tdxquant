@@ -2,7 +2,7 @@ import { useState } from "react";
 import { EmptyState, ErrorLine, Panel } from "@/components/panel";
 import { Badge, Skeleton } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/input";
+import { Input, Select } from "@/components/ui/input";
 import { StatusSwitch } from "@/components/status";
 import { notify } from "@/components/toast";
 import { useBriefList, useCreateBrief } from "@/api/decision";
@@ -10,6 +10,7 @@ import type { BriefKind, DecisionBrief } from "@/api/decision";
 import { settingValue, useSettings, useUpdateSettings } from "@/api/settings";
 import { AiProviderBar } from "@/components/decision/ai-provider-bar";
 import { formatDateTime } from "@/lib/format";
+import { parseStockCodes } from "@/lib/decision";
 
 function kindLabel(kind: BriefKind): string {
   return kind === "post_close" ? "盘后复盘" : "盘前简报";
@@ -26,6 +27,11 @@ function citationLabel(raw: string): string {
   if (raw.startsWith("skipped:")) return `跳过 ${raw.slice(8)}`;
   if (raw.startsWith("news:")) return `新闻 #${raw.slice(5)}`;
   if (raw.startsWith("market:")) return `市场 ${raw.slice(7)}`;
+  if (raw.startsWith("sector:")) return `板块 ${raw.slice(7)}`;
+  if (raw.startsWith("stock:")) {
+    const [, code, section] = raw.split(":");
+    return `个股 ${code ?? ""} ${section ?? ""}`.trim();
+  }
   return raw;
 }
 
@@ -123,6 +129,10 @@ export function BriefsPanel({ date }: { date: string }) {
   const [useExternalModel, setUseExternalModel] = useState(false);
   const [includeNews, setIncludeNews] = useState(false);
   const [includeMarket, setIncludeMarket] = useState(false);
+  const [includeSectors, setIncludeSectors] = useState(false);
+  const [includeStock, setIncludeStock] = useState(false);
+  const [stockCodesInput, setStockCodesInput] = useState("");
+  const stockCodes = parseStockCodes(stockCodesInput);
   const activeId = selectedId ?? list.data?.items[0]?.id ?? null;
   const active = list.data?.items.find((item) => item.id === activeId) ?? null;
 
@@ -155,6 +165,13 @@ export function BriefsPanel({ date }: { date: string }) {
               provider: "openai_compatible" as const,
               ...(includeNews ? { include_news: true } : {}),
               ...(includeMarket ? { include_market: true } : {}),
+              ...(includeSectors ? { include_sectors: true } : {}),
+              ...(includeStock
+                ? {
+                    include_stock: true,
+                    ...(stockCodes.length > 0 ? { stock_codes: stockCodes } : {}),
+                  }
+                : {}),
             }
           : {}),
       },
@@ -218,6 +235,33 @@ export function BriefsPanel({ date }: { date: string }) {
             />
             附市场缓存
           </label>
+          <label className="flex items-center gap-1.5 text-[11px] text-muted">
+            <input
+              type="checkbox"
+              checked={includeSectors}
+              onChange={(event) => setIncludeSectors(event.target.checked)}
+              disabled={create.isPending || !useExternalModel}
+            />
+            简报附本地板块事实
+          </label>
+          <label className="flex items-center gap-1.5 text-[11px] text-muted">
+            <input
+              type="checkbox"
+              checked={includeStock}
+              onChange={(event) => setIncludeStock(event.target.checked)}
+              disabled={create.isPending || !useExternalModel}
+            />
+            简报附本地个股事实
+          </label>
+          <Input
+            aria-label="简报个股代码（最多 3 个）"
+            value={stockCodesInput}
+            onChange={(event) => setStockCodesInput(event.target.value)}
+            disabled={create.isPending || !useExternalModel || !includeStock}
+            maxLength={40}
+            placeholder="代码，如 000034"
+            className="h-7 w-[150px] font-mono text-[11px]"
+          />
           <span className="text-[10.5px] text-faint">
             {date ? `目标/基准交易日 ${date}` : "未指定时取最新可用交易日"}
           </span>

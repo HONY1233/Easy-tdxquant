@@ -747,7 +747,7 @@ pub(crate) fn parse_identity(market_id: u8, code: &str) -> Result<SecurityId> {
                 ErrorKind::Protocol,
                 "quote contains an unknown market identity",
             )
-            .with_context("market_id", format!("{market_id}")))
+            .with_context("market_id", format!("{market_id}")));
         }
     };
     SecurityId::new(market, code).map_err(|error| {

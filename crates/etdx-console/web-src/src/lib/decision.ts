@@ -142,3 +142,38 @@ export function shortDigest(digest: string): string {
 export function fieldLabel(key: string): string {
   return FACT_FIELDS.find((item) => item.key === key)?.label ?? key;
 }
+
+export function citationLabel(raw: string): string {
+  if (raw.startsWith("rule:")) return `规则 ${raw.slice(5)}`;
+  if (raw.startsWith("field:")) return `字段 ${raw.slice(6)}`;
+  if (raw.startsWith("gate:")) return `硬门 ${raw.slice(5)}`;
+  if (raw.startsWith("hint:")) return `提示 ${raw.slice(5)}`;
+  if (raw.startsWith("skipped:")) return `跳过 ${raw.slice(8)}`;
+  if (raw.startsWith("news:")) return `新闻 #${raw.slice(5)}`;
+  if (raw.startsWith("market:")) return `市场 ${raw.slice(7)}`;
+  if (raw.startsWith("sector:")) return `板块 ${raw.slice(7)}`;
+  if (raw.startsWith("stock:")) {
+    const [, code, section] = raw.split(":");
+    return `个股 ${code ?? ""} ${section ?? ""}`.trim();
+  }
+  if (raw.startsWith("research:")) return `研判 #${raw.slice(9)}`;
+  if (raw.startsWith("regime:")) return `情境 ${raw.slice(7)}`;
+  if (raw === "manual:red_lines") return "人工红线（未编码）";
+  return raw;
+}
+
+/** Parse up to 3 A-share codes from a comma/space separated input. */
+export function parseStockCodes(raw: string): string[] {
+  const codes: string[] = [];
+  for (const token of raw.split(/[\s,，;；]+/)) {
+    const value = token.trim();
+    if (!/^(?:(?:sh|sz|bj))?\d{6}$/i.test(value)) continue;
+    if (!codes.includes(value)) codes.push(value);
+    if (codes.length >= 3) break;
+  }
+  return codes;
+}
+
+export function stockCodeValid(raw: string): boolean {
+  return /^(?:(?:sh|sz|bj))?\d{6}$/i.test(raw.trim());
+}

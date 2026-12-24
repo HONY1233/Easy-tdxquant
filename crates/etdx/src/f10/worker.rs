@@ -195,7 +195,7 @@ impl Job {
                             "F10 cancellation could not confirm task release",
                         )
                         .with_source(root)
-                        .with_cleanup_failure(cleanup))
+                        .with_cleanup_failure(cleanup));
                     }
                 }
             }

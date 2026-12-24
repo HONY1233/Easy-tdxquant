@@ -5,7 +5,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use etdx_store::{NewsArticleInput, Store, StoreError};
+use etdx_store::{NewsArticleInput, StockDetailBodyRow, Store, StoreError};
 use serde_json::{json, Value};
 use thiserror::Error;
 
@@ -180,14 +180,35 @@ pub async fn collect_news_scope<R: NewsRpc + ?Sized>(
                         .is_none()
                 {
                     match fetch_body(rpc, &body.detail_type, &article.rec_id).await {
-                        Ok(Some(content)) => {
+                        Ok(Some(fetched)) => {
                             store.upsert_news_body(
                                 article_id,
                                 &body.detail_type,
-                                &content,
+                                &fetched.content,
                                 None,
                                 options.run_id,
                             )?;
+                            let query_key = crate::stock_data::f10_query_key(
+                                "CWServ.tdxf10_gg_idreq",
+                                &fetched.raw,
+                            );
+                            let record_id = if article.rec_id.trim().is_empty() {
+                                article.article_key.clone()
+                            } else {
+                                article.rec_id.clone()
+                            };
+                            store.upsert_stock_detail_body(&StockDetailBodyRow {
+                                detail_type: body.detail_type.clone(),
+                                record_id,
+                                title: fetched.title,
+                                content: Some(fetched.content),
+                                content_hash: None,
+                                query_key,
+                                source: format!("f10.detail:{}", body.detail_type),
+                                fetched_at: crate::clock::format_iso_utc(crate::clock::now_epoch()),
+                                run_id: options.run_id,
+                                raw_json: fetched.raw.to_string(),
+                            })?;
                             bodies += 1;
                         }
                         Ok(None) => body_failures += 1,
@@ -673,6 +694,12 @@ async fn collect_sina_live<R: NewsRpc + ?Sized>(
     })
 }
 
+struct FetchedBody {
+    title: Option<String>,
+    content: String,
+    raw: Value,
+}
+
 /// Reads one article body. `None` means the response had no visible text, not
 /// that the request failed — the caller counts both, but they are different
 /// enough to keep the types apart.
@@ -680,11 +707,35 @@ async fn fetch_body<R: NewsRpc + ?Sized>(
     rpc: &R,
     detail_type: &str,
     record_id: &str,
-) -> Result<Option<String>, String> {
+) -> Result<Option<FetchedBody>, String> {
     let response = rpc
         .call("f10.detail", json!([detail_type, record_id]))
         .await?;
-    Ok(detail_text(&response))
+    let Some(content) = detail_text(&response) else {
+        return Ok(None);
+    };
+    Ok(Some(FetchedBody {
+        title: detail_title(&response),
+        content,
+        raw: response,
+    }))
+}
+
+fn detail_title(response: &Value) -> Option<String> {
+    let rows = response
+        .get("result_sets")
+        .and_then(Value::as_array)
+        .and_then(|sets| sets.first())
+        .and_then(|set| set.get("rows"))
+        .and_then(Value::as_array)
+        .or_else(|| response.get("rows").and_then(Value::as_array))?;
+    let row = rows.first()?.as_object()?;
+    ["Title", "title"]
+        .iter()
+        .find_map(|key| row.get(*key).and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 fn detail_text(response: &Value) -> Option<String> {
@@ -990,6 +1041,12 @@ mod tests {
             .get_news_body(article.id, "sjqd")?
             .ok_or("body must exist")?;
         assert_eq!(body.content, "正文");
+        let detail = store
+            .get_stock_detail_body("sjqd", "a")?
+            .ok_or("detail body must be stored")?;
+        assert_eq!(detail.title.as_deref(), Some("标题"));
+        assert_eq!(detail.content.as_deref(), Some("正文"));
+        assert_eq!(detail.source, "f10.detail:sjqd");
         Ok(())
     }
 

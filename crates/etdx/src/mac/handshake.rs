@@ -93,7 +93,7 @@ impl OptionalSetupBoundary {
                 SetupReply::Required if deferred => {
                     return Err(invalid(
                         "MAC optional setup steps must form a suffix before the fence",
-                    ))
+                    ));
                 }
                 SetupReply::Required => {}
             }
@@ -207,7 +207,9 @@ impl LoginReplyRules {
                 .checked_add(rejected.len())
                 .is_none_or(|count| count > 64)
         {
-            return Err(invalid("MAC-EX login rules require positive evidence and at most 64 complete reply patterns"));
+            return Err(invalid(
+                "MAC-EX login rules require positive evidence and at most 64 complete reply patterns",
+            ));
         }
         let mut total = 0_usize;
         for reply in accepted.iter().chain(&rejected) {

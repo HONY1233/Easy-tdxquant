@@ -1,6 +1,6 @@
 //! Forward-only SQLite schema for the local console.
 
-pub const SCHEMA_VERSION: i64 = 32;
+pub const SCHEMA_VERSION: i64 = 40;
 
 pub const MIGRATION_1: &str = r#"
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -1642,4 +1642,677 @@ CREATE TABLE IF NOT EXISTS stock_shareholder_change_plans (
 );
 CREATE INDEX IF NOT EXISTS idx_stock_shareholder_change_plans_code
     ON stock_shareholder_change_plans(code, latest_announcement_date DESC, shareholder_name);
+"#;
+
+/// v33: normalized institutional-holding summaries and institution-type
+/// breakdowns from documented F10 shareholder-research fields.
+pub const MIGRATION_33: &str = r#"
+CREATE TABLE IF NOT EXISTS stock_institutions (
+    code                TEXT NOT NULL,
+    report_date         TEXT NOT NULL,
+    institution_count   REAL,
+    total_shares        REAL,
+    change_shares       REAL,
+    market_value        REAL,
+    holding_pct         REAL,
+    market_value_pct    REAL,
+    avg_shares          REAL,
+    source              TEXT NOT NULL,
+    fetched_at          TEXT NOT NULL,
+    run_id              INTEGER,
+    PRIMARY KEY (code, report_date, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_institutions_code
+    ON stock_institutions(code, report_date DESC);
+
+CREATE TABLE IF NOT EXISTS stock_institution_types (
+    code                TEXT NOT NULL,
+    report_date         TEXT NOT NULL,
+    institution_type    TEXT NOT NULL,
+    shares              REAL,
+    holding_pct         REAL,
+    change_value        REAL,
+    change_text         TEXT,
+    source              TEXT NOT NULL,
+    fetched_at          TEXT NOT NULL,
+    run_id              INTEGER,
+    PRIMARY KEY (code, report_date, institution_type, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_institution_types_code
+    ON stock_institution_types(code, report_date DESC, institution_type);
+"#;
+
+/// v34: CNINFO (巨潮资讯) company catalog, normalized announcements and
+/// on-demand PDF cache. CNINFO rows are an official disclosure source separate
+/// from the generic `news_articles` table.
+pub const MIGRATION_34: &str = r#"
+CREATE TABLE IF NOT EXISTS cninfo_companies (
+    code        TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    pinyin      TEXT NOT NULL DEFAULT '',
+    category    TEXT NOT NULL DEFAULT '',
+    org_id      TEXT NOT NULL,
+    exchange    TEXT NOT NULL,
+    delisted    INTEGER NOT NULL DEFAULT 0 CHECK (delisted IN (0, 1)),
+    updated_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cninfo_companies_name
+    ON cninfo_companies(name);
+CREATE INDEX IF NOT EXISTS idx_cninfo_companies_org
+    ON cninfo_companies(org_id);
+
+CREATE TABLE IF NOT EXISTS cninfo_announcements (
+    announcement_id     TEXT PRIMARY KEY,
+    code                TEXT NOT NULL,
+    sec_name            TEXT NOT NULL DEFAULT '',
+    org_id              TEXT NOT NULL DEFAULT '',
+    title               TEXT NOT NULL,
+    published_at        TEXT NOT NULL DEFAULT '',
+    timestamp_ms        INTEGER NOT NULL DEFAULT 0,
+    category            TEXT,
+    column_id           TEXT,
+    page_column         TEXT,
+    announcement_type   TEXT,
+    pdf_url             TEXT,
+    detail_url          TEXT NOT NULL DEFAULT '',
+    adjunct_size        INTEGER,
+    adjunct_type        TEXT,
+    content_hash        TEXT,
+    first_seen_at       TEXT NOT NULL,
+    last_seen_at        TEXT NOT NULL,
+    run_id              INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_cninfo_announcements_code_published
+    ON cninfo_announcements(code, published_at DESC, announcement_id DESC);
+CREATE INDEX IF NOT EXISTS idx_cninfo_announcements_published
+    ON cninfo_announcements(published_at DESC, announcement_id DESC);
+CREATE INDEX IF NOT EXISTS idx_cninfo_announcements_type
+    ON cninfo_announcements(announcement_type, published_at DESC);
+
+CREATE TABLE IF NOT EXISTS cninfo_document_cache (
+    announcement_id TEXT PRIMARY KEY,
+    url             TEXT NOT NULL,
+    content_type    TEXT NOT NULL,
+    byte_size       INTEGER NOT NULL CHECK (byte_size > 0),
+    data            BLOB NOT NULL,
+    fetched_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cninfo_document_cache_fetched
+    ON cninfo_document_cache(fetched_at);
+"#;
+
+/// v35: CNINFO 互动易 questions, company profiles and raw data-center records.
+pub const MIGRATION_35: &str = r#"
+CREATE TABLE IF NOT EXISTS cninfo_irm_questions (
+    question_id     TEXT PRIMARY KEY,
+    code            TEXT NOT NULL,
+    sec_name        TEXT NOT NULL DEFAULT '',
+    question        TEXT NOT NULL,
+    answer          TEXT NOT NULL DEFAULT '',
+    answered        INTEGER NOT NULL DEFAULT 0 CHECK (answered IN (0, 1)),
+    asked_at        TEXT NOT NULL DEFAULT '',
+    answered_at     TEXT NOT NULL DEFAULT '',
+    asked_ms        INTEGER NOT NULL DEFAULT 0,
+    answered_ms     INTEGER NOT NULL DEFAULT 0,
+    source_url      TEXT NOT NULL DEFAULT '',
+    first_seen_at   TEXT NOT NULL,
+    last_seen_at    TEXT NOT NULL,
+    run_id          INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_cninfo_irm_questions_code_asked
+    ON cninfo_irm_questions(code, asked_at DESC, question_id DESC);
+CREATE INDEX IF NOT EXISTS idx_cninfo_irm_questions_asked
+    ON cninfo_irm_questions(asked_at DESC, question_id DESC);
+
+CREATE TABLE IF NOT EXISTS cninfo_company_profiles (
+    code                    TEXT PRIMARY KEY,
+    name                    TEXT NOT NULL DEFAULT '',
+    short_name              TEXT NOT NULL DEFAULT '',
+    full_name               TEXT NOT NULL DEFAULT '',
+    org_id                  TEXT NOT NULL DEFAULT '',
+    stock_type              TEXT NOT NULL DEFAULT '',
+    industry                TEXT NOT NULL DEFAULT '',
+    market                  TEXT NOT NULL DEFAULT '',
+    website                 TEXT NOT NULL DEFAULT '',
+    email                   TEXT NOT NULL DEFAULT '',
+    phone                   TEXT NOT NULL DEFAULT '',
+    address                 TEXT NOT NULL DEFAULT '',
+    office_address          TEXT NOT NULL DEFAULT '',
+    business_scope          TEXT NOT NULL DEFAULT '',
+    company_intro           TEXT NOT NULL DEFAULT '',
+    main_business           TEXT NOT NULL DEFAULT '',
+    registered_capital      TEXT NOT NULL DEFAULT '',
+    founded_at              TEXT NOT NULL DEFAULT '',
+    listed_at               TEXT NOT NULL DEFAULT '',
+    legal_representative    TEXT NOT NULL DEFAULT '',
+    chairman                TEXT NOT NULL DEFAULT '',
+    controller              TEXT NOT NULL DEFAULT '',
+    concepts                TEXT NOT NULL DEFAULT '',
+    region                  TEXT NOT NULL DEFAULT '',
+    raw_introduction        TEXT NOT NULL DEFAULT '{}',
+    updated_at              TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cninfo_datacenter_records (
+    code            TEXT NOT NULL,
+    dataset         TEXT NOT NULL,
+    record_key      TEXT NOT NULL,
+    period          TEXT NOT NULL DEFAULT '',
+    payload_json    TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    PRIMARY KEY (code, dataset, record_key)
+);
+CREATE INDEX IF NOT EXISTS idx_cninfo_datacenter_records_code_dataset
+    ON cninfo_datacenter_records(code, dataset, period DESC, record_key ASC);
+
+CREATE TABLE IF NOT EXISTS cninfo_datacenter_sync (
+    code            TEXT NOT NULL,
+    dataset         TEXT NOT NULL,
+    fetched_at      TEXT NOT NULL,
+    record_count    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (code, dataset)
+);
+"#;
+
+/// v36: F10 profit forecasts, forecast actuals and finance diagnosis rows.
+pub const MIGRATION_36: &str = r#"
+CREATE TABLE IF NOT EXISTS stock_profit_forecasts (
+    code                TEXT NOT NULL,
+    base_year           TEXT NOT NULL,
+    alignment_flag      INTEGER,
+    eps_year1           REAL,
+    eps_year2           REAL,
+    eps_year3           REAL,
+    net_profit_year1    REAL,
+    net_profit_year2    REAL,
+    net_profit_year3    REAL,
+    revenue_year1       REAL,
+    revenue_year2       REAL,
+    revenue_year3       REAL,
+    institution_count   INTEGER,
+    source              TEXT NOT NULL,
+    fetched_at          TEXT NOT NULL,
+    run_id              INTEGER,
+    PRIMARY KEY (code, base_year, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_profit_forecasts_code
+    ON stock_profit_forecasts(code, base_year DESC);
+
+CREATE TABLE IF NOT EXISTS stock_profit_forecast_actuals (
+    code                TEXT NOT NULL,
+    year                TEXT NOT NULL,
+    eps_actual          REAL,
+    net_profit_actual   REAL,
+    source              TEXT NOT NULL,
+    fetched_at          TEXT NOT NULL,
+    run_id              INTEGER,
+    PRIMARY KEY (code, year, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_profit_forecast_actuals_code
+    ON stock_profit_forecast_actuals(code, year DESC);
+
+CREATE TABLE IF NOT EXISTS stock_finance_diagnoses (
+    code                TEXT NOT NULL,
+    section             TEXT NOT NULL,
+    report_date         TEXT NOT NULL,
+    stock_name          TEXT,
+    benchmark           TEXT,
+    rank                INTEGER,
+    rank_change         INTEGER,
+    grade_code          TEXT,
+    score               REAL,
+    percentile          REAL,
+    z_value             REAL,
+    source              TEXT NOT NULL,
+    fetched_at          TEXT NOT NULL,
+    run_id              INTEGER,
+    PRIMARY KEY (code, section, report_date, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_finance_diagnoses_code
+    ON stock_finance_diagnoses(code, report_date DESC, section ASC);
+"#;
+
+/// v37: normalized F10 governance, northbound holdings, allotment and index
+/// change rows, plus a generic raw-row table for sections whose fields are
+/// not documented. Unknown fields stay in `raw_json` / `row_json` untouched.
+pub const MIGRATION_37: &str = r#"
+CREATE TABLE IF NOT EXISTS stock_violations (
+    code                    TEXT NOT NULL,
+    row_key                 TEXT NOT NULL,
+    detail_id               TEXT,
+    filing_date             TEXT,
+    progress                TEXT,
+    penalty_decision        TEXT,
+    penalty_published_date  TEXT,
+    case_type               TEXT,
+    extension               TEXT,
+    query_key               TEXT NOT NULL DEFAULT '',
+    source                  TEXT NOT NULL,
+    fetched_at              TEXT NOT NULL,
+    run_id                  INTEGER,
+    raw_json                TEXT NOT NULL,
+    PRIMARY KEY (code, row_key, query_key, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_violations_code
+    ON stock_violations(code, filing_date DESC);
+
+CREATE TABLE IF NOT EXISTS stock_guarantees (
+    code                    TEXT NOT NULL,
+    row_key                 TEXT NOT NULL,
+    report_date             TEXT,
+    guarantor               TEXT,
+    guaranteed_party        TEXT,
+    amount                  REAL,
+    currency                TEXT,
+    guarantee_type          TEXT,
+    completed_text          TEXT,
+    related_party_text      TEXT,
+    actual_date             TEXT,
+    term                    TEXT,
+    query_key               TEXT NOT NULL DEFAULT '',
+    source                  TEXT NOT NULL,
+    fetched_at              TEXT NOT NULL,
+    run_id                  INTEGER,
+    raw_json                TEXT NOT NULL,
+    PRIMARY KEY (code, row_key, query_key, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_guarantees_code
+    ON stock_guarantees(code, report_date DESC);
+
+CREATE TABLE IF NOT EXISTS stock_northbound_holdings (
+    code                    TEXT NOT NULL,
+    metric_date             TEXT NOT NULL,
+    holding_pct             REAL,
+    holding_shares          REAL,
+    change_shares           REAL,
+    change_pct              REAL,
+    close_price             REAL,
+    query_key               TEXT NOT NULL DEFAULT '',
+    source                  TEXT NOT NULL,
+    fetched_at              TEXT NOT NULL,
+    run_id                  INTEGER,
+    raw_json                TEXT NOT NULL,
+    PRIMARY KEY (code, metric_date, query_key, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_northbound_holdings_code
+    ON stock_northbound_holdings(code, metric_date DESC);
+
+CREATE TABLE IF NOT EXISTS stock_allotment_dates (
+    code                    TEXT NOT NULL,
+    allotment_date          TEXT NOT NULL,
+    query_key               TEXT NOT NULL DEFAULT '',
+    source                  TEXT NOT NULL,
+    fetched_at              TEXT NOT NULL,
+    run_id                  INTEGER,
+    raw_json                TEXT NOT NULL,
+    PRIMARY KEY (code, allotment_date, query_key, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_allotment_dates_code
+    ON stock_allotment_dates(code, allotment_date DESC);
+
+CREATE TABLE IF NOT EXISTS stock_allotment_details (
+    code                    TEXT NOT NULL,
+    allotment_date          TEXT NOT NULL,
+    row_key                 TEXT NOT NULL,
+    institution_name        TEXT,
+    shareholder_id          TEXT,
+    detail_param            TEXT,
+    detail_flag             TEXT,
+    allotted_shares         REAL,
+    subscribed_shares       REAL,
+    allotted_amount         REAL,
+    lockup_months           INTEGER,
+    institution_type        TEXT,
+    unlock_date             TEXT,
+    query_key               TEXT NOT NULL DEFAULT '',
+    source                  TEXT NOT NULL,
+    fetched_at              TEXT NOT NULL,
+    run_id                  INTEGER,
+    raw_json                TEXT NOT NULL,
+    PRIMARY KEY (code, allotment_date, row_key, query_key, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_allotment_details_code
+    ON stock_allotment_details(code, allotment_date DESC);
+
+CREATE TABLE IF NOT EXISTS stock_index_changes (
+    code                    TEXT NOT NULL,
+    row_key                 TEXT NOT NULL,
+    announce_date           TEXT,
+    direction               TEXT,
+    index_name              TEXT,
+    announce_day_pct        REAL,
+    adjust_date             TEXT,
+    adjust_day_pct          REAL,
+    query_key               TEXT NOT NULL DEFAULT '',
+    source                  TEXT NOT NULL,
+    fetched_at              TEXT NOT NULL,
+    run_id                  INTEGER,
+    raw_json                TEXT NOT NULL,
+    PRIMARY KEY (code, row_key, query_key, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_index_changes_code
+    ON stock_index_changes(code, adjust_date DESC);
+
+CREATE TABLE IF NOT EXISTS stock_f10_raw_rows (
+    code                    TEXT NOT NULL,
+    entry                   TEXT NOT NULL,
+    section                 TEXT NOT NULL,
+    query_key               TEXT NOT NULL,
+    result_set              INTEGER NOT NULL,
+    row_ordinal             INTEGER NOT NULL,
+    row_key                 TEXT NOT NULL,
+    columns_json            TEXT NOT NULL DEFAULT '[]',
+    row_cells_json          TEXT,
+    row_json                TEXT NOT NULL,
+    source                  TEXT NOT NULL,
+    fetched_at              TEXT NOT NULL,
+    run_id                  INTEGER,
+    PRIMARY KEY (code, entry, section, query_key, result_set, row_ordinal, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_f10_raw_rows_code
+    ON stock_f10_raw_rows(code, entry, section, query_key, result_set, row_ordinal);
+"#;
+
+/// v38: normalized F10 shareholder ranking/top-circulating/bond-holder rows
+/// and individual overall ratings, plus the remaining raw-row partitions for
+/// shareholders, stock score, profit forecast and finance diagnosis. Sections
+/// without documented field mappings stay in `stock_f10_raw_rows`.
+pub const MIGRATION_38: &str = r#"
+CREATE TABLE IF NOT EXISTS stock_shareholder_rankings (
+    code                    TEXT NOT NULL,
+    peer_code               TEXT NOT NULL,
+    peer_name               TEXT,
+    market                  TEXT,
+    shareholder_count       INTEGER,
+    change_pct              REAL,
+    row_order               INTEGER NOT NULL DEFAULT 0,
+    query_key               TEXT NOT NULL DEFAULT '',
+    source                  TEXT NOT NULL,
+    fetched_at              TEXT NOT NULL,
+    run_id                  INTEGER,
+    raw_json                TEXT NOT NULL,
+    PRIMARY KEY (code, peer_code, query_key, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_shareholder_rankings_code
+    ON stock_shareholder_rankings(code, row_order ASC);
+
+CREATE TABLE IF NOT EXISTS stock_top_circulating_snapshots (
+    code                    TEXT NOT NULL,
+    report_date             TEXT NOT NULL,
+    total_shares            REAL,
+    circulating_shares      REAL,
+    query_key               TEXT NOT NULL DEFAULT '',
+    source                  TEXT NOT NULL,
+    fetched_at              TEXT NOT NULL,
+    run_id                  INTEGER,
+    raw_json                TEXT NOT NULL,
+    PRIMARY KEY (code, report_date, query_key, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_top_circulating_snapshots_code
+    ON stock_top_circulating_snapshots(code, report_date DESC);
+
+CREATE TABLE IF NOT EXISTS stock_bond_holders (
+    code                    TEXT NOT NULL,
+    row_key                 TEXT NOT NULL,
+    bond_code               TEXT,
+    bond_name               TEXT,
+    holding_count           REAL,
+    holding_pct             REAL,
+    query_key               TEXT NOT NULL DEFAULT '',
+    source                  TEXT NOT NULL,
+    fetched_at              TEXT NOT NULL,
+    run_id                  INTEGER,
+    raw_json                TEXT NOT NULL,
+    PRIMARY KEY (code, row_key, query_key, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_bond_holders_code
+    ON stock_bond_holders(code, row_key ASC);
+
+CREATE TABLE IF NOT EXISTS stock_overall_ratings (
+    code                    TEXT NOT NULL,
+    as_of_date              TEXT NOT NULL,
+    total_score             REAL,
+    industry_rank           INTEGER,
+    industry_total          INTEGER,
+    market_rank             INTEGER,
+    market_total            INTEGER,
+    beat_market_pct         REAL,
+    capital_score           REAL,
+    fundamental_score       REAL,
+    news_score              REAL,
+    theme_score             REAL,
+    industry_name           TEXT,
+    stock_name              TEXT,
+    query_key               TEXT NOT NULL DEFAULT '',
+    source                  TEXT NOT NULL,
+    fetched_at              TEXT NOT NULL,
+    run_id                  INTEGER,
+    raw_json                TEXT NOT NULL,
+    PRIMARY KEY (code, as_of_date, query_key, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_overall_ratings_code
+    ON stock_overall_ratings(code, as_of_date DESC);
+"#;
+
+/// v39: F10 company news/research/supervision/finance-review rows, the
+/// `CWSearch.tzx_rcache` news/announcement/roadshow cache, and locally stored
+/// `CWServ.tdxf10_gg_idreq` detail bodies. Digest (`zxts`) rows keep their raw
+/// JSON in `stock_f10_raw_rows` because the method docs do not confirm field
+/// mappings. Only documented fields become typed columns; missing values stay
+/// SQL NULL.
+pub const MIGRATION_39: &str = r#"
+CREATE TABLE IF NOT EXISTS stock_research_reports (
+    code            TEXT NOT NULL,
+    row_key         TEXT NOT NULL,
+    detail_id       TEXT,
+    title           TEXT,
+    rating          TEXT,
+    analyst         TEXT,
+    report_date     TEXT,
+    server_flag     TEXT,
+    attachment      TEXT,
+    query_key       TEXT NOT NULL DEFAULT '',
+    source          TEXT NOT NULL,
+    fetched_at      TEXT NOT NULL,
+    run_id          INTEGER,
+    raw_json        TEXT NOT NULL,
+    PRIMARY KEY (code, row_key, query_key, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_research_reports_code
+    ON stock_research_reports(code, report_date DESC);
+
+CREATE TABLE IF NOT EXISTS stock_supervision_measures (
+    code            TEXT NOT NULL,
+    row_key         TEXT NOT NULL,
+    publish_date    TEXT,
+    target          TEXT,
+    measure         TEXT,
+    content         TEXT,
+    link            TEXT,
+    query_key       TEXT NOT NULL DEFAULT '',
+    source          TEXT NOT NULL,
+    fetched_at      TEXT NOT NULL,
+    run_id          INTEGER,
+    raw_json        TEXT NOT NULL,
+    PRIMARY KEY (code, row_key, query_key, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_supervision_measures_code
+    ON stock_supervision_measures(code, publish_date DESC);
+
+CREATE TABLE IF NOT EXISTS stock_finance_reviews (
+    code            TEXT NOT NULL,
+    row_key         TEXT NOT NULL,
+    detail_id       TEXT,
+    title           TEXT,
+    institution     TEXT,
+    review_date     TEXT,
+    query_key       TEXT NOT NULL DEFAULT '',
+    source          TEXT NOT NULL,
+    fetched_at      TEXT NOT NULL,
+    run_id          INTEGER,
+    raw_json        TEXT NOT NULL,
+    PRIMARY KEY (code, row_key, query_key, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_finance_reviews_code
+    ON stock_finance_reviews(code, review_date DESC);
+
+CREATE TABLE IF NOT EXISTS stock_news_cache (
+    code            TEXT NOT NULL,
+    kind            TEXT NOT NULL,
+    row_key         TEXT NOT NULL,
+    rec_id          TEXT,
+    title           TEXT,
+    issue_date      TEXT,
+    redistime       TEXT,
+    tableid         TEXT,
+    typecode        TEXT,
+    typename        TEXT,
+    url             TEXT,
+    source_name     TEXT,
+    relatecolumn    TEXT,
+    roadshow_type   TEXT,
+    start_date      TEXT,
+    start_time      TEXT,
+    end_time        TEXT,
+    summary         TEXT,
+    query_key       TEXT NOT NULL DEFAULT '',
+    source          TEXT NOT NULL,
+    fetched_at      TEXT NOT NULL,
+    run_id          INTEGER,
+    raw_json        TEXT NOT NULL,
+    PRIMARY KEY (code, kind, row_key, query_key, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_news_cache_code_kind_date
+    ON stock_news_cache(code, kind, issue_date DESC);
+
+CREATE TABLE IF NOT EXISTS stock_detail_bodies (
+    detail_type     TEXT NOT NULL,
+    record_id       TEXT NOT NULL,
+    title           TEXT,
+    content         TEXT,
+    content_hash    TEXT,
+    query_key       TEXT NOT NULL DEFAULT '',
+    source          TEXT NOT NULL,
+    fetched_at      TEXT NOT NULL,
+    run_id          INTEGER,
+    raw_json        TEXT NOT NULL,
+    PRIMARY KEY (detail_type, record_id, query_key, source)
+);
+CREATE INDEX IF NOT EXISTS idx_stock_detail_bodies_record
+    ON stock_detail_bodies(record_id);
+"#;
+
+/// v40: Sector Center — catalog, members, daily snapshots, daily flows,
+/// sector watchlist and aliases. Additive only; stock v37-v39 tables and data
+/// are untouched. Units stay `unknown` until upstream semantics are verified;
+/// unprojected fields remain in `raw_json` / `extra_json`.
+pub const MIGRATION_40: &str = r#"
+CREATE TABLE IF NOT EXISTS sector_catalog (
+    sector_id       TEXT PRIMARY KEY,
+    source          TEXT NOT NULL,
+    sector_code     TEXT NOT NULL,
+    sector_name     TEXT NOT NULL,
+    category        TEXT NOT NULL DEFAULT 'other',
+    level           INTEGER,
+    parent_id       TEXT,
+    member_count    INTEGER,
+    raw_json        TEXT,
+    fetched_at      TEXT NOT NULL,
+    run_id          INTEGER,
+    UNIQUE (source, sector_code)
+);
+CREATE INDEX IF NOT EXISTS idx_sector_catalog_category
+    ON sector_catalog(category, sector_name);
+CREATE INDEX IF NOT EXISTS idx_sector_catalog_name
+    ON sector_catalog(sector_name);
+
+CREATE TABLE IF NOT EXISTS sector_members (
+    sector_id   TEXT NOT NULL,
+    stock_code  TEXT NOT NULL,
+    stock_name  TEXT,
+    exchange    TEXT,
+    weight      REAL,
+    in_date     TEXT,
+    source      TEXT NOT NULL,
+    raw_json    TEXT,
+    fetched_at  TEXT NOT NULL,
+    run_id      INTEGER,
+    PRIMARY KEY (sector_id, stock_code)
+);
+CREATE INDEX IF NOT EXISTS idx_sector_members_stock
+    ON sector_members(stock_code, sector_id);
+CREATE INDEX IF NOT EXISTS idx_sector_members_fetched
+    ON sector_members(sector_id, fetched_at);
+
+CREATE TABLE IF NOT EXISTS sector_snapshots (
+    sector_id             TEXT NOT NULL,
+    trade_date            TEXT NOT NULL,
+    source                TEXT NOT NULL,
+    index_value           REAL,
+    change_pct            REAL,
+    change_pct_unit       TEXT NOT NULL DEFAULT 'unknown',
+    turnover_amount       REAL,
+    amount_unit           TEXT NOT NULL DEFAULT 'unknown',
+    turnover_rate         REAL,
+    amplitude             REAL,
+    up_count              INTEGER,
+    down_count            INTEGER,
+    member_count          INTEGER,
+    lead_stock_code       TEXT,
+    lead_stock_name       TEXT,
+    lead_stock_change_pct REAL,
+    raw_json              TEXT,
+    fetched_at            TEXT NOT NULL,
+    run_id                INTEGER,
+    PRIMARY KEY (sector_id, trade_date, source)
+);
+CREATE INDEX IF NOT EXISTS idx_sector_snapshots_date
+    ON sector_snapshots(trade_date DESC, sector_id);
+
+CREATE TABLE IF NOT EXISTS sector_flows (
+    sector_id       TEXT NOT NULL,
+    trade_date      TEXT NOT NULL,
+    source          TEXT NOT NULL,
+    stock_code      TEXT NOT NULL DEFAULT '',
+    main_net        REAL,
+    main_net_ratio  REAL,
+    super_large_net REAL,
+    large_net       REAL,
+    medium_net      REAL,
+    small_net       REAL,
+    main_buy_net    REAL,
+    amount_unit     TEXT NOT NULL DEFAULT 'unknown',
+    ratio_unit      TEXT NOT NULL DEFAULT 'unknown',
+    extra_json      TEXT,
+    raw_json        TEXT,
+    fetched_at      TEXT NOT NULL,
+    run_id          INTEGER,
+    PRIMARY KEY (sector_id, trade_date, source, stock_code)
+);
+CREATE INDEX IF NOT EXISTS idx_sector_flows_sector_date
+    ON sector_flows(sector_id, trade_date DESC);
+CREATE INDEX IF NOT EXISTS idx_sector_flows_stock_date
+    ON sector_flows(stock_code, trade_date DESC);
+
+CREATE TABLE IF NOT EXISTS sector_watchlist (
+    sector_id  TEXT PRIMARY KEY,
+    note       TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sector_aliases (
+    alias_key  TEXT NOT NULL,
+    alias      TEXT NOT NULL,
+    sector_id  TEXT NOT NULL,
+    note       TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (alias_key, sector_id)
+);
+CREATE INDEX IF NOT EXISTS idx_sector_aliases_sector
+    ON sector_aliases(sector_id);
+
+INSERT OR IGNORE INTO dataset_expectations(dataset_prefix, max_lag_hours, stale_lag_hours)
+    VALUES ('sector.', 24, 72);
 "#;

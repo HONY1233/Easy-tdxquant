@@ -25,7 +25,8 @@ use thiserror::Error;
 
 use crate::clock::{format_iso_utc, now_epoch, parse_iso_utc};
 use crate::collect::{
-    build_shards, execute_run_controlled, start_run, CollectError, Rpc, RunOptions,
+    build_shards, execute_run_controlled_with_context, start_run, CollectError, Rpc, RunOptions,
+    SectorDirectClients, SectorExecutionContext, SectorRpc,
 };
 use crate::news::scope_from_params;
 use crate::retention::{prune, RetentionPolicy, RetentionReport};
@@ -242,10 +243,24 @@ pub struct ConsoleState {
     news_cls: etdx::news::ClsClient,
     /// Serializes media cache misses so concurrent cards share one fetch.
     news_media_lock: tokio::sync::Mutex<()>,
+    /// CNINFO public-disclosure client.
+    cninfo: etdx::cninfo::CninfoClient,
+    /// Serializes CNINFO PDF cache misses and manual syncs.
+    cninfo_lock: tokio::sync::Mutex<()>,
     /// Short-lived cache for public market-radar API responses.
     market_cache: crate::api_market::MarketCache,
     /// Shared runtime for optional external model calls (pacing, budget, log).
     llm: crate::llm::LlmService,
+    /// Process-wide Sector Center public-source pacer.
+    sector_gate: Arc<etdx::sector::SectorRateGate>,
+    /// Independent F10 history limiter (serial, >=300ms, daily cap).
+    sector_f10_limiter: Arc<etdx::sector::F10HistoryLimiter>,
+    /// Single-flight TTL cache for explicit sector refreshes.
+    sector_cache: crate::api_market::MarketCache,
+    /// Direct market client for sector range endpoints; shares the gate pacer.
+    sector_market: Option<etdx::market::MarketClient>,
+    /// Optional structured RPC override used by tests/mocks.
+    sector_rpc: Option<Arc<dyn SectorRpc>>,
 }
 
 /// Table counters are full scans; the console polls the overview every 15 s.
@@ -296,6 +311,26 @@ impl ConsoleState {
         egress: Egress,
         info: RuntimeInfo,
         news_cls: etdx::news::ClsClient,
+        cninfo: etdx::cninfo::CninfoClient,
+    ) -> Self {
+        let policy = crate::api_settings::sector_rate_policy_from_store(&store);
+        let gate = Arc::new(etdx::sector::SectorRateGate::new(policy));
+        Self::new_with_sector_gate(store, gateway, egress, info, news_cls, cninfo, gate)
+    }
+
+    /// Build the state with the caller's single process-wide gate. `server::run`
+    /// constructs the gate before any sector client so the pacer installed on
+    /// the sector-dedicated Market/F10/Tdx clients and the one stored here are
+    /// the same `Arc`. Regular market-radar and F10 clients do not use this gate.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_sector_gate(
+        store: Arc<Store>,
+        gateway: GatewayHandle,
+        egress: Egress,
+        info: RuntimeInfo,
+        news_cls: etdx::news::ClsClient,
+        cninfo: etdx::cninfo::CninfoClient,
+        sector_gate: Arc<etdx::sector::SectorRateGate>,
     ) -> Self {
         // A subscription pins its sockets for its whole lifetime and never
         // passes through the gate, so the budget collection is allowed to use
@@ -334,9 +369,63 @@ impl ConsoleState {
             boards: crate::api_boards::BoardService::new(),
             news_cls,
             news_media_lock: tokio::sync::Mutex::new(()),
+            cninfo,
+            cninfo_lock: tokio::sync::Mutex::new(()),
             market_cache: crate::api_market::MarketCache::new(),
             llm: crate::llm::LlmService::new(),
+            sector_gate,
+            sector_f10_limiter: Arc::new(etdx::sector::F10HistoryLimiter::new(
+                etdx::sector::F10_HISTORY_DEFAULT_DAILY_CALL_LIMIT,
+            )),
+            sector_cache: crate::api_market::MarketCache::new(),
+            sector_market: None,
+            sector_rpc: None,
         }
+    }
+
+    /// Install the direct market client used by sector range endpoints.
+    pub fn with_sector_market_client(mut self, client: etdx::market::MarketClient) -> Self {
+        self.sector_market = Some(client);
+        self
+    }
+
+    /// Replace the structured sector RPC boundary (tests/mocks).
+    pub fn with_sector_rpc(mut self, rpc: Arc<dyn SectorRpc>) -> Self {
+        self.sector_rpc = Some(rpc);
+        self
+    }
+
+    pub fn sector_gate(&self) -> Arc<etdx::sector::SectorRateGate> {
+        Arc::clone(&self.sector_gate)
+    }
+
+    pub fn sector_cache(&self) -> &crate::api_market::MarketCache {
+        &self.sector_cache
+    }
+
+    pub fn sector_f10_limiter(&self) -> Arc<etdx::sector::F10HistoryLimiter> {
+        Arc::clone(&self.sector_f10_limiter)
+    }
+
+    /// True when sector refreshes may send upstream requests: either a paced
+    /// direct market client or a structured RPC override is installed.
+    pub(crate) fn sector_refresh_covered(&self) -> bool {
+        self.sector_market.is_some() || self.sector_rpc.is_some()
+    }
+
+    /// Execution context for `sector.*` runs and explicit refreshes.
+    pub fn sector_context(&self) -> SectorExecutionContext {
+        let rpc: Arc<dyn SectorRpc> = match &self.sector_rpc {
+            Some(rpc) => Arc::clone(rpc),
+            None => Arc::new(self.gateway.clone()),
+        };
+        let mut context = SectorExecutionContext::new(rpc, Arc::clone(&self.sector_gate))
+            .with_f10_limiter(Arc::clone(&self.sector_f10_limiter))
+            .with_cninfo(self.cninfo().clone());
+        if let Some(market) = &self.sector_market {
+            context = context.with_direct(SectorDirectClients::new().with_market(market.clone()));
+        }
+        context
     }
 
     /// Port this process actually bound.
@@ -470,6 +559,14 @@ impl ConsoleState {
         &self.news_media_lock
     }
 
+    pub(crate) fn cninfo(&self) -> &etdx::cninfo::CninfoClient {
+        &self.cninfo
+    }
+
+    pub(crate) fn cninfo_lock(&self) -> &tokio::sync::Mutex<()> {
+        &self.cninfo_lock
+    }
+
     pub(crate) fn market_cache(&self) -> &crate::api_market::MarketCache {
         &self.market_cache
     }
@@ -578,6 +675,8 @@ pub fn router(state: Arc<ConsoleState>) -> Router {
         .merge(crate::api_monitor::routes())
         .merge(crate::api_ops::routes())
         .merge(crate::api_market::routes())
+        .merge(crate::api_sectors::routes())
+        .merge(crate::api_cninfo::routes())
         .merge(crate::news_media::routes())
         .merge(crate::api_egress::routes())
         .merge(crate::api_presets::routes())
@@ -758,6 +857,9 @@ pub(crate) fn test_console_state(store: Arc<Store>) -> Arc<ConsoleState> {
     let cls = etdx::news::ClsClient::builder()
         .build()
         .expect("cls client");
+    let cninfo = etdx::cninfo::CninfoClient::builder()
+        .build()
+        .expect("cninfo client");
     let egress = Egress::from_store(&store);
     Arc::new(ConsoleState::new(
         store,
@@ -772,7 +874,49 @@ pub(crate) fn test_console_state(store: Arc<Store>) -> Arc<ConsoleState> {
             restart: None,
         },
         cls,
+        cninfo,
     ))
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+pub(crate) fn test_console_state_with_sector_rpc<R: SectorRpc + 'static>(
+    store: Arc<Store>,
+    rpc: R,
+) -> Arc<ConsoleState> {
+    let client = TdxClient::builder()
+        .pool_size(1)
+        .build()
+        .expect("tdx client");
+    let cls = etdx::news::ClsClient::builder()
+        .build()
+        .expect("cls client");
+    let cninfo = etdx::cninfo::CninfoClient::builder()
+        .build()
+        .expect("cninfo client");
+    let egress = Egress::from_store(&store);
+    let gate = Arc::new(etdx::sector::SectorRateGate::new(
+        etdx::sector::SectorRatePolicy::for_test(),
+    ));
+    Arc::new(
+        ConsoleState::new_with_sector_gate(
+            store,
+            GatewayHandle::new(client),
+            egress,
+            RuntimeInfo {
+                pool_size: 1,
+                stream_conns: 0,
+                port: 8787,
+                remote_bind: false,
+                token: None,
+                restart: None,
+            },
+            cls,
+            cninfo,
+            gate,
+        )
+        .with_sector_rpc(Arc::new(rpc)),
+    )
 }
 
 #[cfg(test)]
@@ -788,6 +932,9 @@ pub(crate) fn test_console_state_with_market(
     let cls = etdx::news::ClsClient::builder()
         .build()
         .expect("cls client");
+    let cninfo = etdx::cninfo::CninfoClient::builder()
+        .build()
+        .expect("cninfo client");
     let egress = Egress::from_store(&store);
     Arc::new(ConsoleState::new(
         store,
@@ -802,6 +949,38 @@ pub(crate) fn test_console_state_with_market(
             restart: None,
         },
         cls,
+        cninfo,
+    ))
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+pub(crate) fn test_console_state_with_cninfo(
+    store: Arc<Store>,
+    cninfo: etdx::cninfo::CninfoClient,
+) -> Arc<ConsoleState> {
+    let client = TdxClient::builder()
+        .pool_size(1)
+        .build()
+        .expect("tdx client");
+    let cls = etdx::news::ClsClient::builder()
+        .build()
+        .expect("cls client");
+    let egress = Egress::from_store(&store);
+    Arc::new(ConsoleState::new(
+        store,
+        GatewayHandle::new(client),
+        egress,
+        RuntimeInfo {
+            pool_size: 1,
+            stream_conns: 0,
+            port: 8787,
+            remote_bind: false,
+            token: None,
+            restart: None,
+        },
+        cls,
+        cninfo,
     ))
 }
 
@@ -1000,6 +1179,47 @@ fn sina_client_from_store(store: &Store) -> Result<etdx::news::SinaClient, Conso
         .map_err(ConsoleError::Client)
 }
 
+pub(crate) fn cninfo_client_from_store(
+    store: &Store,
+) -> Result<etdx::cninfo::CninfoClient, ConsoleError> {
+    let settings = news_rate_settings(store, "cninfo")?;
+    let pdf_timeout_ms = crate::api_settings::effective_int(store, "cninfo.pdf_timeout_ms", 30_000);
+    etdx::cninfo::CninfoClient::builder()
+        .with_min_interval(Duration::from_millis(u64::from(settings.min_interval_ms)))
+        .with_jitter_percent(settings.jitter_percent)
+        .with_max_retries(settings.max_retries)
+        .with_retry_base_delay(Duration::from_millis(u64::from(
+            settings.retry_base_delay_ms,
+        )))
+        .with_cooldown(Duration::from_secs(u64::from(settings.cooldown_seconds)))
+        .with_timeout(Duration::from_millis(u64::from(settings.timeout_ms)))
+        .with_pdf_timeout(Duration::from_millis(u64::from(pdf_timeout_ms)))
+        .with_proxy(settings.proxy)
+        .build()
+        .map_err(ConsoleError::Client)
+}
+
+fn sector_market_client_from_store(
+    store: &Store,
+    gate: &Arc<etdx::sector::SectorRateGate>,
+) -> Result<etdx::market::MarketClient, ConsoleError> {
+    let policy = gate.policy();
+    // Sector settings do not declare their own proxy; reuse the market proxy.
+    let proxy = news_rate_settings(store, "market")?.proxy;
+    let pacer: etdx::pacing::SharedPacer = gate.clone();
+    etdx::market::MarketClient::builder()
+        .with_min_interval(policy.min_interval())
+        .with_jitter_percent(policy.jitter_percent)
+        .with_max_retries(0)
+        .with_retry_base_delay(policy.retry_base_delay())
+        .with_cooldown(policy.cooldown())
+        .with_timeout(policy.timeout())
+        .with_proxy(proxy)
+        .with_request_pacer(pacer)
+        .build()
+        .map_err(ConsoleError::Client)
+}
+
 fn market_client_from_store(store: &Store) -> Result<etdx::market::MarketClient, ConsoleError> {
     let settings = news_rate_settings(store, "market")?;
     etdx::market::MarketClient::builder()
@@ -1043,6 +1263,12 @@ pub async fn run(config: ConsoleConfig) -> Result<Served, ConsoleError> {
             config.stream_conns, config.pool_size
         )));
     }
+    // Sector Center has its own pacer and its own gateway clients. Market radar
+    // keeps its independent `market.*` limiter/cooldown and F10 collection keeps
+    // its existing transport behaviour; neither shares the sector gate.
+    let sector_policy = crate::api_settings::sector_rate_policy_from_store(&store);
+    let sector_gate = Arc::new(etdx::sector::SectorRateGate::new(sector_policy));
+    let sector_pacer: etdx::pacing::SharedPacer = sector_gate.clone();
     let client = TdxClient::builder().pool_size(config.pool_size).build()?;
     let egress = Egress::from_store(&store);
     let (restart, restart_rx) = if config.restartable {
@@ -1054,29 +1280,42 @@ pub async fn run(config: ConsoleConfig) -> Result<Served, ConsoleError> {
     let cls = cls_client_from_store(&store)?;
     let sina = sina_client_from_store(&store)?;
     let market = market_client_from_store(&store)?;
+    let sector_market = sector_market_client_from_store(&store, &sector_gate)?;
+    let sector_tdx = TdxClient::builder()
+        .pool_size(1)
+        .with_request_pacer(Arc::clone(&sector_pacer))
+        .build()?;
+    let sector_gateway = GatewayHandle::new(sector_tdx).with_market_client(sector_market.clone());
+    let cninfo = cninfo_client_from_store(&store)?;
     let media_cls = cls.clone();
-    let state = Arc::new(ConsoleState::new(
-        store,
-        // The subscription limit mirrors the reservation: one group per reserved
-        // socket. Without it a subscriber could pin more sockets than were set
-        // aside and starve collection, which is exactly the failure the gate
-        // exists to prevent.
-        GatewayHandle::new(client)
-            .with_subscription_groups(config.stream_conns)
-            .with_cls_client(cls)
-            .with_sina_client(sina)
-            .with_market_client(market),
-        egress,
-        RuntimeInfo {
-            pool_size: config.pool_size,
-            stream_conns: config.stream_conns,
-            port: config.port,
-            remote_bind: !config.bind.is_loopback(),
-            token: config.token.clone(),
-            restart: restart.clone(),
-        },
-        media_cls,
-    ));
+    let state = Arc::new(
+        ConsoleState::new_with_sector_gate(
+            store,
+            // The subscription limit mirrors the reservation: one group per reserved
+            // socket. Without it a subscriber could pin more sockets than were set
+            // aside and starve collection, which is exactly the failure the gate
+            // exists to prevent.
+            GatewayHandle::new(client)
+                .with_subscription_groups(config.stream_conns)
+                .with_cls_client(cls)
+                .with_sina_client(sina)
+                .with_market_client(market),
+            egress,
+            RuntimeInfo {
+                pool_size: config.pool_size,
+                stream_conns: config.stream_conns,
+                port: config.port,
+                remote_bind: !config.bind.is_loopback(),
+                token: config.token.clone(),
+                restart: restart.clone(),
+            },
+            media_cls,
+            cninfo,
+            Arc::clone(&sector_gate),
+        )
+        .with_sector_market_client(sector_market)
+        .with_sector_rpc(Arc::new(sector_gateway)),
+    );
     let app = router(Arc::clone(&state));
     // Before serving: a request that arrives first would otherwise pay the
     // connection handshake inside its own 8 s deadline.
@@ -1493,6 +1732,50 @@ async fn list_tasks(State(state): State<Arc<ConsoleState>>, _headers: HeaderMap)
     }
 }
 
+fn sector_error_field(code: &str) -> &'static str {
+    match code {
+        "sector_catalog_f10_unsupported" | "sector_source_mismatch" | "sector_params_invalid" => {
+            "params"
+        }
+        "invalid_sector_id" => "sector_ids",
+        "invalid_code" | "codes_required" => "codes",
+        "invalid_date" => "date",
+        "sector_backfill_unsupported" => "mode",
+        "sector_concurrency_invalid" => "concurrency",
+        "sector_kind_invalid" => "dataset",
+        _ => "params",
+    }
+}
+
+fn validate_sector_new_task(
+    task: &NewTask,
+) -> Result<(), Vec<etdx::sector::SectorValidationError>> {
+    if !task.dataset.starts_with("sector.") && !task.method.starts_with("sector.") {
+        return Ok(());
+    }
+    etdx::sector::validate_sector_task_fields(
+        &task.dataset,
+        &task.method,
+        &task.params,
+        task.concurrency,
+        task.mode.as_str(),
+    )
+}
+
+fn sector_validation_response(errors: &[etdx::sector::SectorValidationError]) -> Response {
+    match errors.first() {
+        Some(first) => {
+            let mut error =
+                ApiError::new(StatusCode::BAD_REQUEST, first.code, first.message.clone());
+            if let Some(hint) = &first.hint {
+                error = error.with_hint(hint.clone());
+            }
+            error.into_response()
+        }
+        None => ApiError::bad_request("invalid sector task").into_response(),
+    }
+}
+
 /// Field-level validation for the task editor's pre-flight check.
 ///
 /// The create/update endpoints remain the authority; this only mirrors their
@@ -1582,6 +1865,24 @@ fn task_request_errors(body: &TaskRequest) -> Vec<Value> {
             "保留天数必须是正整数，或留空".to_owned(),
             None,
         );
+    }
+
+    if body.dataset.trim().starts_with("sector.") || body.method.trim().starts_with("sector.") {
+        if let Err(sector_errors) = etdx::sector::validate_sector_task_fields(
+            &body.dataset,
+            &body.method,
+            &body.params,
+            body.concurrency,
+            body.mode.trim(),
+        ) {
+            for error in sector_errors {
+                push(
+                    sector_error_field(error.code),
+                    format!("{}: {}", error.code, error.message),
+                    error.hint.as_deref(),
+                );
+            }
+        }
     }
 
     if errors.is_empty() {
@@ -1790,8 +2091,18 @@ async fn launch_task_run(
         let store = Arc::clone(&background.store);
         let gateway = background.rpc();
         let task_id = pending.id;
-        if let Err(error) =
-            execute_run_controlled(store, gateway, pending, run_id, flag, pause, resumed_from).await
+        let sector_context = background.sector_context();
+        if let Err(error) = execute_run_controlled_with_context(
+            store,
+            gateway,
+            pending,
+            run_id,
+            flag,
+            pause,
+            resumed_from,
+            Some(sector_context),
+        )
+        .await
         {
             let store = Arc::clone(&background.store);
             let message = error.to_string();
@@ -1821,6 +2132,9 @@ async fn create_task(
         Ok(task) => task,
         Err(error) => return error.into_response(),
     };
+    if let Err(errors) = validate_sector_new_task(&task) {
+        return sector_validation_response(&errors);
+    }
     let store = Arc::clone(&state.store);
     let created = tokio::task::spawn_blocking(move || store.create_task(&task)).await;
     match created {
@@ -1868,6 +2182,9 @@ async fn update_task(
         Ok(task) => task,
         Err(error) => return error.into_response(),
     };
+    if let Err(errors) = validate_sector_new_task(&task) {
+        return sector_validation_response(&errors);
+    }
     let store = Arc::clone(&state.store);
     let outcome = tokio::task::spawn_blocking(move || {
         if store.get_task(id)?.is_none() {
@@ -1995,7 +2312,7 @@ async fn run_task_now(
                     "task_not_found",
                     format!("task {id} does not exist"),
                 )
-                .into_response()
+                .into_response();
             }
             Ok(Err(error)) => return ApiError::internal(error.to_string()).into_response(),
             Err(error) => return ApiError::internal(error.to_string()).into_response(),
@@ -2108,7 +2425,7 @@ async fn list_runs(
         Some(raw) => match normalize_run_time_boundary(raw, false) {
             Ok(value) => Some(value),
             Err(message) => {
-                return ApiError::bad_request(format!("from: {message}")).into_response()
+                return ApiError::bad_request(format!("from: {message}")).into_response();
             }
         },
         None => None,
@@ -2215,6 +2532,33 @@ fn collect_error(error: CollectError) -> Response {
         CollectError::News(message) => {
             ApiError::new(StatusCode::BAD_GATEWAY, "news_collect_failed", message).into_response()
         }
+        CollectError::Cninfo(message) => {
+            ApiError::new(StatusCode::BAD_GATEWAY, "cninfo_collect_failed", message).into_response()
+        }
+        CollectError::Sector(message) => {
+            let lower = message.to_ascii_lowercase();
+            if lower.contains("cooldown") {
+                ApiError::new(StatusCode::TOO_MANY_REQUESTS, "sector_cooldown", message)
+                    .with_hint("上游处于冷却期，请稍后再试；不要连续重试。")
+                    .into_response()
+            } else if lower.contains("budget") {
+                ApiError::new(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "sector_budget_exceeded",
+                    message,
+                )
+                .into_response()
+            } else {
+                ApiError::new(StatusCode::BAD_GATEWAY, "sector_collect_failed", message)
+                    .into_response()
+            }
+        }
+        CollectError::SectorRpcUnavailable { task_id } => ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "sector_rpc_unavailable",
+            format!("task {task_id}: sector execution requires a configured SectorRpc context"),
+        )
+        .into_response(),
     }
 }
 
@@ -2289,7 +2633,7 @@ async fn resume_run(
                     "run_not_found",
                     format!("run {id} does not exist"),
                 )
-                .into_response()
+                .into_response();
             }
             Ok(Err(error)) => return ApiError::internal(error.to_string()).into_response(),
             Err(error) => return ApiError::internal(error.to_string()).into_response(),
@@ -2314,7 +2658,7 @@ async fn resume_run(
                     "task_not_found",
                     format!("task {} does not exist", run.task_id),
                 )
-                .into_response()
+                .into_response();
             }
             Ok(Err(error)) => return ApiError::internal(error.to_string()).into_response(),
             Err(error) => return ApiError::internal(error.to_string()).into_response(),
@@ -2608,6 +2952,63 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn market_and_sector_clients_keep_separate_pacers() {
+        let store = Store::open_in_memory().expect("in-memory store");
+        let market = market_client_from_store(&store).expect("market client");
+        assert!(!market.has_request_pacer());
+        let gate = Arc::new(etdx::sector::SectorRateGate::new(
+            etdx::sector::SectorRatePolicy {
+                min_interval_ms: 5_000,
+                jitter_percent: 0,
+                ..etdx::sector::SectorRatePolicy::for_test()
+            },
+        ));
+        let sector_market =
+            sector_market_client_from_store(&store, &gate).expect("sector market client");
+        assert!(sector_market.has_request_pacer());
+        let main_tdx = TdxClient::builder()
+            .pool_size(1)
+            .build()
+            .expect("tdx client");
+        assert!(!main_tdx.f10().config().has_request_pacer());
+        let pacer: etdx::pacing::SharedPacer = gate.clone();
+        let sector_tdx = TdxClient::builder()
+            .pool_size(1)
+            .with_request_pacer(pacer)
+            .build()
+            .expect("sector tdx client");
+        assert!(sector_tdx.f10().config().has_request_pacer());
+        assert!(!gate.in_cooldown());
+    }
+
+    #[test]
+    fn sector_context_shares_the_console_cninfo_client() {
+        let store = Arc::new(Store::open_in_memory().expect("in-memory store"));
+        let cninfo = etdx::cninfo::CninfoClient::builder()
+            .with_base_url("http://127.0.0.1:1/")
+            .with_static_base_url("http://127.0.0.1:1/")
+            .with_irm_base_url("http://127.0.0.1:1/")
+            .with_min_interval(Duration::from_millis(1))
+            .with_jitter_percent(0)
+            .with_max_retries(0)
+            .with_timeout(Duration::from_millis(200))
+            .build()
+            .expect("cninfo client");
+        let state = test_console_state_with_cninfo(store, cninfo);
+        let context = state.sector_context();
+        let shared = context.cninfo.as_ref().expect("shared cninfo client");
+        let _ = shared.search_companies(
+            &etdx::cninfo::CninfoCompanyQuery::new().with_keyword("000001"),
+            &etdx::OperationOptions::default(),
+        );
+        let diagnostics = state.cninfo().diagnostics().expect("diagnostics");
+        assert!(
+            diagnostics.last_error.is_some(),
+            "task context must share the console CNINFO limiter and diagnostics"
+        );
+    }
+
     fn export_state() -> Arc<ConsoleState> {
         let store = Store::open_in_memory().expect("in-memory store");
         let client = TdxClient::builder()
@@ -2617,6 +3018,9 @@ mod tests {
         let cls = etdx::news::ClsClient::builder()
             .build()
             .expect("cls client");
+        let cninfo = etdx::cninfo::CninfoClient::builder()
+            .build()
+            .expect("cninfo client");
         let egress = Egress::from_store(&store);
         Arc::new(ConsoleState::new(
             Arc::new(store),
@@ -2631,6 +3035,7 @@ mod tests {
                 restart: None,
             },
             cls,
+            cninfo,
         ))
     }
 

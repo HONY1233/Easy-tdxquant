@@ -251,7 +251,7 @@ impl HelperService {
                             return Err(format_error(
                                 "explicit definitions directory lacks a required definition file",
                             )
-                            .with_context("filename", name))
+                            .with_context("filename", name));
                         }
                         None => None,
                     },
@@ -547,7 +547,7 @@ fn read_explicit(context: &OperationContext, path: &Path) -> Result<Option<Bytes
         Err(error) => {
             return Err(format_error("unable to open explicit board source")
                 .with_context("path", format!("{}", path.display()))
-                .with_source(error))
+                .with_source(error));
         }
     };
     let mut bytes = Vec::new();

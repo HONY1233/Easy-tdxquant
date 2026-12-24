@@ -12,6 +12,10 @@ pub mod error;
 pub mod maintenance;
 pub mod model;
 pub mod schema;
+mod sector;
+mod sector_news;
+#[cfg(test)]
+mod sector_tests;
 mod store;
 
 pub use batch::{Batch, NewPayload};
@@ -19,22 +23,37 @@ pub use compress::{ENC_PLAIN, ENC_ZLIB};
 pub use error::StoreError;
 pub use maintenance::{CompressProgress, PageStats, PayloadStats, TableFootprint};
 pub use model::{
+    sector_alias_key, SectorAliasRow, SectorCatalogFilter, SectorCatalogRow, SectorCounts,
+    SectorDetailRow, SectorFlowPoint, SectorFlowRow, SectorFlowScope, SectorFlowSeries,
+    SectorMemberRow, SectorMembershipRow, SectorNewsKind, SectorNewsMatch, SectorNewsTerm,
+    SectorNewsTermKind, SectorOverviewQuery, SectorOverviewRow, SectorScope, SectorSeries,
+    SectorSeriesPoint, SectorSnapshotRow, SectorWatchRow,
+};
+pub use model::{
     AuditEntry, CapitalChangeRow, ChangeEntry, Checkpoint, Classification, ClassifyRule,
-    ClassifyTarget, CollectionMode, CollectionTask, CoverageBar, DatasetExpectation, DatasetState,
-    DecisionBrief, DecisionReplay, F10Row, FinancialArchiveRow, FinancialReportRow,
-    FinancialSnapshotRow, KlineRow, KlineVersion, LlmCallLog, LlmUsage, MarketDailyFact,
-    McpCallRow, McpToolState, MinuteRow, NewDecisionBrief, NewDecisionReplay,
-    NewHighLeaderDailyFact, NewLlmCallLog, NewPaperPosition, NewResearchBundle, NewResearchClaim,
-    NewResearchReport, NewResearchRun, NewResearchStep, NewResearchToolCall, NewTask, NewsArticle,
-    NewsArticleInput, NewsBody, NewsChannel, NewsMediaCacheEntry, PaperPosition,
-    PaperPositionUpdate, PayloadRow, QuoteSnapshotRow, ResearchClaim, ResearchReport, ResearchRun,
-    ResearchStep, ResearchToolCall, RunStart, RunStatus, RunSummary, StockBusinessCompositionRow,
-    StockBuybackRow, StockCapitalChangeRow, StockControllerRow, StockDividendRow,
-    StockFinancialMetricRow, StockFinancialPeriodRow, StockFinancialStatementRow,
-    StockLimitDailyFact, StockProfileRow, StockRestrictedDetailRow, StockRestrictedListingRow,
+    ClassifyTarget, CninfoAnnouncementFilter, CninfoAnnouncementRow, CninfoCompanyProfileRow,
+    CninfoCompanyRow, CninfoDataCenterRecordRow, CninfoDataCenterSyncRow, CninfoDocumentCacheEntry,
+    CninfoIrmQuestionFilter, CninfoIrmQuestionRow, CninfoUpsertStats, CollectionMode,
+    CollectionTask, CoverageBar, DatasetExpectation, DatasetState, DecisionBrief, DecisionReplay,
+    F10Row, FinancialArchiveRow, FinancialReportRow, FinancialSnapshotRow, KlineRow, KlineVersion,
+    LlmCallLog, LlmUsage, MarketDailyFact, McpCallRow, McpToolState, MinuteRow, NewDecisionBrief,
+    NewDecisionReplay, NewHighLeaderDailyFact, NewLlmCallLog, NewPaperPosition, NewResearchBundle,
+    NewResearchClaim, NewResearchReport, NewResearchRun, NewResearchStep, NewResearchToolCall,
+    NewTask, NewsArticle, NewsArticleInput, NewsBody, NewsChannel, NewsMediaCacheEntry,
+    PaperPosition, PaperPositionUpdate, PayloadRow, QuoteSnapshotRow, ResearchClaim,
+    ResearchReport, ResearchRun, ResearchStep, ResearchToolCall, RunStart, RunStatus, RunSummary,
+    StockAllotmentDateRow, StockAllotmentDetailRow, StockBondHolderRow,
+    StockBusinessCompositionRow, StockBuybackRow, StockCapitalChangeRow, StockControllerRow,
+    StockDetailBodyRow, StockDividendRow, StockF10RawRow, StockFinanceDiagnosisRow,
+    StockFinanceReviewRow, StockFinancialMetricRow, StockFinancialPeriodRow,
+    StockFinancialStatementRow, StockGuaranteeRow, StockIndexChangeRow, StockInstitutionRow,
+    StockInstitutionTypeRow, StockLimitDailyFact, StockNewsCacheRow, StockNorthboundHoldingRow,
+    StockOverallRatingRow, StockProfileRow, StockProfitForecastActualRow, StockProfitForecastRow,
+    StockResearchReportRow, StockRestrictedDetailRow, StockRestrictedListingRow,
     StockShareCapitalRow, StockShareholderChangePlanRow, StockShareholderChangeRow,
-    StockShareholderCountRow, StockTopShareholderRow, StockValuationSnapshotRow, SymbolDataset,
-    ThemeDailyFact, TickRow,
+    StockShareholderCountRow, StockShareholderRankingRow, StockSupervisionMeasureRow,
+    StockTopCirculatingSnapshotRow, StockTopShareholderRow, StockValuationSnapshotRow,
+    StockViolationRow, SymbolDataset, ThemeDailyFact, TickRow,
 };
 pub use store::{Result, Store};
 
@@ -2228,6 +2247,830 @@ mod tests {
                 4
             )
             .is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn cninfo_companies_announcements_and_cache_roundtrip() -> Result<()> {
+        let store = store();
+        let company = CninfoCompanyRow {
+            code: "000001".to_owned(),
+            name: "平安银行".to_owned(),
+            pinyin: "payh".to_owned(),
+            category: "A股".to_owned(),
+            org_id: "gssz0000001".to_owned(),
+            exchange: "szse".to_owned(),
+            delisted: false,
+            updated_at: String::new(),
+        };
+        store.upsert_cninfo_company(&company)?;
+        assert_eq!(store.cninfo_company_count()?, 1);
+        let loaded = store
+            .get_cninfo_company("000001")?
+            .ok_or_else(|| StoreError::Invalid("company missing".to_owned()))?;
+        assert_eq!(loaded.name, "平安银行");
+        assert_eq!(loaded.exchange, "szse");
+        assert_eq!(store.list_cninfo_companies(Some("平安"), 10)?.len(), 1);
+        assert_eq!(store.list_cninfo_companies(Some("payh"), 10)?.len(), 1);
+        assert_eq!(store.list_cninfo_companies(Some("%"), 10)?.len(), 0);
+
+        let row = CninfoAnnouncementRow {
+            announcement_id: "1225724977".to_owned(),
+            code: "000001".to_owned(),
+            sec_name: "平安银行".to_owned(),
+            org_id: "gssz0000001".to_owned(),
+            title: "投资者关系活动记录表".to_owned(),
+            published_at: "2026-12-15 00:00:00".to_owned(),
+            timestamp_ms: 1_797_264_000_000,
+            category: Some("定期报告".to_owned()),
+            column_id: Some("09020202".to_owned()),
+            page_column: Some("SZZB".to_owned()),
+            announcement_type: Some("01010501".to_owned()),
+            pdf_url: Some(
+                "https://static.cninfo.com.cn/finalpage/2026-12-15/1225724977.PDF".to_owned(),
+            ),
+            detail_url: "https://www.cninfo.com.cn/new/disclosure/detail?announcementId=1225724977"
+                .to_owned(),
+            adjunct_size: Some(216),
+            adjunct_type: Some("PDF".to_owned()),
+            content_hash: None,
+            first_seen_at: String::new(),
+            last_seen_at: String::new(),
+            run_id: None,
+        };
+        let stats = store.upsert_cninfo_announcements(std::slice::from_ref(&row))?;
+        assert_eq!(stats.inserted, 1);
+        let stats = store.upsert_cninfo_announcements(std::slice::from_ref(&row))?;
+        assert_eq!(stats.unchanged, 1);
+        let mut changed = row.clone();
+        changed.title = "更新后的公告标题".to_owned();
+        let stats = store.upsert_cninfo_announcements(&[changed.clone()])?;
+        assert_eq!(stats.updated, 1);
+        let loaded = store
+            .get_cninfo_announcement("1225724977")?
+            .ok_or_else(|| StoreError::Invalid("announcement missing".to_owned()))?;
+        assert_eq!(loaded.title, "更新后的公告标题");
+        let filter = CninfoAnnouncementFilter {
+            code: Some("000001".to_owned()),
+            keyword: Some("公告".to_owned()),
+            category: Some("定期报告".to_owned()),
+            from: Some("2026-12-01".to_owned()),
+            to: Some("2026-12-31".to_owned()),
+            limit: 20,
+            offset: 0,
+            ..CninfoAnnouncementFilter::default()
+        };
+        assert_eq!(store.count_cninfo_announcements(&filter)?, 1);
+        assert_eq!(store.list_cninfo_announcements(&filter)?.len(), 1);
+        assert_eq!(
+            store.count_cninfo_announcements(&CninfoAnnouncementFilter {
+                code: Some("600519".to_owned()),
+                ..CninfoAnnouncementFilter::default()
+            })?,
+            0
+        );
+
+        let cache = CninfoDocumentCacheEntry {
+            announcement_id: "1225724977".to_owned(),
+            url: "https://static.cninfo.com.cn/finalpage/2026-12-15/1225724977.PDF".to_owned(),
+            content_type: "application/pdf".to_owned(),
+            byte_size: 5,
+            data: b"%PDF-".to_vec(),
+            fetched_at: String::new(),
+        };
+        store.put_cninfo_document_cache(&cache)?;
+        let loaded = store
+            .get_cninfo_document_cache("1225724977")?
+            .ok_or_else(|| StoreError::Invalid("cache missing".to_owned()))?;
+        assert_eq!(loaded.data, b"%PDF-");
+        assert_eq!(store.cninfo_cache_stats()?, (1, 5));
+        Ok(())
+    }
+
+    #[test]
+    fn cninfo_irm_profile_and_datacenter_roundtrip() -> Result<()> {
+        let store = store();
+        let question = CninfoIrmQuestionRow {
+            question_id: "q1".to_owned(),
+            code: "000001".to_owned(),
+            sec_name: "平安银行".to_owned(),
+            question: "分红计划如何？".to_owned(),
+            answer: "请关注公告。".to_owned(),
+            answered: true,
+            asked_at: "2026-12-20 10:00:00".to_owned(),
+            answered_at: "2026-12-21 09:00:00".to_owned(),
+            asked_ms: 1_797_264_000_000,
+            answered_ms: 1_797_272_400_000,
+            source_url: "https://irm.cninfo.com.cn/ircs/question/questionDetail?questionId=q1"
+                .to_owned(),
+            first_seen_at: String::new(),
+            last_seen_at: String::new(),
+            run_id: None,
+        };
+        let stats = store.upsert_cninfo_irm_questions(std::slice::from_ref(&question))?;
+        assert_eq!(stats.inserted, 1);
+        let stats = store.upsert_cninfo_irm_questions(std::slice::from_ref(&question))?;
+        assert_eq!(stats.unchanged, 1);
+        let mut changed = question.clone();
+        changed.answer = "已回复：详见公告。".to_owned();
+        let stats = store.upsert_cninfo_irm_questions(&[changed])?;
+        assert_eq!(stats.updated, 1);
+        assert_eq!(store.cninfo_irm_question_count()?, 1);
+        let loaded = store
+            .get_cninfo_irm_question("q1")?
+            .ok_or_else(|| StoreError::Invalid("IRM question missing".to_owned()))?;
+        assert_eq!(loaded.answer, "已回复：详见公告。");
+        let filter = CninfoIrmQuestionFilter {
+            code: Some("000001".to_owned()),
+            keyword: Some("公告".to_owned()),
+            answered: Some(true),
+            from: Some("2026-12-01".to_owned()),
+            to: Some("2026-12-31".to_owned()),
+            limit: 20,
+            offset: 0,
+        };
+        assert_eq!(store.count_cninfo_irm_questions(&filter)?, 1);
+        assert_eq!(store.list_cninfo_irm_questions(&filter)?.len(), 1);
+        assert_eq!(
+            store.count_cninfo_irm_questions(&CninfoIrmQuestionFilter {
+                answered: Some(false),
+                ..CninfoIrmQuestionFilter::default()
+            })?,
+            0
+        );
+
+        let profile = CninfoCompanyProfileRow {
+            code: "000001".to_owned(),
+            name: "平安银行".to_owned(),
+            short_name: "平安银行".to_owned(),
+            full_name: "平安银行股份有限公司".to_owned(),
+            org_id: "gssz0000001".to_owned(),
+            stock_type: "S".to_owned(),
+            industry: "货币金融服务".to_owned(),
+            market: "深交所主板".to_owned(),
+            website: "https://bank.example".to_owned(),
+            email: "ir@example.com".to_owned(),
+            phone: "0755-1".to_owned(),
+            address: "深圳".to_owned(),
+            office_address: "深圳福田".to_owned(),
+            business_scope: "吸收公众存款".to_owned(),
+            company_intro: "公司简介".to_owned(),
+            main_business: "银行业务".to_owned(),
+            registered_capital: "1940591.8".to_owned(),
+            founded_at: "1987-12-22".to_owned(),
+            listed_at: "1991-04-03".to_owned(),
+            legal_representative: "周强".to_owned(),
+            chairman: "谢永林".to_owned(),
+            controller: "中国平安".to_owned(),
+            concepts: "沪深300".to_owned(),
+            region: String::new(),
+            raw_introduction: "{}".to_owned(),
+            updated_at: String::new(),
+        };
+        store.upsert_cninfo_company_profile(&profile)?;
+        let loaded = store
+            .get_cninfo_company_profile("000001")?
+            .ok_or_else(|| StoreError::Invalid("profile missing".to_owned()))?;
+        assert_eq!(loaded.full_name, "平安银行股份有限公司");
+        assert_eq!(store.cninfo_profile_count()?, 1);
+
+        let rows = vec![
+            CninfoDataCenterRecordRow {
+                code: "000001".to_owned(),
+                dataset: "dividend".to_owned(),
+                record_key: "dividend:0".to_owned(),
+                period: "2026-09-23".to_owned(),
+                payload_json: r#"{"f007V":"10派2.49元(含税)"}"#.to_owned(),
+                updated_at: String::new(),
+            },
+            CninfoDataCenterRecordRow {
+                code: "000001".to_owned(),
+                dataset: "dividend".to_owned(),
+                record_key: "dividend:1".to_owned(),
+                period: "2026-06-11".to_owned(),
+                payload_json: r#"{"f007V":"10派3.6元(含税)"}"#.to_owned(),
+                updated_at: String::new(),
+            },
+        ];
+        assert_eq!(
+            store.replace_cninfo_datacenter_records("000001", "dividend", &rows)?,
+            2
+        );
+        let loaded = store.list_cninfo_datacenter_records("000001", "dividend")?;
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].period, "2026-09-23");
+        let sync = store
+            .get_cninfo_datacenter_sync("000001", "dividend")?
+            .ok_or_else(|| StoreError::Invalid("sync missing".to_owned()))?;
+        assert_eq!(sync.record_count, 2);
+        assert_eq!(store.cninfo_datacenter_record_count()?, 2);
+        assert_eq!(
+            store.replace_cninfo_datacenter_records("000001", "dividend", &rows[..1])?,
+            1
+        );
+        assert_eq!(
+            store
+                .list_cninfo_datacenter_records("000001", "dividend")?
+                .len(),
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn f10_governance_holdings_allotment_and_raw_rows_round_trip() -> Result<()> {
+        let store = store();
+        store.upsert_stock_violation(&StockViolationRow {
+            code: "sz000034".to_owned(),
+            row_key: "rec_id:1002115".to_owned(),
+            detail_id: Some("1002115".to_owned()),
+            filing_date: Some("2025-07-03".to_owned()),
+            progress: Some("案情进展".to_owned()),
+            penalty_decision: Some("处罚决定".to_owned()),
+            penalty_published_date: Some("2025-07-10".to_owned()),
+            case_type: Some("立案类型".to_owned()),
+            extension: None,
+            query_key: "q1:aa".to_owned(),
+            source: "f10.governance:wgcl".to_owned(),
+            fetched_at: "2026-12-23T00:00:00.000Z".to_owned(),
+            run_id: Some(1),
+            raw_json: r#"{"T003":"2025-07-03"}"#.to_owned(),
+        })?;
+        store.upsert_stock_guarantee(&StockGuaranteeRow {
+            code: "sz000034".to_owned(),
+            row_key: "rs0:r0".to_owned(),
+            report_date: Some("2025-12-31".to_owned()),
+            guarantor: Some("担保方".to_owned()),
+            guaranteed_party: Some("被担保方".to_owned()),
+            amount: Some(1234.5),
+            currency: Some("人民币".to_owned()),
+            guarantee_type: Some("连带责任".to_owned()),
+            completed_text: Some("否".to_owned()),
+            related_party_text: Some("是".to_owned()),
+            actual_date: Some("2025-06-01".to_owned()),
+            term: Some("3年".to_owned()),
+            query_key: "q1:bb".to_owned(),
+            source: "f10.governance:dbmx".to_owned(),
+            fetched_at: "2026-12-23T00:00:00.000Z".to_owned(),
+            run_id: Some(1),
+            raw_json: r#"{"N001":"20251231"}"#.to_owned(),
+        })?;
+        store.upsert_stock_northbound_holding(&StockNorthboundHoldingRow {
+            code: "sz000034".to_owned(),
+            metric_date: "2026-03-31".to_owned(),
+            holding_pct: Some(0.63),
+            holding_shares: Some(4_604_186.0),
+            change_shares: Some(-1_960_712.0),
+            change_pct: Some(-29.8666),
+            close_price: Some(33.37),
+            query_key: "q1:cc".to_owned(),
+            source: "f10.northbound_holding:bszj".to_owned(),
+            fetched_at: "2026-12-23T00:00:00.000Z".to_owned(),
+            run_id: Some(1),
+            raw_json: r#"{"N001":"20260331"}"#.to_owned(),
+        })?;
+        store.upsert_stock_allotment_date(&StockAllotmentDateRow {
+            code: "sz000034".to_owned(),
+            allotment_date: "2016-03-01".to_owned(),
+            query_key: "q1:dd".to_owned(),
+            source: "f10.allotment_details:zfpg_bgq".to_owned(),
+            fetched_at: "2026-12-23T00:00:00.000Z".to_owned(),
+            run_id: Some(1),
+            raw_json: r#"{"rq":"2016-03-01"}"#.to_owned(),
+        })?;
+        store.upsert_stock_allotment_detail(&StockAllotmentDetailRow {
+            code: "sz000034".to_owned(),
+            allotment_date: "2016-03-01".to_owned(),
+            row_key: "id:7".to_owned(),
+            institution_name: Some("获配机构".to_owned()),
+            shareholder_id: Some("股东ID".to_owned()),
+            detail_param: Some("详情参数".to_owned()),
+            detail_flag: Some("标记".to_owned()),
+            allotted_shares: Some(1_000_000.0),
+            subscribed_shares: Some(1_200_000.0),
+            allotted_amount: Some(12_345_678.0),
+            lockup_months: Some(6),
+            institution_type: Some("机构类型".to_owned()),
+            unlock_date: Some("2016-09-01".to_owned()),
+            query_key: "q1:ee".to_owned(),
+            source: "f10.allotment_details:zfpg".to_owned(),
+            fetched_at: "2026-12-23T00:00:00.000Z".to_owned(),
+            run_id: Some(1),
+            raw_json: r#"{"rq":"2016-03-01"}"#.to_owned(),
+        })?;
+        store.upsert_stock_index_change(&StockIndexChangeRow {
+            code: "sz000034".to_owned(),
+            row_key: "rs0:r0".to_owned(),
+            announce_date: Some("2026-05-01".to_owned()),
+            direction: Some("调入".to_owned()),
+            index_name: Some("沪深300".to_owned()),
+            announce_day_pct: Some(1.2),
+            adjust_date: Some("2026-06-15".to_owned()),
+            adjust_day_pct: Some(-0.5),
+            query_key: "q1:ff".to_owned(),
+            source: "f10.company_profile:9".to_owned(),
+            fetched_at: "2026-12-23T00:00:00.000Z".to_owned(),
+            run_id: Some(1),
+            raw_json: r#"{"N001":"20260501"}"#.to_owned(),
+        })?;
+        for (ordinal, query_key) in [(0_i64, "q1:one"), (1_i64, "q1:one"), (0_i64, "q1:two")] {
+            store.upsert_stock_f10_raw_row(&StockF10RawRow {
+                code: "sz000034".to_owned(),
+                entry: "CWServ.tdxf10_gg_zbyz".to_owned(),
+                section: "gqzr".to_owned(),
+                query_key: query_key.to_owned(),
+                result_set: 0,
+                row_ordinal: ordinal,
+                row_key: "r:dup".to_owned(),
+                columns_json: r#"["T001"]"#.to_owned(),
+                row_cells_json: None,
+                row_json: r#"{"T001":"原值"}"#.to_owned(),
+                source: "f10.governance:gqzr".to_owned(),
+                fetched_at: "2026-12-23T00:00:00.000Z".to_owned(),
+                run_id: Some(1),
+            })?;
+        }
+
+        assert_eq!(store.list_stock_violations("sz000034", 10, 0)?.len(), 1);
+        assert_eq!(
+            store.list_stock_violations("sz000034", 10, 0)?[0]
+                .detail_id
+                .as_deref(),
+            Some("1002115")
+        );
+        assert_eq!(store.list_stock_guarantees("sz000034", 10, 0)?.len(), 1);
+        assert_eq!(
+            store.list_stock_northbound_holdings("sz000034", 10, 0)?[0].close_price,
+            Some(33.37)
+        );
+        assert_eq!(
+            store.list_stock_allotment_dates("sz000034", 10, 0)?[0].allotment_date,
+            "2016-03-01"
+        );
+        assert_eq!(
+            store.list_stock_allotment_details("sz000034", 10, 0)?[0].lockup_months,
+            Some(6)
+        );
+        assert_eq!(
+            store.list_stock_index_changes("sz000034", 10, 0)?[0]
+                .direction
+                .as_deref(),
+            Some("调入")
+        );
+        assert_eq!(store.count_stock_f10_raw_rows("sz000034")?, 3);
+        assert_eq!(
+            store
+                .list_stock_f10_raw_rows("sz000034", None, Some("gqzr"), Some("q1:one"), 10, 0)?
+                .len(),
+            2
+        );
+        assert_eq!(
+            store.list_stock_f10_raw_sections("sz000034")?,
+            vec![("CWServ.tdxf10_gg_zbyz".to_owned(), "gqzr".to_owned(), 3)]
+        );
+
+        store.write_batch(|batch| {
+            batch.clear_stock_violations("sz000034", "q1:aa", "f10.governance:wgcl")?;
+            batch.clear_stock_f10_raw_rows(
+                "sz000034",
+                "CWServ.tdxf10_gg_zbyz",
+                "gqzr",
+                "q1:one",
+                "f10.governance:gqzr",
+            )
+        })?;
+        assert_eq!(store.list_stock_violations("sz000034", 10, 0)?.len(), 0);
+        assert_eq!(store.count_stock_f10_raw_rows("sz000034")?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn f10_shareholder_scores_and_overall_ratings_round_trip() -> Result<()> {
+        let store = store();
+        let code = "sz000034";
+        store.upsert_stock_shareholder_ranking(&StockShareholderRankingRow {
+            code: code.to_owned(),
+            peer_code: "sz000001".to_owned(),
+            peer_name: Some("同行业公司".to_owned()),
+            market: Some("0".to_owned()),
+            shareholder_count: Some(5_465),
+            change_pct: Some(-9.1136),
+            row_order: 0,
+            query_key: "q1:rk".to_owned(),
+            source: "f10.shareholders:ranking".to_owned(),
+            fetched_at: "2026-12-24T00:00:00.000Z".to_owned(),
+            run_id: Some(2),
+            raw_json: r#"{"zqdm":"000001"}"#.to_owned(),
+        })?;
+        store.upsert_stock_top_circulating_snapshot(&StockTopCirculatingSnapshotRow {
+            code: code.to_owned(),
+            report_date: "2026-06-30".to_owned(),
+            total_shares: Some(80_088_000.0),
+            circulating_shares: Some(60_000_000.0),
+            query_key: "q1:lt".to_owned(),
+            source: "f10.shareholders:top_circulating".to_owned(),
+            fetched_at: "2026-12-24T00:00:00.000Z".to_owned(),
+            run_id: Some(2),
+            raw_json: r#"{"rq":"2026-06-30"}"#.to_owned(),
+        })?;
+        store.upsert_stock_bond_holder(&StockBondHolderRow {
+            code: code.to_owned(),
+            row_key: "rs0:r0".to_owned(),
+            bond_code: Some("123001".to_owned()),
+            bond_name: Some("转债".to_owned()),
+            holding_count: Some(1_000.0),
+            holding_pct: Some(2.5),
+            query_key: "q1:bd".to_owned(),
+            source: "f10.shareholders:bonds".to_owned(),
+            fetched_at: "2026-12-24T00:00:00.000Z".to_owned(),
+            run_id: Some(2),
+            raw_json: r#"{"zqcode":"123001"}"#.to_owned(),
+        })?;
+        store.upsert_stock_overall_rating(&StockOverallRatingRow {
+            code: code.to_owned(),
+            as_of_date: "2026-05-28".to_owned(),
+            total_score: Some(3.26),
+            industry_rank: Some(2),
+            industry_total: Some(40),
+            market_rank: Some(714),
+            market_total: Some(5_523),
+            beat_market_pct: Some(87.09),
+            capital_score: Some(1.0),
+            fundamental_score: Some(2.9),
+            news_score: Some(4.5),
+            theme_score: Some(5.0),
+            industry_name: Some("行业名".to_owned()),
+            stock_name: Some("股票名".to_owned()),
+            query_key: "q1:pf".to_owned(),
+            source: "f10.stock_score:pf".to_owned(),
+            fetched_at: "2026-12-24T00:00:00.000Z".to_owned(),
+            run_id: Some(2),
+            raw_json: r#"{"N001":3.26}"#.to_owned(),
+        })?;
+
+        let rankings = store.list_stock_shareholder_rankings(code, 10, 0)?;
+        assert_eq!(rankings.len(), 1);
+        assert_eq!(rankings[0].peer_code, "sz000001");
+        assert_eq!(rankings[0].shareholder_count, Some(5_465));
+        assert_eq!(rankings[0].change_pct, Some(-9.1136));
+        let top = store.list_stock_top_circulating_snapshots(code, 10, 0)?;
+        assert_eq!(top.len(), 1);
+        assert_eq!(top[0].circulating_shares, Some(60_000_000.0));
+        let bonds = store.list_stock_bond_holders(code, 10, 0)?;
+        assert_eq!(bonds.len(), 1);
+        assert_eq!(bonds[0].bond_code.as_deref(), Some("123001"));
+        assert_eq!(bonds[0].holding_pct, Some(2.5));
+        let ratings = store.list_stock_overall_ratings(code, 10, 0)?;
+        assert_eq!(ratings.len(), 1);
+        assert_eq!(ratings[0].as_of_date, "2026-05-28");
+        assert_eq!(ratings[0].total_score, Some(3.26));
+        assert_eq!(ratings[0].market_total, Some(5_523));
+        assert_eq!(ratings[0].stock_name.as_deref(), Some("股票名"));
+
+        store.write_batch(|batch| {
+            batch.clear_stock_shareholder_rankings(code, "q1:rk", "f10.shareholders:ranking")?;
+            batch.clear_stock_top_circulating_snapshots(
+                code,
+                "q1:lt",
+                "f10.shareholders:top_circulating",
+            )?;
+            batch.clear_stock_bond_holders(code, "q1:bd", "f10.shareholders:bonds")?;
+            batch.clear_stock_overall_ratings(code, "q1:pf", "f10.stock_score:pf")
+        })?;
+        assert!(store
+            .list_stock_shareholder_rankings(code, 10, 0)?
+            .is_empty());
+        assert!(store
+            .list_stock_top_circulating_snapshots(code, 10, 0)?
+            .is_empty());
+        assert!(store.list_stock_bond_holders(code, 10, 0)?.is_empty());
+        assert!(store.list_stock_overall_ratings(code, 10, 0)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn upgrading_v37_adds_f10_shareholder_and_score_tables_with_a_snapshot() -> Result<()> {
+        use rusqlite::Connection;
+
+        let path = temp_path("migrate-v38.db");
+        {
+            let store = Store::open(&path)?;
+            store.upsert_f10_document(
+                "000034",
+                "CWServ.tdxf10_gg_ggzp",
+                "pf",
+                &json!({"entry": "CWServ.tdxf10_gg_ggzp", "result_sets": []}),
+                "2026-12-24T00:00:00.000Z",
+                None,
+            )?;
+        }
+        {
+            let conn = Connection::open(&path)?;
+            conn.execute_batch(
+                "DROP TABLE stock_shareholder_rankings;
+                 DROP TABLE stock_top_circulating_snapshots;
+                 DROP TABLE stock_bond_holders;
+                 DROP TABLE stock_overall_ratings;
+                 DELETE FROM schema_migrations WHERE version > 37;
+                 PRAGMA user_version = 37;",
+            )?;
+        }
+        let upgraded = Store::open(&path)?;
+        assert_eq!(upgraded.schema_version()?, crate::schema::SCHEMA_VERSION);
+        assert!(upgraded
+            .get_f10_document("000034", "CWServ.tdxf10_gg_ggzp", "pf")?
+            .is_some());
+        assert!(upgraded
+            .list_stock_overall_ratings("sz000034", 10, 0)?
+            .is_empty());
+        drop(upgraded);
+
+        let mut backup_name = path.clone().into_os_string();
+        backup_name.push(".pre-v37.bak");
+        assert!(std::path::PathBuf::from(backup_name).exists());
+        remove_database(&path);
+        Ok(())
+    }
+
+    #[test]
+    fn upgrading_v36_adds_f10_governance_tables_with_a_snapshot() -> Result<()> {
+        use rusqlite::Connection;
+
+        let path = temp_path("migrate-v37.db");
+        {
+            let store = Store::open(&path)?;
+            store.upsert_f10_document(
+                "000034",
+                "CWServ.tdxf10_gg_zbyz",
+                "wgcl",
+                &json!({"entry": "CWServ.tdxf10_gg_zbyz", "result_sets": []}),
+                "2026-12-23T00:00:00.000Z",
+                None,
+            )?;
+        }
+        {
+            let conn = Connection::open(&path)?;
+            conn.execute_batch(
+                "DROP TABLE stock_violations;
+                 DROP TABLE stock_guarantees;
+                 DROP TABLE stock_northbound_holdings;
+                 DROP TABLE stock_allotment_dates;
+                 DROP TABLE stock_allotment_details;
+                 DROP TABLE stock_index_changes;
+                 DROP TABLE stock_f10_raw_rows;
+                 DELETE FROM schema_migrations WHERE version > 36;
+                 PRAGMA user_version = 36;",
+            )?;
+        }
+        let upgraded = Store::open(&path)?;
+        assert_eq!(upgraded.schema_version()?, crate::schema::SCHEMA_VERSION);
+        assert!(upgraded
+            .get_f10_document("000034", "CWServ.tdxf10_gg_zbyz", "wgcl")?
+            .is_some());
+        assert!(upgraded
+            .list_stock_violations("sz000034", 10, 0)?
+            .is_empty());
+        drop(upgraded);
+
+        let mut backup_name = path.clone().into_os_string();
+        backup_name.push(".pre-v36.bak");
+        assert!(std::path::PathBuf::from(backup_name).exists());
+        remove_database(&path);
+        Ok(())
+    }
+
+    #[test]
+    fn f10_company_news_cache_and_detail_bodies_round_trip() -> Result<()> {
+        let store = store();
+        let code = "sz000034";
+        store.upsert_stock_research_report(&StockResearchReportRow {
+            code: code.to_owned(),
+            row_key: "T011:1629068".to_owned(),
+            detail_id: Some("1629068".to_owned()),
+            title: Some("研报标题".to_owned()),
+            rating: Some("买入".to_owned()),
+            analyst: Some("研究员".to_owned()),
+            report_date: Some("2026-05-05".to_owned()),
+            server_flag: Some("0".to_owned()),
+            attachment: Some("ybdz-1".to_owned()),
+            query_key: "q1:r".to_owned(),
+            source: "f10.company_news:gsyj".to_owned(),
+            fetched_at: "2026-12-24T00:00:00.000Z".to_owned(),
+            run_id: Some(1),
+            raw_json: r#"{"T039":"研报标题"}"#.to_owned(),
+        })?;
+        store.upsert_stock_supervision_measure(&StockSupervisionMeasureRow {
+            code: code.to_owned(),
+            row_key: "rs0:r0".to_owned(),
+            publish_date: Some("2026-05-01".to_owned()),
+            target: Some("对象".to_owned()),
+            measure: Some("措施".to_owned()),
+            content: Some("内容".to_owned()),
+            link: Some("https://example.test/letter".to_owned()),
+            query_key: "q1:s".to_owned(),
+            source: "f10.company_news:jgcs".to_owned(),
+            fetched_at: "2026-12-24T00:00:00.000Z".to_owned(),
+            run_id: Some(1),
+            raw_json: r#"{"N002":"对象"}"#.to_owned(),
+        })?;
+        store.upsert_stock_finance_review(&StockFinanceReviewRow {
+            code: code.to_owned(),
+            row_key: "rec_id:9001".to_owned(),
+            detail_id: Some("9001".to_owned()),
+            title: Some("点评标题".to_owned()),
+            institution: Some("机构".to_owned()),
+            review_date: Some("2026-05-05".to_owned()),
+            query_key: "q1:f".to_owned(),
+            source: "f10.company_news:finance_review".to_owned(),
+            fetched_at: "2026-12-24T00:00:00.000Z".to_owned(),
+            run_id: Some(1),
+            raw_json: r#"{"rec_id":"9001"}"#.to_owned(),
+        })?;
+        for (kind, rec_id, title, url) in [
+            (
+                "gg",
+                Some("1225329064"),
+                "公告标题",
+                "http://example.test/a.pdf",
+            ),
+            ("xw", Some("1225329065"), "新闻标题", ""),
+        ] {
+            store.upsert_stock_news_cache(&StockNewsCacheRow {
+                code: code.to_owned(),
+                kind: kind.to_owned(),
+                row_key: format!("rec_id:{}", rec_id.unwrap_or_default()),
+                rec_id: rec_id.map(str::to_owned),
+                title: Some(title.to_owned()),
+                issue_date: Some("2026-05-26 00:00:00".to_owned()),
+                redistime: Some("2026-05-25 18:27:27".to_owned()),
+                tableid: Some("tb_gg_abg".to_owned()),
+                typecode: (kind == "gg").then(|| "0117".to_owned()),
+                typename: (kind == "gg").then(|| "公告类型".to_owned()),
+                url: (!url.is_empty()).then(|| url.to_owned()),
+                source_name: Some("交易所".to_owned()),
+                relatecolumn: (kind == "xw").then(|| "relate".to_owned()),
+                roadshow_type: None,
+                start_date: None,
+                start_time: None,
+                end_time: None,
+                summary: None,
+                query_key: format!("q1:{kind}"),
+                source: format!("f10.cache_list:{kind}"),
+                fetched_at: "2026-12-24T00:00:00.000Z".to_owned(),
+                run_id: Some(1),
+                raw_json: "{}".to_owned(),
+            })?;
+        }
+        store.upsert_stock_news_cache(&StockNewsCacheRow {
+            code: code.to_owned(),
+            kind: "ly".to_owned(),
+            row_key: "rs0:r0".to_owned(),
+            rec_id: None,
+            title: Some("路演标题".to_owned()),
+            issue_date: None,
+            redistime: None,
+            tableid: None,
+            typecode: None,
+            typename: None,
+            url: Some("http://example.test/live".to_owned()),
+            source_name: None,
+            relatecolumn: None,
+            roadshow_type: Some("业绩说明会".to_owned()),
+            start_date: Some("2026-05-26".to_owned()),
+            start_time: Some("15:00".to_owned()),
+            end_time: Some("16:00".to_owned()),
+            summary: Some("路演摘要".to_owned()),
+            query_key: "q1:ly".to_owned(),
+            source: "f10.cache_list:ly".to_owned(),
+            fetched_at: "2026-12-24T00:00:00.000Z".to_owned(),
+            run_id: Some(1),
+            raw_json: "{}".to_owned(),
+        })?;
+        store.upsert_stock_detail_body(&StockDetailBodyRow {
+            detail_type: "cwfx".to_owned(),
+            record_id: "9001".to_owned(),
+            title: Some("点评正文".to_owned()),
+            content: Some("全文".to_owned()),
+            content_hash: Some("abc".to_owned()),
+            query_key: "q1:d".to_owned(),
+            source: "f10.detail:cwfx".to_owned(),
+            fetched_at: "2026-12-24T00:00:00.000Z".to_owned(),
+            run_id: Some(1),
+            raw_json: r#"{"Title":"点评正文"}"#.to_owned(),
+        })?;
+
+        let reports = store.list_stock_research_reports(code, 10, 0)?;
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].detail_id.as_deref(), Some("1629068"));
+        assert_eq!(reports[0].attachment.as_deref(), Some("ybdz-1"));
+        assert_eq!(
+            store.list_stock_supervision_measures(code, 10, 0)?[0]
+                .link
+                .as_deref(),
+            Some("https://example.test/letter")
+        );
+        let reviews = store.list_stock_finance_reviews(code, 10, 0)?;
+        assert_eq!(reviews.len(), 1);
+        assert_eq!(reviews[0].detail_id.as_deref(), Some("9001"));
+        assert_eq!(reviews[0].institution.as_deref(), Some("机构"));
+        assert_eq!(
+            store
+                .list_stock_news_cache(code, None, None, None, 10, 0)?
+                .len(),
+            3
+        );
+        let notices = store.list_stock_news_cache(
+            code,
+            Some("gg"),
+            Some("2026-05-01"),
+            Some("2026-05-31"),
+            10,
+            0,
+        )?;
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].rec_id.as_deref(), Some("1225329064"));
+        assert_eq!(notices[0].url.as_deref(), Some("http://example.test/a.pdf"));
+        let roadshows = store.list_stock_news_cache(code, Some("ly"), None, None, 10, 0)?;
+        assert_eq!(roadshows.len(), 1);
+        assert_eq!(roadshows[0].roadshow_type.as_deref(), Some("业绩说明会"));
+        assert!(roadshows[0].rec_id.is_none());
+        let body = store
+            .get_stock_detail_body("cwfx", "9001")?
+            .ok_or_else(|| StoreError::Invalid("detail body missing".to_owned()))?;
+        assert_eq!(body.title.as_deref(), Some("点评正文"));
+        assert_eq!(body.content.as_deref(), Some("全文"));
+        assert_eq!(
+            store
+                .list_stock_detail_bodies(Some("cwfx"), None, 10, 0)?
+                .len(),
+            1
+        );
+
+        store.write_batch(|batch| {
+            batch.clear_stock_research_reports(code, "q1:r", "f10.company_news:gsyj")?;
+            batch.clear_stock_supervision_measures(code, "q1:s", "f10.company_news:jgcs")?;
+            batch.clear_stock_finance_reviews(code, "q1:f", "f10.company_news:finance_review")?;
+            batch.clear_stock_news_cache(code, "q1:ly", "f10.cache_list:ly")?;
+            batch.clear_stock_detail_bodies("cwfx", "9001", "q1:d", "f10.detail:cwfx")
+        })?;
+        assert!(store.list_stock_research_reports(code, 10, 0)?.is_empty());
+        assert!(store
+            .list_stock_supervision_measures(code, 10, 0)?
+            .is_empty());
+        assert!(store.list_stock_finance_reviews(code, 10, 0)?.is_empty());
+        assert_eq!(
+            store
+                .list_stock_news_cache(code, None, None, None, 10, 0)?
+                .len(),
+            2
+        );
+        assert!(store.get_stock_detail_body("cwfx", "9001")?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn upgrading_v38_adds_f10_news_tables_with_a_snapshot() -> Result<()> {
+        use rusqlite::Connection;
+
+        let path = temp_path("migrate-v39.db");
+        {
+            let store = Store::open(&path)?;
+            store.upsert_f10_document(
+                "000034",
+                "CWServ.tdxf10_gg_gszx",
+                "gsyj",
+                &json!({"entry": "CWServ.tdxf10_gg_gszx", "result_sets": []}),
+                "2026-12-24T00:00:00.000Z",
+                None,
+            )?;
+        }
+        {
+            let conn = Connection::open(&path)?;
+            conn.execute_batch(
+                "DROP TABLE stock_research_reports;
+                 DROP TABLE stock_supervision_measures;
+                 DROP TABLE stock_finance_reviews;
+                 DROP TABLE stock_news_cache;
+                 DROP TABLE stock_detail_bodies;
+                 DELETE FROM schema_migrations WHERE version > 38;
+                 PRAGMA user_version = 38;",
+            )?;
+        }
+        let upgraded = Store::open(&path)?;
+        assert_eq!(upgraded.schema_version()?, crate::schema::SCHEMA_VERSION);
+        assert!(upgraded
+            .get_f10_document("000034", "CWServ.tdxf10_gg_gszx", "gsyj")?
+            .is_some());
+        assert!(upgraded
+            .list_stock_research_reports("sz000034", 10, 0)?
+            .is_empty());
+        assert!(upgraded.get_stock_detail_body("cwfx", "9001")?.is_none());
+        drop(upgraded);
+
+        let mut backup_name = path.clone().into_os_string();
+        backup_name.push(".pre-v38.bak");
+        assert!(std::path::PathBuf::from(backup_name).exists());
+        remove_database(&path);
         Ok(())
     }
 

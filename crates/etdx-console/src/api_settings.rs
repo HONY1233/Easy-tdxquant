@@ -265,6 +265,141 @@ const SPECS: &[Spec] = &[
         restart_required: true,
     },
     Spec {
+        key: "cninfo.min_interval_ms",
+        kind: Kind::Int {
+            min: 800,
+            max: 60_000,
+        },
+        default: "5000",
+        restart_required: true,
+    },
+    Spec {
+        key: "cninfo.jitter_percent",
+        kind: Kind::Int { min: 0, max: 50 },
+        default: "20",
+        restart_required: true,
+    },
+    Spec {
+        key: "cninfo.max_retries",
+        kind: Kind::Int { min: 0, max: 5 },
+        default: "1",
+        restart_required: true,
+    },
+    Spec {
+        key: "cninfo.retry_base_delay_ms",
+        kind: Kind::Int {
+            min: 100,
+            max: 60_000,
+        },
+        default: "5000",
+        restart_required: true,
+    },
+    Spec {
+        key: "cninfo.cooldown_seconds",
+        kind: Kind::Int { min: 30, max: 7200 },
+        default: "1800",
+        restart_required: true,
+    },
+    Spec {
+        key: "cninfo.timeout_ms",
+        kind: Kind::Int {
+            min: 1_000,
+            max: 60_000,
+        },
+        default: "15000",
+        restart_required: true,
+    },
+    Spec {
+        key: "cninfo.pdf_timeout_ms",
+        kind: Kind::Int {
+            min: 1_000,
+            max: 120_000,
+        },
+        default: "30000",
+        restart_required: true,
+    },
+    Spec {
+        key: "cninfo.proxy",
+        kind: Kind::Text { max_len: 512 },
+        default: "",
+        restart_required: true,
+    },
+    Spec {
+        key: "cninfo.daily_request_budget",
+        kind: Kind::Int {
+            min: 1,
+            max: 10_000,
+        },
+        default: "200",
+        restart_required: true,
+    },
+    Spec {
+        key: "cninfo.max_pages_per_query",
+        kind: Kind::Int { min: 1, max: 20 },
+        default: "5",
+        restart_required: true,
+    },
+    Spec {
+        key: "sector.min_interval_ms",
+        kind: Kind::Int {
+            min: 5000,
+            max: 60_000,
+        },
+        default: "5000",
+        restart_required: true,
+    },
+    Spec {
+        key: "sector.jitter_percent",
+        kind: Kind::Int { min: 0, max: 50 },
+        default: "20",
+        restart_required: true,
+    },
+    Spec {
+        key: "sector.max_retries",
+        kind: Kind::Int { min: 0, max: 5 },
+        default: "1",
+        restart_required: true,
+    },
+    Spec {
+        key: "sector.retry_base_delay_ms",
+        kind: Kind::Int {
+            min: 100,
+            max: 60_000,
+        },
+        default: "2000",
+        restart_required: true,
+    },
+    Spec {
+        key: "sector.cooldown_seconds",
+        kind: Kind::Int { min: 30, max: 7200 },
+        default: "1800",
+        restart_required: true,
+    },
+    Spec {
+        key: "sector.timeout_ms",
+        kind: Kind::Int {
+            min: 1_000,
+            max: 60_000,
+        },
+        default: "15000",
+        restart_required: true,
+    },
+    Spec {
+        key: "sector.operation_budget_ms",
+        kind: Kind::Int {
+            min: 10_000,
+            max: 300_000,
+        },
+        default: "90000",
+        restart_required: true,
+    },
+    Spec {
+        key: "sector.max_sectors_per_run",
+        kind: Kind::Int { min: 1, max: 200 },
+        default: "20",
+        restart_required: true,
+    },
+    Spec {
         key: "decision.llm.enabled",
         kind: Kind::Bool,
         default: "false",
@@ -534,6 +669,24 @@ pub fn effective_int(store: &Store, key: &str, fallback: u32) -> u32 {
         _ => resolved,
     };
     u32::try_from(clamped).unwrap_or(fallback)
+}
+
+/// Reads the shared `sector.*` limiter settings, clamped to their declared
+/// ranges. The 5s public-source floor lives in the SPECS minimum, so a stored
+/// out-of-range row can never weaken the gate.
+pub fn sector_rate_policy_from_store(store: &Store) -> etdx::sector::SectorRatePolicy {
+    let int = |key: &str, fallback: u32| effective_int(store, key, fallback);
+    etdx::sector::SectorRatePolicy {
+        min_interval_ms: u64::from(int("sector.min_interval_ms", 5_000)),
+        jitter_percent: u8::try_from(int("sector.jitter_percent", 20)).unwrap_or(20),
+        max_retries: int("sector.max_retries", 1),
+        retry_base_delay_ms: u64::from(int("sector.retry_base_delay_ms", 2_000)),
+        cooldown_seconds: u64::from(int("sector.cooldown_seconds", 1_800)),
+        timeout_ms: u64::from(int("sector.timeout_ms", 15_000)),
+        operation_budget_ms: u64::from(int("sector.operation_budget_ms", 90_000)),
+        max_sectors_per_run: int("sector.max_sectors_per_run", 20) as usize,
+    }
+    .clamped()
 }
 
 /// The value this process is actually running with, for keys where the stored
@@ -845,6 +998,64 @@ mod tests {
             panic!("write setting: {error}");
         }
         assert_eq!(effective_int(&store, "egress.rate_limit", 60), 1);
+    }
+
+    #[test]
+    fn sector_settings_defaults_clamp_and_reject_out_of_range() {
+        let store = match Store::open_in_memory() {
+            Ok(store) => store,
+            Err(error) => panic!("in-memory store: {error}"),
+        };
+        let policy = sector_rate_policy_from_store(&store);
+        assert_eq!(policy.min_interval_ms, 5_000);
+        assert_eq!(policy.jitter_percent, 20);
+        assert_eq!(policy.max_retries, 1);
+        assert_eq!(policy.retry_base_delay_ms, 2_000);
+        assert_eq!(policy.cooldown_seconds, 1_800);
+        assert_eq!(policy.timeout_ms, 15_000);
+        assert_eq!(policy.operation_budget_ms, 90_000);
+        assert_eq!(policy.max_sectors_per_run, 20);
+        for key in [
+            "sector.min_interval_ms",
+            "sector.jitter_percent",
+            "sector.max_retries",
+            "sector.retry_base_delay_ms",
+            "sector.cooldown_seconds",
+            "sector.timeout_ms",
+            "sector.operation_budget_ms",
+            "sector.max_sectors_per_run",
+        ] {
+            let spec = spec(key).unwrap_or_else(|| panic!("missing spec {key}"));
+            assert!(spec.restart_required, "{key} must require a restart");
+        }
+        assert!(normalized("sector.min_interval_ms", json!(4999)).is_err());
+        assert!(normalized("sector.jitter_percent", json!(51)).is_err());
+        assert!(normalized("sector.operation_budget_ms", json!(9_999)).is_err());
+        assert!(normalized("sector.max_sectors_per_run", json!(201)).is_err());
+        // Hand-edited rows are clamped/defaulted, never accepted raw.
+        for (key, value) in [
+            ("sector.min_interval_ms", "1"),
+            ("sector.jitter_percent", "-1"),
+            ("sector.max_retries", "99"),
+            ("sector.retry_base_delay_ms", "abc"),
+            ("sector.cooldown_seconds", ""),
+            ("sector.timeout_ms", "999999"),
+            ("sector.operation_budget_ms", "1"),
+            ("sector.max_sectors_per_run", "0"),
+        ] {
+            if let Err(error) = store.set_setting(key, value) {
+                panic!("write {key}: {error}");
+            }
+        }
+        let clamped = sector_rate_policy_from_store(&store);
+        assert_eq!(clamped.min_interval_ms, 5_000);
+        assert_eq!(clamped.jitter_percent, 0);
+        assert_eq!(clamped.max_retries, 5);
+        assert_eq!(clamped.retry_base_delay_ms, 2_000);
+        assert_eq!(clamped.cooldown_seconds, 1_800);
+        assert_eq!(clamped.timeout_ms, 60_000);
+        assert_eq!(clamped.operation_budget_ms, 10_000);
+        assert_eq!(clamped.max_sectors_per_run, 1);
     }
 
     #[test]

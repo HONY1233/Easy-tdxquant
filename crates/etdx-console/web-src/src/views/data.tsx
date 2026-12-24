@@ -8,6 +8,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { notify } from "@/components/toast";
+import { CninfoStockPanel } from "@/components/cninfo-stock-panel";
+import { StockSectorPanel } from "@/components/stock-sector-panel";
+import { StockF10Panels } from "@/components/stock-f10-panels";
 import { useTaskActions, useTasks } from "@/api/collect";
 import {
   useMarketCoverage,
@@ -16,15 +19,24 @@ import {
   useStockBusinessComposition,
   useStockBuybacks,
   useStockCapitalChanges,
+  useStockControllers,
   useStockDividends,
+  useStockFinanceDiagnoses,
   useStockFinancials,
+  useStockInstitutions,
+  useStockInstitutionTypes,
   useStockOverview,
+  useStockProfitForecastActuals,
+  useStockProfitForecasts,
   useStockSearch,
   useStockRestrictedDetails,
   useStockRestrictedListings,
   useStockShareCapital,
+  useStockShareholderChangePlans,
+  useStockShareholderChanges,
   useStockShareholderCounts,
   useStockStatements,
+  useStockTopShareholders,
   useStockSummary,
   useStockValuation,
   type StockFinancialMetric,
@@ -56,6 +68,10 @@ function fromTelegraphHash(): boolean {
   return /[?&]from=telegraph(?:&|$)/.test(window.location.hash);
 }
 
+function fromSectorsHash(): boolean {
+  return /[?&]from=sectors(?:&|$)/.test(window.location.hash);
+}
+
 function stockCodeFromHash(): string {
   const match = /[?&]code=([^&#]+)/.exec(window.location.hash);
   if (!match) return "";
@@ -64,6 +80,11 @@ function stockCodeFromHash(): string {
   } catch {
     return "";
   }
+}
+
+/** 搜索索引返回带交易所前缀的代码（如 sz000001），深链和手输常用 6 位数字。 */
+function stockCodeKey(code: string): string {
+  return code.trim().toLowerCase().replace(/^(sh|sz|bj)/, "");
 }
 
 function dayOf(value: string | null): string | null {
@@ -118,6 +139,21 @@ function formatBig(value: number | null): string {
   if (abs >= 10_000) return `${(value / 10_000).toFixed(2)} 万`;
   return value.toLocaleString("zh-CN", { maximumFractionDigits: 2 });
 }
+
+function formatMetricNumber(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  return value.toLocaleString("zh-CN", { maximumFractionDigits: 4 });
+}
+
+const DIAGNOSIS_SECTION_LABELS: Record<string, string> = {
+  yynl: "营运能力",
+  ylnl: "盈利能力",
+  cznl: "成长能力",
+  cznl2: "成长能力(二)",
+  xjl: "现金流",
+  zczl: "资产质量",
+  zzyj: "Z值预警",
+};
 
 function formatShare(value: number | null): string {
   return value === null ? "—" : `${formatBig(value)}股`;
@@ -185,6 +221,7 @@ export function DataView() {
   const [selected, setSelected] = useState<StockHit | null>(null);
   const [pendingCode, setPendingCode] = useState(initialCode);
   const [fromTelegraph, setFromTelegraph] = useState(fromTelegraphHash);
+  const [fromSectors, setFromSectors] = useState(fromSectorsHash);
   const lastHashCode = useRef(initialCode);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [exportFrom, setExportFrom] = useState("");
@@ -204,6 +241,15 @@ export function DataView() {
   const buybacks = useStockBuybacks(selected?.code ?? null, 200);
   const restrictedListings = useStockRestrictedListings(selected?.code ?? null, 200);
   const restrictedDetails = useStockRestrictedDetails(selected?.code ?? null, 500);
+  const controllers = useStockControllers(selected?.code ?? null, 200);
+  const topShareholders = useStockTopShareholders(selected?.code ?? null, 500);
+  const shareholderChanges = useStockShareholderChanges(selected?.code ?? null, 200);
+  const shareholderChangePlans = useStockShareholderChangePlans(selected?.code ?? null, 200);
+  const institutions = useStockInstitutions(selected?.code ?? null, 200);
+  const institutionTypes = useStockInstitutionTypes(selected?.code ?? null, 500);
+  const profitForecasts = useStockProfitForecasts(selected?.code ?? null, 200);
+  const profitForecastActuals = useStockProfitForecastActuals(selected?.code ?? null, 200);
+  const financeDiagnoses = useStockFinanceDiagnoses(selected?.code ?? null, 200);
   const rebuildProjection = useRebuildStockProjection(selected?.code ?? null);
   const [statementType, setStatementType] = useState<StatementType | null>(null);
   const coverage = useMarketCoverage();
@@ -228,6 +274,7 @@ export function DataView() {
   useEffect(() => {
     const sync = () => {
       setFromTelegraph(fromTelegraphHash());
+      setFromSectors(fromSectorsHash());
       const code = stockCodeFromHash();
       if (!code || code === lastHashCode.current) return;
       lastHashCode.current = code;
@@ -248,7 +295,8 @@ export function DataView() {
   useEffect(() => {
     if (!pendingCode || selected) return;
     if (search.isLoading) return;
-    const hit = search.data?.items.find((item) => item.code === pendingCode);
+    const pendingKey = stockCodeKey(pendingCode);
+    const hit = search.data?.items.find((item) => stockCodeKey(item.code) === pendingKey);
     if (hit) {
       setSelected(hit);
       setQuery(hit.name ?? hit.code);
@@ -329,6 +377,17 @@ export function DataView() {
   const buybackRows = buybacks.data?.items ?? [];
   const restrictedListingRows = restrictedListings.data?.items ?? [];
   const restrictedDetailRows = restrictedDetails.data?.items ?? [];
+  const controllerRows = controllers.data?.items ?? [];
+  const topShareholderRows = topShareholders.data?.items ?? [];
+  const shareholderChangeRows = shareholderChanges.data?.items ?? [];
+  const shareholderChangePlanRows = shareholderChangePlans.data?.items ?? [];
+  const institutionRows = institutions.data?.items ?? [];
+  const institutionTypeRows = institutionTypes.data?.items ?? [];
+  const profitForecastRows = profitForecasts.data?.items ?? [];
+  const profitForecastActualRows = profitForecastActuals.data?.items ?? [];
+  const financeDiagnosisRows = financeDiagnoses.data?.items ?? [];
+  const latestController =
+    controllerRows[0] ?? overview.data?.shareholder_controllers?.latest ?? null;
   const latest = datasets
     .map((dataset) => dayOf(dataset.to))
     .filter((day): day is string => Boolean(day))
@@ -368,6 +427,10 @@ export function DataView() {
           fromTelegraph ? (
             <Button size="sm" variant="ghost" onClick={() => window.history.back()}>
               返回电报
+            </Button>
+          ) : fromSectors ? (
+            <Button size="sm" variant="ghost" onClick={() => window.history.back()}>
+              返回板块中心
             </Button>
           ) : undefined
         }
@@ -610,11 +673,55 @@ export function DataView() {
                   disabled={rebuildProjection.isPending}
                   onClick={() =>
                     rebuildProjection.mutate(undefined, {
-                      onSuccess: (result) =>
-                        notify(
-                          `已重建本地投影：画像 ${result.rebuilt.profiles} · 期间 ${result.rebuilt.periods} · 指标 ${result.rebuilt.metrics} · 报表 ${result.rebuilt.statements ?? 0} · 估值 ${result.rebuilt.valuations} · 股本 ${result.rebuilt.capital_snapshots ?? 0} · 股东 ${result.rebuilt.shareholder_counts ?? 0} · 分红 ${result.rebuilt.dividends ?? 0} · 主营 ${result.rebuilt.business_compositions ?? 0} · 变动 ${result.rebuilt.capital_changes ?? 0} · 回购 ${result.rebuilt.buybacks ?? 0} · 限售 ${result.rebuilt.restricted_listings ?? 0} · 解禁明细 ${result.rebuilt.restricted_details ?? 0}`,
-                          "ok",
-                        ),
+                      onSuccess: (result) => {
+                        const rebuilt = result.rebuilt;
+                        const counts: Array<[string, number | undefined]> = [
+                          ["画像", rebuilt.profiles],
+                          ["期间", rebuilt.periods],
+                          ["指标", rebuilt.metrics],
+                          ["报表", rebuilt.statements],
+                          ["估值", rebuilt.valuations],
+                          ["股本", rebuilt.capital_snapshots],
+                          ["股东", rebuilt.shareholder_counts],
+                          ["分红", rebuilt.dividends],
+                          ["主营", rebuilt.business_compositions],
+                          ["变动", rebuilt.capital_changes],
+                          ["回购", rebuilt.buybacks],
+                          ["限售", rebuilt.restricted_listings],
+                          ["解禁明细", rebuilt.restricted_details],
+                          ["控股", rebuilt.controllers],
+                          ["十大", rebuilt.top_shareholders],
+                          ["股东变动", rebuilt.shareholder_changes],
+                          ["增减持", rebuilt.shareholder_change_plans],
+                          ["机构", rebuilt.institution_summaries],
+                          ["机构类型", rebuilt.institution_types],
+                          ["同行排名", rebuilt.shareholder_rankings],
+                          ["流通快照", rebuilt.top_circulating_snapshots],
+                          ["债券持有人", rebuilt.bond_holders],
+                          ["盈利预测", rebuilt.profit_forecasts],
+                          ["预测实际", rebuilt.profit_forecast_actuals],
+                          ["财务诊断", rebuilt.finance_diagnoses],
+                          ["综合评分", rebuilt.overall_ratings],
+                          ["违规处理", rebuilt.violations],
+                          ["对外担保", rebuilt.guarantees],
+                          ["北向持股", rebuilt.northbound_holdings],
+                          ["增发日期", rebuilt.allotment_dates],
+                          ["增发明细", rebuilt.allotment_details],
+                          ["指数变动", rebuilt.index_changes],
+                          ["研报", rebuilt.research_reports],
+                          ["监管措施", rebuilt.supervision_measures],
+                          ["财报点评", rebuilt.finance_reviews],
+                          ["资讯缓存", rebuilt.news_cache_items],
+                          ["详情正文", rebuilt.detail_bodies],
+                          ["原始行", rebuilt.raw_rows],
+                          ["仅原始行分区", rebuilt.raw_only_sections],
+                        ];
+                        const summary = counts
+                          .filter(([, value]) => typeof value === "number")
+                          .map(([label, value]) => `${label} ${value}`)
+                          .join(" · ");
+                        notify(`已重建本地投影：${summary}`, "ok");
+                      },
                       onError: (error) => notify(String(error), "err"),
                     })
                   }
@@ -746,6 +853,33 @@ export function DataView() {
                   </Badge>
                   <Badge tone={dataStatus.restricted_details_status === "present" ? "ok" : "default"}>
                     解禁：{dataStatus.restricted_details_status === "present" ? "有" : "缺"}
+                  </Badge>
+                  <Badge tone={dataStatus.shareholder_controllers_status === "present" ? "ok" : "default"}>
+                    控股：{dataStatus.shareholder_controllers_status === "present" ? "有" : "缺"}
+                  </Badge>
+                  <Badge tone={dataStatus.top_shareholders_status === "present" ? "ok" : "default"}>
+                    十大：{dataStatus.top_shareholders_status === "present" ? "有" : "缺"}
+                  </Badge>
+                  <Badge tone={dataStatus.shareholder_changes_status === "present" ? "ok" : "default"}>
+                    持变：{dataStatus.shareholder_changes_status === "present" ? "有" : "缺"}
+                  </Badge>
+                  <Badge tone={dataStatus.shareholder_change_plans_status === "present" ? "ok" : "default"}>
+                    增减持：{dataStatus.shareholder_change_plans_status === "present" ? "有" : "缺"}
+                  </Badge>
+                  <Badge tone={dataStatus.institutions_status === "present" ? "ok" : "default"}>
+                    机构：{dataStatus.institutions_status === "present" ? "有" : "缺"}
+                  </Badge>
+                  <Badge tone={dataStatus.institution_types_status === "present" ? "ok" : "default"}>
+                    机构类：{dataStatus.institution_types_status === "present" ? "有" : "缺"}
+                  </Badge>
+                  <Badge tone={dataStatus.profit_forecasts_status === "present" ? "ok" : "default"}>
+                    预测：{dataStatus.profit_forecasts_status === "present" ? "有" : "缺"}
+                  </Badge>
+                  <Badge tone={dataStatus.profit_forecast_actuals_status === "present" ? "ok" : "default"}>
+                    预测实：{dataStatus.profit_forecast_actuals_status === "present" ? "有" : "缺"}
+                  </Badge>
+                  <Badge tone={dataStatus.finance_diagnoses_status === "present" ? "ok" : "default"}>
+                    诊断：{dataStatus.finance_diagnoses_status === "present" ? "有" : "缺"}
                   </Badge>
                   {dataStatus.stale && <Badge tone="warn">抓取已超过 7 天</Badge>}
                   <span className="ml-auto font-mono text-[10.5px] text-faint">
@@ -1513,6 +1647,638 @@ export function DataView() {
             </p>
           </Panel>
 
+          <Panel
+            title="控股股东与十大股东"
+            hint={`控股股东 ${formatCount(controllerRows.length)} · 十大股东 ${formatCount(topShareholderRows.length)} · 最近 20 条，历史可导出 CSV`}
+            actions={
+              <>
+                {[
+                  ["stock-shareholder-controllers", "导出控股股东"],
+                  ["stock-top-shareholders", "导出十大股东"],
+                ].map(([dataset, label]) => (
+                  <a
+                    key={dataset}
+                    href={reversed ? undefined : `/api/export/${dataset}?${exportQuery()}`}
+                    download
+                    aria-disabled={reversed}
+                    className={reversed ? "pointer-events-none opacity-50" : undefined}
+                  >
+                    <Button size="sm" variant="ghost" disabled={reversed}>
+                      {label}
+                    </Button>
+                  </a>
+                ))}
+              </>
+            }
+          >
+            <ErrorLine
+              error={
+                controllers.isError
+                  ? controllers.error
+                  : topShareholders.isError
+                    ? topShareholders.error
+                    : null
+              }
+            />
+            <div className="grid gap-5 lg:grid-cols-2">
+              <section className="min-w-0">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <h3 className="text-[12.5px] font-semibold text-fg">控股股东与实际控制人</h3>
+                  <span className="font-mono text-[10.5px] text-faint">
+                    {latestController?.report_date ?? "未入库"}
+                  </span>
+                </div>
+                {latestController ? (
+                  <>
+                    <dl className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2.5">
+                      {[
+                        ["控股股东", fieldText(latestController.controlling_shareholder)],
+                        ["实际控制人", fieldText(latestController.actual_controller)],
+                        ["最终控制人", fieldText(latestController.ultimate_controller)],
+                        ["控股比例", formatRatio(latestController.controlling_share_pct, "%")],
+                        ["合计控制比例", formatRatio(latestController.controlling_total_pct, "%")],
+                        ["控股数量", formatShare(latestController.controlling_shares)],
+                        ["公司全称", fieldText(latestController.company_full_name)],
+                        ["控制关系", fieldText(latestController.controller_summary)],
+                      ].map(([label, value]) => (
+                        <div key={label}>
+                          <dt className="text-[10.5px] text-faint">{label}</dt>
+                          <dd className="mt-0.5 break-all font-mono text-[12px] text-fg">{value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    {(latestController.control_chain || latestController.control_chain_detail) && (
+                      <p className="mt-2 break-all text-[11px] text-faint">
+                        控制链：{latestController.control_chain ?? "—"} /{" "}
+                        {latestController.control_chain_detail ?? "—"}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="mt-2.5 text-[12px] text-muted">
+                    还没有控股股东投影；采集 F10「股东研究（控股股东）」后自动生成。
+                  </p>
+                )}
+              </section>
+              <section className="min-w-0 border-t border-line-soft pt-3 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
+                <h3 className="text-[12.5px] font-semibold text-fg">十大股东</h3>
+                {topShareholderRows.length > 0 ? (
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="w-full min-w-[520px] border-collapse text-[12px]">
+                      <thead>
+                        <tr className="border-b border-line-soft text-left text-[10.5px] text-faint">
+                          <th className="py-1 pr-3 font-normal">报告期</th>
+                          <th className="py-1 pr-3 font-normal">排名</th>
+                          <th className="py-1 pr-3 font-normal">股东名称</th>
+                          <th className="py-1 pr-3 text-right font-normal">持股数</th>
+                          <th className="py-1 pr-3 text-right font-normal">比例</th>
+                          <th className="py-1 font-normal">股东类别</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {topShareholderRows.slice(0, 20).map((row) => (
+                          <tr
+                            key={`${row.report_date}-${row.shareholder_name}-${row.rank}-${row.source}`}
+                            className="border-b border-line-soft/50 last:border-0"
+                          >
+                            <td className="py-1.5 pr-3 font-mono text-fg">{row.report_date}</td>
+                            <td className="py-1.5 pr-3 font-mono text-fg">{row.rank || "—"}</td>
+                            <td className="py-1.5 pr-3 text-fg">{row.shareholder_name}</td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatShare(row.shares)}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatRatio(row.holding_pct, "%")}
+                            </td>
+                            <td className="max-w-[160px] truncate py-1.5 text-fg">
+                              {fieldText(row.shareholder_type)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="mt-2.5 text-[12px] text-muted">
+                    还没有十大股东投影；采集 F10「股东研究（十大股东）」后自动生成。
+                  </p>
+                )}
+              </section>
+            </div>
+            <p className="mt-3 text-[11px] text-faint">
+              仅展示文档确认字段；缺失字段保持为空，不推断控制关系或排名。
+            </p>
+          </Panel>
+
+          <Panel
+            title="股东变动与增减持计划"
+            hint={`重要股东变动 ${formatCount(shareholderChangeRows.length)} · 增减持计划 ${formatCount(shareholderChangePlanRows.length)} · 最近 20 条，历史可导出 CSV`}
+            actions={
+              <>
+                {[
+                  ["stock-shareholder-changes", "导出股东变动"],
+                  ["stock-shareholder-change-plans", "导出增减持计划"],
+                ].map(([dataset, label]) => (
+                  <a
+                    key={dataset}
+                    href={reversed ? undefined : `/api/export/${dataset}?${exportQuery()}`}
+                    download
+                    aria-disabled={reversed}
+                    className={reversed ? "pointer-events-none opacity-50" : undefined}
+                  >
+                    <Button size="sm" variant="ghost" disabled={reversed}>
+                      {label}
+                    </Button>
+                  </a>
+                ))}
+              </>
+            }
+          >
+            <ErrorLine
+              error={
+                shareholderChanges.isError
+                  ? shareholderChanges.error
+                  : shareholderChangePlans.isError
+                    ? shareholderChangePlans.error
+                    : null
+              }
+            />
+            <div className="grid gap-5 lg:grid-cols-2">
+              <section className="min-w-0">
+                <h3 className="text-[12.5px] font-semibold text-fg">重要股东持股变动</h3>
+                {shareholderChangeRows.length > 0 ? (
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="w-full min-w-[560px] border-collapse text-[12px]">
+                      <thead>
+                        <tr className="border-b border-line-soft text-left text-[10.5px] text-faint">
+                          <th className="py-1 pr-3 font-normal">变动区间</th>
+                          <th className="py-1 pr-3 font-normal">股东名称</th>
+                          <th className="py-1 pr-3 text-right font-normal">变动数量</th>
+                          <th className="py-1 pr-3 text-right font-normal">变动后持股</th>
+                          <th className="py-1 pr-3 text-right font-normal">均价</th>
+                          <th className="py-1 pr-3 font-normal">变动方式</th>
+                          <th className="py-1 font-normal">身份</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {shareholderChangeRows.slice(0, 20).map((row) => (
+                          <tr
+                            key={`${row.start_date}-${row.end_date}-${row.shareholder_name}-${row.change_method}-${row.source}`}
+                            className="border-b border-line-soft/50 last:border-0"
+                          >
+                            <td className="py-1.5 pr-3 whitespace-nowrap font-mono text-fg">
+                              {row.start_date}
+                              {row.end_date ? ` ~ ${row.end_date}` : ""}
+                            </td>
+                            <td className="py-1.5 pr-3 text-fg">{row.shareholder_name}</td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatShare(row.change_shares)}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatShare(row.shares_after)}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {row.avg_price === null ? "—" : `${formatRatio(row.avg_price)} 元`}
+                            </td>
+                            <td className="py-1.5 pr-3 text-fg">{fieldText(row.change_method)}</td>
+                            <td className="py-1.5 text-fg">{fieldText(row.identity)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="mt-2.5 text-[12px] text-muted">
+                    还没有重要股东变动投影；采集 F10「股东研究（重要股东持股变动）」后自动生成。
+                  </p>
+                )}
+              </section>
+              <section className="min-w-0 border-t border-line-soft pt-3 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
+                <h3 className="text-[12.5px] font-semibold text-fg">股东增减持计划</h3>
+                {shareholderChangePlanRows.length > 0 ? (
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="w-full min-w-[560px] border-collapse text-[12px]">
+                      <thead>
+                        <tr className="border-b border-line-soft text-left text-[10.5px] text-faint">
+                          <th className="py-1 pr-3 font-normal">公告日</th>
+                          <th className="py-1 pr-3 font-normal">股东名称</th>
+                          <th className="py-1 pr-3 font-normal">方向</th>
+                          <th className="py-1 pr-3 text-right font-normal">拟变动上限</th>
+                          <th className="py-1 pr-3 text-right font-normal">占总股本</th>
+                          <th className="py-1 pr-3 text-right font-normal">资金上限</th>
+                          <th className="py-1 font-normal">进度</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {shareholderChangePlanRows.slice(0, 20).map((row) => (
+                          <tr
+                            key={`${row.latest_announcement_date}-${row.shareholder_name}-${row.detail_record_id}-${row.source}`}
+                            className="border-b border-line-soft/50 last:border-0"
+                          >
+                            <td className="py-1.5 pr-3 font-mono text-fg">
+                              {row.latest_announcement_date}
+                            </td>
+                            <td className="py-1.5 pr-3 text-fg">{row.shareholder_name}</td>
+                            <td className="py-1.5 pr-3 text-fg">{fieldText(row.direction)}</td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatShare(row.planned_max_shares)}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatRatio(row.planned_max_pct, "%")}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {row.planned_max_amount === null
+                                ? "—"
+                                : `${formatBig(row.planned_max_amount)}元`}
+                            </td>
+                            <td className="py-1.5 text-fg">{fieldText(row.progress)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="mt-2.5 text-[12px] text-muted">
+                    还没有增减持计划投影；采集 F10「股东研究（股东增减持计划）」后自动生成。
+                  </p>
+                )}
+              </section>
+            </div>
+            <p className="mt-3 text-[11px] text-faint">
+              增持与减持按接口方向原样展示；保留字段与未提供字段不解析，缺失值保持为空。
+            </p>
+          </Panel>
+
+          <Panel
+            title="机构持股与类型分布"
+            hint={`机构汇总 ${formatCount(institutionRows.length)} · 类型分布 ${formatCount(institutionTypeRows.length)} · 最近 20 条，历史可导出 CSV`}
+            actions={
+              <>
+                {[
+                  ["stock-institutions", "导出机构汇总"],
+                  ["stock-institution-types", "导出机构类型"],
+                ].map(([dataset, label]) => (
+                  <a
+                    key={dataset}
+                    href={reversed ? undefined : `/api/export/${dataset}?${exportQuery()}`}
+                    download
+                    aria-disabled={reversed}
+                    className={reversed ? "pointer-events-none opacity-50" : undefined}
+                  >
+                    <Button size="sm" variant="ghost" disabled={reversed}>
+                      {label}
+                    </Button>
+                  </a>
+                ))}
+              </>
+            }
+          >
+            <ErrorLine
+              error={
+                institutions.isError
+                  ? institutions.error
+                  : institutionTypes.isError
+                    ? institutionTypes.error
+                    : null
+              }
+            />
+            <div className="grid gap-5 lg:grid-cols-2">
+              <section className="min-w-0">
+                <h3 className="text-[12.5px] font-semibold text-fg">机构持股汇总</h3>
+                {institutionRows.length > 0 ? (
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="w-full min-w-[560px] border-collapse text-[12px]">
+                      <thead>
+                        <tr className="border-b border-line-soft text-left text-[10.5px] text-faint">
+                          <th className="py-1 pr-3 font-normal">报告期</th>
+                          <th className="py-1 pr-3 text-right font-normal">机构家数</th>
+                          <th className="py-1 pr-3 text-right font-normal">持股数量</th>
+                          <th className="py-1 pr-3 text-right font-normal">持股比例</th>
+                          <th className="py-1 pr-3 text-right font-normal">持仓市值</th>
+                          <th className="py-1 pr-3 text-right font-normal">市值占比</th>
+                          <th className="py-1 text-right font-normal">户均持股</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {institutionRows.slice(0, 20).map((row) => (
+                          <tr
+                            key={`${row.report_date}-${row.source}`}
+                            className="border-b border-line-soft/50 last:border-0"
+                          >
+                            <td className="py-1.5 pr-3 font-mono text-fg">{row.report_date}</td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {row.institution_count === null
+                                ? "—"
+                                : formatCount(row.institution_count)}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatShare(row.total_shares)}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatRatio(row.holding_pct, "%")}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {row.market_value === null
+                                ? "—"
+                                : `${formatBig(row.market_value)}元`}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatRatio(row.market_value_pct, "%")}
+                            </td>
+                            <td className="py-1.5 text-right font-mono text-fg">
+                              {formatShare(row.avg_shares)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="mt-2.5 text-[12px] text-muted">
+                    还没有机构持股汇总投影；采集 F10「股东研究（机构持股汇总）」后自动生成。
+                  </p>
+                )}
+              </section>
+              <section className="min-w-0 border-t border-line-soft pt-3 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
+                <h3 className="text-[12.5px] font-semibold text-fg">机构类型分布</h3>
+                {institutionTypeRows.length > 0 ? (
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="w-full min-w-[560px] border-collapse text-[12px]">
+                      <thead>
+                        <tr className="border-b border-line-soft text-left text-[10.5px] text-faint">
+                          <th className="py-1 pr-3 font-normal">报告期</th>
+                          <th className="py-1 pr-3 font-normal">机构类型</th>
+                          <th className="py-1 pr-3 text-right font-normal">持股数量</th>
+                          <th className="py-1 pr-3 text-right font-normal">持股比例</th>
+                          <th className="py-1 pr-3 text-right font-normal">变动市值</th>
+                          <th className="py-1 font-normal">变动说明</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {institutionTypeRows.slice(0, 20).map((row) => (
+                          <tr
+                            key={`${row.report_date}-${row.institution_type}-${row.source}`}
+                            className="border-b border-line-soft/50 last:border-0"
+                          >
+                            <td className="py-1.5 pr-3 font-mono text-fg">{row.report_date}</td>
+                            <td className="py-1.5 pr-3 text-fg">{row.institution_type}</td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatShare(row.shares)}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatRatio(row.holding_pct, "%")}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {row.change_value === null
+                                ? "—"
+                                : `${formatBig(row.change_value)}元`}
+                            </td>
+                            <td className="py-1.5 text-fg">{fieldText(row.change_text)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="mt-2.5 text-[12px] text-muted">
+                    还没有机构类型分布投影；采集 F10「股东研究（机构持股分类）」后自动生成。
+                  </p>
+                )}
+              </section>
+            </div>
+            <p className="mt-3 text-[11px] text-faint">
+              机构类型及变动说明按接口原样展示；缺失字段保持为空，不推断机构明细。
+            </p>
+          </Panel>
+
+          <Panel
+            title="盈利预测与历史实际"
+            hint={`盈利预测 ${formatCount(profitForecastRows.length)} · 历史实际 ${formatCount(profitForecastActualRows.length)} · 最近 20 条，历史可导出 CSV`}
+            actions={
+              <>
+                {[
+                  ["stock-profit-forecasts", "导出盈利预测"],
+                  ["stock-profit-forecast-actuals", "导出预测实际"],
+                ].map(([dataset, label]) => (
+                  <a
+                    key={dataset}
+                    href={reversed ? undefined : `/api/export/${dataset}?${exportQuery()}`}
+                    download
+                    aria-disabled={reversed}
+                    className={reversed ? "pointer-events-none opacity-50" : undefined}
+                  >
+                    <Button size="sm" variant="ghost" disabled={reversed}>
+                      {label}
+                    </Button>
+                  </a>
+                ))}
+              </>
+            }
+          >
+            <ErrorLine
+              error={
+                profitForecasts.isError
+                  ? profitForecasts.error
+                  : profitForecastActuals.isError
+                    ? profitForecastActuals.error
+                    : null
+              }
+            />
+            <div className="grid gap-5 lg:grid-cols-2">
+              <section className="min-w-0">
+                <h3 className="text-[12.5px] font-semibold text-fg">机构盈利预测</h3>
+                {profitForecastRows.length > 0 ? (
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="w-full min-w-[680px] border-collapse text-[12px]">
+                      <thead>
+                        <tr className="border-b border-line-soft text-left text-[10.5px] text-faint">
+                          <th className="py-1 pr-3 font-normal">起始年度</th>
+                          <th className="py-1 pr-3 text-right font-normal">机构家数</th>
+                          <th className="py-1 pr-3 text-right font-normal">EPS 首年</th>
+                          <th className="py-1 pr-3 text-right font-normal">EPS 次年</th>
+                          <th className="py-1 pr-3 text-right font-normal">EPS 第三年</th>
+                          <th className="py-1 pr-3 text-right font-normal">归母净利首年</th>
+                          <th className="py-1 pr-3 text-right font-normal">归母净利次年</th>
+                          <th className="py-1 pr-3 text-right font-normal">归母净利第三年</th>
+                          <th className="py-1 pr-3 text-right font-normal">营收首年</th>
+                          <th className="py-1 text-right font-normal">营收第三年</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {profitForecastRows.slice(0, 20).map((row) => (
+                          <tr
+                            key={`${row.base_year}-${row.source}`}
+                            className="border-b border-line-soft/50 last:border-0"
+                          >
+                            <td className="py-1.5 pr-3 font-mono text-fg">{row.base_year}</td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {row.institution_count === null
+                                ? "—"
+                                : formatCount(row.institution_count)}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatMetricNumber(row.eps_year1)}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatMetricNumber(row.eps_year2)}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatMetricNumber(row.eps_year3)}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatMetricNumber(row.net_profit_year1)}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatMetricNumber(row.net_profit_year2)}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatMetricNumber(row.net_profit_year3)}
+                            </td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatMetricNumber(row.revenue_year1)}
+                            </td>
+                            <td className="py-1.5 text-right font-mono text-fg">
+                              {formatMetricNumber(row.revenue_year3)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="mt-2.5 text-[12px] text-muted">
+                    还没有盈利预测投影；采集 F10「盈利预测」后自动生成。
+                  </p>
+                )}
+              </section>
+              <section className="min-w-0 border-t border-line-soft pt-3 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
+                <h3 className="text-[12.5px] font-semibold text-fg">历史实际值</h3>
+                {profitForecastActualRows.length > 0 ? (
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="w-full min-w-[420px] border-collapse text-[12px]">
+                      <thead>
+                        <tr className="border-b border-line-soft text-left text-[10.5px] text-faint">
+                          <th className="py-1 pr-3 font-normal">年份</th>
+                          <th className="py-1 pr-3 text-right font-normal">EPS 实际</th>
+                          <th className="py-1 text-right font-normal">归母净利实际</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {profitForecastActualRows.slice(0, 20).map((row) => (
+                          <tr
+                            key={`${row.year}-${row.source}`}
+                            className="border-b border-line-soft/50 last:border-0"
+                          >
+                            <td className="py-1.5 pr-3 font-mono text-fg">{row.year}</td>
+                            <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                              {formatMetricNumber(row.eps_actual)}
+                            </td>
+                            <td className="py-1.5 text-right font-mono text-fg">
+                              {formatMetricNumber(row.net_profit_actual)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="mt-2.5 text-[12px] text-muted">
+                    还没有历史实际值投影；采集 F10「盈利预测」后自动生成。
+                  </p>
+                )}
+              </section>
+            </div>
+            <p className="mt-3 text-[11px] text-faint">
+              接口仅提供预测起始年度与首/次/第三年对应列；数值按原样展示，不推算文档未标注的单位。
+            </p>
+          </Panel>
+
+          <Panel
+            title="财务诊断"
+            hint={`诊断记录 ${formatCount(financeDiagnosisRows.length)} · 最近 20 条，历史可导出 CSV`}
+            actions={
+              <a
+                href={reversed ? undefined : `/api/export/stock-finance-diagnoses?${exportQuery()}`}
+                download
+                aria-disabled={reversed}
+                className={reversed ? "pointer-events-none opacity-50" : undefined}
+              >
+                <Button size="sm" variant="ghost" disabled={reversed}>
+                  导出财务诊断
+                </Button>
+              </a>
+            }
+          >
+            <ErrorLine error={financeDiagnoses.isError ? financeDiagnoses.error : null} />
+            {financeDiagnosisRows.length > 0 ? (
+              <div className="mt-1 overflow-x-auto">
+                <table className="w-full min-w-[720px] border-collapse text-[12px]">
+                  <thead>
+                    <tr className="border-b border-line-soft text-left text-[10.5px] text-faint">
+                      <th className="py-1 pr-3 font-normal">报告期</th>
+                      <th className="py-1 pr-3 font-normal">诊断分区</th>
+                      <th className="py-1 pr-3 font-normal">股票名称</th>
+                      <th className="py-1 pr-3 font-normal">对比行业</th>
+                      <th className="py-1 pr-3 text-right font-normal">排名</th>
+                      <th className="py-1 pr-3 text-right font-normal">排名变化</th>
+                      <th className="py-1 pr-3 font-normal">等级</th>
+                      <th className="py-1 pr-3 text-right font-normal">评分</th>
+                      <th className="py-1 pr-3 text-right font-normal">分位</th>
+                      <th className="py-1 text-right font-normal">Z值</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {financeDiagnosisRows.slice(0, 20).map((row) => (
+                      <tr
+                        key={`${row.report_date}-${row.section}-${row.source}`}
+                        className="border-b border-line-soft/50 last:border-0"
+                      >
+                        <td className="py-1.5 pr-3 font-mono text-fg">{row.report_date}</td>
+                        <td className="py-1.5 pr-3 text-fg">
+                          {DIAGNOSIS_SECTION_LABELS[row.section] ?? row.section}
+                        </td>
+                        <td className="py-1.5 pr-3 text-fg">{fieldText(row.stock_name)}</td>
+                        <td className="py-1.5 pr-3 text-fg">{fieldText(row.benchmark)}</td>
+                        <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                          {row.rank === null ? "—" : formatCount(row.rank)}
+                        </td>
+                        <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                          {row.rank_change === null ? "—" : formatCount(row.rank_change)}
+                        </td>
+                        <td className="py-1.5 pr-3 font-mono text-fg">
+                          {fieldText(row.grade_code)}
+                        </td>
+                        <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                          {formatMetricNumber(row.score)}
+                        </td>
+                        <td className="py-1.5 pr-3 text-right font-mono text-fg">
+                          {formatMetricNumber(row.percentile)}
+                        </td>
+                        <td className="py-1.5 text-right font-mono text-fg">
+                          {formatMetricNumber(row.z_value)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="mt-2.5 text-[12px] text-muted">
+                还没有财务诊断投影；采集 F10「财务诊断」后自动生成。
+              </p>
+            )}
+            <p className="mt-3 text-[11px] text-faint">
+              仅展示文档确认字段；不同分区的其他指标列不解析，缺失值保持为空。
+            </p>
+          </Panel>
+
+          <StockF10Panels
+            code={selected.code}
+            reversed={reversed}
+            exportQuery={exportQuery}
+            dataStatus={dataStatus}
+          />
+
           <Panel title="数据明细" hint="缺什么、旧不旧，一眼能看到" bodyClassName="p-0">
             <div className="divide-y divide-line-soft/60">
               {datasets.map((dataset) => {
@@ -1575,6 +2341,10 @@ export function DataView() {
               )}
             </div>
           </Panel>
+
+          <StockSectorPanel code={selected.code} name={selected.name ?? summary.data?.name} />
+
+          <CninfoStockPanel code={selected.code} name={selected.name ?? summary.data?.name} />
 
           <Panel
             title="相关快讯与电报"

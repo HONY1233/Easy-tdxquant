@@ -69,7 +69,7 @@ pub fn legacy_capital_collect<S: LegacyCapitalSource>(
     while let Some(start) = cursor.remaining() {
         let (response, count) = match source.fetch(start)? {
             LegacyCapitalPage::Custom(response) => {
-                return Ok(LegacyCapitalCollection::Custom(response))
+                return Ok(LegacyCapitalCollection::Custom(response));
             }
             LegacyCapitalPage::Blocks { response, count } => (response, count),
         };
@@ -154,7 +154,7 @@ pub fn legacy_finance_recover<S: LegacyFinanceSource>(
                     return Ok(RecoveryStep::Complete(LegacyFinanceCollection {
                         responses: vec![response],
                         recovered: recovery,
-                    }))
+                    }));
                 }
                 Ok(LegacyFinancePage::Rows { response, count }) => {
                     if !part.is_empty() && count == 0 {

@@ -106,6 +106,52 @@ impl MarketCache {
             .then(|| entry.value.clone())
     }
 
+    /// Single-flight TTL cache used by Sector Center refreshes. Concurrent
+    /// callers for the same key share one loader invocation; a failed loader
+    /// is propagated to every waiter and is never cached. Dropping the leading
+    /// future cancels the in-flight entry so waiters receive an error instead
+    /// of hanging and the next caller can lead a fresh load.
+    pub(crate) async fn get_or_load<F, Fut>(
+        &self,
+        key: &str,
+        ttl: Duration,
+        loader: F,
+    ) -> Result<Value, ApiError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<Value, ApiError>>,
+    {
+        match self.claim(key, ttl) {
+            CacheClaim::Hit(value) => return Ok(value),
+            CacheClaim::Wait(mut receiver) => loop {
+                let ready = receiver.borrow().clone();
+                if let Some(result) = ready {
+                    return match result.as_ref() {
+                        Ok(value) => Ok(value.clone()),
+                        Err(error) => Err(error.clone()),
+                    };
+                }
+                if receiver.changed().await.is_err() {
+                    return Err(ApiError::internal(format!(
+                        "sector cache loader for {key} was cancelled"
+                    )));
+                }
+            },
+            CacheClaim::Lead => {}
+        }
+        let pending = PendingMarket {
+            cache: self,
+            key: key.to_owned(),
+            finished: false,
+        };
+        let outcome = loader().await;
+        if let Ok(value) = &outcome {
+            self.put(key.to_owned(), ttl, value.clone());
+        }
+        pending.finish(Arc::new(outcome.clone()));
+        outcome
+    }
+
     pub(crate) fn put(&self, key: String, ttl: Duration, value: Value) {
         if let Ok(mut state) = self.state.lock() {
             let now = Instant::now();
@@ -1417,5 +1463,154 @@ mod tests {
                 .unwrap();
             assert_eq!(response.status(), StatusCode::BAD_REQUEST, "uri {uri}");
         }
+    }
+    #[tokio::test]
+    async fn get_or_load_coalesces_concurrent_callers_and_caches_success() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let cache = Arc::new(MarketCache::new());
+        let loads = Arc::new(AtomicUsize::new(0));
+        let lead = {
+            let cache = Arc::clone(&cache);
+            let loads = Arc::clone(&loads);
+            tokio::spawn(async move {
+                cache
+                    .get_or_load("sector:key", Duration::from_secs(60), || async move {
+                        loads.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(40)).await;
+                        Ok(json!({"value": 7}))
+                    })
+                    .await
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let waiter = {
+            let cache = Arc::clone(&cache);
+            let loads = Arc::clone(&loads);
+            tokio::spawn(async move {
+                cache
+                    .get_or_load("sector:key", Duration::from_secs(60), || async move {
+                        loads.fetch_add(1, Ordering::SeqCst);
+                        Ok(json!({"value": 99}))
+                    })
+                    .await
+            })
+        };
+        let first = lead.await.unwrap().unwrap();
+        let second = waiter.await.unwrap().unwrap();
+        assert_eq!(first["value"], 7);
+        assert_eq!(second["value"], 7);
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        let stats = cache.stats();
+        assert_eq!(stats.misses, 1);
+        assert_eq!(stats.coalesced, 1);
+        assert_eq!(stats.entries, 1);
+
+        let hit_loads = Arc::clone(&loads);
+        let hit = cache
+            .get_or_load("sector:key", Duration::from_secs(60), || async move {
+                hit_loads.fetch_add(1, Ordering::SeqCst);
+                Ok(json!({"value": 100}))
+            })
+            .await
+            .unwrap();
+        assert_eq!(hit["value"], 7);
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        assert_eq!(cache.stats().hits, 1);
+    }
+
+    #[tokio::test]
+    async fn get_or_load_propagates_loader_failure_without_caching() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let cache = Arc::new(MarketCache::new());
+        let loads = Arc::new(AtomicUsize::new(0));
+        let lead = {
+            let cache = Arc::clone(&cache);
+            let loads = Arc::clone(&loads);
+            tokio::spawn(async move {
+                cache
+                    .get_or_load("sector:fail", Duration::from_secs(60), || async move {
+                        loads.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(30)).await;
+                        Err(ApiError::internal("upstream boom"))
+                    })
+                    .await
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let waiter = {
+            let cache = Arc::clone(&cache);
+            tokio::spawn(async move {
+                cache
+                    .get_or_load("sector:fail", Duration::from_secs(60), || async move {
+                        Ok(json!({"unexpected": true}))
+                    })
+                    .await
+            })
+        };
+        let first = lead.await.unwrap();
+        let second = waiter.await.unwrap();
+        assert!(first.is_err());
+        assert!(second.is_err());
+        assert!(first.unwrap_err().message().contains("upstream boom"));
+        assert_eq!(cache.stats().entries, 0);
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+
+        let recovered_loads = Arc::clone(&loads);
+        let recovered = cache
+            .get_or_load("sector:fail", Duration::from_secs(60), || async move {
+                recovered_loads.fetch_add(1, Ordering::SeqCst);
+                Ok(json!({"ok": true}))
+            })
+            .await
+            .unwrap();
+        assert_eq!(recovered["ok"], true);
+        assert_eq!(loads.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn get_or_load_cancellation_unblocks_waiters_without_hanging() {
+        let cache = Arc::new(MarketCache::new());
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let lead = {
+            let cache = Arc::clone(&cache);
+            tokio::spawn(async move {
+                cache
+                    .get_or_load("sector:cancel", Duration::from_secs(60), || async move {
+                        let _ = started_tx.send(());
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                        Ok(json!({"never": true}))
+                    })
+                    .await
+            })
+        };
+        started_rx.await.unwrap();
+        let waiter = {
+            let cache = Arc::clone(&cache);
+            tokio::spawn(async move {
+                cache
+                    .get_or_load("sector:cancel", Duration::from_secs(60), || async move {
+                        Ok(json!({"should_not_run": true}))
+                    })
+                    .await
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        lead.abort();
+        let outcome = tokio::time::timeout(Duration::from_secs(1), waiter)
+            .await
+            .expect("waiter must not hang")
+            .unwrap();
+        assert!(outcome.is_err());
+        assert_eq!(cache.stats().entries, 0);
+        // The key is free again and a new caller can lead a fresh load.
+        let next = cache
+            .get_or_load("sector:cancel", Duration::from_secs(60), || async move {
+                Ok(json!({"fresh": true}))
+            })
+            .await
+            .unwrap();
+        assert_eq!(next["fresh"], true);
     }
 }

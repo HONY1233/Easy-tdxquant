@@ -451,6 +451,284 @@ function NewsRatePanel({
   );
 }
 
+
+function CninfoRatePanel({
+  snapshot,
+  disabled,
+  onSave,
+}: {
+  snapshot: SettingsSnapshot | undefined;
+  disabled: boolean;
+  onSave: (key: string, value: unknown, label: string) => void;
+}) {
+  return (
+    <Panel
+      id="settings-cninfo-rate"
+      title="巨潮资讯"
+      hint="公告、互动易、数据中心与 PDF 共用巨潮独立限流；默认 5 秒间隔、30 分钟冷却，修改后需重启控制台生效"
+    >
+      {!snapshot ? (
+        <Skeleton className="h-24 w-full" />
+      ) : (
+        <div>
+          <ClsNumberRow
+            label="巨潮请求最小间隔"
+            hint="相邻请求至少间隔；抖动只会在此基础上增加，不会缩短"
+            value={Number(settingValue(snapshot, "cninfo.min_interval_ms") ?? 5000)}
+            disabled={disabled}
+            options={[
+              { value: 1000, label: "1.0 秒" },
+              { value: 3000, label: "3.0 秒" },
+              { value: 5000, label: "5.0 秒（推荐）" },
+              { value: 10000, label: "10.0 秒" },
+              { value: 30000, label: "30.0 秒" },
+            ]}
+            onPick={(value) => onSave("cninfo.min_interval_ms", value, "巨潮请求间隔")}
+          />
+          <ClsNumberRow
+            label="巨潮随机抖动"
+            hint="在最小间隔上增加 0–N% 随机延迟，避免固定节奏"
+            value={Number(settingValue(snapshot, "cninfo.jitter_percent") ?? 20)}
+            disabled={disabled}
+            options={[
+              { value: 0, label: "关闭" },
+              { value: 10, label: "10%" },
+              { value: 20, label: "20%（推荐）" },
+              { value: 30, label: "30%" },
+            ]}
+            onPick={(value) => onSave("cninfo.jitter_percent", value, "巨潮请求抖动")}
+          />
+          <ClsNumberRow
+            label="巨潮失败重试次数"
+            hint="仅对超时、连接失败和 5xx 重试；403/429/风控页直接进入冷却"
+            value={Number(settingValue(snapshot, "cninfo.max_retries") ?? 1)}
+            disabled={disabled}
+            options={[
+              { value: 0, label: "不重试" },
+              { value: 1, label: "1 次（推荐）" },
+              { value: 2, label: "2 次" },
+            ]}
+            onPick={(value) => onSave("cninfo.max_retries", value, "巨潮重试次数")}
+          />
+          <ClsNumberRow
+            label="巨潮重试基础延迟"
+            hint="第 N 次重试等待基础延迟 × 2^N，并叠加限流间隔"
+            value={Number(settingValue(snapshot, "cninfo.retry_base_delay_ms") ?? 5000)}
+            disabled={disabled}
+            options={[
+              { value: 1000, label: "1.0 秒" },
+              { value: 5000, label: "5.0 秒（推荐）" },
+              { value: 10000, label: "10.0 秒" },
+            ]}
+            onPick={(value) => onSave("cninfo.retry_base_delay_ms", value, "巨潮重试延迟")}
+          />
+          <ClsNumberRow
+            label="巨潮错误冷却时间"
+            hint="403、429、风控页或重试耗尽后，该时间内不再请求"
+            value={Number(settingValue(snapshot, "cninfo.cooldown_seconds") ?? 1800)}
+            disabled={disabled}
+            options={[
+              { value: 300, label: "5 分钟" },
+              { value: 900, label: "15 分钟" },
+              { value: 1800, label: "30 分钟（推荐）" },
+              { value: 3600, label: "60 分钟" },
+            ]}
+            onPick={(value) => onSave("cninfo.cooldown_seconds", value, "巨潮冷却时间")}
+          />
+          <ClsNumberRow
+            label="巨潮公告请求超时"
+            hint="单次公告查询的连接与读取总超时"
+            value={Number(settingValue(snapshot, "cninfo.timeout_ms") ?? 15000)}
+            disabled={disabled}
+            options={[
+              { value: 8000, label: "8 秒" },
+              { value: 15000, label: "15 秒（推荐）" },
+              { value: 30000, label: "30 秒" },
+            ]}
+            onPick={(value) => onSave("cninfo.timeout_ms", value, "巨潮请求超时")}
+          />
+          <ClsNumberRow
+            label="巨潮 PDF 超时"
+            hint="单次 PDF 下载的连接与读取总超时；仅按需下载"
+            value={Number(settingValue(snapshot, "cninfo.pdf_timeout_ms") ?? 30000)}
+            disabled={disabled}
+            options={[
+              { value: 15000, label: "15 秒" },
+              { value: 30000, label: "30 秒（推荐）" },
+              { value: 60000, label: "60 秒" },
+            ]}
+            onPick={(value) => onSave("cninfo.pdf_timeout_ms", value, "巨潮 PDF 超时")}
+          />
+          <ClsNumberRow
+            label="巨潮每日请求预算"
+            hint="预留的每日请求上限；定时采集与手动请求共用同一限流器"
+            value={Number(settingValue(snapshot, "cninfo.daily_request_budget") ?? 200)}
+            disabled={disabled}
+            options={[
+              { value: 50, label: "50 次" },
+              { value: 100, label: "100 次" },
+              { value: 200, label: "200 次（推荐）" },
+              { value: 500, label: "500 次" },
+              { value: 1000, label: "1000 次" },
+            ]}
+            onPick={(value) => onSave("cninfo.daily_request_budget", value, "巨潮每日请求预算")}
+          />
+          <ClsNumberRow
+            label="单次查询最大页数"
+            hint="手动同步与定时任务默认最多翻多少页；每页最多 30 条"
+            value={Number(settingValue(snapshot, "cninfo.max_pages_per_query") ?? 5)}
+            disabled={disabled}
+            options={[
+              { value: 1, label: "1 页" },
+              { value: 3, label: "3 页" },
+              { value: 5, label: "5 页（推荐）" },
+              { value: 10, label: "10 页" },
+            ]}
+            onPick={(value) => onSave("cninfo.max_pages_per_query", value, "巨潮单次最大页数")}
+          />
+          <ClsTextRow
+            label="巨潮 HTTP 代理"
+            hint="可选，如 http://127.0.0.1:7890；留空直连，保存后重启控制台生效"
+            value={String(settingValue(snapshot, "cninfo.proxy") ?? "")}
+            placeholder="留空直连"
+            disabled={disabled}
+            onSave={(value) => onSave("cninfo.proxy", value, "巨潮代理地址")}
+          />
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+function SectorRatePanel({
+  snapshot,
+  disabled,
+  onSave,
+}: {
+  snapshot: SettingsSnapshot | undefined;
+  disabled: boolean;
+  onSave: (key: string, value: unknown, label: string) => void;
+}) {
+  return (
+    <Panel
+      id="settings-sector"
+      title="板块中心"
+      hint="默认 5 秒串行、抖动、1 次重试、30 分钟冷却；修改需重启控制台生效；仅显式刷新/采集任务访问上游"
+    >
+      {!snapshot ? (
+        <Skeleton className="h-24 w-full" />
+      ) : (
+        <div>
+          <ClsNumberRow
+            label="板块请求最小间隔"
+            hint="相邻上游请求至少间隔；抖动只会在此基础上增加，不会缩短"
+            value={Number(settingValue(snapshot, "sector.min_interval_ms") ?? 5000)}
+            disabled={disabled}
+            options={[
+              { value: 5000, label: "5.0 秒（推荐）" },
+              { value: 10000, label: "10.0 秒" },
+              { value: 15000, label: "15.0 秒" },
+              { value: 30000, label: "30.0 秒" },
+            ]}
+            onPick={(value) => onSave("sector.min_interval_ms", value, "板块请求间隔")}
+          />
+          <ClsNumberRow
+            label="板块随机抖动"
+            hint="在最小间隔上增加 0–N% 随机延迟，避免固定节奏"
+            value={Number(settingValue(snapshot, "sector.jitter_percent") ?? 20)}
+            disabled={disabled}
+            options={[
+              { value: 0, label: "关闭" },
+              { value: 10, label: "10%" },
+              { value: 20, label: "20%（推荐）" },
+              { value: 30, label: "30%" },
+            ]}
+            onPick={(value) => onSave("sector.jitter_percent", value, "板块请求抖动")}
+          />
+          <ClsNumberRow
+            label="板块失败重试次数"
+            hint="仅对超时、连接失败和 5xx 重试；403/429/风控直接进入冷却"
+            value={Number(settingValue(snapshot, "sector.max_retries") ?? 1)}
+            disabled={disabled}
+            options={[
+              { value: 0, label: "不重试" },
+              { value: 1, label: "1 次（推荐）" },
+              { value: 2, label: "2 次" },
+            ]}
+            onPick={(value) => onSave("sector.max_retries", value, "板块重试次数")}
+          />
+          <ClsNumberRow
+            label="板块重试基础延迟"
+            hint="第 N 次重试等待基础延迟，并叠加限流间隔"
+            value={Number(settingValue(snapshot, "sector.retry_base_delay_ms") ?? 2000)}
+            disabled={disabled}
+            options={[
+              { value: 1000, label: "1.0 秒" },
+              { value: 2000, label: "2.0 秒（推荐）" },
+              { value: 5000, label: "5.0 秒" },
+            ]}
+            onPick={(value) => onSave("sector.retry_base_delay_ms", value, "板块重试延迟")}
+          />
+          <ClsNumberRow
+            label="板块错误冷却时间"
+            hint="403、429、风控页或重试耗尽后，该时间内不再请求"
+            value={Number(settingValue(snapshot, "sector.cooldown_seconds") ?? 1800)}
+            disabled={disabled}
+            options={[
+              { value: 300, label: "5 分钟" },
+              { value: 900, label: "15 分钟" },
+              { value: 1800, label: "30 分钟（推荐）" },
+              { value: 3600, label: "60 分钟" },
+            ]}
+            onPick={(value) => onSave("sector.cooldown_seconds", value, "板块冷却时间")}
+          />
+          <ClsNumberRow
+            label="板块请求超时"
+            hint="单次上游请求的连接与读取总超时"
+            value={Number(settingValue(snapshot, "sector.timeout_ms") ?? 15000)}
+            disabled={disabled}
+            options={[
+              { value: 8000, label: "8 秒" },
+              { value: 15000, label: "15 秒（推荐）" },
+              { value: 30000, label: "30 秒" },
+            ]}
+            onPick={(value) => onSave("sector.timeout_ms", value, "板块请求超时")}
+          />
+          <ClsNumberRow
+            label="板块单次操作预算"
+            hint="单次手动刷新或采集任务的总时间上限；超限后停止继续请求"
+            value={Number(settingValue(snapshot, "sector.operation_budget_ms") ?? 90000)}
+            disabled={disabled}
+            options={[
+              { value: 30000, label: "30 秒" },
+              { value: 60000, label: "60 秒" },
+              { value: 90000, label: "90 秒（推荐）" },
+              { value: 180000, label: "180 秒" },
+            ]}
+            onPick={(value) =>
+              onSave("sector.operation_budget_ms", value, "板块单次操作预算")
+            }
+          />
+          <ClsNumberRow
+            label="单次最多板块数"
+            hint="单次采集任务处理的板块上限，避免无限翻页"
+            value={Number(settingValue(snapshot, "sector.max_sectors_per_run") ?? 20)}
+            disabled={disabled}
+            options={[
+              { value: 10, label: "10 个" },
+              { value: 20, label: "20 个（推荐）" },
+              { value: 50, label: "50 个" },
+              { value: 100, label: "100 个" },
+            ]}
+            onPick={(value) => onSave("sector.max_sectors_per_run", value, "单次最多板块数")}
+          />
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+
 function LlmPanel({
   snapshot,
   disabled,
@@ -825,6 +1103,8 @@ export function SettingsView() {
           ["数据与通用", "settings-general"],
           ["新闻限流", "settings-cls-rate"],
           ["市场雷达", "settings-market"],
+          ["巨潮限流", "settings-cninfo-rate"],
+          ["板块中心", "settings-sector"],
           ["LLM 增强", "settings-llm"],
           ["备份恢复", "settings-backup"],
           ["运行自检", "settings-selfcheck"],
@@ -1165,6 +1445,16 @@ export function SettingsView() {
         </Panel>
       </div>
 
+      <CninfoRatePanel
+        snapshot={snapshot}
+        disabled={update.isPending}
+        onSave={saveSetting}
+      />
+      <SectorRatePanel
+        snapshot={snapshot}
+        disabled={update.isPending}
+        onSave={saveSetting}
+      />
       <LlmPanel
         snapshot={snapshot}
         disabled={update.isPending}

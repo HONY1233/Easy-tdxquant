@@ -343,23 +343,6 @@ fn persist_f10(
     params: &Value,
     run_id: i64,
 ) -> Result<TypedOutcome, StoreError> {
-    let code = params
-        .get("code")
-        .and_then(Value::as_str)
-        // 板块类 F10 方法（hy_*）用 `hy` 承载板块代码，没有 `code`
-        .or_else(|| params.get("hy").and_then(Value::as_str))
-        .map(str::to_owned)
-        .or_else(|| {
-            payload
-                .get("code")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        });
-    let Some(code) = code else {
-        return Ok(TypedOutcome::skipped(
-            "f10 payload carries no `code` or `hy` — cannot key the document",
-        ));
-    };
     let entry = payload
         .get("entry")
         .and_then(Value::as_str)
@@ -371,6 +354,32 @@ fn persist_f10(
                 .map(str::to_owned)
         })
         .unwrap_or_else(|| "unknown".to_owned());
+    let is_detail = entry == "CWServ.tdxf10_gg_idreq";
+    let code = params
+        .get("code")
+        .and_then(Value::as_str)
+        // 板块类 F10 方法（hy_*）用 `hy` 承载板块代码，没有 `code`
+        .or_else(|| params.get("hy").and_then(Value::as_str))
+        .map(str::to_owned)
+        .or_else(|| {
+            payload
+                .get("code")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .or_else(|| payload_code(&entry, payload));
+    let code = match code {
+        Some(code) => code,
+        // `f10.detail` only carries detail_type + record_id, so its body is
+        // keyed by those in `stock_detail_bodies`; the raw row still needs a
+        // document key, and an empty code keeps it out of per-stock rollups.
+        None if is_detail => String::new(),
+        None => {
+            return Ok(TypedOutcome::skipped(
+                "f10 payload carries no `code` or `hy` — cannot key the document",
+            ));
+        }
+    };
     let section = params
         .get("section")
         .and_then(Value::as_str)
@@ -393,6 +402,30 @@ fn persist_f10(
         watermark: None,
         skipped: None,
     })
+}
+
+/// Recovers the security code from the gateway request body for F10 report
+/// methods whose task parameters may omit `code` (for example `f10.call` or
+/// direct entry tasks). `f10.detail` carries no code and is handled separately.
+fn payload_code(entry: &str, payload: &Value) -> Option<String> {
+    let body = payload.get("request_body")?;
+    match entry {
+        "CWServ.tdxf10_gg_gszx"
+        | "CWServ.tdxf10_gg_cwfx_cbdp"
+        | "CWServ.tdxf10_gg_zxts"
+        | "CWServ.tdxf10_gg_zxtstzzhd" => body
+            .get("Params")
+            .and_then(Value::as_array)
+            .and_then(|params| params.first())
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        "CWSearch.tzx_rcache" => body
+            .get("key")
+            .and_then(Value::as_str)
+            .and_then(|key| key.split_once('_'))
+            .map(|(_, code)| code.to_owned()),
+        _ => None,
+    }
 }
 
 fn persist_quotes(

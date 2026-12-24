@@ -22,7 +22,7 @@ fn fetch_session_reply(
             return Err(Error::new(
                 ErrorKind::InvalidArgument,
                 "session service requires a session command",
-            ))
+            ));
         }
     };
     context.check_boundary(TimeoutPhase::Admission)?;

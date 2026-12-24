@@ -157,7 +157,7 @@ pub(crate) fn run<T: Send + 'static>(
                         "extension cancellation could not confirm retirement",
                     )
                     .with_source(root)
-                    .with_cleanup_failure(cleanup))
+                    .with_cleanup_failure(cleanup));
                 }
             }
         }

@@ -511,7 +511,7 @@ fn resolve_all(
                             "ambiguous macro name in EX directory",
                         )
                         .with_context("selector", selector.as_str())
-                        .with_context("candidates", candidates.join(", ")))
+                        .with_context("candidates", candidates.join(", ")));
                     }
                 }
             }

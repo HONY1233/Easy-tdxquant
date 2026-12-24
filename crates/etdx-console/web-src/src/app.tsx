@@ -11,6 +11,7 @@ import {
   Lock,
   Menu,
   Moon,
+  Newspaper,
   Radar,
   Radio,
   Search,
@@ -34,7 +35,9 @@ import { CollectView } from "@/views/collect";
 import { DataView } from "@/views/data";
 import { DecisionView } from "@/views/decision";
 import { MarketView } from "@/views/market";
+import { SectorsView } from "@/views/sectors";
 import { TelegraphView } from "@/views/telegraph";
+import { CninfoView } from "@/views/cninfo";
 import { EgressView } from "@/views/egress";
 import { McpView } from "@/views/mcp";
 import { AuditView } from "@/views/audit";
@@ -63,6 +66,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       { path: "/overview", label: "首页", code: "01", icon: Home, desc: "今天的数据底座状态与下一步" },
       { path: "/market", label: "市场雷达", code: "02", icon: Radar, desc: "市场阶段、题材梯队与诊断", keywords: "market radar" },
+      { path: "/sectors", label: "板块中心", code: "02b", icon: Layers, desc: "板块目录、七日总览、资金流与观察列表", keywords: "sector 板块 资金流 七日 观察" },
       { path: "/decision", label: "决策台", code: "03", icon: Compass, desc: "今日规则、研判、历史、组合、规则与数据", keywords: "decision research llm" },
     ],
   },
@@ -70,6 +74,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     label: "情报",
     items: [
       { path: "/telegraph", label: "电报", code: "04", icon: Radio, desc: "财联社与新浪 7×24 实时电报", keywords: "news telegraph" },
+      { path: "/cninfo", label: "巨潮", code: "04b", icon: Newspaper, desc: "巨潮资讯官方公告与 PDF", keywords: "cninfo 巨潮 公告 disclosure" },
     ],
   },
   {
@@ -112,6 +117,8 @@ const SETTINGS_JUMPS: NavItem[] = [
   { path: "/settings", section: "settings-cls-rate", label: "设置 · 财联社限流", code: "08", icon: Settings, desc: "电报请求间隔、抖动、重试、冷却与代理" },
   { path: "/settings", section: "settings-sina-rate", label: "设置 · 新浪限流", code: "08", icon: Settings, desc: "新浪 7×24 独立限流与重试设置" },
   { path: "/settings", section: "settings-market", label: "设置 · 市场雷达限流", code: "08", icon: Settings, desc: "市场雷达请求间隔、缓存与冷却设置" },
+  { path: "/settings", section: "settings-cninfo-rate", label: "设置 · 巨潮限流", code: "08", icon: Settings, desc: "巨潮公告请求间隔、重试、冷却与缓存设置" },
+  { path: "/settings", section: "settings-sector", label: "设置 · 板块中心限流", code: "08", icon: Settings, desc: "板块中心 5 秒串行、抖动、重试、冷却与预算设置", keywords: "sector 板块 限流" },
   { path: "/settings", section: "settings-llm", label: "设置 · LLM 增强", code: "08", icon: Settings, desc: "可选外部模型、预算、冷却与本地边界", keywords: "LLM AI 模型 增强" },
   { path: "/settings", section: "settings-backup", label: "设置 · 备份恢复", code: "08", icon: Settings, desc: "手动备份、恢复确认与历史备份" },
   { path: "/settings", section: "settings-selfcheck", label: "设置 · 运行自检", code: "08", icon: Settings, desc: "检查数据库、数据源、配置并修复" },
@@ -299,7 +306,9 @@ function ConsoleShell() {
               <Route path="/overview" element={<OverviewView />} />
               <Route path="/decision" element={<DecisionView />} />
               <Route path="/market" element={<MarketView />} />
+              <Route path="/sectors" element={<SectorsView />} />
               <Route path="/telegraph" element={<TelegraphView />} />
+              <Route path="/cninfo" element={<CninfoView />} />
               <Route path="/collect" element={<CollectView />} />
               <Route path="/egress" element={<EgressView />} />
               <Route path="/data" element={<DataView />} />

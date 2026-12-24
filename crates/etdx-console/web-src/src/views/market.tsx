@@ -39,8 +39,16 @@ const TABS = [
   { id: "stock", label: "个股工具" },
 ] as const satisfies readonly { id: TabId; label: string }[];
 
+function readMarketTabFromHash(): TabId {
+  const match = /^#\/market(?:\?(.*))?$/.exec(window.location.hash);
+  if (!match) return "emotion";
+  const params = new URLSearchParams(match[1] ?? "");
+  const requested = params.get("tab");
+  return TABS.some((item) => item.id === requested) ? (requested as TabId) : "emotion";
+}
+
 export function MarketView() {
-  const [tab, setTab] = useState<TabId>("emotion");
+  const [tab, setTab] = useState<TabId>(readMarketTabFromHash);
   const [autoRefreshMs, setAutoRefreshMs] = useState<AutoRefreshMs>(0);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -53,6 +61,24 @@ export function MarketView() {
   const refreshInFlight = useRef(false);
   const remainingMs = useRef<number | null>(null);
   const deadline = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      if (window.location.hash.startsWith("#/market")) {
+        setTab(readMarketTabFromHash());
+      }
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  const changeTab = useCallback((next: TabId) => {
+    setTab(next);
+    const nextHash = `#/market?tab=${next}`;
+    if (window.location.hash !== nextHash) {
+      window.history.replaceState(null, "", nextHash);
+    }
+  }, []);
 
   useEffect(() => {
     const onVisibility = () => setPageVisible(document.visibilityState !== "hidden");
@@ -173,7 +199,7 @@ export function MarketView() {
         }
       />
 
-      <TabBar tabs={TABS} value={tab} onChange={setTab} label="市场雷达视图" idPrefix="market" />
+      <TabBar tabs={TABS} value={tab} onChange={changeTab} label="市场雷达视图" idPrefix="market" />
 
       <div
         className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[4px] border border-line bg-panel px-4 py-2.5 text-[11.5px] text-muted"

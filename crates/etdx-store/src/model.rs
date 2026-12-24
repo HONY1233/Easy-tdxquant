@@ -1407,3 +1407,922 @@ pub struct StockShareholderChangePlanRow {
     pub fetched_at: String,
     pub run_id: Option<i64>,
 }
+
+/// One normalized institutional-holding summary row from F10 shareholder research.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockInstitutionRow {
+    pub code: String,
+    pub report_date: String,
+    pub institution_count: Option<f64>,
+    pub total_shares: Option<f64>,
+    pub change_shares: Option<f64>,
+    pub market_value: Option<f64>,
+    pub holding_pct: Option<f64>,
+    pub market_value_pct: Option<f64>,
+    pub avg_shares: Option<f64>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One normalized institution-type holding row from F10 shareholder research.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockInstitutionTypeRow {
+    pub code: String,
+    pub report_date: String,
+    pub institution_type: String,
+    pub shares: Option<f64>,
+    pub holding_pct: Option<f64>,
+    pub change_value: Option<f64>,
+    pub change_text: Option<String>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One normalized CNINFO company catalog row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CninfoCompanyRow {
+    pub code: String,
+    pub name: String,
+    pub pinyin: String,
+    pub category: String,
+    pub org_id: String,
+    pub exchange: String,
+    pub delisted: bool,
+    pub updated_at: String,
+}
+
+/// One normalized CNINFO announcement row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CninfoAnnouncementRow {
+    pub announcement_id: String,
+    pub code: String,
+    pub sec_name: String,
+    pub org_id: String,
+    pub title: String,
+    pub published_at: String,
+    pub timestamp_ms: i64,
+    pub category: Option<String>,
+    pub column_id: Option<String>,
+    pub page_column: Option<String>,
+    pub announcement_type: Option<String>,
+    pub pdf_url: Option<String>,
+    pub detail_url: String,
+    pub adjunct_size: Option<i64>,
+    pub adjunct_type: Option<String>,
+    pub content_hash: Option<String>,
+    pub first_seen_at: String,
+    pub last_seen_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One cached CNINFO PDF document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CninfoDocumentCacheEntry {
+    pub announcement_id: String,
+    pub url: String,
+    pub content_type: String,
+    pub byte_size: i64,
+    pub data: Vec<u8>,
+    pub fetched_at: String,
+}
+
+/// Local filters for CNINFO announcement queries.
+#[derive(Debug, Clone, Default)]
+pub struct CninfoAnnouncementFilter {
+    pub code: Option<String>,
+    pub keyword: Option<String>,
+    pub category: Option<String>,
+    pub announcement_type: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub limit: usize,
+    pub offset: usize,
+}
+
+/// Result of upserting a batch of CNINFO announcements.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CninfoUpsertStats {
+    pub inserted: usize,
+    pub updated: usize,
+    pub unchanged: usize,
+}
+
+/// One normalized CNINFO 互动易 question/answer row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CninfoIrmQuestionRow {
+    pub question_id: String,
+    pub code: String,
+    pub sec_name: String,
+    pub question: String,
+    pub answer: String,
+    pub answered: bool,
+    pub asked_at: String,
+    pub answered_at: String,
+    pub asked_ms: i64,
+    pub answered_ms: i64,
+    pub source_url: String,
+    pub first_seen_at: String,
+    pub last_seen_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// Local filters for CNINFO 互动易 question queries.
+#[derive(Debug, Clone, Default)]
+pub struct CninfoIrmQuestionFilter {
+    pub code: Option<String>,
+    pub keyword: Option<String>,
+    pub answered: Option<bool>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub limit: usize,
+    pub offset: usize,
+}
+
+/// One normalized CNINFO company profile row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CninfoCompanyProfileRow {
+    pub code: String,
+    pub name: String,
+    pub short_name: String,
+    pub full_name: String,
+    pub org_id: String,
+    pub stock_type: String,
+    pub industry: String,
+    pub market: String,
+    pub website: String,
+    pub email: String,
+    pub phone: String,
+    pub address: String,
+    pub office_address: String,
+    pub business_scope: String,
+    pub company_intro: String,
+    pub main_business: String,
+    pub registered_capital: String,
+    pub founded_at: String,
+    pub listed_at: String,
+    pub legal_representative: String,
+    pub chairman: String,
+    pub controller: String,
+    pub concepts: String,
+    pub region: String,
+    pub raw_introduction: String,
+    pub updated_at: String,
+}
+
+/// One raw CNINFO data-center record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CninfoDataCenterRecordRow {
+    pub code: String,
+    pub dataset: String,
+    pub record_key: String,
+    pub period: String,
+    pub payload_json: String,
+    pub updated_at: String,
+}
+
+/// Fetch metadata for one CNINFO data-center dataset.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CninfoDataCenterSyncRow {
+    pub code: String,
+    pub dataset: String,
+    pub fetched_at: String,
+    pub record_count: i64,
+}
+
+/// One normalized F10 profit forecast row (three forecast years per base year).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockProfitForecastRow {
+    pub code: String,
+    pub base_year: String,
+    pub alignment_flag: Option<i64>,
+    pub eps_year1: Option<f64>,
+    pub eps_year2: Option<f64>,
+    pub eps_year3: Option<f64>,
+    pub net_profit_year1: Option<f64>,
+    pub net_profit_year2: Option<f64>,
+    pub net_profit_year3: Option<f64>,
+    pub revenue_year1: Option<f64>,
+    pub revenue_year2: Option<f64>,
+    pub revenue_year3: Option<f64>,
+    pub institution_count: Option<i64>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One normalized F10 historical actual row from the profit forecast table.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockProfitForecastActualRow {
+    pub code: String,
+    pub year: String,
+    pub eps_actual: Option<f64>,
+    pub net_profit_actual: Option<f64>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One normalized F10 finance diagnosis row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockFinanceDiagnosisRow {
+    pub code: String,
+    pub section: String,
+    pub report_date: String,
+    pub stock_name: Option<String>,
+    pub benchmark: Option<String>,
+    pub rank: Option<i64>,
+    pub rank_change: Option<i64>,
+    pub grade_code: Option<String>,
+    pub score: Option<f64>,
+    pub percentile: Option<f64>,
+    pub z_value: Option<f64>,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One documented F10 governance violation row (`zbyz` section `wgcl`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockViolationRow {
+    pub code: String,
+    pub row_key: String,
+    pub detail_id: Option<String>,
+    pub filing_date: Option<String>,
+    pub progress: Option<String>,
+    pub penalty_decision: Option<String>,
+    pub penalty_published_date: Option<String>,
+    pub case_type: Option<String>,
+    pub extension: Option<String>,
+    pub query_key: String,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+    pub raw_json: String,
+}
+
+/// One documented F10 guarantee row (`zbyz` section `dbmx`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockGuaranteeRow {
+    pub code: String,
+    pub row_key: String,
+    pub report_date: Option<String>,
+    pub guarantor: Option<String>,
+    pub guaranteed_party: Option<String>,
+    pub amount: Option<f64>,
+    pub currency: Option<String>,
+    pub guarantee_type: Option<String>,
+    pub completed_text: Option<String>,
+    pub related_party_text: Option<String>,
+    pub actual_date: Option<String>,
+    pub term: Option<String>,
+    pub query_key: String,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+    pub raw_json: String,
+}
+
+/// One documented F10 northbound holding row (`zlcc` section `bszj`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockNorthboundHoldingRow {
+    pub code: String,
+    pub metric_date: String,
+    pub holding_pct: Option<f64>,
+    pub holding_shares: Option<f64>,
+    pub change_shares: Option<f64>,
+    pub change_pct: Option<f64>,
+    pub close_price: Option<f64>,
+    pub query_key: String,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+    pub raw_json: String,
+}
+
+/// One available allotment date (`zfpg_bgq`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockAllotmentDateRow {
+    pub code: String,
+    pub allotment_date: String,
+    pub query_key: String,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+    pub raw_json: String,
+}
+
+/// One documented F10 allotment detail row (`zfpg`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockAllotmentDetailRow {
+    pub code: String,
+    pub allotment_date: String,
+    pub row_key: String,
+    pub institution_name: Option<String>,
+    pub shareholder_id: Option<String>,
+    pub detail_param: Option<String>,
+    pub detail_flag: Option<String>,
+    pub allotted_shares: Option<f64>,
+    pub subscribed_shares: Option<f64>,
+    pub allotted_amount: Option<f64>,
+    pub lockup_months: Option<i64>,
+    pub institution_type: Option<String>,
+    pub unlock_date: Option<String>,
+    pub query_key: String,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+    pub raw_json: String,
+}
+
+/// One documented F10 index add/remove row (`gsgk` section `9`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockIndexChangeRow {
+    pub code: String,
+    pub row_key: String,
+    pub announce_date: Option<String>,
+    pub direction: Option<String>,
+    pub index_name: Option<String>,
+    pub announce_day_pct: Option<f64>,
+    pub adjust_date: Option<String>,
+    pub adjust_day_pct: Option<f64>,
+    pub query_key: String,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+    pub raw_json: String,
+}
+
+/// One documented F10 same-industry shareholder-count ranking row
+/// (`gdyj` section `ranking` / action `thygdrs`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockShareholderRankingRow {
+    pub code: String,
+    pub peer_code: String,
+    pub peer_name: Option<String>,
+    pub market: Option<String>,
+    pub shareholder_count: Option<i64>,
+    pub change_pct: Option<f64>,
+    pub row_order: i64,
+    pub query_key: String,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+    pub raw_json: String,
+}
+
+/// One documented F10 top-circulating-shareholder snapshot
+/// (`gdyj` section `top_circulating` / action `ltgd`). Only the share counts
+/// listed in the method doc are mapped; other columns stay in `raw_json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockTopCirculatingSnapshotRow {
+    pub code: String,
+    pub report_date: String,
+    pub total_shares: Option<f64>,
+    pub circulating_shares: Option<f64>,
+    pub query_key: String,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+    pub raw_json: String,
+}
+
+/// One documented F10 bond-holder row (`gdyj` section `bonds` /
+/// action `sdzqcyr`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockBondHolderRow {
+    pub code: String,
+    pub row_key: String,
+    pub bond_code: Option<String>,
+    pub bond_name: Option<String>,
+    pub holding_count: Option<f64>,
+    pub holding_pct: Option<f64>,
+    pub query_key: String,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+    pub raw_json: String,
+}
+
+/// One documented F10 individual overall rating row (`ggzp` section `pf`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockOverallRatingRow {
+    pub code: String,
+    pub as_of_date: String,
+    pub total_score: Option<f64>,
+    pub industry_rank: Option<i64>,
+    pub industry_total: Option<i64>,
+    pub market_rank: Option<i64>,
+    pub market_total: Option<i64>,
+    pub beat_market_pct: Option<f64>,
+    pub capital_score: Option<f64>,
+    pub fundamental_score: Option<f64>,
+    pub news_score: Option<f64>,
+    pub theme_score: Option<f64>,
+    pub industry_name: Option<String>,
+    pub stock_name: Option<String>,
+    pub query_key: String,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+    pub raw_json: String,
+}
+
+/// One unmodified F10 result row kept for sections without a documented
+/// field mapping. `columns_json` preserves the server column order and
+/// `row_ordinal` keeps identical duplicate rows distinct.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockF10RawRow {
+    pub code: String,
+    pub entry: String,
+    pub section: String,
+    pub query_key: String,
+    pub result_set: i64,
+    pub row_ordinal: i64,
+    pub row_key: String,
+    pub columns_json: String,
+    pub row_cells_json: Option<String>,
+    pub row_json: String,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One documented F10 company research report row (`gszx` section `gsyj`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockResearchReportRow {
+    pub code: String,
+    pub row_key: String,
+    pub detail_id: Option<String>,
+    pub title: Option<String>,
+    pub rating: Option<String>,
+    pub analyst: Option<String>,
+    pub report_date: Option<String>,
+    pub server_flag: Option<String>,
+    pub attachment: Option<String>,
+    pub query_key: String,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+    pub raw_json: String,
+}
+
+/// One documented F10 supervision measure row (`gszx` section `jgcs`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockSupervisionMeasureRow {
+    pub code: String,
+    pub row_key: String,
+    pub publish_date: Option<String>,
+    pub target: Option<String>,
+    pub measure: Option<String>,
+    pub content: Option<String>,
+    pub link: Option<String>,
+    pub query_key: String,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+    pub raw_json: String,
+}
+
+/// One documented F10 finance-review row (`cwfx_cbdp` entry). `detail_id` is
+/// the upstream `rec_id` used by `f10.detail("cwfx", rec_id)`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockFinanceReviewRow {
+    pub code: String,
+    pub row_key: String,
+    pub detail_id: Option<String>,
+    pub title: Option<String>,
+    pub institution: Option<String>,
+    pub review_date: Option<String>,
+    pub query_key: String,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+    pub raw_json: String,
+}
+
+/// One row from `CWSearch.tzx_rcache` (`kind` is `gg`, `xw` or `ly`).
+/// Only fields documented for that kind are mapped; the rest stays in
+/// `raw_json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockNewsCacheRow {
+    pub code: String,
+    pub kind: String,
+    pub row_key: String,
+    pub rec_id: Option<String>,
+    pub title: Option<String>,
+    pub issue_date: Option<String>,
+    pub redistime: Option<String>,
+    pub tableid: Option<String>,
+    pub typecode: Option<String>,
+    pub typename: Option<String>,
+    pub url: Option<String>,
+    pub source_name: Option<String>,
+    pub relatecolumn: Option<String>,
+    pub roadshow_type: Option<String>,
+    pub start_date: Option<String>,
+    pub start_time: Option<String>,
+    pub end_time: Option<String>,
+    pub summary: Option<String>,
+    pub query_key: String,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+    pub raw_json: String,
+}
+
+/// One locally stored `f10.detail` body (`CWServ.tdxf10_gg_idreq`). Only the
+/// documented `Title` and `Txt` fields are mapped.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockDetailBodyRow {
+    pub detail_type: String,
+    pub record_id: String,
+    pub title: Option<String>,
+    pub content: Option<String>,
+    pub content_hash: Option<String>,
+    pub query_key: String,
+    pub source: String,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+    pub raw_json: String,
+}
+
+// ---------------------------------------------------------------------------
+// Sector Center
+// ---------------------------------------------------------------------------
+
+/// Normalized alias lookup key: trimmed, Unicode-lowercased in Rust before
+/// hitting SQLite so case matching does not depend on SQLite's ASCII-only
+/// `lower()`.
+pub fn sector_alias_key(alias: &str) -> String {
+    alias.trim().to_lowercase()
+}
+
+/// One row of `sector_catalog`. `source` is the namespace (`tdx|em|kph`), not
+/// an upstream data source.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectorCatalogRow {
+    pub sector_id: String,
+    pub source: String,
+    pub sector_code: String,
+    pub sector_name: String,
+    pub category: String,
+    pub level: Option<i64>,
+    pub parent_id: Option<String>,
+    pub member_count: Option<i64>,
+    pub raw_json: Option<String>,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One member row of `sector_members`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectorMemberRow {
+    pub sector_id: String,
+    pub stock_code: String,
+    pub stock_name: Option<String>,
+    pub exchange: Option<String>,
+    pub weight: Option<f64>,
+    pub in_date: Option<String>,
+    pub source: String,
+    pub raw_json: Option<String>,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One daily snapshot of a sector at a trade date/source.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectorSnapshotRow {
+    pub sector_id: String,
+    pub trade_date: String,
+    pub source: String,
+    pub index_value: Option<f64>,
+    pub change_pct: Option<f64>,
+    pub change_pct_unit: String,
+    pub turnover_amount: Option<f64>,
+    pub amount_unit: String,
+    pub turnover_rate: Option<f64>,
+    pub amplitude: Option<f64>,
+    pub up_count: Option<i64>,
+    pub down_count: Option<i64>,
+    pub member_count: Option<i64>,
+    pub lead_stock_code: Option<String>,
+    pub lead_stock_name: Option<String>,
+    pub lead_stock_change_pct: Option<f64>,
+    pub raw_json: Option<String>,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One daily flow row. `stock_code == ""` is the sector aggregate; a non-empty
+/// code is an optional member-level flow row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectorFlowRow {
+    pub sector_id: String,
+    pub trade_date: String,
+    pub source: String,
+    pub stock_code: String,
+    pub main_net: Option<f64>,
+    pub main_net_ratio: Option<f64>,
+    pub super_large_net: Option<f64>,
+    pub large_net: Option<f64>,
+    pub medium_net: Option<f64>,
+    pub small_net: Option<f64>,
+    pub main_buy_net: Option<f64>,
+    pub amount_unit: String,
+    pub ratio_unit: String,
+    pub extra_json: Option<String>,
+    pub raw_json: Option<String>,
+    pub fetched_at: String,
+    pub run_id: Option<i64>,
+}
+
+/// One `sector_watchlist` row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectorWatchRow {
+    pub sector_id: String,
+    pub note: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// One `sector_aliases` row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectorAliasRow {
+    pub alias_key: String,
+    pub alias: String,
+    pub sector_id: String,
+    pub note: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Catalog list filter. `source` is the catalog namespace (`tdx|em|kph`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SectorCatalogFilter {
+    pub category: Option<String>,
+    pub source: Option<String>,
+    pub q: Option<String>,
+    pub watched_only: bool,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+impl Default for SectorCatalogFilter {
+    fn default() -> Self {
+        Self {
+            category: None,
+            source: None,
+            q: None,
+            watched_only: false,
+            limit: 50,
+            offset: 0,
+        }
+    }
+}
+
+/// One sector membership row enriched with catalog fields for a stock.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectorMembershipRow {
+    pub sector_id: String,
+    pub sector_code: String,
+    pub sector_name: String,
+    pub category: String,
+    /// Catalog namespace (`tdx|em|kph`).
+    pub source: String,
+    pub as_of: String,
+}
+
+/// Aggregated sector detail payload: catalog row plus watch and aliases.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectorDetailRow {
+    pub catalog: SectorCatalogRow,
+    pub watch: Option<SectorWatchRow>,
+    pub aliases: Vec<SectorAliasRow>,
+}
+
+/// Row counts and latest fetch timestamps for `/api/sectors/status`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SectorCounts {
+    pub catalog: i64,
+    pub members: i64,
+    pub snapshots: i64,
+    pub flows: i64,
+    pub watchlist: i64,
+    pub aliases: i64,
+    pub last_snapshot_at: Option<String>,
+    pub last_flow_at: Option<String>,
+}
+
+/// One point of the single-source snapshot series.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectorSeriesPoint {
+    pub trade_date: String,
+    pub source: String,
+    pub index_value: Option<f64>,
+    pub change_pct: Option<f64>,
+    pub change_pct_unit: String,
+    pub turnover_amount: Option<f64>,
+    pub amount_unit: String,
+    pub up_count: Option<i64>,
+    pub down_count: Option<i64>,
+    pub member_count: Option<i64>,
+}
+
+/// Result of `list_sector_series`. `series` is ordered newest first and comes
+/// from exactly one upstream source.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SectorSeries {
+    pub series_source: Option<String>,
+    pub available_sources: Vec<String>,
+    pub chart_metric: Option<String>,
+    pub series: Vec<SectorSeriesPoint>,
+}
+
+/// Flow scope selector: sector aggregate (`stock_code == ""`) or member rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SectorFlowScope {
+    Sector,
+    Member,
+}
+
+impl SectorFlowScope {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sector => "sector",
+            Self::Member => "member",
+        }
+    }
+}
+
+impl FromStr for SectorFlowScope {
+    type Err = StoreError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "sector" => Ok(Self::Sector),
+            "member" => Ok(Self::Member),
+            other => Err(StoreError::Invalid(format!(
+                "unknown sector flow scope: {other}"
+            ))),
+        }
+    }
+}
+
+pub type SectorScope = SectorFlowScope;
+
+/// One point of the single-source flow series.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectorFlowPoint {
+    pub trade_date: String,
+    pub source: String,
+    pub stock_code: String,
+    pub main_net: Option<f64>,
+    pub main_net_ratio: Option<f64>,
+    pub amount_unit: String,
+    pub ratio_unit: String,
+    pub extra_json: Option<String>,
+}
+
+/// Result of `list_sector_flow_series`; one selected source only.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SectorFlowSeries {
+    pub flow_source: Option<String>,
+    pub available_sources: Vec<String>,
+    pub series: Vec<SectorFlowPoint>,
+}
+
+/// Query passed to `list_sector_overview`. Filtering, source selection,
+/// sorting and pagination all run in SQL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SectorOverviewQuery {
+    pub days: i64,
+    pub as_of: String,
+    pub category: Option<String>,
+    pub namespace: Option<String>,
+    pub source: Option<String>,
+    pub q: Option<String>,
+    pub watched: Option<bool>,
+    pub limit: i64,
+    pub offset: i64,
+    pub sort: String,
+}
+
+impl SectorOverviewQuery {
+    pub fn new(as_of: impl Into<String>) -> Self {
+        Self {
+            days: 7,
+            as_of: as_of.into(),
+            category: None,
+            namespace: None,
+            source: None,
+            q: None,
+            watched: None,
+            limit: 50,
+            offset: 0,
+            sort: "watched".to_owned(),
+        }
+    }
+}
+
+impl Default for SectorOverviewQuery {
+    fn default() -> Self {
+        Self::new("")
+    }
+}
+
+/// One page row of the overview, with single-source series and flow.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectorOverviewRow {
+    pub sector_id: String,
+    pub namespace: String,
+    pub sector_code: String,
+    pub sector_name: String,
+    pub category: String,
+    pub level: Option<i64>,
+    pub member_count: Option<i64>,
+    pub watched: bool,
+    pub aliases: Vec<String>,
+    pub series_source: Option<String>,
+    pub chart_metric: Option<String>,
+    pub latest: Option<SectorSeriesPoint>,
+    pub seven_day: Vec<SectorSeriesPoint>,
+    pub flow_source: Option<String>,
+    pub flow_latest: Option<SectorFlowPoint>,
+    pub sources: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Kind of term used to match local news for a sector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SectorNewsKind {
+    Alias,
+    Name,
+    Stock,
+}
+
+pub type SectorNewsTermKind = SectorNewsKind;
+
+/// One news search term: alias, sector name, or member stock code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SectorNewsTerm {
+    pub kind: SectorNewsKind,
+    pub text: String,
+}
+
+impl SectorNewsTerm {
+    pub fn alias(text: impl Into<String>) -> Self {
+        Self {
+            kind: SectorNewsKind::Alias,
+            text: text.into(),
+        }
+    }
+
+    pub fn name(text: impl Into<String>) -> Self {
+        Self {
+            kind: SectorNewsKind::Name,
+            text: text.into(),
+        }
+    }
+
+    pub fn stock(code: impl Into<String>) -> Self {
+        Self {
+            kind: SectorNewsKind::Stock,
+            text: code.into(),
+        }
+    }
+}
+
+/// One local news article matched by `list_sector_news_matches`. Mirrors the
+/// real `news_articles` columns plus the true `category` column and the
+/// computed `matched_by` explanation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectorNewsMatch {
+    pub id: i64,
+    pub dataset: String,
+    pub source: String,
+    pub scope_type: String,
+    pub scope_key: String,
+    pub code: Option<String>,
+    pub channel_id: Option<i64>,
+    pub kind: String,
+    pub rec_id: String,
+    pub article_key: String,
+    pub title: String,
+    pub published_at: Option<String>,
+    pub summary: Option<String>,
+    pub info_src: Option<String>,
+    pub url: Option<String>,
+    pub attach_file: Option<String>,
+    pub is_research: bool,
+    pub content_hash: Option<String>,
+    pub first_seen_at: String,
+    pub last_seen_at: String,
+    pub run_id: Option<i64>,
+    pub stocks: Vec<NewsStock>,
+    pub news_category: Option<String>,
+    pub matched_by: String,
+}

@@ -90,7 +90,9 @@ impl DownloadOptions {
                 .checked_add(self.max_bytes)
                 .is_none_or(|end| end > u64::from(u32::MAX))
         {
-            return Err(invalid("download offsets/byte count must fit u32, chunk size <=60000 and max_chunks <=4096"));
+            return Err(invalid(
+                "download offsets/byte count must fit u32, chunk size <=60000 and max_chunks <=4096",
+            ));
         }
         Ok(())
     }

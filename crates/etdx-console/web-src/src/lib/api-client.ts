@@ -82,6 +82,15 @@ export function del<T>(path: string): Promise<T> {
   return request<T>(path, { method: "DELETE" });
 }
 
+/** DELETE with a JSON body (e.g. sector alias removal; never put aliases in the path). */
+export function delWithBody<T>(path: string, body: unknown): Promise<T> {
+  return request<T>(path, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
 export interface SseHandlers {
   onEvent: (event: string, data: unknown) => void;
 }

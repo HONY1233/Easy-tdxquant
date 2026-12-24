@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -16,11 +16,14 @@ use etdx_store::{MarketDailyFact, Store, StoreError};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::clock::{civil_from_days, parse_iso_utc};
+use crate::clock::{civil_from_days, parse_iso_utc, shanghai_date};
 use crate::decision::{
     evaluate_series, IndexBar, RuleDecision, RuleParams, INDEX_CODE, PARAM_VERSION, RULE_VERSION,
 };
 use crate::server::{ApiError, ConsoleState};
+use crate::stock_context::{
+    collect_stock_context, STOCK_CONTEXT_DISCLAIMER, STOCK_CONTEXT_VERSION,
+};
 
 pub fn routes() -> Router<Arc<ConsoleState>> {
     Router::new()
@@ -28,6 +31,11 @@ pub fn routes() -> Router<Arc<ConsoleState>> {
         .route("/api/decision/history", get(history))
         .route("/api/decision/rules", get(rules))
         .route("/api/decision/readiness", get(readiness))
+        .route("/api/decision/stocks/{code}", get(stock_context_view))
+        .route(
+            "/api/decision/stocks/{code}/diagnostics",
+            get(stock_diagnostics_view),
+        )
 }
 
 const HISTORY_DEFAULT_LIMIT: usize = 30;
@@ -581,6 +589,150 @@ async fn readiness(State(state): State<Arc<ConsoleState>>) -> Response {
     }
 }
 
+/// Resolve the decision date used for local stock fact availability. Explicit
+/// `date` wins, otherwise the latest stored market fact date, otherwise today
+/// in Asia/Shanghai.
+pub(crate) fn stock_as_of_date(store: &Store, raw_date: Option<&str>) -> Result<String, ApiError> {
+    if let Some(raw) = raw_date.map(str::trim).filter(|value| !value.is_empty()) {
+        return valid_date(raw);
+    }
+    let latest = store
+        .list_market_daily_facts(None, None)
+        .map_err(store_error)?
+        .last()
+        .map(|row| row.trade_date.clone());
+    match latest {
+        Some(date) => valid_date(&date),
+        None => Ok(shanghai_date(crate::clock::now_epoch())),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct StockQuery {
+    date: Option<String>,
+}
+
+fn stock_availability_text() -> &'static str {
+    "本地已落库个股事实仅在业务日期与抓取日期均不晚于 as_of_date 时才可用；含业务日期的时效事实缺失或无法解析业务日期视为不可用，无业务日期的快照类事实仅以抓取日期约束；缺失与仅原始行显式标记，不补值、不触网"
+}
+
+fn stock_context_payload(
+    store: &Store,
+    code: &str,
+    raw_date: Option<&str>,
+) -> Result<Value, ApiError> {
+    let as_of = stock_as_of_date(store, raw_date)?;
+    let context = collect_stock_context(store, code, &as_of).map_err(store_error)?;
+    let diagnostics = context.diagnostics_value();
+    Ok(json!({
+        "code": context.code,
+        "as_of_date": as_of,
+        "context_version": STOCK_CONTEXT_VERSION,
+        "availability": {
+            "decision_date": context.as_of_date,
+            "rule": stock_availability_text(),
+        },
+        "sections": context.sections_json(),
+        "citations": context.citations(),
+        "missing_sections": context.missing_sections(),
+        "raw_only_sections": context.raw_only_sections(),
+        "raw_rows_count": context.raw_rows_count,
+        "raw_sections": context.raw_sections_json(),
+        "diagnostics": {
+            "rule_version": diagnostics["rule_version"],
+            "param_version": diagnostics["param_version"],
+            "diagnostic_only": true,
+            "rules": diagnostics["rules"],
+            "missing_inputs": diagnostics["missing_inputs"],
+        },
+        "policy": {
+            "read_only": true,
+            "local_only": true,
+            "external_model": false,
+            "diagnostic_only": true,
+            "affects_rules": false,
+            "affects_gates": false,
+            "affects_orders": false,
+            "affects_paper": false,
+            "orders": false,
+        },
+        "disclaimer": STOCK_CONTEXT_DISCLAIMER,
+    }))
+}
+
+fn stock_diagnostics_payload(
+    store: &Store,
+    code: &str,
+    raw_date: Option<&str>,
+) -> Result<Value, ApiError> {
+    let as_of = stock_as_of_date(store, raw_date)?;
+    let context = collect_stock_context(store, code, &as_of).map_err(store_error)?;
+    let mut view = context.diagnostics_value();
+    if let Some(object) = view.as_object_mut() {
+        object.insert("code".to_owned(), json!(context.code));
+        object.insert("as_of_date".to_owned(), json!(context.as_of_date));
+        object.insert("context_version".to_owned(), json!(STOCK_CONTEXT_VERSION));
+        object.insert(
+            "availability".to_owned(),
+            json!({
+                "decision_date": context.as_of_date,
+                "rule": stock_availability_text(),
+            }),
+        );
+        object.insert(
+            "raw_only_sections".to_owned(),
+            json!(context.raw_only_sections()),
+        );
+        object.insert(
+            "missing_sections".to_owned(),
+            json!(context.missing_sections()),
+        );
+    }
+    Ok(view)
+}
+
+async fn stock_context_view(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<StockQuery>,
+) -> Response {
+    let Some(code) = crate::api_stocks::normalize_code(&code) else {
+        return ApiError::bad_request("code 必须为 6 位股票代码（可带 sh/sz/bj 前缀）")
+            .into_response();
+    };
+    let store = state.store_handle();
+    match tokio::task::spawn_blocking(move || {
+        stock_context_payload(&store, &code, query.date.as_deref())
+    })
+    .await
+    {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(error)) => error.into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn stock_diagnostics_view(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<StockQuery>,
+) -> Response {
+    let Some(code) = crate::api_stocks::normalize_code(&code) else {
+        return ApiError::bad_request("code 必须为 6 位股票代码（可带 sh/sz/bj 前缀）")
+            .into_response();
+    };
+    let store = state.store_handle();
+    match tokio::task::spawn_blocking(move || {
+        stock_diagnostics_payload(&store, &code, query.date.as_deref())
+    })
+    .await
+    {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(error)) => error.into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -755,6 +907,185 @@ mod tests {
         assert_eq!(body["stage_allow"]["ICE"], json!(["卖出"]));
         assert_eq!(body["stage_allow"]["PRE"], json!([]));
         assert_eq!(body["manual_red_lines"].as_array().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn stock_context_and_diagnostics_are_read_only_with_provenance_and_missing() {
+        use etdx_store::{StockF10RawRow, StockProfileRow, StockViolationRow};
+
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store
+            .upsert_market_daily_fact(&fact("2026-04-02", 60))
+            .unwrap();
+        let state = crate::server::test_console_state(Arc::clone(&store));
+        let (status, before) = call(state.clone(), "/api/decision/day?date=2026-04-02").await;
+        assert_eq!(status, StatusCode::OK, "{before}");
+        assert!(store.recent_audit(10).unwrap().is_empty());
+
+        store
+            .upsert_stock_profile(&StockProfileRow {
+                code: "sz000034".to_owned(),
+                name: Some("神州数码".to_owned()),
+                market: Some("sz".to_owned()),
+                industry_code: Some(1),
+                industry_name: Some("软件服务".to_owned()),
+                province_code: Some(18),
+                ipo_date: Some("1994-05-09".to_owned()),
+                total_shares: Some(660_000_000.0),
+                float_shares: Some(660_000_000.0),
+                shareholders: Some(42_000),
+                stock_type: Some("A股".to_owned()),
+                themes_json: Some("[]".to_owned()),
+                source: "f10.company_profile:8".to_owned(),
+                fetched_at: "2026-04-02T02:00:00.000Z".to_owned(),
+                run_id: Some(21),
+            })
+            .unwrap();
+        store
+            .upsert_stock_violation(&StockViolationRow {
+                code: "sz000034".to_owned(),
+                row_key: "rec-1".to_owned(),
+                detail_id: Some("rec-1".to_owned()),
+                filing_date: Some("2026-03-20".to_owned()),
+                progress: Some("立案".to_owned()),
+                penalty_decision: None,
+                penalty_published_date: None,
+                case_type: None,
+                extension: None,
+                query_key: "q1:a".to_owned(),
+                source: "f10.governance:wgcl".to_owned(),
+                fetched_at: "2026-04-02T02:01:00.000Z".to_owned(),
+                run_id: Some(22),
+                raw_json: "{}".to_owned(),
+            })
+            .unwrap();
+        store
+            .upsert_stock_f10_raw_row(&StockF10RawRow {
+                code: "sz000034".to_owned(),
+                entry: "CWServ.tdxf10_gg_cwzd".to_owned(),
+                section: "cwldjfx".to_owned(),
+                query_key: "q1:a".to_owned(),
+                result_set: 0,
+                row_ordinal: 0,
+                row_key: "rs0:r0".to_owned(),
+                columns_json: "[\"T001\"]".to_owned(),
+                row_cells_json: None,
+                row_json: "{\"T001\":\"raw-only\"}".to_owned(),
+                source: "f10.finance_diagnosis".to_owned(),
+                fetched_at: "2026-04-02T02:02:00.000Z".to_owned(),
+                run_id: Some(23),
+            })
+            .unwrap();
+
+        let (status, body) =
+            call(state.clone(), "/api/decision/stocks/000034?date=2026-04-02").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["code"], "sz000034");
+        assert_eq!(body["as_of_date"], "2026-04-02");
+        assert_eq!(
+            body["context_version"],
+            crate::stock_context::STOCK_CONTEXT_VERSION
+        );
+        assert_eq!(body["policy"]["read_only"], true);
+        assert_eq!(body["policy"]["orders"], false);
+        let sections = body["sections"].as_array().unwrap();
+        let profile = sections.iter().find(|s| s["section"] == "profile").unwrap();
+        assert_eq!(profile["status"], "present");
+        assert_eq!(profile["items"][0]["source"], "f10.company_profile:8");
+        assert_eq!(
+            profile["items"][0]["fetched_at"],
+            "2026-04-02T02:00:00.000Z"
+        );
+        assert_eq!(profile["items"][0]["run_id"], 21);
+        assert_eq!(
+            profile["items"][0]["citation"],
+            "stock:sz000034:profile:latest"
+        );
+        let governance = sections
+            .iter()
+            .find(|s| s["section"] == "governance")
+            .unwrap();
+        assert_eq!(governance["status"], "present");
+        assert_eq!(
+            governance["items"][0]["citation"],
+            "stock:sz000034:governance:rec-1"
+        );
+        let diagnoses = sections
+            .iter()
+            .find(|s| s["section"] == "diagnoses")
+            .unwrap();
+        assert_eq!(diagnoses["status"], "raw_only");
+        let northbound = sections
+            .iter()
+            .find(|s| s["section"] == "northbound")
+            .unwrap();
+        assert_eq!(northbound["status"], "missing");
+        assert_eq!(northbound["items"], json!([]));
+        assert!(body["citations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item == "stock:sz000034:profile:latest"));
+        assert!(body["raw_only_sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item == "diagnoses"));
+        let diagnostic_rules = body["diagnostics"]["rules"].as_array().unwrap();
+        assert_eq!(diagnostic_rules.len(), 7);
+
+        let (status, diagnostics) = call(
+            state.clone(),
+            "/api/decision/stocks/000034/diagnostics?date=2026-04-02",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{diagnostics}");
+        assert_eq!(
+            diagnostics["rule_version"],
+            crate::stock_context::STOCK_DIAG_RULE_VERSION
+        );
+        assert_eq!(diagnostics["diagnostic_only"], true);
+        assert_eq!(diagnostics["policy"]["affects_rules"], false);
+        assert_eq!(diagnostics["policy"]["affects_gates"], false);
+        assert_eq!(diagnostics["policy"]["affects_orders"], false);
+        assert_eq!(diagnostics["policy"]["affects_paper"], false);
+        let rule = diagnostics["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|rule| rule["rule_id"] == "S-D-04")
+            .unwrap();
+        assert_eq!(rule["status"], "unknown");
+        assert_eq!(rule["missing_inputs"], json!(["northbound"]));
+
+        // Earlier decision date hides the facts fetched on 2026-04-02.
+        let (status, earlier) =
+            call(state.clone(), "/api/decision/stocks/000034?date=2026-04-01").await;
+        assert_eq!(status, StatusCode::OK, "{earlier}");
+        assert_eq!(earlier["citations"], json!([]));
+        assert_eq!(
+            earlier["sections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["section"] == "profile")
+                .unwrap()["status"],
+            "missing"
+        );
+
+        // The P0 decision output is unchanged by reading or seeding stock facts.
+        let (status, after) = call(state.clone(), "/api/decision/day?date=2026-04-02").await;
+        assert_eq!(status, StatusCode::OK, "{after}");
+        assert_eq!(after, before);
+        assert!(!after.to_string().contains("stock:"));
+
+        let (status, invalid) = call(state.clone(), "/api/decision/stocks/abc").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(invalid["error"]["code"], "invalid_request");
+        let (status, invalid) = call(state.clone(), "/api/decision/stocks/000034?date=bad").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(invalid["error"]["code"], "invalid_request");
+        assert!(store.recent_audit(10).unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -437,6 +437,17 @@ export interface ResearchListResponse {
   external_model: boolean;
 }
 
+export interface DecisionContextSummary {
+  news_items: number;
+  market_items: number;
+  sector_items?: number;
+  chars: number;
+  stock_items?: number;
+  stock_codes?: string[];
+  stock_missing_sections?: number;
+  stock_raw_only_sections?: number;
+}
+
 export interface ResearchCreateInput {
   trade_date?: string;
   provider?: string;
@@ -444,6 +455,9 @@ export interface ResearchCreateInput {
   mode?: "explain" | "digest" | "team";
   include_news?: boolean;
   include_market?: boolean;
+  include_sectors?: boolean;
+  include_stock?: boolean;
+  stock_codes?: string[];
 }
 
 export interface LlmUsageToday {
@@ -576,6 +590,9 @@ export interface ResearchCompareInput {
   mode?: "explain" | "digest" | "team";
   include_news?: boolean;
   include_market?: boolean;
+  include_sectors?: boolean;
+  include_stock?: boolean;
+  stock_codes?: string[];
 }
 
 export interface ResearchCompareSide {
@@ -603,7 +620,7 @@ export interface ResearchCompareResponse {
   mode: "explain" | "digest" | "team";
   local: ResearchCompareSide;
   external: ResearchCompareSide;
-  context: { news_items: number; market_items: number; chars: number };
+  context: DecisionContextSummary;
   diff: {
     shared_citations: string[];
     local_only_citations: string[];
@@ -633,6 +650,9 @@ export interface ResearchStreamInput {
   mode?: "explain" | "digest" | "team";
   include_news?: boolean;
   include_market?: boolean;
+  include_sectors?: boolean;
+  include_stock?: boolean;
+  stock_codes?: string[];
 }
 
 export interface ResearchStreamMeta {
@@ -664,7 +684,7 @@ export interface ResearchStreamDone {
   trade_date: string;
   mode: "explain" | "digest" | "team";
   draft: ResearchCompareSide;
-  context: { news_items: number; market_items: number; chars: number };
+  context: DecisionContextSummary;
   policy: {
     read_only: boolean;
     external_model: boolean;
@@ -907,6 +927,9 @@ export interface BriefCreateInput {
   provider?: "local_deterministic" | "openai_compatible";
   include_news?: boolean;
   include_market?: boolean;
+  include_sectors?: boolean;
+  include_stock?: boolean;
+  stock_codes?: string[];
 }
 
 export interface BriefCreateResponse {
@@ -940,6 +963,7 @@ export type DecisionAskIntent =
   | "gaps"
   | "gates"
   | "rule"
+  | "stock"
   | "unsupported"
   | "llm";
 
@@ -961,11 +985,12 @@ export interface DecisionAskResponse {
   param_version: string;
   decision_digest: string | null;
   provider?: string;
-  context?: {
-    news_items: number;
-    market_items: number;
-    chars: number;
-  };
+  context?: DecisionContextSummary;
+  stock_codes?: string[];
+  as_of_date?: string;
+  stock_items?: number;
+  missing_sections?: number;
+  raw_only_sections?: number;
   policy: DecisionAskPolicy;
   disclaimer: string;
 }
@@ -976,12 +1001,143 @@ export interface DecisionAskInput {
   provider?: string;
   include_news?: boolean;
   include_market?: boolean;
+  include_sectors?: boolean;
+  include_stock?: boolean;
+  stock_codes?: string[];
 }
 
 export function useAskDecision() {
   return useMutation({
     mutationFn: (input: DecisionAskInput) =>
       post<DecisionAskResponse>("/api/decision/ask", input),
+  });
+}
+
+// —— 个股只读事实（按决策日关联本地已落库 typed/raw 行，不触网、不改规则/门控/订单/纸面） ——
+
+export type DecisionStockSectionStatus = "present" | "raw_only" | "missing";
+
+export interface DecisionStockFactItem {
+  citation: string;
+  code: string;
+  section: string;
+  key: string;
+  date: string | null;
+  text: string;
+  source: string;
+  fetched_at: string | null;
+  run_id: number | null;
+}
+
+export interface DecisionStockSection {
+  section: string;
+  status: DecisionStockSectionStatus;
+  total_rows: number;
+  note: string | null;
+  items: DecisionStockFactItem[];
+  raw_only?: boolean;
+}
+
+export interface DecisionStockRawSection {
+  entry: string;
+  section: string;
+  rows: number;
+}
+
+export interface DecisionStockDiagnosticRule {
+  rule_id: string;
+  name: string;
+  layer?: string;
+  status: "observed" | "raw_only" | "unknown";
+  diagnostic_only?: boolean;
+  affects_rules?: boolean;
+  affects_gates?: boolean;
+  affects_orders?: boolean;
+  affects_paper?: boolean;
+  summary?: string;
+  observations?: string[];
+  citations?: string[];
+  evidence?: DecisionStockFactItem[];
+  missing_inputs: string[];
+}
+
+export interface DecisionStockDiagnostics {
+  rule_version: string;
+  param_version: string;
+  diagnostic_only: boolean;
+  rules: DecisionStockDiagnosticRule[];
+  missing_inputs: string[];
+  evidence_count?: number;
+  disclaimer?: string;
+}
+
+export interface DecisionStockContextResponse {
+  code: string;
+  as_of_date: string;
+  context_version: string;
+  availability: {
+    decision_date: string;
+    rule: string;
+  };
+  sections: DecisionStockSection[];
+  citations: string[];
+  missing_sections: string[];
+  raw_only_sections: string[];
+  raw_rows_count: number;
+  raw_sections: DecisionStockRawSection[];
+  diagnostics: DecisionStockDiagnostics;
+  policy: {
+    read_only: boolean;
+    local_only: boolean;
+    external_model: boolean;
+    diagnostic_only: boolean;
+    affects_rules: boolean;
+    affects_gates: boolean;
+    affects_orders: boolean;
+    affects_paper: boolean;
+    orders: boolean;
+  };
+  disclaimer: string;
+}
+
+export interface DecisionStockDiagnosticsResponse extends DecisionStockDiagnostics {
+  code: string;
+  as_of_date: string;
+  context_version: string;
+  availability: {
+    decision_date: string;
+    rule: string;
+  };
+  raw_only_sections: string[];
+  missing_sections: string[];
+  policy: DecisionStockContextResponse["policy"];
+}
+
+export function useDecisionStockContext(code: string | null, date?: string) {
+  return useQuery({
+    queryKey: ["decision", "stock-context", code ?? "", date || "latest"],
+    queryFn: () => {
+      const query = date ? `?date=${encodeURIComponent(date)}` : "";
+      return get<DecisionStockContextResponse>(
+        `/api/decision/stocks/${encodeURIComponent(code ?? "")}${query}`,
+      );
+    },
+    enabled: Boolean(code),
+    staleTime: 60_000,
+  });
+}
+
+export function useDecisionStockDiagnostics(code: string | null, date?: string) {
+  return useQuery({
+    queryKey: ["decision", "stock-diagnostics", code ?? "", date || "latest"],
+    queryFn: () => {
+      const query = date ? `?date=${encodeURIComponent(date)}` : "";
+      return get<DecisionStockDiagnosticsResponse>(
+        `/api/decision/stocks/${encodeURIComponent(code ?? "")}/diagnostics${query}`,
+      );
+    },
+    enabled: Boolean(code),
+    staleTime: 60_000,
   });
 }
 

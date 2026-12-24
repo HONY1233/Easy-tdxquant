@@ -203,8 +203,8 @@ describe("TelegraphView", () => {
     const fresh = await screen.findByText("新电报");
     const article = fresh.closest("article");
     expect(article).toBeTruthy();
-    expect(within(article as HTMLElement).getByText("新")).toBeTruthy();
-    expect(screen.getByText(/新 1 条/)).toBeTruthy();
+    await waitFor(() => expect(within(article as HTMLElement).getByText("新")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/新 1 条/)).toBeTruthy());
   });
 
   it("loads telegraph images through the local cache endpoint with direct fallback", async () => {

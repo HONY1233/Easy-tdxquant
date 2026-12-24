@@ -353,7 +353,7 @@ fn parse_f10_inner(value: &Value, require_summary: bool) -> Result<LadderData, A
         _ => {
             return Err(invalid(
                 "涨跌停响应缺少 summary 数组（include_summary 未返回）",
-            ))
+            ));
         }
     };
 

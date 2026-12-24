@@ -43,7 +43,7 @@ pub(crate) fn minute_command(request: &CommandRequest) -> Result<(bool, bool)> {
             return Err(Error::new(
                 ErrorKind::InvalidArgument,
                 "minute service requires a minute-domain command",
-            ))
+            ));
         }
     })
 }

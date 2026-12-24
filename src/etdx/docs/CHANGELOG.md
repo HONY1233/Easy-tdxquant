@@ -2,8 +2,17 @@
 
 > 说明：v3.4.0–v3.6.0 为本分支早期本地开发版本记录；当前发布版本线已统一锁定为 v3.3.8（与上游主分支同步）。
 
+## 本分支未发布（schema v37–v40）
+
+- **F10 个股投影与原始行（schema v37–v39）**：新增 `stock_f10_raw_rows` 保存所有 F10 结果集原始行（按 `query_key` 区分请求参数变体）；新增治理/担保/北向/增发获配/指数变动（v37）、股东结构补充/个股总评（v38）、研报/监管措施/财报点评/公告新闻路演缓存/详情正文（v39）typed 表；`query_key` 由 gateway 实际 `request_body` 生成，缺失保持 `NULL`，未确认分区（digest 等）只写原始行。
+- **个股 API、导出与面板**：新增 16 个只读 `/api/stocks/{code}/*` 路由、`/api/data/f10/detail`、对应 CSV 导出与我的数据页 F10 面板（治理、北向/增发、指数变动、股东补充/总评、研报/监管/点评/公告路演、正文、原始行与 digest）；`overview`/`data-status` 增加 `present`/`raw_only`/`missing` 状态与计数；`projection/rebuild` 幂等重投影新表。详见 [CONSOLE.md](CONSOLE.md)。
+- **F10 资讯采集**：`f10.company_news`/`f10.cache_list`/`f10.digest`/`f10.detail` 通用 F10 任务路径落库并投影；正文抓取成功后同步写入 `stock_detail_bodies`；`news_articles` 表结构不变。F10 采集沿用任务超时/重试与网关并发上限，未新增 F10 专用间隔限流器或代理配置。
+- **决策台个股只读联动**：新增 `/api/decision/stocks/{code}` 与 `/diagnostics`（版本化 `S-D-01~S-D-07` 观察诊断，`diagnostic_only` 且不影响规则/门控/订单/纸面），QA/研判/对比/流式/简报支持外部模型 `include_stock`/`stock_codes` 与 `stock:<code>:<section>:<key>` 引用；本地问答新增 `stock` 固定意图。详见 [DECISION_CONSOLE.md](DECISION_CONSOLE.md)。
+- **板块中心（schema v40）**：设计稿原定 schema v38，但 v38/v39 已被同批 F10 个股迁移占用，实际以 `MIGRATION_40` 附加式新增 `sector_catalog`/`sector_members`/`sector_snapshots`/`sector_flows`/`sector_watchlist`/`sector_aliases` 与 `sector.` 新鲜度预期，不改动 v37–v39 个股表；升级前写 `.pre-v39.bak`。新增独立 `#/sectors` 页面、纯 SVG 7 日图、资金流/成员/新闻面板、个股详情「所属板块」、市场雷达与设置页联动，以及 `/api/sectors/*` 只读查询、观察/别名 CRUD、显式刷新与 `sector.*` 采集任务；6 个 CSV 导出数据集。新增独立 `sector.*` 限流（默认 5 秒串行间隔、20% 抖动、1 次重试、30 分钟冷却、15 秒超时、90 秒操作预算、单次最多 20 个板块）与 F10 历史限流（≥300ms、每日 200 次）；默认只读本地，仅显式刷新/任务/个股所属板块查询访问上游。7 日窗口按 7 个不同交易日计算，缺失不补 0、不插值，序列按单源选择且不跨源拼接；金额与涨跌幅单位未确认时保持 `unknown` 并按原始值展示，仅 `money_flow.daily` 占比为百分点。决策台研判/问答/简报支持只读 `include_sectors` 与 `sector:<id>` 引用。限制：保留策略未清理板块表、`/api/catalog` 未登记板块路由、`tdx` 禁用、`cninfo` 未验证、F10 不支持日期回填。详见 [SECTOR_CENTER.md](SECTOR_CENTER.md)。
+
 ## v3.3.8
 
+- 新增巨潮资讯（CNINFO）只读模块：独立 `#/cninfo` 页面与个股详情区块，覆盖公告/官方 PDF 按需缓存、互动易问答、公司资料与数据中心（公司概况/介绍、主要指标、历史分红、十大股东/流通股东、股本结构、股东户数、基金持仓、限售解禁、股权质押、再融资、诚信情况、所属板块）；新增 schema v34/v35、`/api/cninfo/*` 与 CSV 导出、每日同步任务、共享巨潮独立限流设置（默认 5 秒间隔/20% 抖动/1 次重试/30 分钟冷却）。详见 [CNINFO.md](CNINFO.md)。
 - 项目更名：Python 分发包改为 `easy-tdxquant`，导入名改为 `etdx`，Rust crate 与命令行入口统一使用 `etdx` 前缀；仓库与文档站地址同步更新。
 - 新增 `MacExClient.goods_kline_batch`（集成上游 PR #36）：按 `ThreadPoolExecutor` 分桶并发、每工作线程独立连接并按主机池轮转获取扩展市场 K 线，保留单线程复用当前客户端与输入顺序返回语义；补充单页接口文档、接口目录（125 项）与测试。
 - 版本号与上游主分支同步锁定为 3.3.8。

@@ -162,10 +162,10 @@ impl MarketCandidate {
             .map_err(|_| candidate_error("market page record count overflows u32"))?;
         match evidence {
             PageEvidence::More if count == 0 => {
-                return Err(candidate_error("empty page must be terminal evidence"))
+                return Err(candidate_error("empty page must be terminal evidence"));
             }
             PageEvidence::TerminalEmpty if count != 0 => {
-                return Err(candidate_error("terminal empty evidence contains records"))
+                return Err(candidate_error("terminal empty evidence contains records"));
             }
             #[cfg(test)]
             PageEvidence::TerminalTotal(total) if offset.checked_add(count) != Some(total) => {
@@ -184,7 +184,7 @@ impl MarketCandidate {
         let market = match self.key.market() {
             super::snapshot::MarketScope::Hq(market) => *market,
             super::snapshot::MarketScope::Extension(_) => {
-                return Err(candidate_error("HQ candidate has a non-HQ market key"))
+                return Err(candidate_error("HQ candidate has a non-HQ market key"));
             }
         };
         for record in records {

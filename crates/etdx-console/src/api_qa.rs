@@ -31,6 +31,12 @@ struct AskRequest {
     include_news: bool,
     #[serde(default)]
     include_market: bool,
+    #[serde(default)]
+    include_sectors: bool,
+    #[serde(default)]
+    include_stock: bool,
+    #[serde(default)]
+    stock_codes: Vec<String>,
 }
 
 async fn ask(State(state): State<Arc<ConsoleState>>, Json(request): Json<AskRequest>) -> Response {
@@ -39,6 +45,9 @@ async fn ask(State(state): State<Arc<ConsoleState>>, Json(request): Json<AskRequ
     let default_date = request.date;
     let include_news = request.include_news;
     let include_market = request.include_market;
+    let include_sectors = request.include_sectors;
+    let include_stock = request.include_stock;
+    let stock_codes = request.stock_codes;
     let provider = request
         .provider
         .as_deref()
@@ -47,13 +56,13 @@ async fn ask(State(state): State<Arc<ConsoleState>>, Json(request): Json<AskRequ
         .unwrap_or("local");
     match provider {
         "local" | "local_explainer" | "local_deterministic" => {
-            if include_news || include_market {
+            if include_news || include_market || include_sectors || include_stock {
                 return LlmError::ContextRequiresExternal
                     .into_api_error()
                     .into_response();
             }
             match tokio::task::spawn_blocking(move || {
-                qa::ask(&store, &question, default_date.as_deref())
+                qa::ask_with_stock(&store, &question, default_date.as_deref(), &stock_codes)
             })
             .await
             {
@@ -73,6 +82,9 @@ async fn ask(State(state): State<Arc<ConsoleState>>, Json(request): Json<AskRequ
                     default_date.as_deref(),
                     include_news,
                     include_market,
+                    include_sectors,
+                    include_stock,
+                    &stock_codes,
                     call_state.market_cache(),
                     &config,
                     &service,
@@ -290,14 +302,80 @@ mod tests {
     #[tokio::test]
     async fn context_flags_require_external_provider() {
         let state = state_with_fact();
+        for body in [
+            json!({"question": "2026-04-02 的决策结论是什么？", "include_news": true}),
+            json!({"question": "2026-04-02 的决策结论是什么？", "include_market": true}),
+            json!({"question": "2026-04-02 的板块情况如何？", "include_sectors": true}),
+            json!({"question": "000034 的财务如何？", "include_stock": true}),
+        ] {
+            let (status, response) =
+                request_json(state.clone(), "POST", "/api/decision/ask", Some(body)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+            assert_eq!(response["error"]["code"], "llm_context_requires_external");
+        }
+    }
+
+    #[tokio::test]
+    async fn local_stock_question_reads_only_local_facts_with_provenance() {
+        let state = state_with_fact();
+        state
+            .store()
+            .upsert_stock_profile(&etdx_store::StockProfileRow {
+                code: "sz000034".to_owned(),
+                name: Some("神州数码".to_owned()),
+                market: Some("sz".to_owned()),
+                industry_code: Some(1),
+                industry_name: Some("软件服务".to_owned()),
+                province_code: Some(18),
+                ipo_date: Some("1994-05-09".to_owned()),
+                total_shares: Some(660_000_000.0),
+                float_shares: Some(660_000_000.0),
+                shareholders: Some(42_000),
+                stock_type: Some("A股".to_owned()),
+                themes_json: Some("[]".to_owned()),
+                source: "f10.company_profile:8".to_owned(),
+                fetched_at: "2026-04-02T02:00:00.000Z".to_owned(),
+                run_id: Some(5),
+            })
+            .unwrap();
+        // Plain fixed-intent questions with a stock code stay local even without include_stock.
         let (status, body) = request_json(
-            state,
+            state.clone(),
             "POST",
             "/api/decision/ask",
-            Some(json!({"question": "2026-04-02 的决策结论是什么？", "include_news": true})),
+            Some(json!({
+                "question": "000034 的公司财务情况如何？",
+                "date": "2026-04-02"
+            })),
         )
         .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        assert_eq!(body["error"]["code"], "llm_context_requires_external");
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["intent"], "stock");
+        assert_eq!(body["provider"], "local_deterministic");
+        assert_eq!(body["policy"]["external_model"], false);
+        assert_eq!(body["policy"]["read_only"], true);
+        assert_eq!(body["citations"], json!(["stock:sz000034:profile:latest"]));
+        assert!(body["answer"]
+            .as_str()
+            .unwrap()
+            .contains("f10.company_profile:8"));
+        assert!(body["answer"].as_str().unwrap().contains("缺失"));
+        assert!(state.store().recent_audit(10).unwrap().is_empty());
+
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/ask",
+            Some(json!({
+                "question": "000034 的北向持股如何？",
+                "date": "2026-04-01"
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["intent"], "stock");
+        assert_eq!(body["citations"], json!([]));
+        assert!(body["answer"].as_str().unwrap().contains("不补值"));
+        assert!(state.store().recent_audit(10).unwrap().is_empty());
     }
 }

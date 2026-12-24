@@ -235,7 +235,7 @@ pub fn load_hosts(source: &HostConfigSource) -> Result<Vec<SocketAddr>> {
                         Err(std::env::VarError::NotPresent) => None,
                         Err(error) => {
                             return Err(config_error("EX environment value is not Unicode")
-                                .with_source(error))
+                                .with_source(error));
                         }
                     }
                 } else {

@@ -6,18 +6,26 @@
 //! dataset-specific collectors (news already has one); generic methods that
 //! page must be modelled explicitly rather than guessed from a response shape,
 //! so nothing here silently drops later pages.
+#![allow(clippy::items_after_test_module)]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use etdx_store::{
-    CollectionMode, CollectionTask, NewPayload, RunStart, RunStatus, Store, StoreError,
+use etdx::pacing::{PaceError, PaceOutcome, UpstreamSource};
+use etdx::sector::{
+    self, F10HistoryLimiter, ParsedSectorData, SectorCatalogRecord, SectorFlowRecord, SectorKind,
+    SectorMemberRecord, SectorRateGate, SectorSnapshotRecord, SectorValidationError,
 };
-use serde_json::{json, Value};
+use etdx::OperationOptions;
+use etdx_store::{
+    CollectionMode, CollectionTask, NewPayload, RunStart, RunStatus, SectorCatalogRow,
+    SectorFlowRow, SectorMemberRow, SectorSnapshotRow, Store, StoreError,
+};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -53,6 +61,12 @@ pub enum CollectError {
     InvalidNewsScope { task_id: i64, detail: String },
     #[error("news: {0}")]
     News(String),
+    #[error("cninfo: {0}")]
+    Cninfo(String),
+    #[error("sector: {0}")]
+    Sector(String),
+    #[error("task {task_id}: sector execution requires a SectorRpc execution context")]
+    SectorRpcUnavailable { task_id: i64 },
 }
 
 #[derive(Debug, Clone)]
@@ -119,6 +133,11 @@ struct ShardLimits<'a> {
 /// bare object for a string and a per-code map for an array, and splitting would
 /// silently change that shape.
 pub fn build_shards(task: &CollectionTask) -> Vec<(String, Value)> {
+    // Sector tasks iterate their own sector list/date window; generic sharding
+    // would split params.codes into unrelated shards.
+    if task.dataset.starts_with("sector.") || task.method.starts_with("sector.") {
+        return vec![("all".to_owned(), task.params.clone())];
+    }
     let found = ["code", "codes"].into_iter().find_map(|key| {
         let codes = task
             .params
@@ -256,7 +275,27 @@ pub async fn execute_run_cancellable<R: Rpc + Clone + 'static>(
 
 /// Full execution entry point: cancellation, cooperative pause and optional
 /// resume from an earlier run's successful checkpoints.
+///
+/// Sector tasks require [`SectorExecutionContext`]; calling this legacy entry
+/// point for a `sector.*` task fails without sending any request.
 pub async fn execute_run_controlled<R: Rpc + Clone + 'static>(
+    store: Arc<Store>,
+    rpc: R,
+    task: CollectionTask,
+    run_id: i64,
+    cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
+    resume_from: Option<i64>,
+) -> Result<RunReport, CollectError> {
+    execute_run_controlled_with_context(store, rpc, task, run_id, cancel, pause, resume_from, None)
+        .await
+}
+
+/// Full execution entry point with an optional structured Sector context.
+/// Non-sector tasks ignore `sector_context` and keep the historical generic
+/// RPC mock path.
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_run_controlled_with_context<R: Rpc + Clone + 'static>(
     store: Arc<Store>,
     rpc: R,
     mut task: CollectionTask,
@@ -264,7 +303,29 @@ pub async fn execute_run_controlled<R: Rpc + Clone + 'static>(
     cancel: Arc<AtomicBool>,
     pause: Arc<AtomicBool>,
     resume_from: Option<i64>,
+    sector_context: Option<SectorExecutionContext>,
 ) -> Result<RunReport, CollectError> {
+    // CNINFO tasks use the dedicated disclosure page loop, not the gateway
+    // one-call-per-shard path.
+    if task.dataset.starts_with("cninfo.") || task.method.starts_with("cninfo.") {
+        let cninfo = sector_context
+            .as_ref()
+            .and_then(|context| context.cninfo.clone());
+        return execute_cninfo_run(store, task, run_id, cancel, pause, cninfo).await;
+    }
+    // Sector Center tasks use their own structured RPC and rate gate. They
+    // never fall back to the generic `Rpc` string adapter.
+    if task.dataset.starts_with("sector.") || task.method.starts_with("sector.") {
+        let Some(context) = sector_context else {
+            let error = CollectError::SectorRpcUnavailable { task_id: task.id };
+            let message = error.to_string();
+            finish(&store, run_id, RunStatus::Failed, 0, 0, Some(&message)).await?;
+            record_dataset_failure(&store, &task, run_id, &message).await;
+            return Err(error);
+        };
+        return execute_sector_run_inner(store, context, task, run_id, cancel, pause, resume_from)
+            .await;
+    }
     // News datasets use the dedicated page loop, not the generic one-call-per-
     // shard path: only that loop knows the page/dedup/watermark rules.
     let news_scope = match scope_from_params(&task.dataset, &task.method, &task.params) {
@@ -1473,6 +1534,2267 @@ fn now_iso() -> String {
     format_iso_utc(now_epoch())
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn finish_cninfo_run(
+    store: &Arc<Store>,
+    task_id: i64,
+    run_id: i64,
+    dataset: &str,
+    scope_key: &str,
+    pages: u32,
+    fetched: usize,
+    inserted: usize,
+    updated: usize,
+    unchanged: usize,
+    status: RunStatus,
+    last_error: Option<String>,
+    started: Instant,
+) -> Result<RunReport, CollectError> {
+    let rows = i64::try_from(fetched).unwrap_or(i64::MAX);
+    finish(store, run_id, status, rows, 0, last_error.as_deref()).await?;
+    let store_write = Arc::clone(store);
+    let dataset_write = dataset.to_owned();
+    let key_write = scope_key.to_owned();
+    let error_write = last_error.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), StoreError> {
+        match status {
+            RunStatus::Success => {
+                store_write.mark_dataset_success(&dataset_write, &key_write, run_id, rows)?
+            }
+            RunStatus::Paused => {
+                store_write.mark_dataset_paused(&dataset_write, &key_write, run_id)?
+            }
+            _ => store_write.mark_dataset_failed(
+                &dataset_write,
+                &key_write,
+                run_id,
+                error_write
+                    .as_deref()
+                    .unwrap_or("CNINFO run did not finish"),
+            )?,
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| StoreError::Invalid(error.to_string()))??;
+    let audit_store = Arc::clone(store);
+    let target = format!("dataset:{dataset}");
+    let detail = json!({
+        "scope_key": scope_key,
+        "pages": pages,
+        "items": fetched,
+        "inserted": inserted,
+        "updated": updated,
+        "unchanged": unchanged,
+        "status": status.as_str(),
+        "error": last_error,
+    });
+    let _ = tokio::task::spawn_blocking(move || {
+        audit_store.append_audit("system", "cninfo.collect", &target, &detail, None)
+    })
+    .await;
+    let failed = usize::from(status == RunStatus::Failed);
+    Ok(RunReport {
+        run_id,
+        task_id,
+        status: status.as_str().to_owned(),
+        shards: 1,
+        succeeded: usize::from(status != RunStatus::Failed),
+        failed,
+        cancelled: status == RunStatus::Cancelled,
+        rows,
+        typed_rows: i64::try_from(inserted.saturating_add(updated)).unwrap_or(i64::MAX),
+        bytes: 0,
+        retries: 0,
+        duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        error: last_error,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_cninfo_irm_run(
+    store: Arc<Store>,
+    task: CollectionTask,
+    run_id: i64,
+    cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
+    client: etdx::cninfo::CninfoClient,
+    company: etdx_store::CninfoCompanyRow,
+    started: Instant,
+) -> Result<RunReport, CollectError> {
+    use etdx::cninfo::CninfoIrmQuestionQuery;
+
+    let code = company.code.clone();
+    let scope_key = format!("cninfo:code:{code}");
+    let dataset = "cninfo.irm".to_owned();
+    let from = task.params.get("from").and_then(Value::as_str);
+    let to = task.params.get("to").and_then(Value::as_str);
+    let keyword = task
+        .params
+        .get("keyword")
+        .or_else(|| task.params.get("q"))
+        .and_then(Value::as_str);
+    let page_size = task
+        .params
+        .get("page_size")
+        .and_then(Value::as_i64)
+        .unwrap_or(30)
+        .clamp(1, 30) as u32;
+    let max_pages = task
+        .params
+        .get("max_pages")
+        .and_then(Value::as_i64)
+        .or(task.max_pages)
+        .unwrap_or(5)
+        .clamp(1, 20) as u32;
+    let mut pages = 0_u32;
+    let mut fetched = 0_usize;
+    let mut inserted = 0_usize;
+    let mut updated = 0_usize;
+    let mut unchanged = 0_usize;
+    let mut status = RunStatus::Success;
+    let mut last_error: Option<String> = None;
+    for page in 1..=max_pages {
+        if cancel.load(Ordering::Relaxed) {
+            status = RunStatus::Cancelled;
+            last_error = Some("cancelled before the CNINFO IRM feed finished".to_owned());
+            break;
+        }
+        if pause.load(Ordering::Relaxed) {
+            status = RunStatus::Paused;
+            last_error = Some("paused between CNINFO IRM pages; resume to continue".to_owned());
+            break;
+        }
+        let mut query = CninfoIrmQuestionQuery::new(company.code.clone(), company.org_id.clone())
+            .with_page(page)
+            .with_page_size(page_size);
+        if let Some(from) = from.map(str::trim).filter(|value| !value.is_empty()) {
+            query = query.with_date_from(from);
+        }
+        if let Some(to) = to.map(str::trim).filter(|value| !value.is_empty()) {
+            query = query.with_date_to(to);
+        }
+        if let Some(keyword) = keyword.map(str::trim).filter(|value| !value.is_empty()) {
+            query = query.with_keyword(keyword);
+        }
+        let query_client = client.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            query_client.query_irm_questions(&query, &etdx::OperationOptions::default())
+        })
+        .await;
+        let mut result = match result {
+            Ok(Ok(result)) => result,
+            Ok(Err(error)) => {
+                status = RunStatus::Failed;
+                last_error = Some(error.to_string());
+                break;
+            }
+            Err(error) => {
+                status = RunStatus::Failed;
+                last_error = Some(error.to_string());
+                break;
+            }
+        };
+        result
+            .items
+            .retain(|item| crate::api_cninfo::date_within(&item.asked_at, from, to));
+        pages += 1;
+        fetched += result.items.len();
+        let rows: Vec<etdx_store::CninfoIrmQuestionRow> = result
+            .items
+            .iter()
+            .map(|item| {
+                let mut row = crate::api_cninfo::irm_row_from_client(item);
+                row.run_id = Some(run_id);
+                row
+            })
+            .collect();
+        let store_write = Arc::clone(&store);
+        let stats = match tokio::task::spawn_blocking(move || {
+            store_write.upsert_cninfo_irm_questions(&rows)
+        })
+        .await
+        {
+            Ok(Ok(stats)) => stats,
+            Ok(Err(error)) => {
+                status = RunStatus::Failed;
+                last_error = Some(error.to_string());
+                break;
+            }
+            Err(error) => {
+                status = RunStatus::Failed;
+                last_error = Some(error.to_string());
+                break;
+            }
+        };
+        inserted += stats.inserted;
+        updated += stats.updated;
+        unchanged += stats.unchanged;
+        if !result.has_more || result.items.is_empty() {
+            break;
+        }
+    }
+    finish_cninfo_run(
+        &store, task.id, run_id, &dataset, &scope_key, pages, fetched, inserted, updated,
+        unchanged, status, last_error, started,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_cninfo_profile_run(
+    store: Arc<Store>,
+    task: CollectionTask,
+    run_id: i64,
+    cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
+    client: etdx::cninfo::CninfoClient,
+    company: etdx_store::CninfoCompanyRow,
+    started: Instant,
+) -> Result<RunReport, CollectError> {
+    let scope_key = format!("cninfo:code:{}", company.code);
+    let dataset = "cninfo.profile".to_owned();
+    let mut status = RunStatus::Success;
+    let mut last_error: Option<String> = None;
+    let mut fetched = 0_usize;
+    let mut inserted = 0_usize;
+    let updated = 0_usize;
+    if cancel.load(Ordering::Relaxed) {
+        status = RunStatus::Cancelled;
+        last_error = Some("cancelled before CNINFO company profile fetch".to_owned());
+    } else if pause.load(Ordering::Relaxed) {
+        status = RunStatus::Paused;
+        last_error = Some("paused before CNINFO company profile fetch".to_owned());
+    } else {
+        let profile_client = client.clone();
+        let profile_code = company.code.clone();
+        let org_id = company.org_id.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            profile_client.fetch_company_profile(
+                &profile_code,
+                &org_id,
+                &etdx::OperationOptions::default(),
+            )
+        })
+        .await;
+        match result {
+            Ok(Ok(profile)) => {
+                let row = crate::api_cninfo::profile_row_from_client(&profile);
+                let store_write = Arc::clone(&store);
+                match tokio::task::spawn_blocking(move || {
+                    store_write.upsert_cninfo_company_profile(&row)
+                })
+                .await
+                {
+                    Ok(Ok(())) => {
+                        fetched = 1;
+                        inserted = 1;
+                    }
+                    Ok(Err(error)) => {
+                        status = RunStatus::Failed;
+                        last_error = Some(error.to_string());
+                    }
+                    Err(error) => {
+                        status = RunStatus::Failed;
+                        last_error = Some(error.to_string());
+                    }
+                }
+            }
+            Ok(Err(error)) => {
+                status = RunStatus::Failed;
+                last_error = Some(error.to_string());
+            }
+            Err(error) => {
+                status = RunStatus::Failed;
+                last_error = Some(error.to_string());
+            }
+        }
+    }
+    finish_cninfo_run(
+        &store, task.id, run_id, &dataset, &scope_key, 1, fetched, inserted, updated, 0, status,
+        last_error, started,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_cninfo_datacenter_run(
+    store: Arc<Store>,
+    task: CollectionTask,
+    run_id: i64,
+    cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
+    client: etdx::cninfo::CninfoClient,
+    company: etdx_store::CninfoCompanyRow,
+    started: Instant,
+) -> Result<RunReport, CollectError> {
+    use etdx::cninfo::CninfoDataCenterDataset;
+
+    let scope_key = format!("cninfo:code:{}", company.code);
+    let dataset = "cninfo.datacenter".to_owned();
+    let dataset_key = task
+        .params
+        .get("datacenter_dataset")
+        .and_then(Value::as_str)
+        .unwrap_or("company_info");
+    let Some(remote_dataset) = CninfoDataCenterDataset::from_key(dataset_key) else {
+        let message = format!("unknown CNINFO data-center dataset {dataset_key}");
+        finish(&store, run_id, RunStatus::Failed, 0, 0, Some(&message)).await?;
+        return Err(CollectError::Cninfo(message));
+    };
+    let mut status = RunStatus::Success;
+    let mut last_error: Option<String> = None;
+    let mut fetched = 0_usize;
+    let mut inserted = 0_usize;
+    if cancel.load(Ordering::Relaxed) {
+        status = RunStatus::Cancelled;
+        last_error = Some("cancelled before CNINFO data-center fetch".to_owned());
+    } else if pause.load(Ordering::Relaxed) {
+        status = RunStatus::Paused;
+        last_error = Some("paused before CNINFO data-center fetch".to_owned());
+    } else {
+        let data_client = client.clone();
+        let code = company.code.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            data_client.fetch_data_center(&code, remote_dataset, &etdx::OperationOptions::default())
+        })
+        .await;
+        match result {
+            Ok(Ok(page)) => {
+                let rows = crate::api_cninfo::data_center_rows_from_records(
+                    &company.code,
+                    remote_dataset,
+                    &page.records,
+                );
+                let count = rows.len();
+                let store_write = Arc::clone(&store);
+                let save_code = company.code.clone();
+                match tokio::task::spawn_blocking(move || {
+                    store_write.replace_cninfo_datacenter_records(
+                        &save_code,
+                        remote_dataset.key(),
+                        &rows,
+                    )
+                })
+                .await
+                {
+                    Ok(Ok(saved)) => {
+                        fetched = count;
+                        inserted = saved;
+                    }
+                    Ok(Err(error)) => {
+                        status = RunStatus::Failed;
+                        last_error = Some(error.to_string());
+                    }
+                    Err(error) => {
+                        status = RunStatus::Failed;
+                        last_error = Some(error.to_string());
+                    }
+                }
+            }
+            Ok(Err(error)) => {
+                status = RunStatus::Failed;
+                last_error = Some(error.to_string());
+            }
+            Err(error) => {
+                status = RunStatus::Failed;
+                last_error = Some(error.to_string());
+            }
+        }
+    }
+    finish_cninfo_run(
+        &store, task.id, run_id, &dataset, &scope_key, 1, fetched, inserted, 0, 0, status,
+        last_error, started,
+    )
+    .await
+}
+
+// ===========================================================================
+// Sector Center collection
+// ===========================================================================
+
+/// Structured async boundary used by Sector Center collection.
+///
+/// Production implements this for `GatewayHandle`; tests implement it with a
+/// deterministic mock returning structured `RpcError` values. It never converts
+/// errors to bare strings, so cooldown/retry classification stays typed.
+pub trait SectorRpc: Send + Sync {
+    fn call<'a>(
+        &'a self,
+        method: &'a str,
+        params: Value,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, etdx_tools::rpc::RpcError>> + Send + 'a>>;
+}
+
+impl SectorRpc for etdx_tools::gateway::GatewayHandle {
+    fn call<'a>(
+        &'a self,
+        method: &'a str,
+        params: Value,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, etdx_tools::rpc::RpcError>> + Send + 'a>> {
+        let handle = self.clone();
+        let method = method.to_owned();
+        Box::pin(async move { handle.call(&method, params).await })
+    }
+}
+
+/// Optional direct clients for adapters whose range endpoints are not in the
+/// fixed gateway method list (Eastmoney sector K-line/fund-flow). Public market
+/// methods already share the market rate-limiter queue.
+#[derive(Clone, Default)]
+pub struct SectorDirectClients {
+    pub market: Option<etdx::market::MarketClient>,
+    pub f10: Option<etdx::f10::F10Client>,
+    pub tdx: Option<etdx::TdxClient>,
+}
+
+impl SectorDirectClients {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_market(mut self, client: etdx::market::MarketClient) -> Self {
+        self.market = Some(client);
+        self
+    }
+
+    pub fn with_f10(mut self, client: etdx::f10::F10Client) -> Self {
+        self.f10 = Some(client);
+        self
+    }
+
+    pub fn with_tdx(mut self, client: etdx::TdxClient) -> Self {
+        self.tdx = Some(client);
+        self
+    }
+}
+
+/// Execution context for `sector.*` tasks and refreshes.
+///
+/// The same `gate` should also be installed on the production Market/F10
+/// clients (`with_request_pacer`) so pagination/retries/redirects share one
+/// queue. The F10 history limiter is independent (serial, >=300ms, daily cap).
+#[derive(Clone)]
+pub struct SectorExecutionContext {
+    pub rpc: Arc<dyn SectorRpc>,
+    pub gate: Arc<SectorRateGate>,
+    pub f10_limiter: Arc<F10HistoryLimiter>,
+    pub direct: SectorDirectClients,
+    /// Shared CNINFO client owned by the console state. Tasks clone this client
+    /// so their limiter, cooldown and diagnostics are the same instance used
+    /// by API requests.
+    pub cninfo: Option<etdx::cninfo::CninfoClient>,
+}
+
+impl SectorExecutionContext {
+    pub fn new(rpc: Arc<dyn SectorRpc>, gate: Arc<SectorRateGate>) -> Self {
+        Self {
+            rpc,
+            gate,
+            f10_limiter: Arc::new(F10HistoryLimiter::new(
+                sector::F10_HISTORY_DEFAULT_DAILY_CALL_LIMIT,
+            )),
+            direct: SectorDirectClients::default(),
+            cninfo: None,
+        }
+    }
+
+    pub fn with_cninfo(mut self, client: etdx::cninfo::CninfoClient) -> Self {
+        self.cninfo = Some(client);
+        self
+    }
+
+    pub fn with_f10_limiter(mut self, limiter: Arc<F10HistoryLimiter>) -> Self {
+        self.f10_limiter = limiter;
+        self
+    }
+
+    pub fn with_direct(mut self, direct: SectorDirectClients) -> Self {
+        self.direct = direct;
+        self
+    }
+}
+
+impl std::fmt::Debug for SectorExecutionContext {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SectorExecutionContext")
+            .field("gate", &self.gate)
+            .field("f10_limiter", &self.f10_limiter)
+            .field("has_direct_market", &self.direct.market.is_some())
+            .field("has_cninfo", &self.cninfo.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone)]
+struct SectorCallError {
+    message: String,
+    status: Option<u16>,
+    retryable: bool,
+    cooldown: bool,
+    retry_after_ms: Option<u64>,
+    budget: bool,
+}
+
+impl SectorCallError {
+    fn permanent(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            status: None,
+            retryable: false,
+            cooldown: false,
+            retry_after_ms: None,
+            budget: false,
+        }
+    }
+
+    fn retryable(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            status: None,
+            retryable: true,
+            cooldown: false,
+            retry_after_ms: None,
+            budget: false,
+        }
+    }
+
+    fn from_rpc(error: &etdx_tools::rpc::RpcError) -> Self {
+        let status = error.status.as_u16();
+        let code = Some(status);
+        let cooldown = matches!(status, 403 | 429);
+        let retryable = status >= 500;
+        Self {
+            message: error.message().to_owned(),
+            status: code,
+            retryable,
+            cooldown,
+            retry_after_ms: None,
+            budget: false,
+        }
+    }
+
+    fn from_pace(error: &PaceError) -> Self {
+        let cooldown = error.is_cooldown();
+        let budget = error.is_budget_exceeded();
+        let daily = error.is_daily_limit();
+        Self {
+            message: error.to_string(),
+            status: cooldown.then_some(429),
+            retryable: !cooldown && !budget && !daily,
+            cooldown,
+            retry_after_ms: error.retry_after_ms().or_else(|| error.remaining_ms()),
+            budget,
+        }
+    }
+
+    fn from_etdx(error: &etdx::Error) -> Self {
+        let status = error.http_status();
+        let has_context = |key: &str, value: &str| {
+            error
+                .context()
+                .iter()
+                .any(|(name, current)| name == key && current == value)
+        };
+        let budget = has_context("pace_budget_exceeded", "true");
+        let daily = has_context("f10_daily_limit", "true");
+        let cooldown = matches!(status, Some(403 | 429)) || has_context("pace_cooldown", "true");
+        let retryable = !budget
+            && !daily
+            && !cooldown
+            && match status {
+                Some(code) => code >= 500,
+                None => true,
+            };
+        Self {
+            message: error.message().to_owned(),
+            status,
+            retryable,
+            cooldown,
+            retry_after_ms: error.retry_after_ms(),
+            budget,
+        }
+    }
+}
+
+/// One task attempt's parsed parameters.
+#[derive(Debug, Clone, Default)]
+struct SectorTaskParams {
+    source: Option<String>,
+    sector_ids: Vec<String>,
+    codes: Vec<String>,
+    date: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    arg: Option<String>,
+    sector_type: Option<String>,
+    zs_type: Option<String>,
+}
+
+impl SectorTaskParams {
+    fn from_value(value: &Value) -> Self {
+        let map = value.as_object();
+        let text = |key: &str| {
+            map.and_then(|map| map.get(key))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        };
+        let strings = |key: &str| {
+            map.and_then(|map| map.get(key))
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        let normalize_date = |raw: Option<String>| {
+            raw.and_then(|value| {
+                sector::parse_calendar_date(&value).map(|date| date.format("%Y-%m-%d").to_string())
+            })
+        };
+        Self {
+            source: text("source"),
+            sector_ids: strings("sector_ids"),
+            codes: strings("codes")
+                .into_iter()
+                .filter_map(|raw| sector::normalize_stock_digits(&raw))
+                .collect(),
+            date: normalize_date(text("date")),
+            from: normalize_date(text("from")),
+            to: normalize_date(text("to")),
+            arg: text("arg"),
+            sector_type: text("sector_type"),
+            zs_type: text("zs_type"),
+        }
+    }
+
+    fn in_date_range(&self, date: &str) -> bool {
+        if let Some(wanted) = self.date.as_deref() {
+            if date != wanted {
+                return false;
+            }
+        }
+        if let Some(from) = self.from.as_deref() {
+            if date < from {
+                return false;
+            }
+        }
+        if let Some(to) = self.to.as_deref() {
+            if date > to {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+struct FetchedSector {
+    payloads: Vec<Value>,
+    parsed: ParsedSectorData,
+}
+
+impl FetchedSector {
+    fn new(payload: Value, parsed: ParsedSectorData) -> Self {
+        Self {
+            payloads: vec![payload],
+            parsed,
+        }
+    }
+
+    fn trade_date(&self) -> String {
+        self.parsed
+            .snapshot_rows
+            .iter()
+            .map(|row| row.trade_date.as_str())
+            .chain(
+                self.parsed
+                    .flow_rows
+                    .iter()
+                    .map(|row| row.trade_date.as_str()),
+            )
+            .max()
+            .unwrap_or_default()
+            .to_owned()
+    }
+}
+
+async fn call_sector_rpc(
+    rpc: &Arc<dyn SectorRpc>,
+    gate: &Arc<SectorRateGate>,
+    f10_limiter: Option<&Arc<F10HistoryLimiter>>,
+    operation_started: Instant,
+    method: &str,
+    params: Value,
+) -> Result<Value, SectorCallError> {
+    let policy = gate.policy().clone();
+    if let Err(error) = gate.check_operation_budget(operation_started) {
+        return Err(SectorCallError::from_pace(&error));
+    }
+    let cooldown = gate.cooldown_remaining_ms();
+    if cooldown > 0 {
+        return Err(SectorCallError {
+            message: format!("sector cooldown active; retry in {cooldown}ms"),
+            status: Some(429),
+            retryable: false,
+            cooldown: true,
+            retry_after_ms: Some(cooldown),
+            budget: false,
+        });
+    }
+    let attempts = policy.max_retries.saturating_add(1);
+    let mut last = SectorCallError::permanent(format!("{method} was not attempted"));
+    for attempt in 0..attempts {
+        if let Err(error) = gate.check_operation_budget(operation_started) {
+            return Err(SectorCallError::from_pace(&error));
+        }
+        let permit = match f10_limiter {
+            Some(limiter) => Some(
+                limiter
+                    .acquire()
+                    .map_err(|error| SectorCallError::from_pace(&error))?,
+            ),
+            None => None,
+        };
+        let call = rpc.call(method, params.clone());
+        let result = tokio::time::timeout(policy.timeout(), call).await;
+        let outcome: Result<Value, SectorCallError> = match result {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(error)) => Err(SectorCallError::from_rpc(&error)),
+            Err(_) => Err(SectorCallError::retryable(format!(
+                "{method} timed out after {} ms",
+                policy.timeout_ms
+            ))),
+        };
+        if let Some(permit) = permit {
+            let pace = match &outcome {
+                Ok(_) => PaceOutcome::Success,
+                Err(error) => match error.status {
+                    Some(429 | 403) => PaceOutcome::RateLimited {
+                        retry_after_ms: error.retry_after_ms,
+                    },
+                    Some(status) if status >= 500 => PaceOutcome::Retryable,
+                    Some(status) if (400..500).contains(&status) => PaceOutcome::Permanent,
+                    _ => PaceOutcome::Retryable,
+                },
+            };
+            permit.finish(pace);
+        }
+        match outcome {
+            Ok(value) => return Ok(value),
+            Err(error) => {
+                if error.cooldown {
+                    let wait = error
+                        .retry_after_ms
+                        .map(Duration::from_millis)
+                        .unwrap_or_else(|| policy.cooldown());
+                    gate.start_cooldown(wait);
+                    return Err(error);
+                }
+                if !error.retryable {
+                    if error.status == Some(403) {
+                        gate.start_cooldown(policy.cooldown());
+                    }
+                    return Err(error);
+                }
+                last = error;
+                if attempt + 1 < attempts {
+                    gate.record_retry();
+                    if let Some(limiter) = f10_limiter {
+                        limiter.record_retry();
+                    }
+                    let backoff = policy
+                        .retry_base_delay()
+                        .saturating_mul(1_u32.checked_shl(attempt.min(5)).unwrap_or(32));
+                    tokio::time::sleep(backoff).await;
+                }
+            }
+        }
+    }
+    gate.start_cooldown(policy.cooldown());
+    Err(last)
+}
+
+async fn direct_market_call<T, F>(
+    gate: Arc<SectorRateGate>,
+    client: etdx::market::MarketClient,
+    operation_started: Instant,
+    call: F,
+) -> Result<T, SectorCallError>
+where
+    T: Send + 'static,
+    F: FnOnce(&etdx::market::MarketClient) -> etdx::Result<T> + Send + 'static,
+{
+    tokio::task::spawn_blocking(move || -> Result<T, SectorCallError> {
+        gate.check_operation_budget(operation_started)
+            .map_err(|error| SectorCallError::from_pace(&error))?;
+        let paced = client.has_request_pacer();
+        let permit = if paced {
+            None
+        } else {
+            Some(
+                gate.acquire(UpstreamSource::Eastmoney)
+                    .map_err(|error| SectorCallError::from_pace(&error))?,
+            )
+        };
+        let result = call(&client);
+        if let Some(permit) = permit {
+            let outcome = match &result {
+                Ok(_) => PaceOutcome::Success,
+                Err(error) => match error.http_status() {
+                    Some(429 | 403) => PaceOutcome::RateLimited {
+                        retry_after_ms: error.retry_after_ms(),
+                    },
+                    Some(status) if status >= 500 => PaceOutcome::Retryable,
+                    Some(status) if (400..500).contains(&status) => PaceOutcome::Permanent,
+                    _ => PaceOutcome::Retryable,
+                },
+            };
+            permit.finish(outcome);
+        }
+        result.map_err(|error| SectorCallError::from_etdx(&error))
+    })
+    .await
+    .map_err(|error| SectorCallError::retryable(format!("direct market task failed: {error}")))?
+}
+
+fn filter_parsed_by_range(parsed: &mut ParsedSectorData, params: &SectorTaskParams) {
+    parsed
+        .snapshot_rows
+        .retain(|row| params.in_date_range(&row.trade_date));
+    parsed
+        .flow_rows
+        .retain(|row| params.in_date_range(&row.trade_date));
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn fetch_sector_unit(
+    kind: SectorKind,
+    sector_id: Option<&str>,
+    source: &str,
+    params: &SectorTaskParams,
+    fallback_name: &str,
+    rpc: &Arc<dyn SectorRpc>,
+    gate: &Arc<SectorRateGate>,
+    f10_limiter: &Arc<F10HistoryLimiter>,
+    direct: &SectorDirectClients,
+    operation_started: Instant,
+) -> Result<FetchedSector, SectorCallError> {
+    match kind {
+        SectorKind::Catalog => match source {
+            "em" => {
+                let sector_type = params
+                    .sector_type
+                    .clone()
+                    .unwrap_or_else(|| "industry".to_owned());
+                let payload = call_sector_rpc(
+                    rpc,
+                    gate,
+                    None,
+                    operation_started,
+                    "market.em_sectors",
+                    json!({"sector_type": sector_type}),
+                )
+                .await?;
+                let mut parsed = sector::parse_em_sectors(&payload, &sector_type, None);
+                filter_parsed_by_range(&mut parsed, params);
+                Ok(FetchedSector::new(payload, parsed))
+            }
+            "kph" => {
+                let payload = call_sector_rpc(
+                    rpc,
+                    gate,
+                    None,
+                    operation_started,
+                    "market.kph_sector_ranking",
+                    json!({
+                        "date": params.date,
+                        "zs_type": params.zs_type.clone().or_else(|| params.sector_type.clone()).unwrap_or_else(|| "industry".to_owned()),
+                        "limit": 200,
+                    }),
+                )
+                .await?;
+                let mut parsed = sector::parse_kph_sector_ranking(&payload, None);
+                filter_parsed_by_range(&mut parsed, params);
+                Ok(FetchedSector::new(payload, parsed))
+            }
+            "tdx" => {
+                let mut parsed = ParsedSectorData::default();
+                parsed
+                    .warnings
+                    .push("tdx_source_unavailable:helpers board_catalog is disabled".to_owned());
+                parsed.skipped_reason = Some("tdx_source_unavailable".to_owned());
+                Ok(FetchedSector::new(Value::Null, parsed))
+            }
+            other => Err(SectorCallError::permanent(format!(
+                "unsupported catalog source: {other}"
+            ))),
+        },
+        SectorKind::Members => {
+            let Some(sector_id) = sector_id else {
+                return Err(SectorCallError::permanent("members requires sector_id"));
+            };
+            let (namespace, code) = sector::parse_sector_id(sector_id).ok_or_else(|| {
+                SectorCallError::permanent(format!("invalid sector_id: {sector_id}"))
+            })?;
+            match source {
+                "em" => {
+                    let payload = call_sector_rpc(
+                        rpc,
+                        gate,
+                        None,
+                        operation_started,
+                        "market.em_sector_stocks",
+                        json!({"sector_code": code}),
+                    )
+                    .await?;
+                    let parsed = sector::parse_em_sector_stocks(&payload, sector_id);
+                    Ok(FetchedSector::new(payload, parsed))
+                }
+                "kph" => {
+                    let date = params
+                        .date
+                        .clone()
+                        .or_else(|| shift_date(&shanghai_date(), -1))
+                        .unwrap_or_else(shanghai_date);
+                    let parsed_date = sector::parse_calendar_date(&date).ok_or_else(|| {
+                        SectorCallError::permanent(format!("invalid kph members date: {date}"))
+                    })?;
+                    if parsed_date >= sector::shanghai_today_date() {
+                        return Err(SectorCallError::permanent(
+                            "kph_sector_stocks requires a date strictly before Shanghai today",
+                        ));
+                    }
+                    let payload = call_sector_rpc(
+                        rpc,
+                        gate,
+                        None,
+                        operation_started,
+                        "market.kph_sector_stocks",
+                        json!({"plate_id": code, "date": date}),
+                    )
+                    .await?;
+                    let parsed = sector::parse_kph_sector_stocks(&payload, sector_id);
+                    Ok(FetchedSector::new(payload, parsed))
+                }
+                "tdx" => {
+                    let mut parsed = ParsedSectorData::default();
+                    parsed.warnings.push(format!(
+                        "tdx_source_unavailable:helpers board_members is disabled ({namespace})"
+                    ));
+                    parsed.skipped_reason = Some("tdx_source_unavailable".to_owned());
+                    Ok(FetchedSector::new(Value::Null, parsed))
+                }
+                other => Err(SectorCallError::permanent(format!(
+                    "unsupported members source: {other}"
+                ))),
+            }
+        }
+        SectorKind::Snapshot => {
+            let Some(sector_id) = sector_id else {
+                return Err(SectorCallError::permanent("snapshot requires sector_id"));
+            };
+            let (namespace, code) = sector::parse_sector_id(sector_id).ok_or_else(|| {
+                SectorCallError::permanent(format!("invalid sector_id: {sector_id}"))
+            })?;
+            match source {
+                "f10" => {
+                    let payload = call_sector_rpc(
+                        rpc,
+                        gate,
+                        Some(f10_limiter),
+                        operation_started,
+                        "f10.market_report",
+                        json!({
+                            "code": code,
+                            "section": "board_trading",
+                            "arg": sector::F10_BOARD_TRADING_ARG,
+                            "page": 1,
+                            "page_size": 200,
+                        }),
+                    )
+                    .await?;
+                    let mut parsed = sector::parse_f10_board_trading(&payload, sector_id);
+                    // F10 `board_trading` carries no catalog row; an explicit
+                    // sector_id task still upserts a minimal catalog entry so
+                    // the sector is discoverable without overwriting names.
+                    if parsed.catalog_rows.is_empty() && !parsed.snapshot_rows.is_empty() {
+                        parsed.catalog_rows.push(SectorCatalogRecord {
+                            sector_id: sector_id.to_owned(),
+                            source: namespace.to_owned(),
+                            sector_code: code.to_owned(),
+                            sector_name: if fallback_name.trim().is_empty() {
+                                code.to_owned()
+                            } else {
+                                fallback_name.trim().to_owned()
+                            },
+                            category: "board".to_owned(),
+                            level: None,
+                            parent_id: None,
+                            member_count: None,
+                            raw_json: None,
+                        });
+                    }
+                    filter_parsed_by_range(&mut parsed, params);
+                    Ok(FetchedSector::new(payload, parsed))
+                }
+                "em" => {
+                    if let Some(market) = direct.market.clone() {
+                        let code_owned = code.to_owned();
+                        let payload = direct_market_call(
+                            Arc::clone(gate),
+                            market,
+                            operation_started,
+                            move |client| {
+                                client.em_sector_kline(
+                                    &code_owned,
+                                    1_000,
+                                    &OperationOptions::default(),
+                                )
+                            },
+                        )
+                        .await?;
+                        let mut parsed = sector::parse_em_sector_kline(&payload, sector_id);
+                        filter_parsed_by_range(&mut parsed, params);
+                        Ok(FetchedSector::new(payload, parsed))
+                    } else {
+                        let sector_type = params
+                            .sector_type
+                            .clone()
+                            .unwrap_or_else(|| "industry".to_owned());
+                        let payload = call_sector_rpc(
+                            rpc,
+                            gate,
+                            None,
+                            operation_started,
+                            "market.em_sectors",
+                            json!({"sector_type": sector_type}),
+                        )
+                        .await?;
+                        let mut parsed =
+                            sector::parse_em_sectors(&payload, &sector_type, Some(code));
+                        filter_parsed_by_range(&mut parsed, params);
+                        Ok(FetchedSector::new(payload, parsed))
+                    }
+                }
+                "kph" => {
+                    let payload = call_sector_rpc(
+                        rpc,
+                        gate,
+                        None,
+                        operation_started,
+                        "market.kph_sector_ranking",
+                        json!({
+                            "date": params.date,
+                            "zs_type": params.zs_type.clone().or_else(|| params.sector_type.clone()).unwrap_or_else(|| "industry".to_owned()),
+                            "limit": 200,
+                        }),
+                    )
+                    .await?;
+                    let mut parsed = sector::parse_kph_sector_ranking(&payload, Some(code));
+                    filter_parsed_by_range(&mut parsed, params);
+                    Ok(FetchedSector::new(payload, parsed))
+                }
+                other => Err(SectorCallError::permanent(format!(
+                    "unsupported snapshot source: {other}"
+                ))),
+            }
+        }
+        SectorKind::Flow => {
+            let Some(sector_id) = sector_id else {
+                return Err(SectorCallError::permanent("flow requires sector_id"));
+            };
+            let (_, code) = sector::parse_sector_id(sector_id).ok_or_else(|| {
+                SectorCallError::permanent(format!("invalid sector_id: {sector_id}"))
+            })?;
+            match source {
+                "f10" => {
+                    let arg = params
+                        .arg
+                        .clone()
+                        .unwrap_or_else(|| sector::F10_BOARD_FLOW_DEFAULT_ARG.to_owned());
+                    let payload = call_sector_rpc(
+                        rpc,
+                        gate,
+                        Some(f10_limiter),
+                        operation_started,
+                        "f10.market_report",
+                        json!({
+                            "code": code,
+                            "section": "board_flow",
+                            "arg": arg,
+                            "page": 1,
+                            "page_size": 200,
+                        }),
+                    )
+                    .await?;
+                    let mut parsed =
+                        sector::parse_f10_board_flow(&payload, sector_id, fallback_name);
+                    filter_parsed_by_range(&mut parsed, params);
+                    Ok(FetchedSector::new(payload, parsed))
+                }
+                "em" => {
+                    if let Some(market) = direct.market.clone() {
+                        let code_owned = code.to_owned();
+                        let payload = direct_market_call(
+                            Arc::clone(gate),
+                            market,
+                            operation_started,
+                            move |client| {
+                                client.em_sector_flow(
+                                    &code_owned,
+                                    240,
+                                    &OperationOptions::default(),
+                                )
+                            },
+                        )
+                        .await?;
+                        let mut parsed = sector::parse_em_sector_flow(&payload, sector_id);
+                        filter_parsed_by_range(&mut parsed, params);
+                        Ok(FetchedSector::new(payload, parsed))
+                    } else {
+                        let sector_type = params
+                            .sector_type
+                            .clone()
+                            .unwrap_or_else(|| "industry".to_owned());
+                        let payload = call_sector_rpc(
+                            rpc,
+                            gate,
+                            None,
+                            operation_started,
+                            "market.em_sectors",
+                            json!({"sector_type": sector_type}),
+                        )
+                        .await?;
+                        let mut parsed =
+                            sector::parse_em_sectors(&payload, &sector_type, Some(code));
+                        if !parsed
+                            .warnings
+                            .iter()
+                            .any(|warning| warning == "em_flow_requires_direct_market_client")
+                        {
+                            parsed
+                                .warnings
+                                .push("em_flow_requires_direct_market_client".to_owned());
+                        }
+                        filter_parsed_by_range(&mut parsed, params);
+                        Ok(FetchedSector::new(payload, parsed))
+                    }
+                }
+                "kph" => {
+                    let payload = call_sector_rpc(
+                        rpc,
+                        gate,
+                        None,
+                        operation_started,
+                        "market.kph_sector_ranking",
+                        json!({
+                            "date": params.date,
+                            "zs_type": params.zs_type.clone().or_else(|| params.sector_type.clone()).unwrap_or_else(|| "industry".to_owned()),
+                            "limit": 200,
+                        }),
+                    )
+                    .await?;
+                    let mut parsed = sector::parse_kph_sector_ranking(&payload, Some(code));
+                    filter_parsed_by_range(&mut parsed, params);
+                    Ok(FetchedSector::new(payload, parsed))
+                }
+                other => Err(SectorCallError::permanent(format!(
+                    "unsupported flow source: {other}"
+                ))),
+            }
+        }
+        SectorKind::MemberFlow => Err(SectorCallError::permanent(
+            "member_flow is handled as a batch operation",
+        )),
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct SectorWriteStats {
+    catalog: usize,
+    members: usize,
+    snapshots: usize,
+    flows: usize,
+    payload_rows: i64,
+    bytes: i64,
+}
+
+fn catalog_row(
+    row: &SectorCatalogRecord,
+    fetched_at: &str,
+    run_id: Option<i64>,
+) -> SectorCatalogRow {
+    SectorCatalogRow {
+        sector_id: row.sector_id.clone(),
+        source: row.source.clone(),
+        sector_code: row.sector_code.clone(),
+        sector_name: row.sector_name.clone(),
+        category: row.category.clone(),
+        level: row.level,
+        parent_id: row.parent_id.clone(),
+        member_count: row.member_count,
+        raw_json: row.raw_json.clone(),
+        fetched_at: fetched_at.to_owned(),
+        run_id,
+    }
+}
+
+fn member_row(row: &SectorMemberRecord, fetched_at: &str, run_id: Option<i64>) -> SectorMemberRow {
+    SectorMemberRow {
+        sector_id: row.sector_id.clone(),
+        stock_code: row.stock_code.clone(),
+        stock_name: row.stock_name.clone(),
+        exchange: row.exchange.clone(),
+        weight: row.weight,
+        in_date: row.in_date.clone(),
+        source: row.source.clone(),
+        raw_json: row.raw_json.clone(),
+        fetched_at: fetched_at.to_owned(),
+        run_id,
+    }
+}
+
+fn snapshot_row(
+    row: &SectorSnapshotRecord,
+    fetched_at: &str,
+    run_id: Option<i64>,
+) -> SectorSnapshotRow {
+    SectorSnapshotRow {
+        sector_id: row.sector_id.clone(),
+        trade_date: row.trade_date.clone(),
+        source: row.source.clone(),
+        index_value: row.index_value,
+        change_pct: row.change_pct,
+        change_pct_unit: row.change_pct_unit.clone(),
+        turnover_amount: row.turnover_amount,
+        amount_unit: row.amount_unit.clone(),
+        turnover_rate: row.turnover_rate,
+        amplitude: row.amplitude,
+        up_count: row.up_count,
+        down_count: row.down_count,
+        member_count: row.member_count,
+        lead_stock_code: row.lead_stock_code.clone(),
+        lead_stock_name: row.lead_stock_name.clone(),
+        lead_stock_change_pct: row.lead_stock_change_pct,
+        raw_json: row.raw_json.clone(),
+        fetched_at: fetched_at.to_owned(),
+        run_id,
+    }
+}
+
+fn flow_row(row: &SectorFlowRecord, fetched_at: &str, run_id: Option<i64>) -> SectorFlowRow {
+    SectorFlowRow {
+        sector_id: row.sector_id.clone(),
+        trade_date: row.trade_date.clone(),
+        source: row.source.clone(),
+        stock_code: row.stock_code.clone(),
+        main_net: row.main_net,
+        main_net_ratio: row.main_net_ratio,
+        super_large_net: row.super_large_net,
+        large_net: row.large_net,
+        medium_net: row.medium_net,
+        small_net: row.small_net,
+        main_buy_net: row.main_buy_net,
+        amount_unit: row.amount_unit.clone(),
+        ratio_unit: row.ratio_unit.clone(),
+        extra_json: row.extra_json.clone(),
+        raw_json: row.raw_json.clone(),
+        fetched_at: fetched_at.to_owned(),
+        run_id,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn persist_sector_fetched(
+    store: &Arc<Store>,
+    dataset: &str,
+    port: u16,
+    run_id: Option<i64>,
+    code_key: &str,
+    params_hash: &str,
+    trade_date: &str,
+    fetched: &FetchedSector,
+    minimal_catalog: bool,
+    checkpoint: Option<(&str, i64)>,
+    change_key: &str,
+) -> Result<SectorWriteStats, String> {
+    let store = Arc::clone(store);
+    let dataset = dataset.to_owned();
+    let code_key = code_key.to_owned();
+    let params_hash = params_hash.to_owned();
+    let trade_date = trade_date.to_owned();
+    let fetched_at = now_iso();
+    let payloads = fetched.payloads.clone();
+    let parsed = fetched.parsed.clone();
+    let checkpoint_key = checkpoint.map(|(key, _)| key.to_owned());
+    let checkpoint_rows = checkpoint.map(|(_, rows)| rows).unwrap_or(0);
+    let change_key = change_key.to_owned();
+    tokio::task::spawn_blocking(move || -> Result<SectorWriteStats, String> {
+        let mut stats = SectorWriteStats::default();
+        for payload in &payloads {
+            stats.payload_rows += count_rows(payload);
+            stats.bytes += i64::try_from(
+                serde_json::to_vec(payload)
+                    .map_err(|error| error.to_string())?
+                    .len(),
+            )
+            .unwrap_or(i64::MAX);
+        }
+        let typed_rows = parsed.typed_rows() as i64;
+        let dataset_for_batch = dataset.clone();
+        let code_for_batch = code_key.clone();
+        let hash_for_batch = params_hash.clone();
+        let trade_for_batch = trade_date.clone();
+        let fetched_at_for_batch = fetched_at.clone();
+        let checkpoint_for_batch = checkpoint_key.clone();
+        let change_for_batch = change_key.clone();
+        let parsed_for_batch = parsed.clone();
+        let payloads_for_batch = payloads.clone();
+        store
+            .write_batch(|batch| {
+                for payload in &payloads_for_batch {
+                    batch.upsert_payload(&NewPayload {
+                        run_id,
+                        port,
+                        dataset: &dataset_for_batch,
+                        code: &code_for_batch,
+                        trade_date: &trade_for_batch,
+                        params_hash: &hash_for_batch,
+                        payload,
+                    })?;
+                }
+                for row in &parsed_for_batch.catalog_rows {
+                    let converted = catalog_row(row, &fetched_at_for_batch, run_id);
+                    if minimal_catalog {
+                        batch.upsert_sector_catalog_minimal(&converted)?;
+                    } else {
+                        batch.upsert_sector_catalog(&converted)?;
+                    }
+                    stats.catalog += 1;
+                }
+                let mut grouped: HashMap<(String, String), Vec<SectorMemberRow>> = HashMap::new();
+                for row in &parsed_for_batch.member_rows {
+                    grouped
+                        .entry((row.sector_id.clone(), row.source.clone()))
+                        .or_default()
+                        .push(member_row(row, &fetched_at_for_batch, run_id));
+                }
+                for ((sector_id, source), rows) in grouped {
+                    stats.members += batch.replace_sector_members(&sector_id, &source, &rows)?;
+                }
+                for row in &parsed_for_batch.snapshot_rows {
+                    batch.upsert_sector_snapshot(&snapshot_row(
+                        row,
+                        &fetched_at_for_batch,
+                        run_id,
+                    ))?;
+                    stats.snapshots += 1;
+                }
+                for row in &parsed_for_batch.flow_rows {
+                    batch.upsert_sector_flow(&flow_row(row, &fetched_at_for_batch, run_id))?;
+                    stats.flows += 1;
+                }
+                batch.append_change(
+                    &dataset_for_batch,
+                    &code_for_batch,
+                    "upsert",
+                    &change_for_batch,
+                    &json!({
+                        "sector": code_for_batch,
+                        "catalog": stats.catalog,
+                        "members": stats.members,
+                        "snapshots": stats.snapshots,
+                        "flows": stats.flows,
+                        "warnings": parsed_for_batch.warnings,
+                        "skipped": parsed_for_batch.skipped_reason,
+                    }),
+                )?;
+                if let Some(key) = checkpoint_for_batch.as_deref() {
+                    batch.save_checkpoint(
+                        run_id.unwrap_or(0),
+                        key,
+                        &json!({
+                            "params_hash": hash_for_batch,
+                            "rows": typed_rows,
+                            "typed_rows": typed_rows,
+                            "bytes": stats.bytes,
+                            "warnings": parsed_for_batch.warnings,
+                            "skipped": parsed_for_batch.skipped_reason,
+                        }),
+                        "success",
+                        checkpoint_rows,
+                    )?;
+                }
+                Ok(())
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(stats)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+async fn sector_preflight_failure(
+    store: &Arc<Store>,
+    task: &CollectionTask,
+    run_id: i64,
+    started: Instant,
+    message: String,
+) -> Result<RunReport, CollectError> {
+    finish(store, run_id, RunStatus::Failed, 0, 0, Some(&message)).await?;
+    record_dataset_failure(store, task, run_id, &message).await;
+    let _ = started;
+    Err(CollectError::Sector(message))
+}
+
+fn validation_message(errors: &[SectorValidationError]) -> String {
+    errors
+        .iter()
+        .map(|error| format!("{}: {}", error.code, error.message))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Public task entry point matching the plan's fixed signature.
+pub async fn execute_sector_run(
+    store: Arc<Store>,
+    sector_rpc: Arc<dyn SectorRpc>,
+    task: CollectionTask,
+    run_id: i64,
+    cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
+    gate: Arc<SectorRateGate>,
+) -> Result<RunReport, CollectError> {
+    let context = SectorExecutionContext::new(sector_rpc, gate);
+    execute_sector_run_inner(store, context, task, run_id, cancel, pause, None).await
+}
+
+async fn execute_sector_run_inner(
+    store: Arc<Store>,
+    context: SectorExecutionContext,
+    task: CollectionTask,
+    run_id: i64,
+    cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
+    resume_from: Option<i64>,
+) -> Result<RunReport, CollectError> {
+    let started = Instant::now();
+    let Some(kind) = SectorKind::parse(&task.dataset).or_else(|| SectorKind::parse(&task.method))
+    else {
+        return sector_preflight_failure(
+            &store,
+            &task,
+            run_id,
+            started,
+            format!("unknown sector task: {} / {}", task.dataset, task.method),
+        )
+        .await;
+    };
+    if let Err(errors) = sector::validate_sector_task_fields(
+        &task.dataset,
+        &task.method,
+        &task.params,
+        task.concurrency,
+        task.mode.as_str(),
+    ) {
+        return sector_preflight_failure(
+            &store,
+            &task,
+            run_id,
+            started,
+            validation_message(&errors),
+        )
+        .await;
+    }
+    let params = SectorTaskParams::from_value(&task.params);
+    let policy = context.gate.policy().clone();
+    if params.sector_ids.len() > policy.max_sectors_per_run {
+        return sector_preflight_failure(
+            &store,
+            &task,
+            run_id,
+            started,
+            format!(
+                "sector_limit_exceeded: at most {} sector_ids per run",
+                policy.max_sectors_per_run
+            ),
+        )
+        .await;
+    }
+    if kind == SectorKind::MemberFlow && params.codes.len() > sector::SECTOR_MAX_MEMBER_FLOW_CODES {
+        return sector_preflight_failure(
+            &store,
+            &task,
+            run_id,
+            started,
+            format!(
+                "sector_limit_exceeded: member_flow accepts at most {} codes",
+                sector::SECTOR_MAX_MEMBER_FLOW_CODES
+            ),
+        )
+        .await;
+    }
+    if task.mode == CollectionMode::Backfill {
+        for sector_id in &params.sector_ids {
+            if let Some((namespace, _)) = sector::parse_sector_id(sector_id) {
+                if sector::default_sector_source(kind, namespace) == Some(sector::SECTOR_SOURCE_F10)
+                {
+                    return sector_preflight_failure(
+                        &store,
+                        &task,
+                        run_id,
+                        started,
+                        "sector_backfill_unsupported: F10 board_flow/board_trading have no date parameter"
+                            .to_owned(),
+                    )
+                    .await;
+                }
+            }
+        }
+    }
+    let resume_skip = load_resume_skip(&store, resume_from).await?;
+    let params_hash = hash_params(&task.params);
+    let dataset = task.dataset.clone();
+    let port = task.port;
+    let mut succeeded = 0_usize;
+    let mut failed = 0_usize;
+    let mut failed_ops = 0_usize;
+    let mut rows = 0_i64;
+    let mut typed_rows = 0_i64;
+    let mut bytes = 0_i64;
+    let retries = 0_u32;
+    let mut first_error: Option<String> = None;
+    let mut warnings: Vec<String> = Vec::new();
+    let mut skipped_reasons: Vec<String> = Vec::new();
+    let mut cancelled = false;
+    let mut paused = false;
+    let mut capped = false;
+    let record_cap = task.max_records.filter(|value| *value > 0);
+
+    if kind == SectorKind::MemberFlow {
+        let checkpoint_key = "sector:member_flow".to_owned();
+        if resume_skip.contains(&checkpoint_key) {
+            succeeded += 1;
+        } else if cancel.load(Ordering::SeqCst) {
+            cancelled = true;
+        } else if pause.load(Ordering::SeqCst) {
+            paused = true;
+        } else {
+            let operation_started = Instant::now();
+            context.gate.begin_operation(operation_started);
+            let result = execute_member_flow(
+                &store,
+                &context,
+                &params,
+                operation_started,
+                &params_hash,
+                &dataset,
+                port,
+                run_id,
+            )
+            .await;
+            context.gate.end_operation();
+            match result {
+                Ok((stats, mut flow_warnings)) => {
+                    warnings.append(&mut flow_warnings);
+                    succeeded += 1;
+                    rows += stats.payload_rows;
+                    typed_rows +=
+                        (stats.catalog + stats.members + stats.snapshots + stats.flows) as i64;
+                    bytes += stats.bytes;
+                    if record_cap.is_some_and(|cap| rows >= cap) {
+                        capped = true;
+                    }
+                }
+                Err(error) => {
+                    failed += 1;
+                    failed_ops += 1;
+                    if first_error.is_none() {
+                        first_error = Some(error.message);
+                    }
+                }
+            }
+        }
+    } else {
+        // Build the ordered work list. Catalog is a single source-level op.
+        let mut targets: Vec<(String, Option<String>, String)> = Vec::new();
+        if kind == SectorKind::Catalog {
+            let source = params
+                .source
+                .clone()
+                .unwrap_or_else(|| sector::SECTOR_SOURCE_EM.to_owned());
+            targets.push(("catalog".to_owned(), Some(source.clone()), source));
+        } else {
+            let mut sector_ids = params.sector_ids.clone();
+            if sector_ids.is_empty() && kind != SectorKind::Members {
+                if params.source.as_deref() == Some(sector::SECTOR_SOURCE_F10) {
+                    for code in &params.codes {
+                        if let Some(id) = sector::make_sector_id("tdx", code) {
+                            sector_ids.push(id);
+                        }
+                    }
+                } else {
+                    for code in &params.codes {
+                        let memberships = {
+                            let store = Arc::clone(&store);
+                            let lookup = code.clone();
+                            tokio::task::spawn_blocking(move || {
+                                store.list_sectors_for_stock(&lookup)
+                            })
+                            .await
+                            .map_err(|error| StoreError::Invalid(error.to_string()))??
+                        };
+                        if memberships.is_empty() {
+                            warnings.push(format!("stock_not_in_sector:{code}"));
+                        }
+                        for membership in memberships {
+                            if !sector_ids.contains(&membership.sector_id) {
+                                sector_ids.push(membership.sector_id);
+                            }
+                        }
+                    }
+                }
+            }
+            for sector_id in sector_ids {
+                let Some((namespace, code)) = sector::parse_sector_id(&sector_id) else {
+                    failed += 1;
+                    failed_ops += 1;
+                    if first_error.is_none() {
+                        first_error = Some(format!("invalid_sector_id: {sector_id}"));
+                    }
+                    continue;
+                };
+                let source = params
+                    .source
+                    .clone()
+                    .or_else(|| sector::default_sector_source(kind, namespace).map(str::to_owned));
+                let Some(source) = source else {
+                    failed += 1;
+                    failed_ops += 1;
+                    if first_error.is_none() {
+                        first_error =
+                            Some(format!("sector_source_mismatch: no source for {sector_id}"));
+                    }
+                    continue;
+                };
+                if !sector::allowed_sector_sources(kind, namespace).contains(&source.as_str()) {
+                    failed += 1;
+                    failed_ops += 1;
+                    if first_error.is_none() {
+                        first_error = Some(format!(
+                            "sector_source_mismatch: source {source} is not valid for {sector_id}"
+                        ));
+                    }
+                    continue;
+                }
+                targets.push((sector_id.clone(), Some(source.clone()), code.to_owned()));
+            }
+            targets.sort_by(|left, right| {
+                (left.1.as_deref(), left.2.as_str()).cmp(&(right.1.as_deref(), right.2.as_str()))
+            });
+        }
+        if targets.is_empty() && failed == 0 {
+            return sector_preflight_failure(
+                &store,
+                &task,
+                run_id,
+                started,
+                "sector_ids_required: no sectors resolved for this task".to_owned(),
+            )
+            .await;
+        }
+
+        for (sector_id, source, code) in targets {
+            if cancel.load(Ordering::SeqCst) {
+                cancelled = true;
+                break;
+            }
+            if pause.load(Ordering::SeqCst) {
+                paused = true;
+                break;
+            }
+            if record_cap.is_some_and(|cap| rows >= cap) {
+                capped = true;
+                break;
+            }
+            let checkpoint_key = if kind == SectorKind::Catalog {
+                "sector:catalog".to_owned()
+            } else {
+                format!("sector:{sector_id}")
+            };
+            if resume_skip.contains(&checkpoint_key) {
+                succeeded += 1;
+                continue;
+            }
+            let source = source.unwrap_or_default();
+            let fallback_name = if kind == SectorKind::Catalog {
+                String::new()
+            } else {
+                let store = Arc::clone(&store);
+                let lookup = sector_id.clone();
+                match tokio::task::spawn_blocking(move || store.get_sector_catalog(&lookup)).await {
+                    Ok(Ok(Some(row))) => row.sector_name,
+                    _ => code.clone(),
+                }
+            };
+            let operation_started = Instant::now();
+            context.gate.begin_operation(operation_started);
+            let fetched = fetch_sector_unit(
+                kind,
+                (kind != SectorKind::Catalog).then_some(sector_id.as_str()),
+                &source,
+                &params,
+                &fallback_name,
+                &context.rpc,
+                &context.gate,
+                &context.f10_limiter,
+                &context.direct,
+                operation_started,
+            )
+            .await;
+            context.gate.end_operation();
+            let fetched = match fetched {
+                Ok(fetched) => fetched,
+                Err(error) => {
+                    failed += 1;
+                    failed_ops += 1;
+                    if first_error.is_none() {
+                        first_error = Some(error.message);
+                    }
+                    if error.cooldown || error.budget {
+                        break;
+                    }
+                    continue;
+                }
+            };
+            warnings.extend(fetched.parsed.warnings.clone());
+            if let Some(reason) = fetched.parsed.skipped_reason.clone() {
+                skipped_reasons.push(reason);
+            }
+            let trade_date = fetched.trade_date();
+            let minimal_catalog = source == sector::SECTOR_SOURCE_F10;
+            let code_key = if kind == SectorKind::Catalog {
+                format!("catalog:{source}")
+            } else {
+                sector_id.clone()
+            };
+            let stats = persist_sector_fetched(
+                &store,
+                &dataset,
+                port,
+                Some(run_id),
+                &code_key,
+                &params_hash,
+                &trade_date,
+                &fetched,
+                minimal_catalog,
+                Some((&checkpoint_key, 0)),
+                &checkpoint_key,
+            )
+            .await;
+            match stats {
+                Ok(stats) => {
+                    succeeded += 1;
+                    rows += stats.payload_rows;
+                    typed_rows +=
+                        (stats.catalog + stats.members + stats.snapshots + stats.flows) as i64;
+                    bytes += stats.bytes;
+                }
+                Err(message) => {
+                    failed += 1;
+                    failed_ops += 1;
+                    if first_error.is_none() {
+                        first_error = Some(message);
+                    }
+                }
+            }
+            if record_cap.is_some_and(|cap| rows >= cap) {
+                capped = true;
+                break;
+            }
+        }
+    }
+
+    let total_ops = if kind == SectorKind::MemberFlow {
+        1
+    } else {
+        succeeded + failed_ops
+    };
+    let status = if cancelled {
+        RunStatus::Cancelled
+    } else if paused {
+        RunStatus::Paused
+    } else if failed == 0 {
+        RunStatus::Success
+    } else {
+        RunStatus::Failed
+    };
+    let error = if cancelled {
+        Some("cancelled before the remaining sectors ran".to_owned())
+    } else if paused {
+        Some(format!(
+            "paused after {}/{} sector operations; resume to finish the rest",
+            succeeded + failed_ops,
+            total_ops
+        ))
+    } else if failed > 0 {
+        first_error.map(|message| {
+            let operations = if kind == SectorKind::MemberFlow {
+                1
+            } else {
+                succeeded + failed_ops
+            };
+            if failed_ops >= operations {
+                message
+            } else {
+                format!(
+                    "{failed_ops}/{operations} sector operations failed; first error: {message}"
+                )
+            }
+        })
+    } else {
+        None
+    };
+
+    let store_write = Arc::clone(&store);
+    let dataset_write = dataset.clone();
+    let scope_key = format!("port:{port}");
+    let error_for_run = error.clone();
+    let mode = task.mode;
+    let success_rows = rows;
+    tokio::task::spawn_blocking(move || -> Result<(), StoreError> {
+        store_write.finish_run(
+            run_id,
+            status,
+            success_rows,
+            bytes,
+            error_for_run.as_deref(),
+            None,
+        )?;
+        match status {
+            RunStatus::Success => {
+                if mode == CollectionMode::Full {
+                    store_write.mark_full(&dataset_write, &scope_key, run_id, success_rows)?;
+                } else {
+                    store_write.mark_dataset_success(
+                        &dataset_write,
+                        &scope_key,
+                        run_id,
+                        success_rows,
+                    )?;
+                }
+            }
+            RunStatus::Paused => {
+                store_write.mark_dataset_paused(&dataset_write, &scope_key, run_id)?
+            }
+            _ => store_write.mark_dataset_failed(
+                &dataset_write,
+                &scope_key,
+                run_id,
+                error_for_run
+                    .as_deref()
+                    .unwrap_or("sector run did not finish"),
+            )?,
+        }
+        if capped {
+            let _ = store_write.append_audit(
+                "system",
+                "collect.max_records",
+                &format!("dataset:{dataset_write}"),
+                &json!({
+                    "dataset": dataset_write,
+                    "run_id": run_id,
+                    "rows": success_rows,
+                    "max_records": task.max_records,
+                }),
+                None,
+            );
+        }
+        if !skipped_reasons.is_empty() {
+            let _ = store_write.append_audit(
+                "system",
+                "collect.typed_skipped",
+                &format!("dataset:{dataset_write}"),
+                &json!({
+                    "dataset": dataset_write,
+                    "run_id": run_id,
+                    "reasons": skipped_reasons,
+                }),
+                None,
+            );
+        }
+        let _ = store_write.append_audit(
+            "system",
+            "sector.collect",
+            &format!("dataset:{dataset_write}"),
+            &json!({
+                "dataset": dataset_write,
+                "run_id": run_id,
+                "kind": kind.as_str(),
+                "status": status.as_str(),
+                "succeeded": succeeded,
+                "failed": failed_ops,
+                "warnings": warnings,
+                "error": error_for_run,
+            }),
+            None,
+        );
+        Ok(())
+    })
+    .await
+    .map_err(|error| StoreError::Invalid(error.to_string()))??;
+
+    Ok(RunReport {
+        run_id,
+        task_id: task.id,
+        status: status.as_str().to_owned(),
+        shards: 1,
+        succeeded,
+        failed: failed_ops,
+        cancelled,
+        rows,
+        typed_rows,
+        bytes,
+        retries,
+        duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        error,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_member_flow(
+    store: &Arc<Store>,
+    context: &SectorExecutionContext,
+    params: &SectorTaskParams,
+    operation_started: Instant,
+    params_hash: &str,
+    dataset: &str,
+    port: u16,
+    run_id: i64,
+) -> Result<(SectorWriteStats, Vec<String>), SectorCallError> {
+    let requested: HashSet<String> = params.sector_ids.iter().cloned().collect();
+    let mut warnings = Vec::new();
+    let mut by_code: HashMap<String, Vec<String>> = HashMap::new();
+    for code in &params.codes {
+        let lookup = code.clone();
+        let store = Arc::clone(store);
+        let memberships =
+            tokio::task::spawn_blocking(move || store.list_sectors_for_stock(&lookup))
+                .await
+                .map_err(|error| {
+                    SectorCallError::retryable(format!("membership lookup failed: {error}"))
+                })?
+                .map_err(|error| {
+                    SectorCallError::permanent(format!("membership lookup failed: {error}"))
+                })?;
+        let mut sector_ids = memberships
+            .into_iter()
+            .map(|row| row.sector_id)
+            .filter(|sector_id| requested.is_empty() || requested.contains(sector_id))
+            .collect::<Vec<_>>();
+        sector_ids.sort();
+        sector_ids.dedup();
+        if sector_ids.is_empty() {
+            if requested.is_empty() {
+                warnings.push(format!("member_flow_unmapped:{code}"));
+            } else {
+                warnings.push(format!("member_not_in_sector:{code}"));
+            }
+            continue;
+        }
+        by_code.insert(code.clone(), sector_ids);
+    }
+    if by_code.is_empty() {
+        warnings.push("member_flow_no_mapped_members".to_owned());
+        let parsed = ParsedSectorData {
+            warnings: warnings.clone(),
+            ..ParsedSectorData::default()
+        };
+        let fetched = FetchedSector::new(Value::Object(Map::new()), parsed);
+        let stats = persist_sector_fetched(
+            store,
+            dataset,
+            port,
+            Some(run_id),
+            "member_flow",
+            params_hash,
+            "",
+            &fetched,
+            false,
+            Some(("sector:member_flow", 0)),
+            "sector:member_flow",
+        )
+        .await
+        .map_err(SectorCallError::permanent)?;
+        return Ok((stats, warnings));
+    }
+    let codes = params.codes.clone();
+    let payload = call_sector_rpc(
+        &context.rpc,
+        &context.gate,
+        None,
+        operation_started,
+        "money_flow.daily",
+        json!({"codes": codes, "include_raw": false, "batch_size": 75}),
+    )
+    .await?;
+    let mut parsed = sector::parse_money_flow_daily(&payload, &by_code);
+    warnings.extend(parsed.warnings.clone());
+    parsed.warnings = Vec::new();
+    let fetched = FetchedSector::new(payload, parsed);
+    let trade_date = fetched.trade_date();
+    let stats = persist_sector_fetched(
+        store,
+        dataset,
+        port,
+        Some(run_id),
+        "member_flow",
+        params_hash,
+        &trade_date,
+        &fetched,
+        false,
+        Some(("sector:member_flow", 0)),
+        "sector:member_flow",
+    )
+    .await
+    .map_err(SectorCallError::permanent)?;
+    Ok((stats, warnings))
+}
+
+// ---------------------------------------------------------------------------
+// On-demand refresh / backfill (single sector)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct SectorRefreshRequest {
+    pub kind: SectorKind,
+    pub sector_id: Option<String>,
+    pub code: Option<String>,
+    pub source: Option<String>,
+    pub date: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub sector_type: Option<String>,
+    pub arg: Option<String>,
+    pub zs_type: Option<String>,
+    pub fallback_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, PartialEq, Eq)]
+pub struct SectorRefreshCounts {
+    pub catalog: usize,
+    pub members: usize,
+    pub snapshots: usize,
+    pub flows: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SectorRefreshOutcome {
+    pub ok: bool,
+    pub kind: String,
+    pub sector_id: Option<String>,
+    pub source: String,
+    pub upserted: SectorRefreshCounts,
+    pub degraded: bool,
+    pub warnings: Vec<String>,
+    pub diagnostics: Value,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SectorRefreshError {
+    pub code: &'static str,
+    pub message: String,
+    pub retry_after_ms: Option<u64>,
+}
+
+impl SectorRefreshError {
+    fn from_call(error: SectorCallError) -> Self {
+        let code = if error.budget {
+            "sector_budget_exceeded"
+        } else if error.cooldown {
+            "sector_cooldown"
+        } else {
+            "sector_upstream_error"
+        };
+        Self {
+            code,
+            message: error.message,
+            retry_after_ms: error.retry_after_ms,
+        }
+    }
+
+    fn invalid(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            retry_after_ms: None,
+        }
+    }
+}
+
+/// Execute one on-demand sector refresh or dated backfill and write the parsed
+/// rows in a single transaction. F10 backfill is rejected before any request.
+pub async fn execute_sector_refresh(
+    store: Arc<Store>,
+    context: &SectorExecutionContext,
+    request: SectorRefreshRequest,
+) -> Result<SectorRefreshOutcome, SectorRefreshError> {
+    let mut params_map = Map::new();
+    if let Some(source) = &request.source {
+        params_map.insert("source".to_owned(), json!(source));
+    }
+    if let Some(sector_id) = &request.sector_id {
+        params_map.insert("sector_ids".to_owned(), json!([sector_id]));
+    }
+    if let Some(code) = &request.code {
+        params_map.insert("codes".to_owned(), json!([code]));
+    }
+    for (key, value) in [
+        ("date", &request.date),
+        ("from", &request.from),
+        ("to", &request.to),
+        ("sector_type", &request.sector_type),
+        ("arg", &request.arg),
+        ("zs_type", &request.zs_type),
+    ] {
+        if let Some(value) = value {
+            params_map.insert(key.to_owned(), json!(value));
+        }
+    }
+    let params_value = Value::Object(params_map);
+    if let Err(errors) = sector::validate_sector_task_fields(
+        request.kind.dataset(),
+        request.kind.dataset(),
+        &params_value,
+        1,
+        "full",
+    ) {
+        let first = errors
+            .first()
+            .cloned()
+            .unwrap_or_else(|| SectorValidationError {
+                code: "invalid_request",
+                message: "invalid sector refresh request".to_owned(),
+                hint: None,
+            });
+        return Err(SectorRefreshError::invalid(first.code, first.message));
+    }
+    let params = SectorTaskParams::from_value(&params_value);
+    let sector_id = params.sector_ids.first().cloned();
+    if request.kind != SectorKind::Catalog && sector_id.is_none() {
+        return Err(SectorRefreshError::invalid(
+            "invalid_sector_id",
+            "refresh requires sector_id",
+        ));
+    }
+    let source = match request.kind {
+        SectorKind::Catalog => params
+            .source
+            .clone()
+            .unwrap_or_else(|| sector::SECTOR_SOURCE_EM.to_owned()),
+        _ => {
+            let id = sector_id.as_deref().unwrap_or_default();
+            let (namespace, _) = sector::parse_sector_id(id).ok_or_else(|| {
+                SectorRefreshError::invalid("invalid_sector_id", format!("invalid sector_id: {id}"))
+            })?;
+            let source = params
+                .source
+                .clone()
+                .or_else(|| {
+                    sector::default_sector_source(request.kind, namespace).map(str::to_owned)
+                })
+                .ok_or_else(|| {
+                    SectorRefreshError::invalid(
+                        "sector_source_mismatch",
+                        format!("no default source for {id}"),
+                    )
+                })?;
+            if !sector::allowed_sector_sources(request.kind, namespace).contains(&source.as_str()) {
+                return Err(SectorRefreshError::invalid(
+                    "sector_source_mismatch",
+                    format!("source {source} is not valid for {id}"),
+                ));
+            }
+            source
+        }
+    };
+    let fallback_name = request
+        .fallback_name
+        .clone()
+        .or_else(|| sector_id.clone())
+        .unwrap_or_default();
+    let operation_started = Instant::now();
+    context.gate.begin_operation(operation_started);
+    let fetched = fetch_sector_unit(
+        request.kind,
+        sector_id.as_deref(),
+        &source,
+        &params,
+        &fallback_name,
+        &context.rpc,
+        &context.gate,
+        &context.f10_limiter,
+        &context.direct,
+        operation_started,
+    )
+    .await;
+    context.gate.end_operation();
+    let fetched = fetched.map_err(SectorRefreshError::from_call)?;
+    let trade_date = fetched.trade_date();
+    let minimal_catalog = source == sector::SECTOR_SOURCE_F10;
+    let code_key = sector_id
+        .clone()
+        .unwrap_or_else(|| format!("catalog:{source}"));
+    let params_hash = hash_params(&params_value);
+    let stats = persist_sector_fetched(
+        &store,
+        "sector.refresh",
+        0,
+        None,
+        &code_key,
+        &params_hash,
+        &trade_date,
+        &fetched,
+        minimal_catalog,
+        None,
+        "refresh",
+    )
+    .await
+    .map_err(SectorRefreshError::invalid_adapter)?;
+    let warnings = fetched.parsed.warnings.clone();
+    let degraded = fetched.parsed.skipped_reason.is_some() && fetched.parsed.typed_rows() == 0;
+    Ok(SectorRefreshOutcome {
+        ok: !degraded,
+        kind: request.kind.as_str().to_owned(),
+        sector_id,
+        source,
+        upserted: SectorRefreshCounts {
+            catalog: stats.catalog,
+            members: stats.members,
+            snapshots: stats.snapshots,
+            flows: stats.flows,
+        },
+        degraded,
+        warnings,
+        diagnostics: context.gate.diagnostics().to_value(),
+    })
+}
+
+impl SectorRefreshError {
+    fn invalid_adapter(message: String) -> Self {
+        Self::invalid("sector_store_error", message)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -2367,4 +4689,797 @@ mod tests {
         let runs = store.recent_runs(1).unwrap_or_default();
         assert_eq!(runs.first().map(|run| run.status.as_str()), Some("failed"));
     }
+
+    #[derive(Clone, Default)]
+    struct F10NewsMockRpc {
+        calls: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Rpc for F10NewsMockRpc {
+        fn call(&self, method: &str, params: Value) -> RpcFuture<'_> {
+            let method = method.to_owned();
+            let calls = Arc::clone(&self.calls);
+            if let Ok(mut list) = calls.lock() {
+                list.push(method.clone());
+            }
+            Box::pin(async move {
+                match method.as_str() {
+                    "f10.company_news" => {
+                        let code = params["code"].as_str().unwrap_or_default();
+                        let section = params["section"].as_str().unwrap_or("gsyj");
+                        Ok(json!({
+                            "entry": "CWServ.tdxf10_gg_gszx",
+                            "request_body": {"Params": [code, section, "", "0", "1", "20"]},
+                            "result_sets": [{"rows": [{
+                                "T004": "买入",
+                                "T009": "研究员",
+                                "T012": "20260505",
+                                "T011": 1629068,
+                                "T039": "研报标题",
+                                "ybdz": "附件标识"
+                            }]}]
+                        }))
+                    }
+                    "f10.cache_list" => {
+                        let code = params["code"].as_str().unwrap_or_default();
+                        let kind = params["kind"].as_str().unwrap_or("gg");
+                        Ok(json!({
+                            "entry": "CWSearch.tzx_rcache",
+                            "request_body": {
+                                "action": "get",
+                                "key": format!("{kind}:0_{code}"),
+                                "bin": "1",
+                                "qsid": "tdx"
+                            },
+                            "result_sets": [{"rows": [{
+                                "issue_date": "2026-05-26 00:00:00",
+                                "title": "公告标题",
+                                "tableid": "tb_gg_abg",
+                                "rec_id": "1225329064",
+                                "typecode": "0117",
+                                "typename": "公告类型",
+                                "url": "http://data.tdx.com.cn/tdxfiles/a.pdf",
+                                "source": "交易所"
+                            }]}]
+                        }))
+                    }
+                    "f10.detail" => {
+                        let detail_type = params["detail_type"].as_str().unwrap_or_default();
+                        let record_id = params["record_id"].as_str().unwrap_or_default();
+                        Ok(json!({
+                            "entry": "CWServ.tdxf10_gg_idreq",
+                            "request_body": {"Params": [detail_type, record_id]},
+                            "result_sets": [{"rows": [{"Title": "点评标题", "Txt": "点评正文"}]}]
+                        }))
+                    }
+                    _ => Ok(json!({})),
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn f10_company_news_cache_and_detail_tasks_use_the_f10_path() {
+        let store = store();
+        let rpc = F10NewsMockRpc::default();
+        let mut tasks = Vec::new();
+        for (dataset, method, params) in [
+            (
+                "f10.news",
+                "f10.company_news",
+                json!({"code": "000034", "section": "gsyj"}),
+            ),
+            (
+                "f10.cache_list",
+                "f10.cache_list",
+                json!({"code": "000034", "kind": "gg"}),
+            ),
+            (
+                "f10.detail",
+                "f10.detail",
+                json!({"detail_type": "cwfx", "record_id": "9001"}),
+            ),
+        ] {
+            let new_task = NewTask::new(
+                "f10 source",
+                7615,
+                dataset,
+                method,
+                params,
+                CollectionMode::Full,
+            );
+            let id = match store.create_task(&new_task) {
+                Ok(id) => id,
+                Err(error) => panic!("create task: {error}"),
+            };
+            match run_task(Arc::clone(&store), rpc.clone(), id, RunOptions::default()).await {
+                Ok(report) => assert_eq!(report.status, "success", "{method}"),
+                Err(error) => panic!("{method} run failed: {error}"),
+            }
+            tasks.push(id);
+        }
+        assert_eq!(tasks.len(), 3);
+        assert_eq!(
+            rpc.calls
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .as_slice(),
+            ["f10.company_news", "f10.cache_list", "f10.detail"]
+        );
+        let code = crate::api_stocks::normalize_code("000034").unwrap();
+        let reports = store
+            .list_stock_research_reports(&code, 10, 0)
+            .unwrap_or_default();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].title.as_deref(), Some("研报标题"));
+        assert_eq!(reports[0].detail_id.as_deref(), Some("1629068"));
+        assert_eq!(reports[0].report_date.as_deref(), Some("2026-05-05"));
+        let notices = store
+            .list_stock_news_cache(&code, Some("gg"), None, None, 10, 0)
+            .unwrap_or_default();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].rec_id.as_deref(), Some("1225329064"));
+        assert_eq!(notices[0].source, "f10.cache_list:gg");
+        let body = store
+            .get_stock_detail_body("cwfx", "9001")
+            .unwrap_or_default()
+            .unwrap_or_else(|| panic!("detail body must be stored"));
+        assert_eq!(body.title.as_deref(), Some("点评标题"));
+        assert_eq!(body.content.as_deref(), Some("点评正文"));
+        assert_eq!(body.source, "f10.detail:cwfx");
+    }
+    #[derive(Clone)]
+    struct MockSectorRpc {
+        calls: Arc<Mutex<Vec<(String, Value)>>>,
+        response: Value,
+    }
+
+    impl MockSectorRpc {
+        fn new(response: Value) -> Self {
+            Self {
+                calls: Arc::new(Mutex::new(Vec::new())),
+                response,
+            }
+        }
+    }
+
+    impl SectorRpc for MockSectorRpc {
+        fn call<'a>(
+            &'a self,
+            method: &'a str,
+            params: Value,
+        ) -> Pin<Box<dyn Future<Output = Result<Value, etdx_tools::rpc::RpcError>> + Send + 'a>>
+        {
+            self.calls
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .push((method.to_owned(), params));
+            let response = self.response.clone();
+            Box::pin(async move { Ok(response) })
+        }
+    }
+
+    fn sector_test_context(rpc: MockSectorRpc) -> SectorExecutionContext {
+        use etdx::sector::gate::{F10HistoryPolicy, ManualGateClock};
+        use etdx::sector::SectorRatePolicy;
+        let gate = Arc::new(SectorRateGate::new(SectorRatePolicy::for_test()));
+        let limiter = Arc::new(F10HistoryLimiter::with_clock(
+            F10HistoryPolicy {
+                min_interval_ms: 300,
+                jitter_percent: 0,
+                daily_call_limit: 50,
+            },
+            Arc::new(ManualGateClock::new(Instant::now())),
+        ));
+        SectorExecutionContext::new(Arc::new(rpc), gate).with_f10_limiter(limiter)
+    }
+
+    fn sector_task(
+        store: &Arc<Store>,
+        dataset: &str,
+        params: Value,
+        mode: CollectionMode,
+    ) -> CollectionTask {
+        let new_task = NewTask::new("sector test", 7709, dataset, dataset, params, mode);
+        let id = match store.create_task(&new_task) {
+            Ok(id) => id,
+            Err(error) => panic!("create task: {error}"),
+        };
+        match store.get_task(id) {
+            Ok(Some(task)) => task,
+            _ => panic!("task must exist"),
+        }
+    }
+
+    #[tokio::test]
+    async fn sector_flow_task_writes_typed_rows_and_checkpoint() {
+        use etdx_store::{SectorCatalogRow, SectorFlowScope};
+        let store = store();
+        store
+            .upsert_sector_catalog(&SectorCatalogRow {
+                sector_id: "tdx:880472".to_owned(),
+                source: "tdx".to_owned(),
+                sector_code: "880472".to_owned(),
+                sector_name: "证券".to_owned(),
+                category: "board".to_owned(),
+                level: None,
+                parent_id: None,
+                member_count: None,
+                raw_json: None,
+                fetched_at: "2026-12-23T00:00:00Z".to_owned(),
+                run_id: None,
+            })
+            .unwrap();
+        let task = sector_task(
+            &store,
+            "sector.flow",
+            json!({"source": "f10", "sector_ids": ["tdx:880472"]}),
+            CollectionMode::Full,
+        );
+        let run_id = start_run(&store, &task, &RunOptions::default())
+            .await
+            .unwrap();
+        let response = json!({"result_sets": [{"rows": [
+            {"N001": 20261223, "N002": "板块", "N003": "880472", "N004": "证券", "N005": -983676674_i64, "N006": -2253107477_i64},
+            {"N001": 20261223, "N002": "1", "N003": "600030", "N004": "中信证券", "N005": 12345.5}
+        ]}]});
+        let rpc = MockSectorRpc::new(response);
+        let calls = Arc::clone(&rpc.calls);
+        let context = sector_test_context(rpc);
+        let report = execute_run_controlled_with_context(
+            Arc::clone(&store),
+            MockRpc::new(0),
+            task.clone(),
+            run_id,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+            None,
+            Some(context),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.status, "success");
+        assert_eq!(report.succeeded, 1);
+        assert_eq!(report.failed, 0);
+        assert_eq!(report.typed_rows, 3);
+        let calls = calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "f10.market_report");
+        assert_eq!(calls[0].1["section"], "board_flow");
+        assert_eq!(calls[0].1["arg"], "001_1");
+        let sector_flows = store
+            .list_sector_flows("tdx:880472", SectorFlowScope::Sector, None, None, 10)
+            .unwrap();
+        assert_eq!(sector_flows.len(), 1);
+        assert_eq!(sector_flows[0].trade_date, "2026-12-23");
+        assert_eq!(sector_flows[0].main_net, Some(-983676674.0));
+        assert_eq!(sector_flows[0].amount_unit, "unknown");
+        let member_flows = store
+            .list_sector_flows("tdx:880472", SectorFlowScope::Member, None, None, 10)
+            .unwrap();
+        assert_eq!(member_flows.len(), 1);
+        assert_eq!(member_flows[0].stock_code, "600030");
+        let catalog = store.get_sector_catalog("tdx:880472").unwrap().unwrap();
+        assert_eq!(catalog.sector_name, "证券");
+        let checkpoints = store.list_checkpoints(run_id).unwrap();
+        assert_eq!(checkpoints.len(), 1);
+        assert_eq!(checkpoints[0].shard_key, "sector:tdx:880472");
+        assert_eq!(checkpoints[0].status, "success");
+    }
+
+    #[tokio::test]
+    async fn sector_task_without_context_fails_before_any_request() {
+        let store = store();
+        let task = sector_task(
+            &store,
+            "sector.snapshot",
+            json!({"source": "f10", "sector_ids": ["tdx:880472"]}),
+            CollectionMode::Full,
+        );
+        let run_id = start_run(&store, &task, &RunOptions::default())
+            .await
+            .unwrap();
+        let rpc = MockRpc::new(0);
+        let error = execute_run_controlled(
+            Arc::clone(&store),
+            rpc.clone(),
+            task,
+            run_id,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("SectorRpc execution context"));
+        assert_eq!(rpc.calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn sector_f10_backfill_is_rejected_without_requests() {
+        let store = store();
+        let task = sector_task(
+            &store,
+            "sector.snapshot",
+            json!({"source": "f10", "sector_ids": ["tdx:880472"], "date": "2026-12-20"}),
+            CollectionMode::Backfill,
+        );
+        let run_id = start_run(&store, &task, &RunOptions::default())
+            .await
+            .unwrap();
+        let rpc = MockSectorRpc::new(json!({}));
+        let calls = Arc::clone(&rpc.calls);
+        let context = sector_test_context(rpc);
+        let error = execute_run_controlled_with_context(
+            Arc::clone(&store),
+            MockRpc::new(0),
+            task,
+            run_id,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+            None,
+            Some(context),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("sector_backfill_unsupported"));
+        assert!(calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn sector_member_flow_expands_memberships() {
+        use etdx_store::{SectorCatalogRow, SectorFlowScope, SectorMemberRow};
+        let store = store();
+        store
+            .upsert_sector_catalog(&SectorCatalogRow {
+                sector_id: "tdx:880472".to_owned(),
+                source: "tdx".to_owned(),
+                sector_code: "880472".to_owned(),
+                sector_name: "证券".to_owned(),
+                category: "board".to_owned(),
+                level: None,
+                parent_id: None,
+                member_count: None,
+                raw_json: None,
+                fetched_at: "2026-12-23T00:00:00Z".to_owned(),
+                run_id: None,
+            })
+            .unwrap();
+        store
+            .replace_sector_members(
+                "tdx:880472",
+                "f10",
+                &[SectorMemberRow {
+                    sector_id: "tdx:880472".to_owned(),
+                    stock_code: "600030".to_owned(),
+                    stock_name: Some("中信证券".to_owned()),
+                    exchange: Some("sh".to_owned()),
+                    weight: None,
+                    in_date: None,
+                    source: "f10".to_owned(),
+                    raw_json: None,
+                    fetched_at: "2026-12-23T00:00:00Z".to_owned(),
+                    run_id: None,
+                }],
+            )
+            .unwrap();
+        let task = sector_task(
+            &store,
+            "sector.member_flow",
+            json!({"source": "money_flow.daily", "codes": ["600030"]}),
+            CollectionMode::Full,
+        );
+        let run_id = start_run(&store, &task, &RunOptions::default())
+            .await
+            .unwrap();
+        let response = json!({
+            "sh600030": [
+                {"date": "2026-12-23", "date_raw": 20261223, "main_net": -10.5, "main_ratio": 1.2, "main_super_large_net": -1.0, "main_large_net": -2.0, "main_medium_net": -3.0, "main_small_net": -4.0, "main_buy_net": 5.0}
+            ]
+        });
+        let rpc = MockSectorRpc::new(response);
+        let calls = Arc::clone(&rpc.calls);
+        let context = sector_test_context(rpc);
+        let report = execute_run_controlled_with_context(
+            Arc::clone(&store),
+            MockRpc::new(0),
+            task,
+            run_id,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+            None,
+            Some(context),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.status, "success");
+        assert_eq!(report.typed_rows, 1);
+        let calls = calls.lock().unwrap().clone();
+        assert_eq!(calls[0].0, "money_flow.daily");
+        assert_eq!(calls[0].1["codes"], json!(["600030"]));
+        let flows = store
+            .list_sector_flows("tdx:880472", SectorFlowScope::Member, None, None, 10)
+            .unwrap();
+        assert_eq!(flows.len(), 1);
+        assert_eq!(flows[0].stock_code, "600030");
+        assert_eq!(flows[0].source, "money_flow.daily");
+        assert_eq!(flows[0].ratio_unit, "percentage_points");
+        assert_eq!(flows[0].main_net, Some(-10.5));
+    }
+}
+
+/// Executes one CNINFO announcement collection task. Pages are fetched
+/// sequentially through the client's shared limiter; every page is upserted
+/// before the next request so a pause/cancel never loses completed work.
+async fn execute_cninfo_run(
+    store: Arc<Store>,
+    task: CollectionTask,
+    run_id: i64,
+    cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
+    shared_client: Option<etdx::cninfo::CninfoClient>,
+) -> Result<RunReport, CollectError> {
+    use etdx::cninfo::{CninfoAnnouncementQuery, CninfoCompanyQuery};
+    use etdx_store::{CninfoAnnouncementRow, CninfoCompanyRow};
+
+    let started = Instant::now();
+    let fail = |message: String| CollectError::Cninfo(message);
+    let code = match task
+        .params
+        .get("code")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(code) => code.to_ascii_lowercase(),
+        None => {
+            let message = "cninfo task requires params.code".to_owned();
+            finish(&store, run_id, RunStatus::Failed, 0, 0, Some(&message)).await?;
+            let dataset = task.dataset.clone();
+            let scope_key = "cninfo:unknown".to_owned();
+            let msg = message.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                store.mark_dataset_failed(&dataset, &scope_key, run_id, &msg)
+            })
+            .await;
+            return Err(fail(message));
+        }
+    };
+    let client = match shared_client {
+        Some(client) => client,
+        None => match crate::server::cninfo_client_from_store(&store) {
+            Ok(client) => client,
+            Err(error) => {
+                let message = format!("CNINFO client configuration failed: {error}");
+                finish(&store, run_id, RunStatus::Failed, 0, 0, Some(&message)).await?;
+                let dataset = task.dataset.clone();
+                let scope_key = format!("cninfo:code:{code}");
+                let msg = message.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    store.mark_dataset_failed(&dataset, &scope_key, run_id, &msg)
+                })
+                .await;
+                return Err(fail(message));
+            }
+        },
+    };
+    let company = {
+        let store = Arc::clone(&store);
+        let lookup = code.clone();
+        tokio::task::spawn_blocking(move || store.get_cninfo_company(&lookup))
+            .await
+            .map_err(|error| StoreError::Invalid(error.to_string()))??
+    };
+    let company = match company {
+        Some(company) => company,
+        None => {
+            let search_client = client.clone();
+            let search_code = code.clone();
+            let companies = match tokio::task::spawn_blocking(move || {
+                search_client.search_companies(
+                    &CninfoCompanyQuery::new()
+                        .with_keyword(&search_code)
+                        .with_limit(10),
+                    &etdx::OperationOptions::default(),
+                )
+            })
+            .await
+            .map_err(|error| StoreError::Invalid(error.to_string()))?
+            {
+                Ok(companies) => companies,
+                Err(error) => {
+                    let message = error.to_string();
+                    finish(&store, run_id, RunStatus::Failed, 0, 0, Some(&message)).await?;
+                    let dataset = task.dataset.clone();
+                    let scope_key = format!("cninfo:code:{code}");
+                    let msg = message.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        store.mark_dataset_failed(&dataset, &scope_key, run_id, &msg)
+                    })
+                    .await;
+                    return Err(fail(message));
+                }
+            };
+            let Some(found) = companies.iter().find(|item| item.code == code) else {
+                let message = format!("CNINFO company not found for code {code}");
+                finish(&store, run_id, RunStatus::Failed, 0, 0, Some(&message)).await?;
+                let dataset = task.dataset.clone();
+                let scope_key = format!("cninfo:code:{code}");
+                let msg = message.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    store.mark_dataset_failed(&dataset, &scope_key, run_id, &msg)
+                })
+                .await;
+                return Err(fail(message));
+            };
+            let row = CninfoCompanyRow {
+                code: found.code.clone(),
+                name: found.name.clone(),
+                pinyin: found.pinyin.clone(),
+                category: found.category.clone(),
+                org_id: found.org_id.clone(),
+                exchange: found.exchange.clone(),
+                delisted: found.delisted,
+                updated_at: String::new(),
+            };
+            let store_write = Arc::clone(&store);
+            let save = row.clone();
+            tokio::task::spawn_blocking(move || store_write.upsert_cninfo_company(&save))
+                .await
+                .map_err(|error| StoreError::Invalid(error.to_string()))??;
+            row
+        }
+    };
+    let mut company = company;
+    if let Some(org_id) = task
+        .params
+        .get("org_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        company.org_id = org_id.to_owned();
+    }
+    if let Some(column) = task
+        .params
+        .get("column")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if matches!(column, "szse" | "sse" | "bj") {
+            company.exchange = column.to_owned();
+        }
+    }
+    let from = task.params.get("from").and_then(Value::as_str);
+    let to = task.params.get("to").and_then(Value::as_str);
+    let category = task.params.get("category").and_then(Value::as_str);
+    let keyword = task
+        .params
+        .get("keyword")
+        .or_else(|| task.params.get("q"))
+        .and_then(Value::as_str);
+    let page_size = task
+        .params
+        .get("page_size")
+        .and_then(Value::as_i64)
+        .unwrap_or(30)
+        .clamp(1, 30) as u32;
+    let max_pages = task
+        .params
+        .get("max_pages")
+        .and_then(Value::as_i64)
+        .or(task.max_pages)
+        .unwrap_or(5)
+        .clamp(1, 20) as u32;
+    let scope_key = format!("cninfo:code:{code}");
+    let dataset = task.dataset.clone();
+    if dataset == "cninfo.irm" {
+        return execute_cninfo_irm_run(
+            store,
+            task.clone(),
+            run_id,
+            cancel,
+            pause,
+            client.clone(),
+            company.clone(),
+            started,
+        )
+        .await;
+    }
+    if dataset == "cninfo.profile" {
+        return execute_cninfo_profile_run(
+            store,
+            task.clone(),
+            run_id,
+            cancel,
+            pause,
+            client.clone(),
+            company.clone(),
+            started,
+        )
+        .await;
+    }
+    if dataset == "cninfo.datacenter" {
+        return execute_cninfo_datacenter_run(
+            store,
+            task.clone(),
+            run_id,
+            cancel,
+            pause,
+            client.clone(),
+            company.clone(),
+            started,
+        )
+        .await;
+    }
+    let mut pages = 0_u32;
+    let mut fetched = 0_usize;
+    let mut inserted = 0_usize;
+    let mut updated = 0_usize;
+    let mut unchanged = 0_usize;
+    let mut status = RunStatus::Success;
+    let mut last_error: Option<String> = None;
+    for page in 1..=max_pages {
+        if cancel.load(Ordering::Relaxed) {
+            status = RunStatus::Cancelled;
+            last_error = Some("cancelled before the CNINFO feed finished".to_owned());
+            break;
+        }
+        if pause.load(Ordering::Relaxed) {
+            status = RunStatus::Paused;
+            last_error = Some("paused between CNINFO pages; resume to continue".to_owned());
+            break;
+        }
+        let mut query = CninfoAnnouncementQuery::new(company.code.clone(), company.org_id.clone())
+            .with_page(page)
+            .with_page_size(page_size);
+        if !company.exchange.is_empty() {
+            query = query.with_column(company.exchange.clone());
+        }
+        if let Some(from) = from.map(str::trim).filter(|value| !value.is_empty()) {
+            query = query.with_date_from(from);
+        }
+        if let Some(to) = to.map(str::trim).filter(|value| !value.is_empty()) {
+            query = query.with_date_to(to);
+        }
+        if let Some(category) = category.map(str::trim).filter(|value| !value.is_empty()) {
+            query = query.with_category(category);
+        }
+        if let Some(keyword) = keyword.map(str::trim).filter(|value| !value.is_empty()) {
+            query = query.with_keyword(keyword);
+        }
+        let query_client = client.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            query_client.query_announcements(&query, &etdx::OperationOptions::default())
+        })
+        .await;
+        let mut result = match result {
+            Ok(Ok(result)) => result,
+            Ok(Err(error)) => {
+                status = RunStatus::Failed;
+                last_error = Some(error.to_string());
+                break;
+            }
+            Err(error) => {
+                status = RunStatus::Failed;
+                last_error = Some(error.to_string());
+                break;
+            }
+        };
+        result
+            .items
+            .retain(|item| crate::api_cninfo::date_within(&item.published_at, from, to));
+        pages += 1;
+        fetched += result.items.len();
+        let rows: Vec<CninfoAnnouncementRow> = result
+            .items
+            .iter()
+            .map(|item| CninfoAnnouncementRow {
+                announcement_id: item.announcement_id.clone(),
+                code: item.code.clone(),
+                sec_name: item.sec_name.clone(),
+                org_id: item.org_id.clone(),
+                title: item.title.clone(),
+                published_at: item.published_at.clone(),
+                timestamp_ms: item.timestamp_ms,
+                category: item.category.clone(),
+                column_id: item.column_id.clone(),
+                page_column: item.page_column.clone(),
+                announcement_type: item.announcement_type.clone(),
+                pdf_url: item.pdf_url.clone(),
+                detail_url: item.detail_url.clone(),
+                adjunct_size: item.adjunct_size,
+                adjunct_type: item.adjunct_type.clone(),
+                content_hash: None,
+                first_seen_at: String::new(),
+                last_seen_at: String::new(),
+                run_id: Some(run_id),
+            })
+            .collect();
+        let store_write = Arc::clone(&store);
+        let stats = match tokio::task::spawn_blocking(move || {
+            store_write.upsert_cninfo_announcements(&rows)
+        })
+        .await
+        {
+            Ok(Ok(stats)) => stats,
+            Ok(Err(error)) => {
+                status = RunStatus::Failed;
+                last_error = Some(error.to_string());
+                break;
+            }
+            Err(error) => {
+                status = RunStatus::Failed;
+                last_error = Some(error.to_string());
+                break;
+            }
+        };
+        inserted += stats.inserted;
+        updated += stats.updated;
+        unchanged += stats.unchanged;
+        if !result.has_more || result.items.is_empty() {
+            break;
+        }
+    }
+    let rows = i64::try_from(fetched).unwrap_or(i64::MAX);
+    finish(&store, run_id, status, rows, 0, last_error.as_deref()).await?;
+    let store_write = Arc::clone(&store);
+    let dataset_write = dataset.clone();
+    let key_write = scope_key.clone();
+    let error_write = last_error.clone();
+    let write_status = status;
+    tokio::task::spawn_blocking(move || -> Result<(), StoreError> {
+        match write_status {
+            RunStatus::Success => {
+                store_write.mark_dataset_success(&dataset_write, &key_write, run_id, rows)?
+            }
+            RunStatus::Paused => {
+                store_write.mark_dataset_paused(&dataset_write, &key_write, run_id)?
+            }
+            _ => store_write.mark_dataset_failed(
+                &dataset_write,
+                &key_write,
+                run_id,
+                error_write
+                    .as_deref()
+                    .unwrap_or("CNINFO run did not finish"),
+            )?,
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| StoreError::Invalid(error.to_string()))??;
+    let audit_store = Arc::clone(&store);
+    let target = format!("dataset:{dataset}");
+    let detail = json!({
+        "scope_key": scope_key,
+        "pages": pages,
+        "items": fetched,
+        "inserted": inserted,
+        "updated": updated,
+        "unchanged": unchanged,
+        "status": status.as_str(),
+        "error": last_error,
+    });
+    let _ = tokio::task::spawn_blocking(move || {
+        audit_store.append_audit("system", "cninfo.collect", &target, &detail, None)
+    })
+    .await;
+    let failed = usize::from(status == RunStatus::Failed);
+    Ok(RunReport {
+        run_id,
+        task_id: task.id,
+        status: status.as_str().to_owned(),
+        shards: 1,
+        succeeded: usize::from(status != RunStatus::Failed),
+        failed,
+        cancelled: status == RunStatus::Cancelled,
+        rows,
+        typed_rows: i64::try_from(inserted.saturating_add(updated)).unwrap_or(i64::MAX),
+        bytes: 0,
+        retries: 0,
+        duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        error: last_error,
+    })
 }

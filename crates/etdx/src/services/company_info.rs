@@ -33,7 +33,7 @@ fn fetch_company_reply(
             return Err(Error::new(
                 ErrorKind::InvalidArgument,
                 "company info requires a company-domain command",
-            ))
+            ));
         }
     };
     context.check_boundary(TimeoutPhase::Admission)?;

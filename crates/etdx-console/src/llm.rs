@@ -285,7 +285,7 @@ impl LlmError {
                 _ => format!("今日模型 token 用量已达上限（{limit} tokens）"),
             },
             Self::ContextRequiresExternal => {
-                "新闻/市场雷达上下文只能与外部模型 provider 一起使用".to_owned()
+                "新闻/市场雷达/个股上下文只能与外部模型 provider 一起使用".to_owned()
             }
             Self::ContextTooLarge { chars, max } => {
                 format!(
@@ -345,7 +345,7 @@ impl LlmError {
                 "llm_context_requires_external",
                 self.message(),
             )
-            .with_hint("本地确定性模式不读取新闻/市场雷达上下文；请改用外部模型 provider"),
+            .with_hint("本地确定性模式不读取新闻/市场雷达/个股上下文；请改用外部模型 provider"),
             Self::ContextTooLarge { .. } => ApiError::new(
                 StatusCode::BAD_REQUEST,
                 "llm_context_too_large",

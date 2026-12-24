@@ -127,21 +127,33 @@ export function IndicesSectorTab() {
         title="东方财富板块排行"
         hint={sectors.data ? `来源：${sectors.data.source} · 点击查看成分股` : "东方财富"}
         actions={
-          <Select
-            aria-label="东财板块类型"
-            value={sectorType}
-            className="h-7 text-[12px]"
-            onChange={(event) => {
-              setSectorType(event.target.value);
-              setSelected(null);
-            }}
-          >
-            <option value="industry">行业</option>
-            <option value="concept">概念</option>
-            <option value="industry_l1">一级行业</option>
-            <option value="industry_l2">二级行业</option>
-            <option value="industry_l3">三级行业</option>
-          </Select>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              aria-label="东财板块类型"
+              value={sectorType}
+              className="h-7 text-[12px]"
+              onChange={(event) => {
+                setSectorType(event.target.value);
+                setSelected(null);
+              }}
+            >
+              <option value="industry">行业</option>
+              <option value="concept">概念</option>
+              <option value="industry_l1">一级行业</option>
+              <option value="industry_l2">二级行业</option>
+              <option value="industry_l3">三级行业</option>
+            </Select>
+            <a
+              href={
+                selected
+                  ? `#/sectors?q=${encodeURIComponent(selected.name)}`
+                  : "#/sectors"
+              }
+              className="text-[11px] text-primary hover:underline"
+            >
+              在板块中心查看
+            </a>
+          </div>
         }
       >
         <ErrorLine error={sectors.isError ? sectors.error : null} />
@@ -215,6 +227,14 @@ export function IndicesSectorTab() {
         <Panel
           title={`${selected.name} · 成分股`}
           hint={sectorStocks.data ? `来源：${sectorStocks.data.source} · ${selected.code}` : selected.code}
+          actions={
+            <a
+              href={`#/sectors?q=${encodeURIComponent(selected.name)}`}
+              className="text-[11px] text-primary hover:underline"
+            >
+              在板块中心查看
+            </a>
+          }
         >
           <ErrorLine error={sectorStocks.isError ? sectorStocks.error : null} />
           {sectorStocks.isLoading && <Skeleton className="h-20 w-full" />}
@@ -296,7 +316,14 @@ export function IndicesSectorTab() {
                   >
                     <td className="py-1.5 pr-3 font-mono text-muted">{item.stock_code}</td>
                     <td className="py-1.5 pr-3 text-fg">{item.stock_name}</td>
-                    <td className="py-1.5 text-muted">{item.sector_name}</td>
+                    <td className="py-1.5 text-muted">
+                      <a
+                        href={`#/sectors?q=${encodeURIComponent(item.sector_name)}`}
+                        className="text-primary hover:underline"
+                      >
+                        {item.sector_name}
+                      </a>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -337,7 +364,14 @@ export function IndicesSectorTab() {
                     key={`${scalarText(item.secu_code)}-${index}`}
                     className="border-b border-line-soft/60 last:border-b-0"
                   >
-                    <td className="py-1.5 pr-3 text-fg">{scalarText(item.secu_name)}</td>
+                    <td className="py-1.5 pr-3 text-fg">
+                      <a
+                        href={`#/sectors?q=${encodeURIComponent(scalarText(item.secu_name))}`}
+                        className="text-primary hover:underline"
+                      >
+                        {scalarText(item.secu_name)}
+                      </a>
+                    </td>
                     <td className="py-1.5 pr-3 font-mono text-muted">{scalarText(item.secu_code)}</td>
                     <td className={cn("py-1.5 pr-3 font-mono", changeTone(item.change))}>
                       {percent(item.change)}

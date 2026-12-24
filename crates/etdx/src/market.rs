@@ -26,6 +26,8 @@ pub const CLS_QUOTE_BASE_URL: &str = "https://x-quote.cls.cn/";
 pub const CLS_API_BASE_URL: &str = "https://api3.cls.cn/";
 pub const EASTMONEY_PUSH2EX_BASE_URL: &str = "https://push2ex.eastmoney.com/";
 pub const EASTMONEY_PUSH2DELAY_BASE_URL: &str = "https://push2delay.eastmoney.com/";
+pub const EASTMONEY_PUSH2_BASE_URL: &str = "https://push2.eastmoney.com/";
+pub const EASTMONEY_PUSH2HIS_BASE_URL: &str = "https://push2his.eastmoney.com/";
 pub const THS_HOT_BASE_URL: &str = "https://dq.10jqka.com.cn/";
 pub const KPH_REALTIME_BASE_URL: &str = "https://apphwshhq.kaipanhong.com/";
 pub const KPH_HISTORY_BASE_URL: &str = "https://apphis.kaipanhong.com/";
@@ -51,6 +53,8 @@ enum Upstream {
     ClsApi,
     Eastmoney,
     EastmoneyDelay,
+    EastmoneyPush2,
+    EastmoneyHis,
     Ths,
     KphRealtime,
     KphHistory,
@@ -101,6 +105,8 @@ pub struct MarketClient {
     cls_api: F10Client,
     eastmoney: F10Client,
     eastmoney_delay: F10Client,
+    eastmoney_push2: F10Client,
+    eastmoney_his: F10Client,
     ths: F10Client,
     kph_realtime: F10Client,
     kph_history: F10Client,
@@ -1030,6 +1036,96 @@ impl MarketClient {
         }))
     }
 
+    /// Eastmoney sector historical fund flow (daily kline series). Uses the
+    /// same shared market rate limiter queue as every other public source.
+    /// Amount units are not declared by the upstream and stay labelled unknown.
+    pub fn em_sector_flow(
+        &self,
+        sector_code: &str,
+        limit: u32,
+        options: &OperationOptions,
+    ) -> Result<Value> {
+        let sector_code = normalize_em_sector_code(sector_code)?;
+        let limit = limit.clamp(1, 1000).to_string();
+        let params = vec![
+            ("secid".to_owned(), format!("90.{sector_code}")),
+            ("fields1".to_owned(), "f1,f2,f3,f7".to_owned()),
+            (
+                "fields2".to_owned(),
+                "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63".to_owned(),
+            ),
+            ("klt".to_owned(), "101".to_owned()),
+            ("lmt".to_owned(), limit),
+            (
+                "ut".to_owned(),
+                "b2884a393a59ad64002292a3e90d46a5".to_owned(),
+            ),
+        ];
+        let url = endpoint_url(
+            self.eastmoney_push2.config().base_url(),
+            "/api/qt/stock/fflow/kline/get",
+            &params,
+        )?;
+        let root = self.request_json(Upstream::EastmoneyPush2, url, options)?;
+        ensure_em_success(&root, "Eastmoney sector flow")?;
+        let items = em_kline_rows(&root)
+            .iter()
+            .filter_map(Value::as_str)
+            .filter_map(parse_em_sector_flow_kline)
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "source": "eastmoney",
+            "sector_code": sector_code,
+            "amount_unit": "unknown",
+            "ratio_unit": "unknown",
+            "items": items,
+        }))
+    }
+
+    /// Eastmoney sector daily K-line series. Shares the market rate limiter.
+    pub fn em_sector_kline(
+        &self,
+        sector_code: &str,
+        limit: u32,
+        options: &OperationOptions,
+    ) -> Result<Value> {
+        let sector_code = normalize_em_sector_code(sector_code)?;
+        let limit = limit.clamp(1, 1000).to_string();
+        let params = vec![
+            ("secid".to_owned(), format!("90.{sector_code}")),
+            ("fields1".to_owned(), "f1,f2,f3,f4,f5,f6".to_owned()),
+            (
+                "fields2".to_owned(),
+                "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61".to_owned(),
+            ),
+            ("klt".to_owned(), "101".to_owned()),
+            ("fqt".to_owned(), "1".to_owned()),
+            ("end".to_owned(), "20500101".to_owned()),
+            ("lmt".to_owned(), limit),
+            (
+                "ut".to_owned(),
+                "fa5fd1943c7b386f172d6893dbfba10b".to_owned(),
+            ),
+        ];
+        let url = endpoint_url(
+            self.eastmoney_his.config().base_url(),
+            "/api/qt/stock/kline/get",
+            &params,
+        )?;
+        let root = self.request_json(Upstream::EastmoneyHis, url, options)?;
+        ensure_em_success(&root, "Eastmoney sector kline")?;
+        let items = em_kline_rows(&root)
+            .iter()
+            .filter_map(Value::as_str)
+            .filter_map(parse_em_sector_kline)
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "source": "eastmoney",
+            "sector_code": sector_code,
+            "items": items,
+        }))
+    }
+
     /// Eastmoney stock-to-sector membership lookup.
     pub fn em_stock_belongs(&self, stock_codes: &str, options: &OperationOptions) -> Result<Value> {
         let secids = build_em_secids(stock_codes)?;
@@ -1343,11 +1439,18 @@ impl MarketClient {
         self.cls.diagnostics()
     }
 
+    /// Whether the configured outbound pacer was installed on the transports.
+    pub fn has_request_pacer(&self) -> bool {
+        self.eastmoney.config().has_request_pacer()
+    }
+
     pub fn close(&self) -> Result<()> {
         let cls = self.cls.close();
         let cls_api = self.cls_api.close();
         let eastmoney = self.eastmoney.close();
         let eastmoney_delay = self.eastmoney_delay.close();
+        let eastmoney_push2 = self.eastmoney_push2.close();
+        let eastmoney_his = self.eastmoney_his.close();
         let ths = self.ths.close();
         let kph_realtime = self.kph_realtime.close();
         let kph_history = self.kph_history.close();
@@ -1355,6 +1458,8 @@ impl MarketClient {
         cls.and(cls_api)
             .and(eastmoney)
             .and(eastmoney_delay)
+            .and(eastmoney_push2)
+            .and(eastmoney_his)
             .and(ths)
             .and(kph_realtime)
             .and(kph_history)
@@ -1451,6 +1556,8 @@ impl MarketClient {
             Upstream::ClsApi => &self.cls_api,
             Upstream::Eastmoney => &self.eastmoney,
             Upstream::EastmoneyDelay => &self.eastmoney_delay,
+            Upstream::EastmoneyPush2 => &self.eastmoney_push2,
+            Upstream::EastmoneyHis => &self.eastmoney_his,
             Upstream::Ths => &self.ths,
             Upstream::KphRealtime => &self.kph_realtime,
             Upstream::KphHistory => &self.kph_history,
@@ -1518,6 +1625,8 @@ pub struct MarketClientBuilder {
     cls_api_base_url: String,
     eastmoney_base_url: String,
     eastmoney_delay_base_url: String,
+    eastmoney_push2_base_url: String,
+    eastmoney_his_base_url: String,
     ths_base_url: String,
     kph_realtime_base_url: String,
     kph_history_base_url: String,
@@ -1544,6 +1653,8 @@ impl MarketClientBuilder {
             cls_api_base_url: CLS_API_BASE_URL.to_owned(),
             eastmoney_base_url: EASTMONEY_PUSH2EX_BASE_URL.to_owned(),
             eastmoney_delay_base_url: EASTMONEY_PUSH2DELAY_BASE_URL.to_owned(),
+            eastmoney_push2_base_url: EASTMONEY_PUSH2_BASE_URL.to_owned(),
+            eastmoney_his_base_url: EASTMONEY_PUSH2HIS_BASE_URL.to_owned(),
             ths_base_url: THS_HOT_BASE_URL.to_owned(),
             kph_realtime_base_url: KPH_REALTIME_BASE_URL.to_owned(),
             kph_history_base_url: KPH_HISTORY_BASE_URL.to_owned(),
@@ -1575,6 +1686,24 @@ impl MarketClientBuilder {
 
     pub fn with_eastmoney_delay_base_url(mut self, value: impl Into<String>) -> Self {
         self.eastmoney_delay_base_url = value.into();
+        self
+    }
+
+    pub fn with_eastmoney_push2_base_url(mut self, value: impl Into<String>) -> Self {
+        self.eastmoney_push2_base_url = value.into();
+        self
+    }
+
+    pub fn with_eastmoney_his_base_url(mut self, value: impl Into<String>) -> Self {
+        self.eastmoney_his_base_url = value.into();
+        self
+    }
+
+    /// Installs the same outbound pacer on every underlying F10 transport.
+    /// Callers sharing one pacer across normal and sector clients keep a single
+    /// global queue; pagination and redirects still acquire one permit each.
+    pub fn with_request_pacer(mut self, value: crate::pacing::SharedPacer) -> Self {
+        self.f10 = self.f10.with_request_pacer(value);
         self
     }
 
@@ -1744,6 +1873,34 @@ impl MarketClientBuilder {
                 Header::new("Accept-Language", "zh-CN,zh;q=0.9")?,
             ])
             .build()?;
+        let eastmoney_push2 = self
+            .f10
+            .clone()
+            .with_base_url(self.eastmoney_push2_base_url)
+            .with_headers(vec![
+                Header::new("Accept", "application/json, text/plain, */*")?,
+                Header::new(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                )?,
+                Header::new("Referer", "https://quote.eastmoney.com/")?,
+                Header::new("Accept-Language", "zh-CN,zh;q=0.9")?,
+            ])
+            .build()?;
+        let eastmoney_his = self
+            .f10
+            .clone()
+            .with_base_url(self.eastmoney_his_base_url)
+            .with_headers(vec![
+                Header::new("Accept", "application/json, text/plain, */*")?,
+                Header::new(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                )?,
+                Header::new("Referer", "https://quote.eastmoney.com/")?,
+                Header::new("Accept-Language", "zh-CN,zh;q=0.9")?,
+            ])
+            .build()?;
         let ths = self
             .f10
             .clone()
@@ -1808,6 +1965,8 @@ impl MarketClientBuilder {
             cls_api,
             eastmoney,
             eastmoney_delay,
+            eastmoney_push2,
+            eastmoney_his,
             ths,
             kph_realtime,
             kph_history,
@@ -2218,6 +2377,83 @@ fn parse_em_sector_row(item: &Map<String, Value>) -> Value {
         "top_drop_name": map_text(item, "f207"),
         "top_drop_code": map_text(item, "f208"),
     })
+}
+
+fn normalize_em_sector_code(raw: &str) -> Result<String> {
+    let code = raw.trim();
+    if code.is_empty()
+        || code.len() > 16
+        || !code
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    {
+        return Err(invalid(
+            "Eastmoney sector_code must be a non-empty alphanumeric code",
+        ));
+    }
+    Ok(code.to_ascii_uppercase())
+}
+
+fn em_kline_rows(root: &Value) -> Vec<Value> {
+    root.pointer("/data/klines")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn parse_csv_number(parts: &[&str], index: usize) -> Option<f64> {
+    parts
+        .get(index)?
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
+}
+
+fn parse_em_sector_flow_kline(raw: &str) -> Option<Value> {
+    let parts = raw.split(',').collect::<Vec<_>>();
+    let trade_date = parts.first()?.trim();
+    if trade_date.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "trade_date": trade_date,
+        "main_net": parse_csv_number(&parts, 1),
+        "small_net": parse_csv_number(&parts, 2),
+        "medium_net": parse_csv_number(&parts, 3),
+        "large_net": parse_csv_number(&parts, 4),
+        "super_large_net": parse_csv_number(&parts, 5),
+        "main_net_ratio": parse_csv_number(&parts, 6),
+        "small_net_ratio": parse_csv_number(&parts, 7),
+        "medium_net_ratio": parse_csv_number(&parts, 8),
+        "large_net_ratio": parse_csv_number(&parts, 9),
+        "super_large_net_ratio": parse_csv_number(&parts, 10),
+        "close": parse_csv_number(&parts, 11),
+        "change_pct": parse_csv_number(&parts, 12),
+        "raw": raw,
+    }))
+}
+
+fn parse_em_sector_kline(raw: &str) -> Option<Value> {
+    let parts = raw.split(',').collect::<Vec<_>>();
+    let trade_date = parts.first()?.trim();
+    if trade_date.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "trade_date": trade_date,
+        "open": parse_csv_number(&parts, 1),
+        "close": parse_csv_number(&parts, 2),
+        "high": parse_csv_number(&parts, 3),
+        "low": parse_csv_number(&parts, 4),
+        "volume": parse_csv_number(&parts, 5),
+        "amount": parse_csv_number(&parts, 6),
+        "amplitude": parse_csv_number(&parts, 7),
+        "change_pct": parse_csv_number(&parts, 8),
+        "change": parse_csv_number(&parts, 9),
+        "turnover_rate": parse_csv_number(&parts, 10),
+        "raw": raw,
+    }))
 }
 
 fn parse_em_sector_stock_row(item: &Map<String, Value>) -> Value {
@@ -2879,6 +3115,9 @@ fn retry_after(error: &Error) -> Option<Duration> {
 
 fn is_permanent_failure(error: &Error) -> bool {
     if error_context(error, "api_error") == Some("true") {
+        return true;
+    }
+    if error_context(error, "pace_cooldown") == Some("true") {
         return true;
     }
     if let Some(status) = http_status(error) {

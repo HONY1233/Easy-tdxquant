@@ -295,7 +295,7 @@ pub(super) fn native_page(
                 return Err(crate::Error::new(
                     crate::ErrorKind::Internal,
                     "unsupported F10 page argument",
-                ))
+                ));
             }
         })
     })

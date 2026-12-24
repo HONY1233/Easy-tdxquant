@@ -27,6 +27,7 @@ import { EvidenceDrawer } from "@/components/decision/evidence-drawer";
 import { AskPanel } from "@/components/decision/ask-panel";
 import { AlertsPanel } from "@/components/decision/alerts-panel";
 import { NewsPanel } from "@/components/decision/news-panel";
+import { StockFactsPanel } from "@/components/decision/stock-facts-panel";
 
 function signalValue(signal: DirectionSignal): string {
   if (signal.value === null || signal.value === undefined) return "缺失";
@@ -323,6 +324,8 @@ export function TodayTab({
       </div>
 
       <AskPanel date={date} />
+
+      <StockFactsPanel date={date} />
 
       {day.isLoading && (
         <div className="space-y-4">

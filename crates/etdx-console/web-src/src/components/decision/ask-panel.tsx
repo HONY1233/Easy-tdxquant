@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { useAskDecision } from "@/api/decision";
 import type { DecisionAskIntent } from "@/api/decision";
 import { AiProviderBar } from "@/components/decision/ai-provider-bar";
-import { shortDigest } from "@/lib/decision";
+import { parseStockCodes, shortDigest } from "@/lib/decision";
 
 const EXAMPLES = [
   "今天决策是什么？",
@@ -15,6 +15,7 @@ const EXAMPLES = [
   "有哪些证据缺口？",
   "硬门状态如何？",
   "R-M-04 是什么？",
+  "000034 有哪些本地事实？",
 ] as const;
 
 function intentLabel(intent: DecisionAskIntent): string {
@@ -29,6 +30,8 @@ function intentLabel(intent: DecisionAskIntent): string {
       return "硬门状态";
     case "rule":
       return "规则解释";
+    case "stock":
+      return "个股只读事实";
     case "unsupported":
       return "不在支持范围";
     case "llm":
@@ -42,6 +45,7 @@ function intentTone(intent: DecisionAskIntent): "default" | "ok" | "err" | "run"
       return "warn";
     case "rule":
     case "decision":
+    case "stock":
     case "llm":
       return "run";
     default:
@@ -57,6 +61,11 @@ function citationLabel(raw: string): string {
   if (raw.startsWith("skipped:")) return `跳过 ${raw.slice(8)}`;
   if (raw.startsWith("news:")) return `新闻 #${raw.slice(5)}`;
   if (raw.startsWith("market:")) return `市场 ${raw.slice(7)}`;
+  if (raw.startsWith("sector:")) return `板块 ${raw.slice(7)}`;
+  if (raw.startsWith("stock:")) {
+    const [, code, section] = raw.split(":");
+    return `个股 ${code ?? ""} ${section ?? ""}`.trim();
+  }
   if (raw === "manual:red_lines") return "人工红线（未编码）";
   return raw;
 }
@@ -67,6 +76,10 @@ export function AskPanel({ date }: { date: string }) {
   const [useExternalModel, setUseExternalModel] = useState(false);
   const [includeNews, setIncludeNews] = useState(false);
   const [includeMarket, setIncludeMarket] = useState(false);
+  const [includeSectors, setIncludeSectors] = useState(false);
+  const [includeStock, setIncludeStock] = useState(false);
+  const [stockCodesInput, setStockCodesInput] = useState("");
+  const stockCodes = parseStockCodes(stockCodesInput);
   const trimmed = question.trim();
   const answer = ask.data;
 
@@ -81,6 +94,13 @@ export function AskPanel({ date }: { date: string }) {
             provider: "openai_compatible",
             ...(includeNews ? { include_news: true } : {}),
             ...(includeMarket ? { include_market: true } : {}),
+            ...(includeSectors ? { include_sectors: true } : {}),
+            ...(includeStock
+              ? {
+                  include_stock: true,
+                  ...(stockCodes.length > 0 ? { stock_codes: stockCodes } : {}),
+                }
+              : {}),
           }
         : {}),
     });
@@ -158,10 +178,37 @@ export function AskPanel({ date }: { date: string }) {
             />
             附市场缓存
           </label>
+          <label className="flex items-center gap-1.5 text-[11px] text-muted">
+            <input
+              type="checkbox"
+              checked={includeSectors}
+              onChange={(event) => setIncludeSectors(event.target.checked)}
+              disabled={ask.isPending || !useExternalModel}
+            />
+            问答附本地板块事实
+          </label>
+          <label className="flex items-center gap-1.5 text-[11px] text-muted">
+            <input
+              type="checkbox"
+              checked={includeStock}
+              onChange={(event) => setIncludeStock(event.target.checked)}
+              disabled={ask.isPending || !useExternalModel}
+            />
+            附本地个股事实
+          </label>
+          <Input
+            aria-label="问答个股代码（最多 3 个）"
+            value={stockCodesInput}
+            onChange={(event) => setStockCodesInput(event.target.value)}
+            disabled={ask.isPending || !useExternalModel || !includeStock}
+            maxLength={40}
+            placeholder="代码，如 000034"
+            className="h-7 w-[150px] font-mono text-[11px]"
+          />
         </div>
         <AiProviderBar />
         <p id="decision-ask-hint" className="text-[10.5px] text-faint">
-          问题中的日期优先；未写日期时{date ? `使用当前选择日 ${date}` : "取最新交易日"}。新闻/市场缓存只读本地已有数据，不触发新的上游请求。
+          问题中的日期优先；未写日期时{date ? `使用当前选择日 ${date}` : "取最新交易日"}。新闻/市场缓存/板块事实/个股事实只读本地已有数据，不触发新的上游请求；板块单位未确认时只按原始值引用。本地 provider 若问题含 6 位代码与个股关键词会按固定意图返回本地只读事实，无需勾选外部模型。
         </p>
       </form>
 
@@ -215,6 +262,31 @@ export function AskPanel({ date }: { date: string }) {
                 </span>
               ))}
             </div>
+          )}
+          {(answer.stock_codes?.length || answer.as_of_date) && (
+            <p className="mt-2 rounded-[2px] border border-line-soft bg-raised/20 px-2 py-1 font-mono text-[10.5px] text-muted">
+              个股 {answer.stock_codes?.join("、") || "未识别"} · as_of {answer.as_of_date ?? answer.trade_date ?? "unknown"} ·
+              事实 {answer.stock_items ?? 0} 条 · 缺失 {answer.missing_sections ?? 0} 区 · 仅原始行{" "}
+              {answer.raw_only_sections ?? 0} 区（不补值）
+            </p>
+          )}
+          {answer.context && (
+            <p className="mt-1.5 font-mono text-[10.5px] text-faint">
+              上下文：新闻 {answer.context.news_items} / 市场 {answer.context.market_items}
+              {(answer.context.sector_items ?? 0) > 0
+                ? ` / 板块 ${answer.context.sector_items} 条`
+                : ""}{" "}
+              / 个股 {answer.context.stock_items ?? 0} 条 · {answer.context.chars} 字符
+              {(answer.context.stock_codes?.length ?? 0) > 0
+                ? ` · 代码 ${answer.context.stock_codes?.join("、")}`
+                : ""}
+              {(answer.context.stock_missing_sections ?? 0) > 0
+                ? ` · 缺失 ${answer.context.stock_missing_sections} 区`
+                : ""}
+              {(answer.context.stock_raw_only_sections ?? 0) > 0
+                ? ` · 仅原始行 ${answer.context.stock_raw_only_sections} 区`
+                : ""}
+            </p>
           )}
           <p className="mt-2 text-[10.5px] leading-relaxed text-faint">{answer.disclaimer}</p>
           {answer.decision_digest && (

@@ -35,7 +35,7 @@ fn fetch_corporate_reply(
             return Err(Error::new(
                 ErrorKind::InvalidArgument,
                 "corporate service requires a capital or finance request",
-            ))
+            ));
         }
     };
     let decoded = fetch(request)?;

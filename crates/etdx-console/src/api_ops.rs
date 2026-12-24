@@ -353,7 +353,7 @@ async fn telegraph_detail(
                 "invalid_article_id",
                 "telegraph article id must be a positive integer",
             )
-            .into_response()
+            .into_response();
         }
     };
     let path = state.store_handle().path().to_path_buf();

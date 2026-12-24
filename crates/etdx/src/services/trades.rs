@@ -177,7 +177,7 @@ fn fetch_trade_reply(
             return Err(Error::new(
                 ErrorKind::InvalidArgument,
                 "trade service requires today or historical ticks",
-            ))
+            ));
         }
     };
     context.check_boundary(TimeoutPhase::Admission)?;
@@ -238,7 +238,7 @@ pub(crate) fn legacy_trade_read(
             return Err(Error::new(
                 ErrorKind::InvalidArgument,
                 "trade read requires today or historical ticks",
-            ))
+            ));
         }
     };
     let mut pager = TradePager::new(
@@ -274,7 +274,7 @@ pub(crate) fn legacy_trade_read(
                 return Err(Error::new(
                     ErrorKind::Protocol,
                     "trade page response kind changed",
-                ))
+                ));
             }
         };
         pager.accept(context, ticks.len(), count)?;
@@ -351,7 +351,7 @@ pub(crate) fn legacy_trade_read(
             return Err(Error::new(
                 ErrorKind::Internal,
                 "trade read has a nontrade first response",
-            ))
+            ));
         }
     }
     context.check_boundary(TimeoutPhase::Aggregate)?;
@@ -838,7 +838,7 @@ impl TradeService {
                     return Err(Error::new(
                         ErrorKind::Protocol,
                         "trade request returned a different response kind",
-                    ))
+                    ));
                 }
             };
             pager.accept(context, wire_rows.len(), count)?;
@@ -1083,7 +1083,7 @@ fn project_tick(row: &WireTick, source: SourceStamp, id: &SecurityId) -> Result<
             return Err(Error::new(
                 ErrorKind::Protocol,
                 "unknown trade price denominator",
-            ))
+            ));
         }
     };
     let quantity = |value| {

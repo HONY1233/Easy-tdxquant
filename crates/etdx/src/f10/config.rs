@@ -152,6 +152,9 @@ pub struct F10Config {
     pub(crate) proxy: Option<ProxyUrl>,
     pub(crate) tls: TlsPolicy,
     pub(crate) resolver: ResolverPolicy,
+    /// Optional shared outbound pacer. `None` keeps the historical behaviour
+    /// for callers that configure their own pacing.
+    pub(crate) pacer: Option<crate::pacing::SharedPacer>,
 }
 impl F10Config {
     pub(crate) fn defaults() -> Result<Self> {
@@ -173,6 +176,7 @@ impl F10Config {
             proxy: None,
             tls: TlsPolicy::SystemRoots,
             resolver: ResolverPolicy::Bounded,
+            pacer: None,
         })
     }
     pub fn base_url(&self) -> &str {
@@ -218,6 +222,10 @@ impl F10Config {
     }
     pub fn resolver(&self) -> &ResolverPolicy {
         &self.resolver
+    }
+    /// Whether an outbound request pacer is installed for this client.
+    pub fn has_request_pacer(&self) -> bool {
+        self.pacer.is_some()
     }
     pub(crate) fn endpoint(&self, route: Route) -> &Url {
         match route {

@@ -225,8 +225,14 @@ impl HelperService {
                 EnrichmentStatus::Succeeded
             },
         );
-        let stats_diagnostic = state("stats", "shortline.stats", EnrichmentStatus::Succeeded,
-            Some(format!("target={target}; previous={previous}; stats_date={stats_date}; refreshed={refreshed}")));
+        let stats_diagnostic = state(
+            "stats",
+            "shortline.stats",
+            EnrichmentStatus::Succeeded,
+            Some(format!(
+                "target={target}; previous={previous}; stats_date={stats_date}; refreshed={refreshed}"
+            )),
+        );
         let mut stat_index = HashMap::new();
         let mut stat2_index = HashMap::new();
         stat_index
@@ -478,7 +484,11 @@ impl HelperService {
                 optional_failure(context, &error)?;
                 source.unresolved = EnrichmentStatus::Failed;
                 source.error_kind = Some(error.kind());
-                source.message = Some(format!("{:?}: {}; valid matched supplements retained; unresolved identities are not confirmed missing", error.kind(), error.message()));
+                source.message = Some(format!(
+                    "{:?}: {}; valid matched supplements retained; unresolved identities are not confirmed missing",
+                    error.kind(),
+                    error.message()
+                ));
             }
         }
         Ok(source)

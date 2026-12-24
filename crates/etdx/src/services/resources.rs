@@ -28,7 +28,7 @@ fn fetch_resource_reply(
             return Err(Error::new(
                 ErrorKind::InvalidArgument,
                 "resource service requires file or block metadata request",
-            ))
+            ));
         }
     };
     let reply = fetch(request)?;

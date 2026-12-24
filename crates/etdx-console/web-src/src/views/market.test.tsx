@@ -24,6 +24,7 @@ function renderMarket() {
 
 afterEach(() => {
   cleanup();
+  window.location.hash = "";
   vi.unstubAllGlobals();
 });
 
@@ -643,5 +644,120 @@ describe("MarketView", () => {
         urls.some((url) => url.endsWith("/api/market/limit-up?date=2026-12-19")),
       ).toBe(true),
     );
+  });
+
+  it("reads ?tab= from the hash, keeps the hash in sync and falls back for unknown tabs", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        urls.push(url);
+        if (url.endsWith("/api/market/status")) {
+          return jsonResponse({
+            min_interval_ms: 1200,
+            jitter_percent: 15,
+            max_retries: 2,
+            retry_base_delay_ms: 2000,
+            cooldown_ms: 900000,
+            completed_requests: 0,
+            retries: 0,
+            consecutive_failures: 0,
+            cooldown_remaining_ms: 0,
+            last_success_at: null,
+            last_error_at: null,
+            last_error: null,
+            cache_entries: 0,
+            cache_hits: 0,
+            cache_misses: 0,
+            cache_coalesced: 0,
+          });
+        }
+        if (url.includes("/api/market/em/index-quotes")) {
+          return jsonResponse({ source: "eastmoney", all: false, items: [] });
+        }
+        if (url.includes("/api/market/em/sectors")) {
+          return jsonResponse({
+            source: "eastmoney",
+            sector_type: "industry",
+            items: [],
+            truncated: false,
+          });
+        }
+        if (url.includes("/api/market/cls/sector-industry")) {
+          return jsonResponse({ source: "cls", items: [] });
+        }
+        if (url.endsWith("/api/market/sector-heat")) {
+          return jsonResponse({ source: "cls", items: [] });
+        }
+        if (url.endsWith("/api/market/sector-rotation?days=4")) {
+          return jsonResponse({ source: "cls", days: 4, items: [] });
+        }
+        if (url.endsWith("/api/market/zt-reasons")) {
+          return jsonResponse({ source: "cls", items: [] });
+        }
+        if (url.includes("/api/market/kph/sector-ranking")) {
+          return jsonResponse({
+            source: "kaipanhong",
+            date: "2026-12-22",
+            realtime: true,
+            zs_type: "industry",
+            items: [],
+            truncated: false,
+          });
+        }
+        if (url.endsWith("/api/market/cls/wind")) {
+          return jsonResponse({ source: "cls", items: [] });
+        }
+        if (url.endsWith("/api/market/cls/mainline")) {
+          return jsonResponse({ source: "cls", data: {} });
+        }
+        if (url.endsWith("/api/market/emotion")) {
+          return jsonResponse({
+            source: "cls",
+            market_degree: "50",
+            shsz_balance: 0,
+            shsz_balance_change_px: 0,
+            preview_balance: null,
+            preview_balance_change_px: null,
+            up_ratio: "50.00%",
+            up_ratio_num: 0,
+            up_open_num: 0,
+            performance: null,
+            up_open_ratio: "0%",
+            profit_ratio: "0%",
+            up_down_dis: { rise_num: 0, fall_num: 0 },
+            limit_up_board: [],
+          });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    window.location.hash = "#/market?tab=indices";
+    renderMarket();
+    expect(
+      (await screen.findByRole("tab", { name: "指数板块" })).getAttribute("aria-selected"),
+    ).toBe("true");
+    await waitFor(() =>
+      expect(urls.some((url) => url.includes("/api/market/em/index-quotes"))).toBe(true),
+    );
+    expect(urls.some((url) => url.endsWith("/api/market/emotion"))).toBe(false);
+
+    fireEvent.click(screen.getByRole("tab", { name: "板块热度" }));
+    expect(window.location.hash).toBe("#/market?tab=sectors");
+    await waitFor(() =>
+      expect(urls.some((url) => url.endsWith("/api/market/sector-heat"))).toBe(true),
+    );
+
+    cleanup();
+    window.location.hash = "#/market?tab=not-a-tab";
+    urls.length = 0;
+    renderMarket();
+    expect(
+      (await screen.findByRole("tab", { name: "市场情绪" })).getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(await screen.findByText("50.00%")).toBeTruthy();
+    expect(urls.some((url) => url.includes("/api/market/em/index-quotes"))).toBe(false);
   });
 });

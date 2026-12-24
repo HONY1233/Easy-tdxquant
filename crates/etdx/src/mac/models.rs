@@ -354,7 +354,7 @@ impl MacPeriod {
             _ => {
                 return Err(invalid(
                     "unknown MAC period requires explicit MacPeriod::Wire",
-                ))
+                ));
             }
         })
     }

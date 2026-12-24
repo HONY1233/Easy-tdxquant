@@ -11,6 +11,7 @@ import {
   useResearchList,
 } from "@/api/decision";
 import type {
+  DecisionContextSummary,
   ResearchClaimItem,
   ResearchCompareResponse,
   ResearchCompareSide,
@@ -19,8 +20,9 @@ import type {
   ResearchRun,
   ResearchStreamMeta,
 } from "@/api/decision";
-import { shortDigest } from "@/lib/decision";
+import { parseStockCodes, shortDigest } from "@/lib/decision";
 import { BriefsPanel } from "@/components/decision/briefs-panel";
+import { StockFactsPanel } from "@/components/decision/stock-facts-panel";
 import { AiProviderBar } from "@/components/decision/ai-provider-bar";
 import { formatDateTime } from "@/lib/format";
 
@@ -74,6 +76,11 @@ function citationLabel(raw: string): string {
   if (raw.startsWith("skipped:")) return `跳过 ${raw.slice(8)}`;
   if (raw.startsWith("news:")) return `新闻 #${raw.slice(5)}`;
   if (raw.startsWith("market:")) return `市场 ${raw.slice(7)}`;
+  if (raw.startsWith("sector:")) return `板块 ${raw.slice(7)}`;
+  if (raw.startsWith("stock:")) {
+    const [, code, section] = raw.split(":");
+    return `个股 ${code ?? ""} ${section ?? ""}`.trim();
+  }
   if (raw.startsWith("research:")) return `研判 #${raw.slice(9)}`;
   if (raw.startsWith("regime:")) return `情境 ${raw.slice(7)}`;
   if (raw === "manual:red_lines") return "人工红线（未编码）";
@@ -293,6 +300,26 @@ function CompareSide({
   );
 }
 
+function contextSummaryText(context: DecisionContextSummary): string {
+  const parts = [
+    `新闻 ${context.news_items}`,
+    `市场 ${context.market_items}`,
+    ...((context.sector_items ?? 0) > 0 ? [`板块 ${context.sector_items}`] : []),
+    `个股 ${context.stock_items ?? 0}`,
+    `${context.chars} 字符`,
+  ];
+  if ((context.stock_codes?.length ?? 0) > 0) {
+    parts.push(`代码 ${context.stock_codes?.join("、")}`);
+  }
+  if ((context.stock_missing_sections ?? 0) > 0) {
+    parts.push(`缺失 ${context.stock_missing_sections} 区`);
+  }
+  if ((context.stock_raw_only_sections ?? 0) > 0) {
+    parts.push(`仅原始行 ${context.stock_raw_only_sections} 区`);
+  }
+  return parts.join(" / ");
+}
+
 function CompareResult({ result }: { result: ResearchCompareResponse }) {
   return (
     <Panel
@@ -327,10 +354,7 @@ function CompareResult({ result }: { result: ResearchCompareResponse }) {
           </div>
           <div className="flex items-baseline justify-between gap-3 border-b border-line-soft/60 py-1">
             <dt className="text-faint">上下文</dt>
-            <dd className="font-mono text-fg">
-              新闻 {result.context.news_items} / 市场 {result.context.market_items} /{" "}
-              {result.context.chars} 字符
-            </dd>
+            <dd className="font-mono text-fg">{contextSummaryText(result.context)}</dd>
           </div>
         </dl>
         <p className="text-[10.5px] leading-relaxed text-faint">{result.disclaimer}</p>
@@ -366,6 +390,7 @@ function StreamPreview({
   roles,
   preview,
   draft,
+  context,
   error,
 }: {
   streaming: boolean;
@@ -373,6 +398,7 @@ function StreamPreview({
   roles: ResearchRoleEvent[];
   preview: string;
   draft: ResearchCompareSide | null;
+  context: DecisionContextSummary | null;
   error: unknown;
 }) {
   return (
@@ -392,6 +418,11 @@ function StreamPreview({
         {meta && (
           <p className="font-mono text-[10.5px] text-faint">
             {meta.trade_date} · {meta.mode} · {meta.model} · {meta.provider} · prompt {meta.prompt_version}
+          </p>
+        )}
+        {context && (
+          <p className="font-mono text-[10.5px] text-faint">
+            上下文：{contextSummaryText(context)}
           </p>
         )}
         {roles.length > 0 && (
@@ -456,11 +487,22 @@ export function ResearchTab({
   const [mode, setMode] = useState<"explain" | "digest" | "team">("explain");
   const [includeNews, setIncludeNews] = useState(false);
   const [includeMarket, setIncludeMarket] = useState(false);
+  const [includeSectors, setIncludeSectors] = useState(false);
+  const [includeStock, setIncludeStock] = useState(false);
+  const [stockCodesInput, setStockCodesInput] = useState("");
+  const stockCodes = parseStockCodes(stockCodesInput);
+  const stockPayload = includeStock
+    ? {
+        include_stock: true,
+        ...(stockCodes.length > 0 ? { stock_codes: stockCodes } : {}),
+      }
+    : {};
   const [streaming, setStreaming] = useState(false);
   const [streamMeta, setStreamMeta] = useState<ResearchStreamMeta | null>(null);
   const [streamRoles, setStreamRoles] = useState<ResearchRoleEvent[]>([]);
   const [streamPreview, setStreamPreview] = useState("");
   const [streamDraft, setStreamDraft] = useState<ResearchCompareSide | null>(null);
+  const [streamContext, setStreamContext] = useState<DecisionContextSummary | null>(null);
   const [streamError, setStreamError] = useState<unknown>(null);
   const activeId = selectedId ?? list.data?.items[0]?.run.id ?? null;
   const detail = useResearchDetail(activeId);
@@ -474,6 +516,8 @@ export function ResearchTab({
         ...(mode !== "explain" ? { mode } : {}),
         ...(externalActive && includeNews ? { include_news: true } : {}),
         ...(externalActive && includeMarket ? { include_market: true } : {}),
+        ...(externalActive && includeSectors ? { include_sectors: true } : {}),
+        ...(externalActive ? stockPayload : {}),
       },
       {
         onSuccess: (result) => {
@@ -489,6 +533,8 @@ export function ResearchTab({
       ...(mode !== "explain" ? { mode } : {}),
       ...(includeNews ? { include_news: true } : {}),
       ...(includeMarket ? { include_market: true } : {}),
+      ...(includeSectors ? { include_sectors: true } : {}),
+      ...stockPayload,
     });
   };
 
@@ -499,12 +545,15 @@ export function ResearchTab({
     setStreamRoles([]);
     setStreamPreview("");
     setStreamDraft(null);
+    setStreamContext(null);
     void streamResearch(
       {
         trade_date: date || undefined,
         ...(mode !== "explain" ? { mode } : {}),
         ...(includeNews ? { include_news: true } : {}),
         ...(includeMarket ? { include_market: true } : {}),
+        ...(includeSectors ? { include_sectors: true } : {}),
+        ...stockPayload,
       },
       {
         onMeta: (meta) => setStreamMeta(meta),
@@ -519,6 +568,7 @@ export function ResearchTab({
         onDelta: (_delta, full) => setStreamPreview(full),
         onDone: (done) => {
           setStreamDraft(done.draft);
+          setStreamContext(done.context);
           setStreaming(false);
         },
       },
@@ -545,6 +595,7 @@ export function ResearchTab({
               setStreamRoles([]);
               setStreamPreview("");
               setStreamDraft(null);
+              setStreamContext(null);
               setStreamError(null);
               onDateChange(event.target.value);
             }}
@@ -635,9 +686,36 @@ export function ResearchTab({
           />
           附市场缓存
         </label>
+        <label className="flex items-center gap-1.5 text-[11px] text-muted">
+          <input
+            type="checkbox"
+            checked={includeSectors}
+            onChange={(event) => setIncludeSectors(event.target.checked)}
+            disabled={create.isPending || !externalActive}
+          />
+          研判附本地板块事实
+        </label>
+        <label className="flex items-center gap-1.5 text-[11px] text-muted">
+          <input
+            type="checkbox"
+            checked={includeStock}
+            onChange={(event) => setIncludeStock(event.target.checked)}
+            disabled={create.isPending || !externalActive}
+          />
+          研判附本地个股事实
+        </label>
+        <Input
+          aria-label="研判个股代码（最多 3 个）"
+          value={stockCodesInput}
+          onChange={(event) => setStockCodesInput(event.target.value)}
+          disabled={create.isPending || !externalActive || !includeStock}
+          maxLength={40}
+          placeholder="代码，如 000034"
+          className="h-7 w-[150px] font-mono text-[11px]"
+        />
         <AiProviderBar className="w-full" />
         <p className="ml-auto text-[11px] leading-relaxed text-faint">
-          append-only 研判稿：默认本地离线；勾选外部模型后仅在「设置 → LLM 增强」启用并配置完成时调用 OpenAI 兼容接口，输出仍需通过引用/政策校验。新闻/市场缓存只读本地已有数据，不触发新的上游请求。
+          append-only 研判稿：默认本地离线；勾选外部模型后仅在「设置 → LLM 增强」启用并配置完成时调用 OpenAI 兼容接口，输出仍需通过引用/政策校验。新闻/市场缓存/板块事实/个股事实只读本地已有数据，不触发新的上游请求；板块与个股事实按交易日过滤，缺失与仅原始行不补值；板块单位未确认时只按原始值引用。
           <br />
           {date ? `当前对象 ${date}` : "未指定时取最新交易日"}
         </p>
@@ -662,6 +740,7 @@ export function ResearchTab({
           roles={streamRoles}
           preview={streamPreview}
           draft={streamDraft}
+          context={streamContext}
           error={streamError}
         />
       )}
@@ -733,6 +812,8 @@ export function ResearchTab({
       </div>
 
       <BriefsPanel date={date} />
+
+      <StockFactsPanel date={date} />
     </div>
   );
 }

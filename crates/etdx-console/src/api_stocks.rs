@@ -19,10 +19,17 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use etdx_store::{
-    StockBusinessCompositionRow, StockBuybackRow, StockCapitalChangeRow, StockDividendRow,
-    StockFinancialMetricRow, StockFinancialPeriodRow, StockFinancialStatementRow, StockProfileRow,
+    StockAllotmentDateRow, StockAllotmentDetailRow, StockBondHolderRow,
+    StockBusinessCompositionRow, StockBuybackRow, StockCapitalChangeRow, StockControllerRow,
+    StockDividendRow, StockF10RawRow, StockFinanceDiagnosisRow, StockFinanceReviewRow,
+    StockFinancialMetricRow, StockFinancialPeriodRow, StockFinancialStatementRow,
+    StockGuaranteeRow, StockIndexChangeRow, StockInstitutionRow, StockInstitutionTypeRow,
+    StockNewsCacheRow, StockNorthboundHoldingRow, StockOverallRatingRow, StockProfileRow,
+    StockProfitForecastActualRow, StockProfitForecastRow, StockResearchReportRow,
     StockRestrictedDetailRow, StockRestrictedListingRow, StockShareCapitalRow,
-    StockShareholderCountRow, StockValuationSnapshotRow, Store,
+    StockShareholderChangePlanRow, StockShareholderChangeRow, StockShareholderCountRow,
+    StockShareholderRankingRow, StockSupervisionMeasureRow, StockTopCirculatingSnapshotRow,
+    StockTopShareholderRow, StockValuationSnapshotRow, StockViolationRow, Store,
 };
 
 use crate::server::{ApiError, ConsoleState};
@@ -127,6 +134,64 @@ pub fn routes() -> Router<Arc<ConsoleState>> {
             "/api/stocks/{code}/restricted-details",
             get(restricted_details),
         )
+        .route(
+            "/api/stocks/{code}/shareholder-controllers",
+            get(shareholder_controllers),
+        )
+        .route("/api/stocks/{code}/top-shareholders", get(top_shareholders))
+        .route(
+            "/api/stocks/{code}/shareholder-changes",
+            get(shareholder_changes),
+        )
+        .route(
+            "/api/stocks/{code}/shareholder-change-plans",
+            get(shareholder_change_plans),
+        )
+        .route("/api/stocks/{code}/institutions", get(institutions))
+        .route(
+            "/api/stocks/{code}/institution-types",
+            get(institution_types),
+        )
+        .route(
+            "/api/stocks/{code}/shareholder-rankings",
+            get(shareholder_rankings),
+        )
+        .route(
+            "/api/stocks/{code}/top-circulating-snapshots",
+            get(top_circulating_snapshots),
+        )
+        .route("/api/stocks/{code}/bond-holders", get(bond_holders))
+        .route("/api/stocks/{code}/overall-ratings", get(overall_ratings))
+        .route("/api/stocks/{code}/profit-forecasts", get(profit_forecasts))
+        .route(
+            "/api/stocks/{code}/profit-forecast-actuals",
+            get(profit_forecast_actuals),
+        )
+        .route(
+            "/api/stocks/{code}/finance-diagnoses",
+            get(finance_diagnoses),
+        )
+        .route("/api/stocks/{code}/violations", get(violations))
+        .route("/api/stocks/{code}/guarantees", get(guarantees))
+        .route(
+            "/api/stocks/{code}/northbound-holdings",
+            get(northbound_holdings),
+        )
+        .route("/api/stocks/{code}/allotment-dates", get(allotment_dates))
+        .route(
+            "/api/stocks/{code}/allotment-details",
+            get(allotment_details),
+        )
+        .route("/api/stocks/{code}/index-changes", get(index_changes))
+        .route("/api/stocks/{code}/research-reports", get(research_reports))
+        .route(
+            "/api/stocks/{code}/supervision-measures",
+            get(supervision_measures),
+        )
+        .route("/api/stocks/{code}/finance-reviews", get(finance_reviews))
+        .route("/api/stocks/{code}/news-cache", get(news_cache))
+        .route("/api/stocks/{code}/digest", get(digest_rows))
+        .route("/api/stocks/{code}/f10/raw", get(f10_raw_rows))
         .route("/api/stocks/{code}/data-status", get(data_status))
         .route(
             "/api/stocks/{code}/projection/rebuild",
@@ -314,6 +379,31 @@ struct StockBundle {
     buybacks: Vec<StockBuybackRow>,
     restricted_listings: Vec<StockRestrictedListingRow>,
     restricted_details: Vec<StockRestrictedDetailRow>,
+    controllers: Vec<StockControllerRow>,
+    top_shareholders: Vec<StockTopShareholderRow>,
+    shareholder_changes: Vec<StockShareholderChangeRow>,
+    shareholder_change_plans: Vec<StockShareholderChangePlanRow>,
+    institutions: Vec<StockInstitutionRow>,
+    institution_types: Vec<StockInstitutionTypeRow>,
+    shareholder_rankings: Vec<StockShareholderRankingRow>,
+    top_circulating_snapshots: Vec<StockTopCirculatingSnapshotRow>,
+    bond_holders: Vec<StockBondHolderRow>,
+    overall_ratings: Vec<StockOverallRatingRow>,
+    profit_forecasts: Vec<StockProfitForecastRow>,
+    profit_forecast_actuals: Vec<StockProfitForecastActualRow>,
+    finance_diagnoses: Vec<StockFinanceDiagnosisRow>,
+    violations: Vec<StockViolationRow>,
+    guarantees: Vec<StockGuaranteeRow>,
+    northbound_holdings: Vec<StockNorthboundHoldingRow>,
+    allotment_dates: Vec<StockAllotmentDateRow>,
+    allotment_details: Vec<StockAllotmentDetailRow>,
+    index_changes: Vec<StockIndexChangeRow>,
+    research_reports: Vec<StockResearchReportRow>,
+    supervision_measures: Vec<StockSupervisionMeasureRow>,
+    finance_reviews: Vec<StockFinanceReviewRow>,
+    news_cache: Vec<StockNewsCacheRow>,
+    raw_rows_count: i64,
+    raw_sections: Vec<(String, String, i64)>,
 }
 
 fn load_stock_bundle(store: &Store, code: &str) -> Result<StockBundle, etdx_store::StoreError> {
@@ -331,6 +421,46 @@ fn load_stock_bundle(store: &Store, code: &str) -> Result<StockBundle, etdx_stor
         buybacks: store.list_stock_buybacks(code, 200, 0)?,
         restricted_listings: store.list_stock_restricted_listings(code, 200, 0)?,
         restricted_details: store.list_stock_restricted_details(code, 2000, 0)?,
+        controllers: store.list_stock_controllers(code, 200, 0)?,
+        top_shareholders: store.list_stock_top_shareholders(code, 500, 0)?,
+        shareholder_changes: store.list_stock_shareholder_changes(code, 200, 0)?,
+        shareholder_change_plans: store.list_stock_shareholder_change_plans(code, 200, 0)?,
+        institutions: store.list_stock_institutions(code, 200, 0)?,
+        institution_types: store.list_stock_institution_types(code, 500, 0)?,
+        shareholder_rankings: store.list_stock_shareholder_rankings(code, 500, 0)?,
+        top_circulating_snapshots: store.list_stock_top_circulating_snapshots(code, 200, 0)?,
+        bond_holders: store.list_stock_bond_holders(code, 200, 0)?,
+        overall_ratings: store.list_stock_overall_ratings(code, 200, 0)?,
+        profit_forecasts: store.list_stock_profit_forecasts(code, 200, 0)?,
+        profit_forecast_actuals: store.list_stock_profit_forecast_actuals(code, 200, 0)?,
+        finance_diagnoses: store.list_stock_finance_diagnoses(code, 200, 0)?,
+        violations: store.list_stock_violations(code, 200, 0)?,
+        guarantees: store.list_stock_guarantees(code, 200, 0)?,
+        northbound_holdings: store.list_stock_northbound_holdings(code, 200, 0)?,
+        allotment_dates: store.list_stock_allotment_dates(code, 200, 0)?,
+        allotment_details: store.list_stock_allotment_details(code, 2000, 0)?,
+        index_changes: store.list_stock_index_changes(code, 200, 0)?,
+        research_reports: store.list_stock_research_reports(code, 500, 0)?,
+        supervision_measures: store.list_stock_supervision_measures(code, 500, 0)?,
+        finance_reviews: store.list_stock_finance_reviews(code, 500, 0)?,
+        news_cache: store.list_stock_news_cache(code, None, None, None, 500, 0)?,
+        raw_rows_count: store.count_stock_f10_raw_rows(code)?,
+        raw_sections: store.list_stock_f10_raw_sections(code)?,
+    })
+}
+
+fn raw_sections_value(sections: &[(String, String, i64)]) -> Value {
+    Value::Array(
+        sections
+            .iter()
+            .map(|(entry, section, rows)| json!({"entry": entry, "section": section, "rows": rows}))
+            .collect(),
+    )
+}
+
+fn has_raw_section(sections: &[(String, String, i64)], entry: &str, section: &str) -> bool {
+    sections.iter().any(|(item_entry, item_section, rows)| {
+        item_entry == entry && item_section == section && *rows > 0
     })
 }
 
@@ -410,6 +540,75 @@ fn latest_fetched_at(bundle: &StockBundle) -> Option<String> {
         .chain(bundle.periods.iter().map(|row| row.fetched_at.as_str()))
         .chain(bundle.metrics.iter().map(|row| row.fetched_at.as_str()))
         .chain(bundle.valuations.iter().map(|row| row.fetched_at.as_str()))
+        .chain(bundle.violations.iter().map(|row| row.fetched_at.as_str()))
+        .chain(bundle.guarantees.iter().map(|row| row.fetched_at.as_str()))
+        .chain(
+            bundle
+                .northbound_holdings
+                .iter()
+                .map(|row| row.fetched_at.as_str()),
+        )
+        .chain(
+            bundle
+                .allotment_dates
+                .iter()
+                .map(|row| row.fetched_at.as_str()),
+        )
+        .chain(
+            bundle
+                .allotment_details
+                .iter()
+                .map(|row| row.fetched_at.as_str()),
+        )
+        .chain(
+            bundle
+                .index_changes
+                .iter()
+                .map(|row| row.fetched_at.as_str()),
+        )
+        .chain(
+            bundle
+                .shareholder_rankings
+                .iter()
+                .map(|row| row.fetched_at.as_str()),
+        )
+        .chain(
+            bundle
+                .top_circulating_snapshots
+                .iter()
+                .map(|row| row.fetched_at.as_str()),
+        )
+        .chain(
+            bundle
+                .bond_holders
+                .iter()
+                .map(|row| row.fetched_at.as_str()),
+        )
+        .chain(
+            bundle
+                .overall_ratings
+                .iter()
+                .map(|row| row.fetched_at.as_str()),
+        )
+        .chain(
+            bundle
+                .research_reports
+                .iter()
+                .map(|row| row.fetched_at.as_str()),
+        )
+        .chain(
+            bundle
+                .supervision_measures
+                .iter()
+                .map(|row| row.fetched_at.as_str()),
+        )
+        .chain(
+            bundle
+                .finance_reviews
+                .iter()
+                .map(|row| row.fetched_at.as_str()),
+        )
+        .chain(bundle.news_cache.iter().map(|row| row.fetched_at.as_str()))
         .max()
         .map(str::to_owned)
 }
@@ -427,6 +626,29 @@ fn data_status_value(code: &str, bundle: &StockBundle) -> Value {
     let buybacks_present = !bundle.buybacks.is_empty();
     let restricted_listings_present = !bundle.restricted_listings.is_empty();
     let restricted_details_present = !bundle.restricted_details.is_empty();
+    let controllers_present = !bundle.controllers.is_empty();
+    let top_shareholders_present = !bundle.top_shareholders.is_empty();
+    let shareholder_changes_present = !bundle.shareholder_changes.is_empty();
+    let shareholder_change_plans_present = !bundle.shareholder_change_plans.is_empty();
+    let institutions_present = !bundle.institutions.is_empty();
+    let institution_types_present = !bundle.institution_types.is_empty();
+    let profit_forecasts_present = !bundle.profit_forecasts.is_empty();
+    let profit_forecast_actuals_present = !bundle.profit_forecast_actuals.is_empty();
+    let finance_diagnoses_present = !bundle.finance_diagnoses.is_empty();
+    let violations_present = !bundle.violations.is_empty();
+    let guarantees_present = !bundle.guarantees.is_empty();
+    let northbound_present = !bundle.northbound_holdings.is_empty();
+    let allotment_dates_present = !bundle.allotment_dates.is_empty();
+    let allotment_details_present = !bundle.allotment_details.is_empty();
+    let index_changes_present = !bundle.index_changes.is_empty();
+    let shareholder_rankings_present = !bundle.shareholder_rankings.is_empty();
+    let top_circulating_present = !bundle.top_circulating_snapshots.is_empty();
+    let bond_holders_present = !bundle.bond_holders.is_empty();
+    let overall_ratings_present = !bundle.overall_ratings.is_empty();
+    let research_reports_present = !bundle.research_reports.is_empty();
+    let supervision_measures_present = !bundle.supervision_measures.is_empty();
+    let finance_reviews_present = !bundle.finance_reviews.is_empty();
+    let news_cache_present = !bundle.news_cache.is_empty();
     let statement_report_types: Vec<&str> = FINANCIAL_REPORT_TYPES
         .into_iter()
         .filter(|report_type| {
@@ -512,6 +734,84 @@ fn data_status_value(code: &str, bundle: &StockBundle) -> Value {
         0 => "empty",
         _ => "partial",
     };
+    let raw_status = |present: bool, entry: &str, section: &str| {
+        if present {
+            "present"
+        } else if has_raw_section(&bundle.raw_sections, entry, section) {
+            "raw_only"
+        } else {
+            "missing"
+        }
+    };
+    let violations_status = raw_status(violations_present, "CWServ.tdxf10_gg_zbyz", "wgcl");
+    let guarantees_status = raw_status(guarantees_present, "CWServ.tdxf10_gg_zbyz", "dbmx");
+    let northbound_status = raw_status(northbound_present, "CWServ.tdxf10_gg_zlcc", "bszj");
+    let allotment_dates_status = raw_status(
+        allotment_dates_present,
+        "CWServ.tdxf10_gg_fhrz_zfhpmx",
+        "zfpg_bgq",
+    );
+    let allotment_details_status = raw_status(
+        allotment_details_present,
+        "CWServ.tdxf10_gg_fhrz_zfhpmx",
+        "zfpg",
+    );
+    let index_changes_status = raw_status(index_changes_present, "CWServ.tdxf10_gg_gsgk", "9");
+    let shareholder_rankings_status = raw_status(
+        shareholder_rankings_present,
+        "CWServ.tdxf10_gg_gdyj",
+        "ranking",
+    );
+    let top_circulating_status = raw_status(
+        top_circulating_present,
+        "CWServ.tdxf10_gg_gdyj",
+        "top_circulating",
+    );
+    let bond_holders_status = raw_status(bond_holders_present, "CWServ.tdxf10_gg_gdyj", "bonds");
+    let institution_holdings_status = raw_status(
+        false,
+        "CWServ.tdxf10_gg_gdyj_jgcgmx",
+        "institution_holdings",
+    );
+    let overall_ratings_status = raw_status(overall_ratings_present, "CWServ.tdxf10_gg_ggzp", "pf");
+    let research_reports_status =
+        raw_status(research_reports_present, "CWServ.tdxf10_gg_gszx", "gsyj");
+    let supervision_measures_status = raw_status(
+        supervision_measures_present,
+        "CWServ.tdxf10_gg_gszx",
+        "jgcs",
+    );
+    let finance_reviews_status = raw_status(
+        finance_reviews_present,
+        "CWServ.tdxf10_gg_cwfx_cbdp",
+        "finance_review",
+    );
+    let news_cache_raw_present = ["gg", "xw", "ly"]
+        .into_iter()
+        .any(|kind| has_raw_section(&bundle.raw_sections, "CWSearch.tzx_rcache", kind));
+    let news_cache_status = if news_cache_present {
+        "present"
+    } else if news_cache_raw_present {
+        "raw_only"
+    } else {
+        "missing"
+    };
+    let digest_sections: Vec<Value> = bundle
+        .raw_sections
+        .iter()
+        .filter(|(entry, _, _)| {
+            matches!(
+                entry.as_str(),
+                "CWServ.tdxf10_gg_zxts" | "CWServ.tdxf10_gg_zxtstzzhd"
+            )
+        })
+        .map(|(entry, section, rows)| json!({"entry": entry, "section": section, "rows": rows}))
+        .collect();
+    let digest_status = if digest_sections.is_empty() {
+        "missing"
+    } else {
+        "raw_only"
+    };
 
     json!({
         "code": code,
@@ -528,6 +828,33 @@ fn data_status_value(code: &str, bundle: &StockBundle) -> Value {
         "buybacks_status": if buybacks_present { "present" } else { "missing" },
         "restricted_listings_status": if restricted_listings_present { "present" } else { "missing" },
         "restricted_details_status": if restricted_details_present { "present" } else { "missing" },
+        "shareholder_controllers_status": if controllers_present { "present" } else { "missing" },
+        "top_shareholders_status": if top_shareholders_present { "present" } else { "missing" },
+        "shareholder_changes_status": if shareholder_changes_present { "present" } else { "missing" },
+        "shareholder_change_plans_status": if shareholder_change_plans_present { "present" } else { "missing" },
+        "institutions_status": if institutions_present { "present" } else { "missing" },
+        "institution_types_status": if institution_types_present { "present" } else { "missing" },
+        "profit_forecasts_status": if profit_forecasts_present { "present" } else { "missing" },
+        "profit_forecast_actuals_status": if profit_forecast_actuals_present { "present" } else { "missing" },
+        "finance_diagnoses_status": if finance_diagnoses_present { "present" } else { "missing" },
+        "violations_status": violations_status,
+        "guarantees_status": guarantees_status,
+        "northbound_holdings_status": northbound_status,
+        "allotment_dates_status": allotment_dates_status,
+        "allotment_details_status": allotment_details_status,
+        "index_changes_status": index_changes_status,
+        "shareholder_rankings_status": shareholder_rankings_status,
+        "top_circulating_snapshots_status": top_circulating_status,
+        "bond_holders_status": bond_holders_status,
+        "institution_holdings_status": institution_holdings_status,
+        "overall_ratings_status": overall_ratings_status,
+        "research_reports_status": research_reports_status,
+        "supervision_measures_status": supervision_measures_status,
+        "finance_reviews_status": finance_reviews_status,
+        "news_cache_status": news_cache_status,
+        "digest_status": digest_status,
+        "digest_sections": digest_sections,
+        "raw_f10_status": if bundle.raw_rows_count > 0 { "present" } else { "missing" },
         "profile_present": profile_present,
         "financials_present": financials_present,
         "valuation_present": valuation_present,
@@ -540,6 +867,30 @@ fn data_status_value(code: &str, bundle: &StockBundle) -> Value {
         "buybacks_present": buybacks_present,
         "restricted_listings_present": restricted_listings_present,
         "restricted_details_present": restricted_details_present,
+        "shareholder_controllers_present": controllers_present,
+        "top_shareholders_present": top_shareholders_present,
+        "shareholder_changes_present": shareholder_changes_present,
+        "shareholder_change_plans_present": shareholder_change_plans_present,
+        "institutions_present": institutions_present,
+        "institution_types_present": institution_types_present,
+        "profit_forecasts_present": profit_forecasts_present,
+        "profit_forecast_actuals_present": profit_forecast_actuals_present,
+        "finance_diagnoses_present": finance_diagnoses_present,
+        "violations_present": violations_present,
+        "guarantees_present": guarantees_present,
+        "northbound_holdings_present": northbound_present,
+        "allotment_dates_present": allotment_dates_present,
+        "allotment_details_present": allotment_details_present,
+        "index_changes_present": index_changes_present,
+        "shareholder_rankings_present": shareholder_rankings_present,
+        "top_circulating_snapshots_present": top_circulating_present,
+        "bond_holders_present": bond_holders_present,
+        "overall_ratings_present": overall_ratings_present,
+        "research_reports_present": research_reports_present,
+        "supervision_measures_present": supervision_measures_present,
+        "finance_reviews_present": finance_reviews_present,
+        "news_cache_present": news_cache_present,
+        "raw_f10_present": bundle.raw_rows_count > 0,
         "stock_profile": profile_present,
         "stock_financial_periods": bundle.periods.len(),
         "stock_financial_metrics": bundle.metrics.len(),
@@ -553,6 +904,31 @@ fn data_status_value(code: &str, bundle: &StockBundle) -> Value {
         "stock_buyback_rows": bundle.buybacks.len(),
         "stock_restricted_listing_rows": bundle.restricted_listings.len(),
         "stock_restricted_detail_rows": bundle.restricted_details.len(),
+        "stock_controller_rows": bundle.controllers.len(),
+        "stock_top_shareholder_rows": bundle.top_shareholders.len(),
+        "stock_shareholder_change_rows": bundle.shareholder_changes.len(),
+        "stock_shareholder_change_plan_rows": bundle.shareholder_change_plans.len(),
+        "stock_institution_rows": bundle.institutions.len(),
+        "stock_institution_type_rows": bundle.institution_types.len(),
+        "stock_profit_forecast_rows": bundle.profit_forecasts.len(),
+        "stock_profit_forecast_actual_rows": bundle.profit_forecast_actuals.len(),
+        "stock_finance_diagnosis_rows": bundle.finance_diagnoses.len(),
+        "stock_violation_rows": bundle.violations.len(),
+        "stock_guarantee_rows": bundle.guarantees.len(),
+        "stock_northbound_holding_rows": bundle.northbound_holdings.len(),
+        "stock_allotment_date_rows": bundle.allotment_dates.len(),
+        "stock_allotment_detail_rows": bundle.allotment_details.len(),
+        "stock_index_change_rows": bundle.index_changes.len(),
+        "stock_shareholder_ranking_rows": bundle.shareholder_rankings.len(),
+        "stock_top_circulating_snapshot_rows": bundle.top_circulating_snapshots.len(),
+        "stock_bond_holder_rows": bundle.bond_holders.len(),
+        "stock_overall_rating_rows": bundle.overall_ratings.len(),
+        "stock_research_report_rows": bundle.research_reports.len(),
+        "stock_supervision_measure_rows": bundle.supervision_measures.len(),
+        "stock_finance_review_rows": bundle.finance_reviews.len(),
+        "stock_news_cache_rows": bundle.news_cache.len(),
+        "stock_f10_raw_row_count": bundle.raw_rows_count,
+        "stock_f10_raw_sections": raw_sections_value(&bundle.raw_sections),
         "statement_report_types": statement_report_types,
         "missing_statement_report_types": missing_statement_report_types,
         "latest_period": bundle.periods.first(),
@@ -579,6 +955,84 @@ fn data_status_value(code: &str, bundle: &StockBundle) -> Value {
             .restricted_details
             .first()
             .map(|row| row.unlock_date.as_str()),
+        "latest_controller_report_date": bundle.controllers.first().map(|row| row.report_date.as_str()),
+        "latest_top_shareholder_report_date": bundle
+            .top_shareholders
+            .first()
+            .map(|row| row.report_date.as_str()),
+        "latest_shareholder_change_date": bundle
+            .shareholder_changes
+            .first()
+            .map(|row| row.start_date.as_str()),
+        "latest_shareholder_plan_announcement_date": bundle
+            .shareholder_change_plans
+            .first()
+            .map(|row| row.latest_announcement_date.as_str()),
+        "latest_institution_report_date": bundle.institutions.first().map(|row| row.report_date.as_str()),
+        "latest_institution_type_report_date": bundle
+            .institution_types
+            .first()
+            .map(|row| row.report_date.as_str()),
+        "latest_profit_forecast_base_year": bundle
+            .profit_forecasts
+            .first()
+            .map(|row| row.base_year.as_str()),
+        "latest_profit_forecast_actual_year": bundle
+            .profit_forecast_actuals
+            .first()
+            .map(|row| row.year.as_str()),
+        "latest_finance_diagnosis_report_date": bundle
+            .finance_diagnoses
+            .first()
+            .map(|row| row.report_date.as_str()),
+        "latest_violation_filing_date": bundle
+            .violations
+            .first()
+            .and_then(|row| row.filing_date.as_deref()),
+        "latest_guarantee_report_date": bundle
+            .guarantees
+            .first()
+            .and_then(|row| row.report_date.as_deref()),
+        "latest_northbound_metric_date": bundle
+            .northbound_holdings
+            .first()
+            .map(|row| row.metric_date.as_str()),
+        "latest_allotment_date": bundle
+            .allotment_dates
+            .first()
+            .map(|row| row.allotment_date.as_str()),
+        "latest_allotment_detail_date": bundle
+            .allotment_details
+            .first()
+            .map(|row| row.allotment_date.as_str()),
+        "latest_index_change_adjust_date": bundle
+            .index_changes
+            .first()
+            .and_then(|row| row.adjust_date.as_deref()),
+        "latest_top_circulating_report_date": bundle
+            .top_circulating_snapshots
+            .first()
+            .map(|row| row.report_date.as_str()),
+        "latest_overall_rating_date": bundle
+            .overall_ratings
+            .first()
+            .map(|row| row.as_of_date.as_str()),
+        "latest_research_report_date": bundle
+            .research_reports
+            .first()
+            .and_then(|row| row.report_date.as_deref()),
+        "latest_supervision_publish_date": bundle
+            .supervision_measures
+            .first()
+            .and_then(|row| row.publish_date.as_deref()),
+        "latest_finance_review_date": bundle
+            .finance_reviews
+            .first()
+            .and_then(|row| row.review_date.as_deref()),
+        "latest_news_cache_date": bundle
+            .news_cache
+            .first()
+            .and_then(|row| row.issue_date.as_deref().or(row.start_date.as_deref())),
         "missing_fields": {
             "profile": missing_profile_fields,
             "financials": missing_financial_fields,
@@ -681,6 +1135,102 @@ async fn overview(State(state): State<Arc<ConsoleState>>, Path(code): Path<Strin
                 "restricted_details": {
                     "latest": bundle.restricted_details.first(),
                     "count": bundle.restricted_details.len(),
+                },
+                "shareholder_controllers": {
+                    "latest": bundle.controllers.first(),
+                    "count": bundle.controllers.len(),
+                },
+                "top_shareholders": {
+                    "latest": bundle.top_shareholders.first(),
+                    "count": bundle.top_shareholders.len(),
+                },
+                "shareholder_changes": {
+                    "latest": bundle.shareholder_changes.first(),
+                    "count": bundle.shareholder_changes.len(),
+                },
+                "shareholder_change_plans": {
+                    "latest": bundle.shareholder_change_plans.first(),
+                    "count": bundle.shareholder_change_plans.len(),
+                },
+                "institutions": {
+                    "latest": bundle.institutions.first(),
+                    "count": bundle.institutions.len(),
+                },
+                "institution_types": {
+                    "latest": bundle.institution_types.first(),
+                    "count": bundle.institution_types.len(),
+                },
+                "profit_forecasts": {
+                    "latest": bundle.profit_forecasts.first(),
+                    "count": bundle.profit_forecasts.len(),
+                },
+                "profit_forecast_actuals": {
+                    "latest": bundle.profit_forecast_actuals.first(),
+                    "count": bundle.profit_forecast_actuals.len(),
+                },
+                "finance_diagnoses": {
+                    "latest": bundle.finance_diagnoses.first(),
+                    "count": bundle.finance_diagnoses.len(),
+                },
+                "violations": {
+                    "latest": bundle.violations.first(),
+                    "count": bundle.violations.len(),
+                },
+                "guarantees": {
+                    "latest": bundle.guarantees.first(),
+                    "count": bundle.guarantees.len(),
+                },
+                "northbound_holdings": {
+                    "latest": bundle.northbound_holdings.first(),
+                    "count": bundle.northbound_holdings.len(),
+                },
+                "allotment_dates": {
+                    "latest": bundle.allotment_dates.first(),
+                    "count": bundle.allotment_dates.len(),
+                },
+                "allotment_details": {
+                    "latest": bundle.allotment_details.first(),
+                    "count": bundle.allotment_details.len(),
+                },
+                "index_changes": {
+                    "latest": bundle.index_changes.first(),
+                    "count": bundle.index_changes.len(),
+                },
+                "shareholder_rankings": {
+                    "latest": bundle.shareholder_rankings.first(),
+                    "count": bundle.shareholder_rankings.len(),
+                },
+                "top_circulating_snapshots": {
+                    "latest": bundle.top_circulating_snapshots.first(),
+                    "count": bundle.top_circulating_snapshots.len(),
+                },
+                "bond_holders": {
+                    "latest": bundle.bond_holders.first(),
+                    "count": bundle.bond_holders.len(),
+                },
+                "overall_ratings": {
+                    "latest": bundle.overall_ratings.first(),
+                    "count": bundle.overall_ratings.len(),
+                },
+                "research_reports": {
+                    "latest": bundle.research_reports.first(),
+                    "count": bundle.research_reports.len(),
+                },
+                "supervision_measures": {
+                    "latest": bundle.supervision_measures.first(),
+                    "count": bundle.supervision_measures.len(),
+                },
+                "finance_reviews": {
+                    "latest": bundle.finance_reviews.first(),
+                    "count": bundle.finance_reviews.len(),
+                },
+                "news_cache": {
+                    "latest": bundle.news_cache.first(),
+                    "count": bundle.news_cache.len(),
+                },
+                "f10_raw": {
+                    "count": bundle.raw_rows_count,
+                    "sections": raw_sections_value(&bundle.raw_sections),
                 },
                 "data_status": status,
             }))
@@ -1068,6 +1618,857 @@ async fn restricted_details(
     }
 }
 
+async fn shareholder_controllers(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result =
+        tokio::task::spawn_blocking(move || store.list_stock_controllers(&lookup, limit, offset))
+            .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn top_shareholders(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(500).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_top_shareholders(&lookup, limit, offset)
+    })
+    .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn shareholder_changes(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_shareholder_changes(&lookup, limit, offset)
+    })
+    .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn shareholder_change_plans(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_shareholder_change_plans(&lookup, limit, offset)
+    })
+    .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn institutions(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result =
+        tokio::task::spawn_blocking(move || store.list_stock_institutions(&lookup, limit, offset))
+            .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn institution_types(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(500).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_institution_types(&lookup, limit, offset)
+    })
+    .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn profit_forecasts(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_profit_forecasts(&lookup, limit, offset)
+    })
+    .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn profit_forecast_actuals(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_profit_forecast_actuals(&lookup, limit, offset)
+    })
+    .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn finance_diagnoses(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_finance_diagnoses(&lookup, limit, offset)
+    })
+    .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn violations(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result =
+        tokio::task::spawn_blocking(move || store.list_stock_violations(&lookup, limit, offset))
+            .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn guarantees(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result =
+        tokio::task::spawn_blocking(move || store.list_stock_guarantees(&lookup, limit, offset))
+            .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn northbound_holdings(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_northbound_holdings(&lookup, limit, offset)
+    })
+    .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn allotment_dates(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_allotment_dates(&lookup, limit, offset)
+    })
+    .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn allotment_details(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_allotment_details(&lookup, limit, offset)
+    })
+    .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn index_changes(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result =
+        tokio::task::spawn_blocking(move || store.list_stock_index_changes(&lookup, limit, offset))
+            .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn shareholder_rankings(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_shareholder_rankings(&lookup, limit, offset)
+    })
+    .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn top_circulating_snapshots(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_top_circulating_snapshots(&lookup, limit, offset)
+    })
+    .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn bond_holders(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result =
+        tokio::task::spawn_blocking(move || store.list_stock_bond_holders(&lookup, limit, offset))
+            .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn overall_ratings(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_overall_ratings(&lookup, limit, offset)
+    })
+    .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn research_reports(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_research_reports(&lookup, limit, offset)
+    })
+    .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn supervision_measures(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_supervision_measures(&lookup, limit, offset)
+    })
+    .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+async fn finance_reviews(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_finance_reviews(&lookup, limit, offset)
+    })
+    .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct NewsCacheQuery {
+    limit: Option<i64>,
+    offset: Option<i64>,
+    kind: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+}
+
+async fn news_cache(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<NewsCacheQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let kind = query
+        .kind
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    if let Some(value) = kind.as_deref() {
+        if !matches!(value, "gg" | "xw" | "ly") {
+            return ApiError::bad_request(format!("invalid kind {value}; expected gg, xw or ly"))
+                .into_response();
+        }
+    }
+    let range = match crate::api_export::date_range(query.from.as_deref(), query.to.as_deref()) {
+        Ok(range) => range,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let kind_label = kind.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_news_cache(
+            &lookup,
+            kind.as_deref(),
+            range.from.as_deref(),
+            range.to.as_deref(),
+            limit,
+            offset,
+        )
+    })
+    .await;
+    match result {
+        Ok(Ok(items)) => Json(json!({
+            "code": code,
+            "kind": kind_label,
+            "items": items,
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct DigestQuery {
+    limit: Option<i64>,
+    offset: Option<i64>,
+    section: Option<String>,
+}
+
+async fn digest_rows(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<DigestQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let section = query
+        .section
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    if let Some(value) = section.as_deref() {
+        if !matches!(
+            value,
+            "tips"
+                | "profile"
+                | "events"
+                | "news"
+                | "announcements"
+                | "reports"
+                | "roadshows"
+                | "interaction"
+        ) {
+            return ApiError::bad_request(format!(
+                "invalid digest section {value}; expected tips, profile, events, news, announcements, reports, roadshows or interaction"
+            ))
+            .into_response();
+        }
+    }
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let section_label = section.clone();
+    let store = state.store_handle();
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_digest_rows(&lookup, section.as_deref(), limit, offset)
+    })
+    .await;
+    match result {
+        Ok(Ok(rows)) => Json(json!({
+            "code": code,
+            "section": section_label,
+            "items": rows.iter().map(raw_row_value).collect::<Vec<_>>(),
+            "limit": limit,
+            "offset": offset,
+            "note": "digest rows keep their raw JSON; the method docs confirm no field mapping",
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct RawRowsQuery {
+    limit: Option<i64>,
+    offset: Option<i64>,
+    entry: Option<String>,
+    section: Option<String>,
+    query_key: Option<String>,
+}
+
+fn raw_row_value(row: &StockF10RawRow) -> Value {
+    json!({
+        "code": row.code,
+        "entry": row.entry,
+        "section": row.section,
+        "query_key": row.query_key,
+        "result_set": row.result_set,
+        "row_ordinal": row.row_ordinal,
+        "row_key": row.row_key,
+        "columns": serde_json::from_str::<Value>(&row.columns_json)
+            .unwrap_or_else(|_| json!([])),
+        "row": serde_json::from_str::<Value>(&row.row_json).unwrap_or(Value::Null),
+        "row_cells": row
+            .row_cells_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok()),
+        "source": row.source,
+        "fetched_at": row.fetched_at,
+        "run_id": row.run_id,
+    })
+}
+
+async fn f10_raw_rows(
+    State(state): State<Arc<ConsoleState>>,
+    Path(code): Path<String>,
+    Query(query): Query<RawRowsQuery>,
+) -> Response {
+    let code = match normalized_path_code(&code) {
+        Ok(code) => code,
+        Err(error) => return error.into_response(),
+    };
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0).max(0);
+    let lookup = code.clone();
+    let store = state.store_handle();
+    let entry = query.entry;
+    let section = query.section;
+    let query_key = query.query_key;
+    let result = tokio::task::spawn_blocking(move || {
+        store.list_stock_f10_raw_rows(
+            &lookup,
+            entry.as_deref(),
+            section.as_deref(),
+            query_key.as_deref(),
+            limit,
+            offset,
+        )
+    })
+    .await;
+    match result {
+        Ok(Ok(rows)) => Json(json!({
+            "code": code,
+            "items": rows.iter().map(raw_row_value).collect::<Vec<_>>(),
+            "limit": limit,
+            "offset": offset,
+        }))
+        .into_response(),
+        Ok(Err(error)) => ApiError::internal(error.to_string()).into_response(),
+        Err(error) => ApiError::internal(error.to_string()).into_response(),
+    }
+}
+
 async fn data_status(State(state): State<Arc<ConsoleState>>, Path(code): Path<String>) -> Response {
     let code = match normalized_path_code(&code) {
         Ok(code) => code,
@@ -1116,6 +2517,32 @@ async fn rebuild_projection(
                 "buybacks": outcome.buybacks,
                 "restricted_listings": outcome.restricted_listings,
                 "restricted_details": outcome.restricted_details,
+                "controllers": outcome.controllers,
+                "top_shareholders": outcome.top_shareholders,
+                "shareholder_changes": outcome.shareholder_changes,
+                "shareholder_change_plans": outcome.shareholder_change_plans,
+                "institution_summaries": outcome.institution_summaries,
+                "institution_types": outcome.institution_types,
+                "shareholder_rankings": outcome.shareholder_rankings,
+                "top_circulating_snapshots": outcome.top_circulating_snapshots,
+                "bond_holders": outcome.bond_holders,
+                "overall_ratings": outcome.overall_ratings,
+                "profit_forecasts": outcome.profit_forecasts,
+                "profit_forecast_actuals": outcome.profit_forecast_actuals,
+                "finance_diagnoses": outcome.finance_diagnoses,
+                "violations": outcome.violations,
+                "guarantees": outcome.guarantees,
+                "northbound_holdings": outcome.northbound_holdings,
+                "allotment_dates": outcome.allotment_dates,
+                "allotment_details": outcome.allotment_details,
+                "index_changes": outcome.index_changes,
+                "research_reports": outcome.research_reports,
+                "supervision_measures": outcome.supervision_measures,
+                "finance_reviews": outcome.finance_reviews,
+                "news_cache_items": outcome.news_cache_items,
+                "detail_bodies": outcome.detail_bodies,
+                "raw_rows": outcome.raw_rows,
+                "raw_only_sections": outcome.raw_only_sections,
                 "normalizer_version": STOCK_NORMALIZER_VERSION,
             }
         }))
@@ -1423,6 +2850,172 @@ mod stock_projection_api_tests {
                 run_id: Some(23),
             })
             .unwrap();
+        store
+            .upsert_stock_controller(&StockControllerRow {
+                code: "sz000034".to_owned(),
+                report_date: "2025-12-31".to_owned(),
+                controlling_shareholder: Some("股东甲".to_owned()),
+                actual_controller: Some("股东甲".to_owned()),
+                ultimate_controller: Some("股东甲".to_owned()),
+                controlling_share_pct: Some(17.61),
+                controlling_total_pct: Some(17.61),
+                controlling_shares: Some(112_146.0),
+                control_chain: Some("控制链A".to_owned()),
+                control_chain_detail: Some("控制链B".to_owned()),
+                controller_summary: Some("股东甲(17.61%)".to_owned()),
+                company_full_name: Some("示例股份有限公司".to_owned()),
+                source: "f10.shareholders:controller".to_owned(),
+                fetched_at: "2026-12-23T02:12:00.000Z".to_owned(),
+                run_id: Some(24),
+            })
+            .unwrap();
+        store
+            .upsert_stock_top_shareholder(&StockTopShareholderRow {
+                code: "sz000034".to_owned(),
+                report_date: "2026-06-30".to_owned(),
+                shareholder_name: "股东甲".to_owned(),
+                rank: "1".to_owned(),
+                shares: Some(112_146.0),
+                holding_pct: Some(17.61),
+                share_nature: Some("流通A股".to_owned()),
+                shareholder_type: Some("境内非国有法人".to_owned()),
+                source: "f10.shareholders:top".to_owned(),
+                fetched_at: "2026-12-23T02:13:00.000Z".to_owned(),
+                run_id: Some(25),
+            })
+            .unwrap();
+        store
+            .upsert_stock_shareholder_change(&StockShareholderChangeRow {
+                code: "sz000034".to_owned(),
+                start_date: "2026-01-01".to_owned(),
+                end_date: "2026-03-31".to_owned(),
+                shareholder_name: "股东乙".to_owned(),
+                avg_price: Some(12.5),
+                change_shares: Some(200_000.0),
+                shares_after: Some(1_200_000.0),
+                change_method: "集中竞价".to_owned(),
+                identity: Some("董事".to_owned()),
+                source: "f10.shareholders:changes".to_owned(),
+                fetched_at: "2026-12-23T02:14:00.000Z".to_owned(),
+                run_id: Some(26),
+            })
+            .unwrap();
+        store
+            .upsert_stock_shareholder_change_plan(&StockShareholderChangePlanRow {
+                code: "sz000034".to_owned(),
+                latest_announcement_date: "2026-03-13".to_owned(),
+                shareholder_name: "股东乙".to_owned(),
+                detail_record_id: "1078327".to_owned(),
+                direction: Some("减持".to_owned()),
+                shareholder_identity: Some("董事".to_owned()),
+                planned_max_shares: Some(220_937.0),
+                planned_max_pct: Some(0.0305),
+                planned_max_amount: Some(3_000_000.0),
+                start_date: Some("2026-04-07".to_owned()),
+                end_date: Some("2026-07-06".to_owned()),
+                progress: Some("进行中".to_owned()),
+                source: "f10.shareholders:plan".to_owned(),
+                fetched_at: "2026-12-23T02:15:00.000Z".to_owned(),
+                run_id: Some(27),
+            })
+            .unwrap();
+        store
+            .upsert_stock_institution(&StockInstitutionRow {
+                code: "sz000034".to_owned(),
+                report_date: "2026-06-30".to_owned(),
+                institution_count: Some(42.0),
+                total_shares: Some(12_345_678.0),
+                change_shares: Some(234_567.0),
+                market_value: Some(987_654_321.0),
+                holding_pct: Some(15.25),
+                market_value_pct: Some(14.75),
+                avg_shares: Some(293_944.7),
+                source: "f10.shareholders:institutions".to_owned(),
+                fetched_at: "2026-12-23T02:16:00.000Z".to_owned(),
+                run_id: Some(28),
+            })
+            .unwrap();
+        store
+            .upsert_stock_institution_type(&StockInstitutionTypeRow {
+                code: "sz000034".to_owned(),
+                report_date: "2026-06-30".to_owned(),
+                institution_type: "基金".to_owned(),
+                shares: Some(8_000_000.0),
+                holding_pct: Some(9.88),
+                change_value: Some(120_000.0),
+                change_text: Some("增持".to_owned()),
+                source: "f10.shareholders:institution_types".to_owned(),
+                fetched_at: "2026-12-23T02:17:00.000Z".to_owned(),
+                run_id: Some(29),
+            })
+            .unwrap();
+        store
+            .upsert_stock_profit_forecast(&StockProfitForecastRow {
+                code: "sz000034".to_owned(),
+                base_year: "2026".to_owned(),
+                alignment_flag: Some(0),
+                eps_year1: Some(1.183),
+                eps_year2: Some(1.513),
+                eps_year3: Some(2.0),
+                net_profit_year1: Some(85_636.75),
+                net_profit_year2: Some(109_685.5),
+                net_profit_year3: Some(145_129.25),
+                revenue_year1: Some(16_179_042.5),
+                revenue_year2: Some(18_074_898.75),
+                revenue_year3: Some(20_479_405.0),
+                institution_count: Some(18),
+                source: "f10.profit_forecast:ylyctj".to_owned(),
+                fetched_at: "2026-12-23T02:18:00.000Z".to_owned(),
+                run_id: Some(30),
+            })
+            .unwrap();
+        store
+            .upsert_stock_profit_forecast_actual(&StockProfitForecastActualRow {
+                code: "sz000034".to_owned(),
+                year: "2025".to_owned(),
+                eps_actual: Some(1.05),
+                net_profit_actual: Some(70_000.0),
+                source: "f10.profit_forecast:actuals".to_owned(),
+                fetched_at: "2026-12-23T02:19:00.000Z".to_owned(),
+                run_id: Some(31),
+            })
+            .unwrap();
+        store
+            .upsert_stock_finance_diagnosis(&StockFinanceDiagnosisRow {
+                code: "sz000034".to_owned(),
+                section: "yynl".to_owned(),
+                report_date: "2025-12-31".to_owned(),
+                stock_name: Some("神州数码".to_owned()),
+                benchmark: Some("软件服务".to_owned()),
+                rank: Some(12),
+                rank_change: Some(3),
+                grade_code: Some("A".to_owned()),
+                score: Some(78.0),
+                percentile: Some(85.5),
+                z_value: None,
+                source: "f10.finance_diagnosis:yynl".to_owned(),
+                fetched_at: "2026-12-23T02:20:00.000Z".to_owned(),
+                run_id: Some(32),
+            })
+            .unwrap();
+        store
+            .upsert_stock_finance_diagnosis(&StockFinanceDiagnosisRow {
+                code: "sz000034".to_owned(),
+                section: "zzyj".to_owned(),
+                report_date: "2025-12-31".to_owned(),
+                stock_name: None,
+                benchmark: None,
+                rank: None,
+                rank_change: None,
+                grade_code: None,
+                score: None,
+                percentile: None,
+                z_value: Some(2.35),
+                source: "f10.finance_diagnosis:zzyj".to_owned(),
+                fetched_at: "2026-12-23T02:21:00.000Z".to_owned(),
+                run_id: Some(33),
+            })
+            .unwrap();
     }
 
     async fn request_json(
@@ -1504,6 +3097,45 @@ mod stock_projection_api_tests {
             overview["restricted_details"]["latest"]["shareholder_name"],
             "股东A"
         );
+        assert_eq!(overview["shareholder_controllers"]["count"], 1);
+        assert_eq!(
+            overview["shareholder_controllers"]["latest"]["controlling_shareholder"],
+            "股东甲"
+        );
+        assert_eq!(
+            overview["top_shareholders"]["latest"]["shareholder_name"],
+            "股东甲"
+        );
+        assert_eq!(
+            overview["shareholder_changes"]["latest"]["shareholder_name"],
+            "股东乙"
+        );
+        assert_eq!(
+            overview["shareholder_change_plans"]["latest"]["direction"],
+            "减持"
+        );
+        assert_eq!(overview["institutions"]["count"], 1);
+        assert_eq!(
+            overview["institutions"]["latest"]["institution_count"],
+            42.0
+        );
+        assert_eq!(
+            overview["institution_types"]["latest"]["institution_type"],
+            "基金"
+        );
+        assert_eq!(
+            overview["institution_types"]["latest"]["change_text"],
+            "增持"
+        );
+        assert_eq!(overview["profit_forecasts"]["count"], 1);
+        assert_eq!(overview["profit_forecasts"]["latest"]["eps_year1"], 1.183);
+        assert_eq!(overview["profit_forecast_actuals"]["count"], 1);
+        assert_eq!(
+            overview["profit_forecast_actuals"]["latest"]["year"],
+            "2025"
+        );
+        assert_eq!(overview["finance_diagnoses"]["count"], 2);
+        assert_eq!(overview["finance_diagnoses"]["latest"]["section"], "yynl");
         assert_eq!(overview["data_status"]["status"], "complete");
         assert_eq!(
             overview["data_status"]["capital_structure_status"],
@@ -1558,6 +3190,90 @@ mod stock_projection_api_tests {
         assert_eq!(
             overview["data_status"]["latest_restricted_detail_unlock_date"],
             "2026-06-30"
+        );
+        assert_eq!(
+            overview["data_status"]["shareholder_controllers_status"],
+            "present"
+        );
+        assert_eq!(
+            overview["data_status"]["top_shareholders_status"],
+            "present"
+        );
+        assert_eq!(
+            overview["data_status"]["shareholder_changes_status"],
+            "present"
+        );
+        assert_eq!(
+            overview["data_status"]["shareholder_change_plans_status"],
+            "present"
+        );
+        assert_eq!(overview["data_status"]["stock_controller_rows"], 1);
+        assert_eq!(overview["data_status"]["stock_top_shareholder_rows"], 1);
+        assert_eq!(overview["data_status"]["stock_shareholder_change_rows"], 1);
+        assert_eq!(
+            overview["data_status"]["stock_shareholder_change_plan_rows"],
+            1
+        );
+        assert_eq!(
+            overview["data_status"]["latest_controller_report_date"],
+            "2025-12-31"
+        );
+        assert_eq!(
+            overview["data_status"]["latest_top_shareholder_report_date"],
+            "2026-06-30"
+        );
+        assert_eq!(
+            overview["data_status"]["latest_shareholder_change_date"],
+            "2026-01-01"
+        );
+        assert_eq!(
+            overview["data_status"]["latest_shareholder_plan_announcement_date"],
+            "2026-03-13"
+        );
+        assert_eq!(overview["data_status"]["institutions_status"], "present");
+        assert_eq!(
+            overview["data_status"]["institution_types_status"],
+            "present"
+        );
+        assert_eq!(overview["data_status"]["stock_institution_rows"], 1);
+        assert_eq!(overview["data_status"]["stock_institution_type_rows"], 1);
+        assert_eq!(
+            overview["data_status"]["latest_institution_report_date"],
+            "2026-06-30"
+        );
+        assert_eq!(
+            overview["data_status"]["latest_institution_type_report_date"],
+            "2026-06-30"
+        );
+        assert_eq!(
+            overview["data_status"]["profit_forecasts_status"],
+            "present"
+        );
+        assert_eq!(
+            overview["data_status"]["profit_forecast_actuals_status"],
+            "present"
+        );
+        assert_eq!(
+            overview["data_status"]["finance_diagnoses_status"],
+            "present"
+        );
+        assert_eq!(overview["data_status"]["stock_profit_forecast_rows"], 1);
+        assert_eq!(
+            overview["data_status"]["stock_profit_forecast_actual_rows"],
+            1
+        );
+        assert_eq!(overview["data_status"]["stock_finance_diagnosis_rows"], 2);
+        assert_eq!(
+            overview["data_status"]["latest_profit_forecast_base_year"],
+            "2026"
+        );
+        assert_eq!(
+            overview["data_status"]["latest_profit_forecast_actual_year"],
+            "2025"
+        );
+        assert_eq!(
+            overview["data_status"]["latest_finance_diagnosis_report_date"],
+            "2025-12-31"
         );
         assert_eq!(overview["data_status"]["stale"], false);
         assert_eq!(
@@ -1660,6 +3376,97 @@ mod stock_projection_api_tests {
         assert_eq!(status, StatusCode::OK, "{details}");
         assert_eq!(details["items"][0]["shareholder_name"], "股东A");
         assert_eq!(details["items"][0]["unlock_quantity"], 123_456.0);
+
+        let (status, controllers) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/shareholder-controllers?limit=5&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{controllers}");
+        assert_eq!(controllers["items"][0]["report_date"], "2025-12-31");
+        assert_eq!(controllers["items"][0]["controlling_shareholder"], "股东甲");
+
+        let (status, top) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/top-shareholders?limit=5&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{top}");
+        assert_eq!(top["items"][0]["report_date"], "2026-06-30");
+        assert_eq!(top["items"][0]["shares"], 112_146.0);
+
+        let (status, holder_changes) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/shareholder-changes?limit=5&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{holder_changes}");
+        assert_eq!(holder_changes["items"][0]["start_date"], "2026-01-01");
+        assert_eq!(holder_changes["items"][0]["change_shares"], 200_000.0);
+
+        let (status, plans) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/shareholder-change-plans?limit=5&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{plans}");
+        assert_eq!(plans["items"][0]["latest_announcement_date"], "2026-03-13");
+        assert_eq!(plans["items"][0]["direction"], "减持");
+
+        let (status, inst) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/institutions?limit=5&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{inst}");
+        assert_eq!(inst["items"][0]["report_date"], "2026-06-30");
+        assert_eq!(inst["items"][0]["institution_count"], 42.0);
+
+        let (status, inst_types) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/institution-types?limit=5&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{inst_types}");
+        assert_eq!(inst_types["items"][0]["institution_type"], "基金");
+        assert_eq!(inst_types["items"][0]["change_value"], 120_000.0);
+
+        let (status, forecast_body) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/profit-forecasts?limit=5&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{forecast_body}");
+        assert_eq!(forecast_body["items"][0]["base_year"], "2026");
+        assert_eq!(forecast_body["items"][0]["institution_count"], 18);
+
+        let (status, actual_body) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/profit-forecast-actuals?limit=5&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{actual_body}");
+        assert_eq!(actual_body["items"][0]["year"], "2025");
+        assert_eq!(actual_body["items"][0]["net_profit_actual"], 70_000.0);
+
+        let (status, diagnosis_body) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/finance-diagnoses?limit=5&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{diagnosis_body}");
+        assert_eq!(diagnosis_body["items"][0]["section"], "yynl");
+        assert_eq!(diagnosis_body["items"][0]["score"], 78.0);
+        assert_eq!(diagnosis_body["items"][1]["z_value"], 2.35);
 
         let (status, status_body) =
             request_json(state, "GET", "/api/stocks/sz000034/data-status").await;
@@ -1780,12 +3587,688 @@ mod stock_projection_api_tests {
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(body["rebuilt"]["valuations"].as_u64().unwrap() >= 1);
         assert!(body["rebuilt"]["metrics"].as_u64().unwrap() >= 2);
+        for field in [
+            "shareholder_rankings",
+            "top_circulating_snapshots",
+            "bond_holders",
+            "overall_ratings",
+        ] {
+            assert!(
+                body["rebuilt"][field].is_u64(),
+                "rebuild response must include {field}: {body}"
+            );
+        }
 
         let (status, stat) = request_json(state, "GET", "/api/stocks/sz000034/data-status").await;
         assert_eq!(status, StatusCode::OK, "{stat}");
         assert_eq!(stat["valuation_status"], "present");
         assert_eq!(stat["financials_status"], "present");
         assert_eq!(stat["profile_status"], "present");
+    }
+
+    #[tokio::test]
+    async fn governance_holdings_allotment_and_raw_endpoints_are_paginated_and_read_only() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let code = "sz000034";
+        store
+            .upsert_stock_violation(&StockViolationRow {
+                code: code.to_owned(),
+                row_key: "rec_id:1002115".to_owned(),
+                detail_id: Some("1002115".to_owned()),
+                filing_date: Some("2025-07-03".to_owned()),
+                progress: Some("案情进展".to_owned()),
+                penalty_decision: Some("处罚决定".to_owned()),
+                penalty_published_date: Some("2025-07-10".to_owned()),
+                case_type: Some("立案类型".to_owned()),
+                extension: None,
+                query_key: "q1:aa".to_owned(),
+                source: "f10.governance:wgcl".to_owned(),
+                fetched_at: "2026-12-23T09:00:00.000Z".to_owned(),
+                run_id: Some(1),
+                raw_json: r#"{"rec_id":1002115}"#.to_owned(),
+            })
+            .unwrap();
+        store
+            .upsert_stock_guarantee(&StockGuaranteeRow {
+                code: code.to_owned(),
+                row_key: "rs0:r0".to_owned(),
+                report_date: Some("2025-12-31".to_owned()),
+                guarantor: Some("担保方".to_owned()),
+                guaranteed_party: Some("被担保方".to_owned()),
+                amount: Some(1234.5),
+                currency: Some("人民币".to_owned()),
+                guarantee_type: Some("连带责任".to_owned()),
+                completed_text: Some("否".to_owned()),
+                related_party_text: Some("是".to_owned()),
+                actual_date: Some("2025-06-01".to_owned()),
+                term: Some("3年".to_owned()),
+                query_key: "q1:bb".to_owned(),
+                source: "f10.governance:dbmx".to_owned(),
+                fetched_at: "2026-12-23T09:00:00.000Z".to_owned(),
+                run_id: Some(1),
+                raw_json: r#"{"N001":"20251231"}"#.to_owned(),
+            })
+            .unwrap();
+        store
+            .upsert_stock_northbound_holding(&StockNorthboundHoldingRow {
+                code: code.to_owned(),
+                metric_date: "2026-03-31".to_owned(),
+                holding_pct: Some(0.63),
+                holding_shares: Some(4_604_186.0),
+                change_shares: Some(-1_960_712.0),
+                change_pct: Some(-29.8666),
+                close_price: Some(33.37),
+                query_key: "q1:cc".to_owned(),
+                source: "f10.northbound_holding:bszj".to_owned(),
+                fetched_at: "2026-12-23T09:00:00.000Z".to_owned(),
+                run_id: Some(1),
+                raw_json: r#"{"N001":"20260331"}"#.to_owned(),
+            })
+            .unwrap();
+        store
+            .upsert_stock_allotment_date(&StockAllotmentDateRow {
+                code: code.to_owned(),
+                allotment_date: "2016-03-01".to_owned(),
+                query_key: "q1:dd".to_owned(),
+                source: "f10.allotment_details:zfpg_bgq".to_owned(),
+                fetched_at: "2026-12-23T09:00:00.000Z".to_owned(),
+                run_id: Some(1),
+                raw_json: r#"{"rq":"2016-03-01"}"#.to_owned(),
+            })
+            .unwrap();
+        store
+            .upsert_stock_allotment_detail(&StockAllotmentDetailRow {
+                code: code.to_owned(),
+                allotment_date: "2016-03-01".to_owned(),
+                row_key: "id:7".to_owned(),
+                institution_name: Some("获配机构".to_owned()),
+                shareholder_id: Some("股东ID".to_owned()),
+                detail_param: Some("详情参数".to_owned()),
+                detail_flag: Some("7".to_owned()),
+                allotted_shares: Some(1_000_000.0),
+                subscribed_shares: Some(1_200_000.0),
+                allotted_amount: Some(12_345_678.0),
+                lockup_months: Some(6),
+                institution_type: Some("机构类型".to_owned()),
+                unlock_date: Some("2016-09-01".to_owned()),
+                query_key: "q1:ee".to_owned(),
+                source: "f10.allotment_details:zfpg".to_owned(),
+                fetched_at: "2026-12-23T09:00:00.000Z".to_owned(),
+                run_id: Some(1),
+                raw_json: r#"{"rq":"2016-03-01"}"#.to_owned(),
+            })
+            .unwrap();
+        store
+            .upsert_stock_index_change(&StockIndexChangeRow {
+                code: code.to_owned(),
+                row_key: "rs0:r0".to_owned(),
+                announce_date: Some("2026-05-01".to_owned()),
+                direction: Some("调入".to_owned()),
+                index_name: Some("沪深300".to_owned()),
+                announce_day_pct: Some(1.2),
+                adjust_date: Some("2026-06-15".to_owned()),
+                adjust_day_pct: Some(-0.5),
+                query_key: "q1:ff".to_owned(),
+                source: "f10.company_profile:9".to_owned(),
+                fetched_at: "2026-12-23T09:00:00.000Z".to_owned(),
+                run_id: Some(1),
+                raw_json: r#"{"N001":"20260501"}"#.to_owned(),
+            })
+            .unwrap();
+        for (entry, section, source) in [
+            ("CWServ.tdxf10_gg_zbyz", "gqzr", "f10.governance:gqzr"),
+            ("CWServ.tdxf10_gg_gsgk", "0", "f10.company_profile:0"),
+        ] {
+            store
+                .upsert_stock_f10_raw_row(&StockF10RawRow {
+                    code: code.to_owned(),
+                    entry: entry.to_owned(),
+                    section: section.to_owned(),
+                    query_key: format!("q1:{section}"),
+                    result_set: 0,
+                    row_ordinal: 0,
+                    row_key: "r:abc".to_owned(),
+                    columns_json: r#"["T001"]"#.to_owned(),
+                    row_cells_json: None,
+                    row_json: r#"{"T001":"原值"}"#.to_owned(),
+                    source: source.to_owned(),
+                    fetched_at: "2026-12-23T09:00:00.000Z".to_owned(),
+                    run_id: Some(1),
+                })
+                .unwrap();
+        }
+        // A second code keeps only a raw guarantee row, so status must say
+        // `raw_only` instead of pretending the section is missing.
+        store
+            .upsert_stock_f10_raw_row(&StockF10RawRow {
+                code: "sh688004".to_owned(),
+                entry: "CWServ.tdxf10_gg_zbyz".to_owned(),
+                section: "dbmx".to_owned(),
+                query_key: "q1:dbmx".to_owned(),
+                result_set: 0,
+                row_ordinal: 0,
+                row_key: "r:def".to_owned(),
+                columns_json: r#"["N001"]"#.to_owned(),
+                row_cells_json: None,
+                row_json: r#"{"N001":"20251231"}"#.to_owned(),
+                source: "f10.governance:dbmx".to_owned(),
+                fetched_at: "2026-12-23T09:00:00.000Z".to_owned(),
+                run_id: Some(1),
+            })
+            .unwrap();
+        let state = crate::server::test_console_state(store);
+
+        let (status, violations) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/violations?limit=1&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{violations}");
+        assert_eq!(violations["items"][0]["detail_id"], "1002115");
+        assert_eq!(violations["items"][0]["filing_date"], "2025-07-03");
+
+        let (status, guarantees) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/guarantees?limit=1&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{guarantees}");
+        assert_eq!(guarantees["items"][0]["amount"], 1234.5);
+        assert_eq!(guarantees["items"][0]["guarantee_type"], "连带责任");
+
+        let (status, holdings) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/northbound-holdings?limit=1&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{holdings}");
+        assert_eq!(holdings["items"][0]["metric_date"], "2026-03-31");
+        assert_eq!(holdings["items"][0]["close_price"], 33.37);
+
+        let (status, dates) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/allotment-dates?limit=1&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{dates}");
+        assert_eq!(dates["items"][0]["allotment_date"], "2016-03-01");
+
+        let (status, details) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/allotment-details?limit=1&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{details}");
+        assert_eq!(details["items"][0]["lockup_months"], 6);
+        assert_eq!(details["items"][0]["allotted_amount"], 12_345_678.0);
+
+        let (status, changes) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/index-changes?limit=1&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{changes}");
+        assert_eq!(changes["items"][0]["direction"], "调入");
+
+        let (status, raw) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/f10/raw?entry=CWServ.tdxf10_gg_zbyz&section=gqzr",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{raw}");
+        assert_eq!(raw["items"].as_array().unwrap().len(), 1);
+        assert_eq!(raw["items"][0]["section"], "gqzr");
+        assert_eq!(raw["items"][0]["row"]["T001"], "原值");
+        assert_eq!(raw["items"][0]["columns"][0], "T001");
+
+        let (status, overview) =
+            request_json(state.clone(), "GET", "/api/stocks/000034/overview").await;
+        assert_eq!(status, StatusCode::OK, "{overview}");
+        assert_eq!(overview["violations"]["count"], 1);
+        assert_eq!(overview["f10_raw"]["count"], 2);
+        assert_eq!(overview["f10_raw"]["sections"].as_array().unwrap().len(), 2);
+
+        let (status, stat) =
+            request_json(state.clone(), "GET", "/api/stocks/000034/data-status").await;
+        assert_eq!(status, StatusCode::OK, "{stat}");
+        assert_eq!(stat["violations_status"], "present");
+        assert_eq!(stat["guarantees_status"], "present");
+        assert_eq!(stat["northbound_holdings_status"], "present");
+        assert_eq!(stat["allotment_dates_status"], "present");
+        assert_eq!(stat["allotment_details_status"], "present");
+        assert_eq!(stat["index_changes_status"], "present");
+        assert_eq!(stat["stock_f10_raw_row_count"], 2);
+
+        let (status, raw_only) = request_json(state, "GET", "/api/stocks/688004/data-status").await;
+        assert_eq!(status, StatusCode::OK, "{raw_only}");
+        assert_eq!(raw_only["guarantees_status"], "raw_only");
+        assert_eq!(raw_only["violations_status"], "missing");
+    }
+
+    #[tokio::test]
+    async fn shareholder_ranking_bond_holder_and_overall_rating_endpoints_are_read_only() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let code = "sz000034";
+        store
+            .upsert_stock_shareholder_ranking(&StockShareholderRankingRow {
+                code: code.to_owned(),
+                peer_code: "sz000001".to_owned(),
+                peer_name: Some("平安银行".to_owned()),
+                market: Some("0".to_owned()),
+                shareholder_count: Some(5450),
+                change_pct: Some(-9.1),
+                row_order: 0,
+                query_key: "q1:rk".to_owned(),
+                source: "f10.shareholders:ranking".to_owned(),
+                fetched_at: "2026-12-24T01:00:00.000Z".to_owned(),
+                run_id: Some(1),
+                raw_json: r#"{"zqdm":"000001"}"#.to_owned(),
+            })
+            .unwrap();
+        store
+            .upsert_stock_top_circulating_snapshot(&StockTopCirculatingSnapshotRow {
+                code: code.to_owned(),
+                report_date: "2026-06-30".to_owned(),
+                total_shares: Some(80_088_000.0),
+                circulating_shares: Some(60_000_000.0),
+                query_key: "q1:lt".to_owned(),
+                source: "f10.shareholders:top_circulating".to_owned(),
+                fetched_at: "2026-12-24T01:00:00.000Z".to_owned(),
+                run_id: Some(1),
+                raw_json: r#"{"rq":"2026-06-30"}"#.to_owned(),
+            })
+            .unwrap();
+        store
+            .upsert_stock_bond_holder(&StockBondHolderRow {
+                code: code.to_owned(),
+                row_key: "rec_id:88".to_owned(),
+                bond_code: Some("123001".to_owned()),
+                bond_name: Some("转债".to_owned()),
+                holding_count: Some(1000.0),
+                holding_pct: Some(2.5),
+                query_key: "q1:bd".to_owned(),
+                source: "f10.shareholders:bonds".to_owned(),
+                fetched_at: "2026-12-24T01:00:00.000Z".to_owned(),
+                run_id: Some(1),
+                raw_json: r#"{"zqcode":"123001"}"#.to_owned(),
+            })
+            .unwrap();
+        store
+            .upsert_stock_overall_rating(&StockOverallRatingRow {
+                code: code.to_owned(),
+                as_of_date: "2026-05-28".to_owned(),
+                total_score: Some(3.26),
+                industry_rank: Some(2),
+                industry_total: Some(40),
+                market_rank: Some(714),
+                market_total: Some(5523),
+                beat_market_pct: Some(87.09),
+                capital_score: Some(1.0),
+                fundamental_score: Some(2.9),
+                news_score: Some(4.5),
+                theme_score: Some(5.0),
+                industry_name: Some("行业名".to_owned()),
+                stock_name: Some("股票名".to_owned()),
+                query_key: "q1:pf".to_owned(),
+                source: "f10.stock_score:pf".to_owned(),
+                fetched_at: "2026-12-24T01:00:00.000Z".to_owned(),
+                run_id: Some(1),
+                raw_json: r#"{"N001":3.26}"#.to_owned(),
+            })
+            .unwrap();
+        for (entry, section, source) in [
+            (
+                "CWServ.tdxf10_gg_gdyj",
+                "ranking",
+                "f10.shareholders:ranking",
+            ),
+            ("CWServ.tdxf10_gg_ggzp", "pf", "f10.stock_score:pf"),
+        ] {
+            store
+                .upsert_stock_f10_raw_row(&StockF10RawRow {
+                    code: code.to_owned(),
+                    entry: entry.to_owned(),
+                    section: section.to_owned(),
+                    query_key: format!("q1:{section}"),
+                    result_set: 0,
+                    row_ordinal: 0,
+                    row_key: "r:new".to_owned(),
+                    columns_json: r#"["T001"]"#.to_owned(),
+                    row_cells_json: None,
+                    row_json: r#"{"T001":"原值"}"#.to_owned(),
+                    source: source.to_owned(),
+                    fetched_at: "2026-12-24T01:00:00.000Z".to_owned(),
+                    run_id: Some(1),
+                })
+                .unwrap();
+        }
+        store
+            .upsert_stock_f10_raw_row(&StockF10RawRow {
+                code: "sh688004".to_owned(),
+                entry: "CWServ.tdxf10_gg_gdyj_jgcgmx".to_owned(),
+                section: "institution_holdings".to_owned(),
+                query_key: "q1:ih".to_owned(),
+                result_set: 0,
+                row_ordinal: 0,
+                row_key: "r:ih".to_owned(),
+                columns_json: r#"["N001"]"#.to_owned(),
+                row_cells_json: None,
+                row_json: r#"{"N001":"明细"}"#.to_owned(),
+                source: "f10.shareholders:institution_holdings".to_owned(),
+                fetched_at: "2026-12-24T01:00:00.000Z".to_owned(),
+                run_id: Some(1),
+            })
+            .unwrap();
+        let state = crate::server::test_console_state(store);
+
+        let (status, rankings) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/shareholder-rankings?limit=1&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{rankings}");
+        assert_eq!(rankings["items"][0]["peer_code"], "sz000001");
+        assert_eq!(rankings["items"][0]["shareholder_count"], 5450);
+
+        let (status, top) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/top-circulating-snapshots?limit=1&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{top}");
+        assert_eq!(top["items"][0]["report_date"], "2026-06-30");
+        assert_eq!(top["items"][0]["circulating_shares"], 60_000_000.0);
+
+        let (status, bonds) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/bond-holders?limit=1&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{bonds}");
+        assert_eq!(bonds["items"][0]["bond_code"], "123001");
+        assert_eq!(bonds["items"][0]["holding_pct"], 2.5);
+
+        let (status, ratings) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/overall-ratings?limit=1&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{ratings}");
+        assert_eq!(ratings["items"][0]["as_of_date"], "2026-05-28");
+        assert_eq!(ratings["items"][0]["total_score"], 3.26);
+        assert_eq!(ratings["items"][0]["market_total"], 5523);
+        assert_eq!(ratings["items"][0]["stock_name"], "股票名");
+
+        let (status, raw) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/f10/raw?entry=CWServ.tdxf10_gg_gdyj&section=ranking",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{raw}");
+        assert_eq!(raw["items"].as_array().unwrap().len(), 1);
+        assert_eq!(raw["items"][0]["section"], "ranking");
+
+        let (status, overview) =
+            request_json(state.clone(), "GET", "/api/stocks/000034/overview").await;
+        assert_eq!(status, StatusCode::OK, "{overview}");
+        assert_eq!(overview["shareholder_rankings"]["count"], 1);
+        assert_eq!(overview["top_circulating_snapshots"]["count"], 1);
+        assert_eq!(overview["bond_holders"]["count"], 1);
+        assert_eq!(overview["overall_ratings"]["count"], 1);
+        assert_eq!(overview["f10_raw"]["count"], 2);
+
+        let (status, stat) =
+            request_json(state.clone(), "GET", "/api/stocks/000034/data-status").await;
+        assert_eq!(status, StatusCode::OK, "{stat}");
+        assert_eq!(stat["shareholder_rankings_status"], "present");
+        assert_eq!(stat["top_circulating_snapshots_status"], "present");
+        assert_eq!(stat["bond_holders_status"], "present");
+        assert_eq!(stat["overall_ratings_status"], "present");
+        assert_eq!(stat["institution_holdings_status"], "missing");
+        assert_eq!(stat["stock_shareholder_ranking_rows"], 1);
+        assert_eq!(stat["stock_overall_rating_rows"], 1);
+        assert_eq!(stat["latest_top_circulating_report_date"], "2026-06-30");
+        assert_eq!(stat["latest_overall_rating_date"], "2026-05-28");
+
+        let (status, raw_only) = request_json(state, "GET", "/api/stocks/688004/data-status").await;
+        assert_eq!(status, StatusCode::OK, "{raw_only}");
+        assert_eq!(raw_only["institution_holdings_status"], "raw_only");
+        assert_eq!(raw_only["shareholder_rankings_status"], "missing");
+    }
+
+    #[tokio::test]
+    async fn company_news_cache_digest_and_detail_endpoints_are_read_only() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let code = normalize_code("000034").unwrap();
+        store
+            .upsert_stock_research_report(&StockResearchReportRow {
+                code: code.clone(),
+                row_key: "T011:1629068".to_owned(),
+                detail_id: Some("1629068".to_owned()),
+                title: Some("研报标题".to_owned()),
+                rating: Some("买入".to_owned()),
+                analyst: Some("研究员".to_owned()),
+                report_date: Some("2026-05-05".to_owned()),
+                server_flag: Some("0".to_owned()),
+                attachment: Some("ybdz-1".to_owned()),
+                query_key: "q1:r".to_owned(),
+                source: "f10.company_news:gsyj".to_owned(),
+                fetched_at: "2026-12-24T00:00:00.000Z".to_owned(),
+                run_id: None,
+                raw_json: "{}".to_owned(),
+            })
+            .unwrap();
+        store
+            .upsert_stock_supervision_measure(&StockSupervisionMeasureRow {
+                code: code.clone(),
+                row_key: "rs0:r0".to_owned(),
+                publish_date: Some("2026-05-01".to_owned()),
+                target: Some("对象".to_owned()),
+                measure: Some("措施".to_owned()),
+                content: Some("内容".to_owned()),
+                link: Some("https://example.test/letter".to_owned()),
+                query_key: "q1:s".to_owned(),
+                source: "f10.company_news:jgcs".to_owned(),
+                fetched_at: "2026-12-24T00:00:00.000Z".to_owned(),
+                run_id: None,
+                raw_json: "{}".to_owned(),
+            })
+            .unwrap();
+        store
+            .upsert_stock_finance_review(&StockFinanceReviewRow {
+                code: code.clone(),
+                row_key: "rec_id:9001".to_owned(),
+                detail_id: Some("9001".to_owned()),
+                title: Some("点评标题".to_owned()),
+                institution: Some("机构".to_owned()),
+                review_date: Some("2026-05-05".to_owned()),
+                query_key: "q1:f".to_owned(),
+                source: "f10.company_news:finance_review".to_owned(),
+                fetched_at: "2026-12-24T00:00:00.000Z".to_owned(),
+                run_id: None,
+                raw_json: "{}".to_owned(),
+            })
+            .unwrap();
+        for (kind, rec_id, title) in [
+            ("gg", Some("1225329064"), "公告标题"),
+            ("ly", None, "路演标题"),
+        ] {
+            store
+                .upsert_stock_news_cache(&StockNewsCacheRow {
+                    code: code.clone(),
+                    kind: kind.to_owned(),
+                    row_key: rec_id
+                        .map(|value| format!("rec_id:{value}"))
+                        .unwrap_or_else(|| "rs0:r0".to_owned()),
+                    rec_id: rec_id.map(str::to_owned),
+                    title: Some(title.to_owned()),
+                    issue_date: (kind == "gg").then(|| "2026-05-26 00:00:00".to_owned()),
+                    redistime: None,
+                    tableid: None,
+                    typecode: None,
+                    typename: None,
+                    url: (kind == "gg").then(|| "http://example.test/a.pdf".to_owned()),
+                    source_name: Some("交易所".to_owned()),
+                    relatecolumn: None,
+                    roadshow_type: (kind == "ly").then(|| "业绩说明会".to_owned()),
+                    start_date: (kind == "ly").then(|| "2026-05-26".to_owned()),
+                    start_time: None,
+                    end_time: None,
+                    summary: None,
+                    query_key: format!("q1:{kind}"),
+                    source: format!("f10.cache_list:{kind}"),
+                    fetched_at: "2026-12-24T00:00:00.000Z".to_owned(),
+                    run_id: None,
+                    raw_json: "{}".to_owned(),
+                })
+                .unwrap();
+        }
+        for (entry, section, source) in [
+            ("CWServ.tdxf10_gg_zxts", "tips", "f10.digest:tips"),
+            ("CWServ.tdxf10_gg_zxts", "events", "f10.digest:events"),
+        ] {
+            store
+                .upsert_stock_f10_raw_row(&StockF10RawRow {
+                    code: code.clone(),
+                    entry: entry.to_owned(),
+                    section: section.to_owned(),
+                    query_key: format!("q1:{section}"),
+                    result_set: 0,
+                    row_ordinal: 0,
+                    row_key: "r:abc".to_owned(),
+                    columns_json: r#"["gsdw"]"#.to_owned(),
+                    row_cells_json: None,
+                    row_json: r#"{"gsdw":"raw"}"#.to_owned(),
+                    source: source.to_owned(),
+                    fetched_at: "2026-12-24T00:00:00.000Z".to_owned(),
+                    run_id: None,
+                })
+                .unwrap();
+        }
+        // Another code only carries raw supervision rows: status is raw_only.
+        store
+            .upsert_stock_f10_raw_row(&StockF10RawRow {
+                code: "sh688004".to_owned(),
+                entry: "CWServ.tdxf10_gg_gszx".to_owned(),
+                section: "jgcs".to_owned(),
+                query_key: "q1:jgcs".to_owned(),
+                result_set: 0,
+                row_ordinal: 0,
+                row_key: "r:abc".to_owned(),
+                columns_json: r#"["N002"]"#.to_owned(),
+                row_cells_json: None,
+                row_json: r#"{"N002":"对象"}"#.to_owned(),
+                source: "f10.company_news:jgcs".to_owned(),
+                fetched_at: "2026-12-24T00:00:00.000Z".to_owned(),
+                run_id: None,
+            })
+            .unwrap();
+        let state = crate::server::test_console_state(store);
+
+        let (status, reports) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/research-reports?limit=1&offset=0",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{reports}");
+        assert_eq!(reports["items"][0]["detail_id"], "1629068");
+        assert_eq!(reports["items"][0]["attachment"], "ybdz-1");
+        let (status, measures) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/supervision-measures",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{measures}");
+        assert_eq!(measures["items"][0]["publish_date"], "2026-05-01");
+        let (status, reviews) =
+            request_json(state.clone(), "GET", "/api/stocks/000034/finance-reviews").await;
+        assert_eq!(status, StatusCode::OK, "{reviews}");
+        assert_eq!(reviews["items"][0]["detail_id"], "9001");
+
+        let (status, notices) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/news-cache?kind=gg&from=2026-05-01&to=2026-05-31",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{notices}");
+        assert_eq!(notices["items"].as_array().unwrap().len(), 1);
+        assert_eq!(notices["items"][0]["rec_id"], "1225329064");
+        assert_eq!(notices["items"][0]["url"], "http://example.test/a.pdf");
+        let (status, all_cache) =
+            request_json(state.clone(), "GET", "/api/stocks/000034/news-cache").await;
+        assert_eq!(status, StatusCode::OK, "{all_cache}");
+        assert_eq!(all_cache["items"].as_array().unwrap().len(), 2);
+        let (status, _) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/news-cache?kind=zz",
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (status, digest) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/digest?section=tips",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{digest}");
+        assert_eq!(digest["items"].as_array().unwrap().len(), 1);
+        assert_eq!(digest["items"][0]["section"], "tips");
+        assert_eq!(digest["items"][0]["row"]["gsdw"], "raw");
+        let (status, all_digest) =
+            request_json(state.clone(), "GET", "/api/stocks/000034/digest").await;
+        assert_eq!(status, StatusCode::OK, "{all_digest}");
+        assert_eq!(all_digest["items"].as_array().unwrap().len(), 2);
+        let (status, _) = request_json(
+            state.clone(),
+            "GET",
+            "/api/stocks/000034/digest?section=bogus",
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (status, overview) =
+            request_json(state.clone(), "GET", "/api/stocks/000034/overview").await;
+        assert_eq!(status, StatusCode::OK, "{overview}");
+        assert_eq!(overview["research_reports"]["count"], 1);
+        assert_eq!(overview["supervision_measures"]["count"], 1);
+        assert_eq!(overview["finance_reviews"]["count"], 1);
+        assert_eq!(overview["news_cache"]["count"], 2);
+        let stat = &overview["data_status"];
+        assert_eq!(stat["research_reports_status"], "present");
+        assert_eq!(stat["supervision_measures_status"], "present");
+        assert_eq!(stat["finance_reviews_status"], "present");
+        assert_eq!(stat["news_cache_status"], "present");
+        assert_eq!(stat["digest_status"], "raw_only");
+        assert_eq!(stat["digest_sections"].as_array().unwrap().len(), 2);
+        assert_eq!(stat["stock_research_report_rows"], 1);
+        assert_eq!(stat["stock_supervision_measure_rows"], 1);
+        assert_eq!(stat["stock_finance_review_rows"], 1);
+        assert_eq!(stat["stock_news_cache_rows"], 2);
+        assert_eq!(stat["latest_research_report_date"], "2026-05-05");
+
+        let (status, raw_only) = request_json(state, "GET", "/api/stocks/688004/data-status").await;
+        assert_eq!(status, StatusCode::OK, "{raw_only}");
+        assert_eq!(raw_only["research_reports_status"], "missing");
+        assert_eq!(raw_only["supervision_measures_status"], "raw_only");
+        assert_eq!(raw_only["digest_status"], "missing");
+        assert_eq!(raw_only["news_cache_status"], "missing");
     }
 }
 

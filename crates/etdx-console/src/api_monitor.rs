@@ -257,10 +257,10 @@ async fn dataset_coverage(
             .filter_map(|item| item.as_str().map(str::to_owned))
             .collect::<Vec<_>>(),
         Ok(other) => {
-            return ApiError::internal(format!("workdays.range returned {other}")).into_response()
+            return ApiError::internal(format!("workdays.range returned {other}")).into_response();
         }
         Err(error) => {
-            return ApiError::internal(format!("workdays.range failed: {error}")).into_response()
+            return ApiError::internal(format!("workdays.range failed: {error}")).into_response();
         }
     };
 

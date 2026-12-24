@@ -64,9 +64,16 @@ impl<T> CachedSource<T> {
         hit: bool,
         status: EnrichmentStatus,
     ) -> Diagnostic {
-        Diagnostic::new(source, stage, status, self.result.as_ref().err().map(Error::kind),
-            Some(format!("cache_hit={hit}; loaded_at={}; expires_at={}; metadata_version={:?}; load_date={:?}",
-                self.stamp.loaded_at, self.expires_at, self.stamp.version, self.stamp.date)))
+        Diagnostic::new(
+            source,
+            stage,
+            status,
+            self.result.as_ref().err().map(Error::kind),
+            Some(format!(
+                "cache_hit={hit}; loaded_at={}; expires_at={}; metadata_version={:?}; load_date={:?}",
+                self.stamp.loaded_at, self.expires_at, self.stamp.version, self.stamp.date
+            )),
+        )
     }
 }
 

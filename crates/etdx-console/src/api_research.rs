@@ -67,6 +67,12 @@ struct CreateRequest {
     include_news: bool,
     #[serde(default)]
     include_market: bool,
+    #[serde(default)]
+    include_sectors: bool,
+    #[serde(default)]
+    include_stock: bool,
+    #[serde(default)]
+    stock_codes: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -79,6 +85,12 @@ struct CompareRequest {
     include_news: bool,
     #[serde(default)]
     include_market: bool,
+    #[serde(default)]
+    include_sectors: bool,
+    #[serde(default)]
+    include_stock: bool,
+    #[serde(default)]
+    stock_codes: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -93,6 +105,12 @@ struct StreamResearchRequest {
     include_news: bool,
     #[serde(default)]
     include_market: bool,
+    #[serde(default)]
+    include_sectors: bool,
+    #[serde(default)]
+    include_stock: bool,
+    #[serde(default)]
+    stock_codes: Vec<String>,
 }
 
 fn parse_mode(raw: Option<&str>) -> Result<&'static str, ApiError> {
@@ -303,6 +321,9 @@ fn create_payload(
     let context_request = ContextRequest {
         include_news: request.include_news,
         include_market: request.include_market,
+        include_sectors: request.include_sectors,
+        include_stock: request.include_stock,
+        stock_codes: request.stock_codes.clone(),
     };
     if provider == LOCAL_PROVIDER && context_request.any() {
         return Err(LlmError::ContextRequiresExternal.into_api_error());
@@ -492,6 +513,9 @@ async fn stream_research(
             &ContextRequest {
                 include_news: request.include_news,
                 include_market: request.include_market,
+                include_sectors: request.include_sectors,
+                include_stock: request.include_stock,
+                stock_codes: request.stock_codes.clone(),
             },
         )
         .map_err(|error| error.into_api_error())?;
@@ -690,6 +714,9 @@ fn compare_payload(
     let context_request = ContextRequest {
         include_news: request.include_news,
         include_market: request.include_market,
+        include_sectors: request.include_sectors,
+        include_stock: request.include_stock,
+        stock_codes: request.stock_codes.clone(),
     };
     let context = build_context(
         store,
@@ -1072,6 +1099,113 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn external_research_passes_include_sectors_and_cites_local_sector_facts() {
+        use crate::llm::test_support::{chat_body, MockOpenAi};
+
+        let store = seeded_store();
+        store
+            .upsert_sector_catalog(&etdx_store::SectorCatalogRow {
+                sector_id: "tdx:880472".to_owned(),
+                source: "tdx".to_owned(),
+                sector_code: "880472".to_owned(),
+                sector_name: "证券".to_owned(),
+                category: "行业".to_owned(),
+                level: None,
+                parent_id: None,
+                member_count: Some(47),
+                raw_json: None,
+                fetched_at: "2026-04-02T07:30:00.000Z".to_owned(),
+                run_id: None,
+            })
+            .unwrap();
+        store
+            .upsert_sector_snapshot(&etdx_store::SectorSnapshotRow {
+                sector_id: "tdx:880472".to_owned(),
+                trade_date: "2026-04-02".to_owned(),
+                source: "f10".to_owned(),
+                index_value: Some(1373.92),
+                change_pct: Some(1.23),
+                change_pct_unit: "unknown".to_owned(),
+                turnover_amount: Some(12219684864.0),
+                amount_unit: "unknown".to_owned(),
+                turnover_rate: None,
+                amplitude: None,
+                up_count: Some(5),
+                down_count: Some(42),
+                member_count: Some(47),
+                lead_stock_code: None,
+                lead_stock_name: None,
+                lead_stock_change_pct: None,
+                raw_json: None,
+                fetched_at: "2026-04-02T07:30:00.000Z".to_owned(),
+                run_id: None,
+            })
+            .unwrap();
+        let content = json!({
+            "title": "外部板块上下文研判稿",
+            "summary": "结合本地板块事实生成规则解释。",
+            "claims": [{
+                "claim_type": "observation",
+                "text": "本地板块事实显示证券板块按原始值只读引用。",
+                "citations": ["sector:tdx:880472"]
+            }]
+        })
+        .to_string();
+        let server = MockOpenAi::start(vec![(200, chat_body(&content))]);
+        store.set_setting("decision.llm.enabled", "true").unwrap();
+        store
+            .set_setting("decision.llm.base_url", &server.base_url)
+            .unwrap();
+        store
+            .set_setting("decision.llm.model", "mock-model")
+            .unwrap();
+        std::env::set_var(crate::llm::API_KEY_ENV, "test-key");
+        let state = crate::server::test_console_state(store);
+        let (status, body) = request_json(
+            state,
+            "POST",
+            "/api/decision/research",
+            Some(json!({
+                "trade_date": "2026-04-02",
+                "provider": "openai_compatible",
+                "include_sectors": true
+            })),
+        )
+        .await;
+        std::env::remove_var(crate::llm::API_KEY_ENV);
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let context_call = body["tool_calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|call| call["tool"] == "context.read")
+            .unwrap();
+        assert_eq!(context_call["args"]["sector_items"], 1);
+        assert!(body["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|step| step["summary"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("板块 1 项")));
+        assert_eq!(body["report"]["title"], "外部板块上下文研判稿");
+        let claims = body["claims"].as_array().unwrap();
+        assert!(claims.iter().any(|claim| {
+            claim["citations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|citation| citation == "sector:tdx:880472")
+        }));
+        let requests = server.requests.lock().unwrap();
+        let sent = requests.first().unwrap();
+        assert!(sent.contains("[sector:tdx:880472]"));
+        assert!(sent.contains("单位:unknown"));
+        assert!(sent.contains("不得换算"));
+    }
+
+    #[tokio::test]
     async fn llm_status_is_safe_and_external_provider_is_gated() {
         let state = crate::server::test_console_state(seeded_store());
         let (status, body) = request_json(state.clone(), "GET", "/api/decision/llm", None).await;
@@ -1101,6 +1235,30 @@ mod tests {
             "POST",
             "/api/decision/research",
             Some(json!({"trade_date": "2026-04-02", "include_news": true})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "llm_context_requires_external");
+
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/research",
+            Some(json!({"trade_date": "2026-04-02", "include_sectors": true})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"]["code"], "llm_context_requires_external");
+
+        let (status, body) = request_json(
+            state.clone(),
+            "POST",
+            "/api/decision/research",
+            Some(json!({
+                "trade_date": "2026-04-02",
+                "include_stock": true,
+                "stock_codes": ["000034"]
+            })),
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
