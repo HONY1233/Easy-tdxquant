@@ -2319,8 +2319,12 @@ async fn call_sector_rpc(
             }
         }
     }
-    gate.start_cooldown(policy.cooldown());
+    gate.start_cooldown(transient_sector_cooldown(policy.cooldown()));
     Err(last)
+}
+
+fn transient_sector_cooldown(configured: Duration) -> Duration {
+    configured.min(Duration::from_secs(60))
 }
 
 async fn direct_market_call<T, F>(
@@ -5105,6 +5109,18 @@ mod tests {
         assert_eq!(flows[0].source, "money_flow.daily");
         assert_eq!(flows[0].ratio_unit, "percentage_points");
         assert_eq!(flows[0].main_net, Some(-10.5));
+    }
+
+    #[test]
+    fn transient_sector_cooldown_is_capped_at_sixty_seconds() {
+        assert_eq!(
+            transient_sector_cooldown(Duration::from_secs(1_800)),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            transient_sector_cooldown(Duration::from_secs(30)),
+            Duration::from_secs(30)
+        );
     }
 }
 

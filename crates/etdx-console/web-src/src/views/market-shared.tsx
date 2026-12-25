@@ -84,25 +84,56 @@ export const UP_DOWN_LABELS: Record<string, string> = {
   limit_down_num: "跌停",
 };
 
+const UPSTREAM_LABELS: Record<string, string> = {
+  cls: "财联社",
+  cls_api: "财联社 api3",
+  eastmoney: "东方财富 push2ex",
+  eastmoney_delay: "东方财富 push2delay",
+  eastmoney_push2: "东方财富 push2",
+  eastmoney_his: "东方财富 push2his",
+  ths: "同花顺",
+  kph_realtime: "开盘啦实时",
+  kph_history: "开盘啦历史",
+  levizhang: "问财 Cookie",
+  wencai: "问财",
+};
+
+function upstreamLabel(upstream: string): string {
+  return UPSTREAM_LABELS[upstream] ?? upstream;
+}
+
 export function StatusPanel({ status }: { status: MarketStatus | undefined }) {
+  const upstreamCooldowns = status?.upstream_cooldowns ?? [];
+  const hasDetailedCooldown =
+    status !== undefined &&
+    (status.global_cooldown_remaining_ms !== undefined || status.upstream_cooldowns !== undefined);
+  const globalCooldownMs = !status
+    ? 0
+    : typeof status.global_cooldown_remaining_ms === "number"
+      ? status.global_cooldown_remaining_ms
+      : hasDetailedCooldown
+        ? 0
+        : status.cooldown_remaining_ms;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11.5px] text-muted">
       <Badge
         tone={
-          status && status.cooldown_remaining_ms > 0
+          status && globalCooldownMs > 0
             ? "err"
-            : status?.last_error
+            : status && (upstreamCooldowns.length > 0 || status.last_error)
               ? "warn"
               : "ok"
         }
       >
         {!status
           ? "读取中"
-          : status.cooldown_remaining_ms > 0
-            ? `冷却中 ${Math.ceil(status.cooldown_remaining_ms / 1000)}s`
-            : status.last_error
-              ? "最近有错误"
-              : "正常"}
+          : globalCooldownMs > 0
+            ? `全源冷却 ${Math.ceil(globalCooldownMs / 1000)}s`
+            : upstreamCooldowns.length > 0
+              ? `部分来源冷却 ${upstreamCooldowns.length}`
+              : status.last_error
+                ? "最近有错误"
+                : "正常"}
       </Badge>
       {status && (
         <>
@@ -116,6 +147,17 @@ export function StatusPanel({ status }: { status: MarketStatus | undefined }) {
           <span>
             缓存 {status.cache_entries} 条 · 命中 {status.cache_hits} · 未命中 {status.cache_misses} · 合并 {status.cache_coalesced}
           </span>
+          {upstreamCooldowns.length > 0 && (
+            <span>
+              来源冷却：
+              {upstreamCooldowns
+                .map(
+                  (item) =>
+                    `${upstreamLabel(item.upstream)} ${Math.ceil(item.remaining_ms / 1000)}s`,
+                )
+                .join("、")}
+            </span>
+          )}
           {status.last_error && (
             <span className="text-up">
               最近错误：{status.last_error}

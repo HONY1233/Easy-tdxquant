@@ -71,7 +71,7 @@
 | `GET` | `/api/market/yesterday-limit-up?date=` | 15 秒 | 代理 `market.yesterday_limit_up` |
 | `GET` | `/api/market/hot-rank?limit=` | 60 秒 | 代理 `market.hot_rank` |
 | `GET` | `/api/market/zt-reasons` | 15 秒 | 代理 `market.zt_reasons` |
-| `GET` | `/api/market/status` | 不缓存 | 代理 `market.diagnostics`，并附带缓存观测字段 `cache_entries` / `cache_hits` / `cache_misses` / `cache_coalesced` |
+| `GET` | `/api/market/status` | 不缓存 | 代理 `market.diagnostics`（含 `global_cooldown_remaining_ms` 与 `upstream_cooldowns`），并附带缓存观测字段 `cache_entries` / `cache_hits` / `cache_misses` / `cache_coalesced` |
 | `GET` | `/api/market/emotion-kph?date=` | 15 秒 | 代理 `market.emotion_kph` |
 | `GET` | `/api/market/kph/sector-ranking?date=&zs_type=&limit=` | 15 秒 | 代理 `market.kph_sector_ranking` |
 | `GET` | `/api/market/kph/sector-stocks?plate_id=&date=` | 300 秒 | 代理 `market.kph_sector_stocks` |
@@ -111,8 +111,10 @@
 
 - 相邻请求至少间隔 `min_interval_ms`，并叠加 0–N% 随机抖动（只会增加，不会缩短下限）。
 - 仅对超时、连接失败和 5xx 重试，按 `retry_base_delay_ms × 2^N` 退避；429 优先遵守 `Retry-After`。
-- 403、429 或重试耗尽后进入冷却，冷却期内不再请求；状态通过 `market.diagnostics` / `GET /api/market/status` 暴露。
-- 开盘啦与东方财富分页接口有明确页数/条数上限，避免一次刷新放大成大量请求；问财每次查询串行发起 Cookie 与问财页面两个请求，同样受共享间隔约束；所有来源共用冷却，宁可慢也不并发打满。
+- 403、429 进入全源冷却并使用 `cooldown_seconds`；超时、连接失败和 5xx 重试耗尽只进入 `min(cooldown_seconds, 60)` 秒短冷却，该短冷却按来源隔离，其他来源仍可继续请求。冷却期内不再请求该来源，状态通过 `market.diagnostics` / `GET /api/market/status` 暴露：`global_cooldown_remaining_ms` 为全源冷却剩余，`upstream_cooldowns` 为按剩余时间降序排列的 `{ upstream, remaining_ms }` 列表，`cooldown_remaining_ms` 保持兼容并取二者最大值。
+- `last_error` 记录失败来源、请求路径与失败阶段（例如 `F10 HTTP status failure (http 500) [eastmoney_delay /api/qt/clist/get phase=response]`），状态同时保留 `last_error_at`；任意来源成功后清空 `last_error` / `last_error_at`，避免恢复后仍显示旧错误。
+- Windows 系统 DNS 配置路径会过滤未指定作用域的 IPv6 link-local、`fec0::/10` 占位 DNS、未指定/广播/多播地址并去重，按 `prefer_ipv4` 优先排列 IPv4 名称服务器；成功解析结果进程内缓存最多 60 秒（最多 64 条），失败不缓存。
+- 开盘啦与东方财富分页接口有明确页数/条数上限，避免一次刷新放大成大量请求；问财每次查询串行发起 Cookie 与问财页面两个请求，同样受共享间隔约束；宁可慢也不并发打满。
 - 设置页「设置 → 市场雷达」可修改全部参数，均需重启控制台后生效。
 
 ## 限制

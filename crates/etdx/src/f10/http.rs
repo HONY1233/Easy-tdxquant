@@ -50,9 +50,15 @@ async fn open(
     let port = via
         .port_or_known_default()
         .ok_or_else(|| header_error("HTTP endpoint has no port"))?;
-    let addresses =
-        super::resolver::addresses(&host, port, config.prefer_ipv4, &config.resolver, control)
-            .await?;
+    let addresses = super::resolver::addresses(
+        &host,
+        port,
+        config.prefer_ipv4,
+        &config.resolver,
+        &config.resolver_cache,
+        control,
+    )
+    .await?;
     let mut failure: Option<Error> = None;
     for address in addresses {
         control.check(TimeoutPhase::Connect)?;

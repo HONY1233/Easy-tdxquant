@@ -492,13 +492,15 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
   完整 `content` 直接写入 `news_bodies`（`detail_type=cls_content`），不调用 `f10.detail`，也不受
   `news.body.enabled` 开关影响。接口为公网 HTTPS 且未公开文档，可能限流或变更；`ClsClient` 默认在
   相邻请求之间至少间隔 1.2 秒（同一客户端共享，可增加 0–15% 抖动且不会缩短下限），超时/连接失败/5xx
-  最多重试 2 次（指数退避），429 遵守 `Retry-After` 进入冷却，签名错误/403 或重试耗尽进入默认 15 分钟
-  冷却；冷却期内不再发起请求。控制台采集与实时页共用同一客户端和限流状态。仅供个人研究参考，请保留
-  原文链接并遵守财联社使用条款，不要批量转售或绕过付费内容。
+  最多重试 2 次（指数退避）；429 遵守 `Retry-After` 进入冷却，签名错误/403 使用配置的冷却（默认 15 分钟），
+  超时/连接失败/5xx 重试耗尽使用不超过 60 秒的短冷却；冷却期内不再发起请求。控制台采集与实时页共用同一
+  客户端和限流状态。仅供个人研究参考，请保留原文链接并遵守财联社使用条款，不要批量转售或绕过付费内容。
 - **新浪财经 7×24**：`source=sina`，`scope_key=news:sina:all`，`kind=telegraph`；按 `page` 正向分页
   （网关返回 `next_page`），完整 `rich_text` 写入 `news_bodies`（`detail_type=sina_content`），不调用
   `f10.detail`。`SinaClient` 无请求签名，但使用独立的新浪限流/重试/冷却/超时/代理设置与独立客户端限流状态，
-  接口同样为未公开文档的公网 HTTPS，可能限流或变更；请遵守新浪财经使用条款。
+  接口同样为未公开文档的公网 HTTPS，可能限流或变更；请遵守新浪财经使用条款。超时/连接失败/5xx 重试
+  耗尽与财联社一样进入不超过 60 秒的短冷却，403/429 才使用配置的完整冷却；成功请求后清除 `last_error`，
+  错误记录会附带来源与请求路径。
 - **播种**：`POST /api/news/seed` 为 8 个首页栏目、已启用频道、财联社 7×24 全部分类和新浪 7×24 各建一个
   **停用**任务，已存在的 `scope_key` 跳过；不会在启动时自动外呼。公共新闻任务默认 `schedule_kind=interval`、
   `schedule_expr=5m`、`max_pages=5`，在电报页或任务页手动启用后才按计划增量拉取最新页。任务页「从模板新建」
@@ -546,13 +548,19 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 数据中心覆盖公司概况/介绍、主要指标、历史分红、十大股东/流通股东、股本结构、股东户数、基金持仓、限售解禁、股权质押、再融资、诚信情况与所属板块。
 所有请求共用独立巨潮限流器（默认 5 秒间隔、20% 抖动、1 次重试、30 分钟冷却），状态见 `/api/cninfo/status`。
 采集任务 dataset 支持 `cninfo.announcements`、`cninfo.irm`、`cninfo.profile`、`cninfo.datacenter`；数据中心任务参数 `datacenter_dataset` 指定数据集。
-完整接口、设置、表结构与边界见 [`CNINFO.md`](CNINFO.md)。
+完整接口、设置、表结构与边界见 [`CNINFO.md`](CNINFO.md)。超时/连接失败/5xx 重试耗尽同样只进入不超过
+60 秒的短冷却，403/429 才使用配置的完整冷却；成功请求后清除 `last_error`，错误记录附带来源与请求路径。
 
 ### 公共数据源限流设置
 
 财联社、新浪 7×24 与市场雷达使用各自独立的限流/重试/超时/代理参数，分别在「设置 → 财联社 7×24」、
 「设置 → 新浪财经 7×24」与「设置 → 市场雷达」中修改，均需重启控制台后生效。市场雷达内部所有公网来源
-（财联社、财联社 api3、东方财富 push2ex/push2delay、同花顺、开盘啦实时/历史、问财 Cookie 服务）共用同一限流器与冷却状态：
+（财联社、财联社 api3、东方财富 push2ex/push2delay、同花顺、开盘啦实时/历史、问财）共用同一相邻请求
+间隔限流器；403/429 进入全源冷却，超时/连接失败/5xx 重试耗尽只进入 `min(cooldown_seconds, 60)` 秒的
+短冷却，且该短冷却按来源隔离，单个上游故障不会锁住其他面板。状态接口同时提供
+`global_cooldown_remaining_ms` 与 `upstream_cooldowns`（`{ upstream, remaining_ms }` 列表），前端分别显示
+“全源冷却”和“部分来源冷却”；`last_error` 会追加来源与请求路径（如 `operation deadline elapsed [levizhang /getCookie phase=connect]`），
+并在任意请求成功后清空 `last_error` / `last_error_at`：
 
 | 键 | 默认 | 范围 | 作用 |
 | --- | --- | --- | --- |
@@ -560,28 +568,28 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 | `news.cls.jitter_percent` | 15 | 0–50 | 在最小间隔上增加的随机抖动百分比 |
 | `news.cls.max_retries` | 2 | 0–5 | 超时/连接失败/5xx 的最大重试次数 |
 | `news.cls.retry_base_delay_ms` | 2000 | 100–60000 | 指数退避基础延迟（毫秒） |
-| `news.cls.cooldown_seconds` | 900 | 30–7200 | 签名错误/403/429/重试耗尽后的冷却秒数 |
+| `news.cls.cooldown_seconds` | 900 | 30–7200 | 签名错误/403/429 后的冷却秒数；超时/连接失败/5xx 重试耗尽使用 `min(值, 60)` 秒 |
 | `news.cls.timeout_ms` | 8000 | 1000–60000 | 单次请求连接与读取总超时（毫秒） |
 | `news.cls.proxy` | 空 | ≤512 字符 | 可选 HTTP(S) 代理地址，如 `http://127.0.0.1:7890`；留空直连；保存前校验 URL |
 | `news.sina.min_interval_ms` | 1200 | 800–60000 | 新浪 7×24 独立相邻请求最小间隔（毫秒），与财联社互不共享 |
 | `news.sina.jitter_percent` | 15 | 0–50 | 新浪在最小间隔上增加的随机抖动百分比 |
 | `news.sina.max_retries` | 2 | 0–5 | 新浪超时/连接失败/5xx 最大重试次数 |
 | `news.sina.retry_base_delay_ms` | 2000 | 100–60000 | 新浪指数退避基础延迟（毫秒） |
-| `news.sina.cooldown_seconds` | 900 | 30–7200 | 新浪 403/429/重试耗尽后的冷却秒数 |
+| `news.sina.cooldown_seconds` | 900 | 30–7200 | 新浪 403/429 后的冷却秒数；超时/连接失败/5xx 重试耗尽使用 `min(值, 60)` 秒 |
 | `news.sina.timeout_ms` | 8000 | 1000–60000 | 新浪单次请求连接与读取总超时（毫秒） |
 | `news.sina.proxy` | 空 | ≤512 字符 | 新浪独立可选 HTTP(S) 代理地址；留空直连；保存前校验 URL |
 | `market.min_interval_ms` | 1200 | 800–60000 | 市场雷达所有公网来源共用的相邻请求最小间隔（毫秒） |
 | `market.jitter_percent` | 15 | 0–50 | 市场雷达在最小间隔上增加的随机抖动百分比 |
 | `market.max_retries` | 2 | 0–5 | 市场雷达超时/连接失败/5xx 最大重试次数 |
 | `market.retry_base_delay_ms` | 2000 | 100–60000 | 市场雷达指数退避基础延迟（毫秒） |
-| `market.cooldown_seconds` | 900 | 30–7200 | 市场雷达 403/429/重试耗尽后的冷却秒数 |
+| `market.cooldown_seconds` | 900 | 30–7200 | 市场雷达 403/429 后的全源冷却秒数；超时/连接失败/5xx 重试耗尽按来源使用 `min(值, 60)` 秒 |
 | `market.timeout_ms` | 8000 | 1000–60000 | 市场雷达单次请求连接与读取总超时（毫秒） |
 | `market.proxy` | 空 | ≤512 字符 | 市场雷达可选 HTTP(S) 代理地址；留空直连；保存前校验 URL |
 | `cninfo.min_interval_ms` | 5000 | 800–60000 | 巨潮公告/互动易/公司资料/数据中心/PDF 共用相邻请求最小间隔（毫秒） |
 | `cninfo.jitter_percent` | 20 | 0–50 | 巨潮在最小间隔上增加的随机抖动百分比 |
 | `cninfo.max_retries` | 1 | 0–5 | 巨潮超时/连接失败/5xx 最大重试次数 |
 | `cninfo.retry_base_delay_ms` | 5000 | 100–60000 | 巨潮指数退避基础延迟（毫秒） |
-| `cninfo.cooldown_seconds` | 1800 | 30–7200 | 巨潮 403/429/重试耗尽后的冷却秒数 |
+| `cninfo.cooldown_seconds` | 1800 | 30–7200 | 巨潮 403/429 后的冷却秒数；超时/连接失败/5xx 重试耗尽使用 `min(值, 60)` 秒 |
 | `cninfo.timeout_ms` | 15000 | 1000–60000 | 巨潮接口单次请求超时（毫秒） |
 | `cninfo.pdf_timeout_ms` | 30000 | 1000–120000 | 巨潮 PDF 下载超时（毫秒） |
 | `cninfo.proxy` | 空 | ≤512 字符 | 巨潮可选 HTTP(S) 代理地址；留空直连；保存前校验 URL |
@@ -591,7 +599,7 @@ SQLite 引擎直接拒绝，不依赖字符串黑名单；另加单语句校验�
 | `sector.jitter_percent` | 20 | 0–50 | 板块中心在最小间隔上增加的随机抖动百分比 |
 | `sector.max_retries` | 1 | 0–5 | 板块中心超时/连接失败/5xx 的最大重试次数 |
 | `sector.retry_base_delay_ms` | 2000 | 100–60000 | 板块中心指数退避基础延迟（毫秒） |
-| `sector.cooldown_seconds` | 1800 | 30–7200 | 板块中心 403/429/重试耗尽后的冷却秒数 |
+| `sector.cooldown_seconds` | 1800 | 30–7200 | 板块中心 403/429 后的冷却秒数；超时/连接失败/5xx 重试耗尽使用 `min(值, 60)` 秒 |
 | `sector.timeout_ms` | 15000 | 1000–60000 | 板块中心单次请求总超时（毫秒） |
 | `sector.operation_budget_ms` | 90000 | 10000–300000 | 板块中心单次刷新/操作累计预算（毫秒） |
 | `sector.max_sectors_per_run` | 20 | 1–200 | 板块中心单次任务/刷新最多处理的板块数 |

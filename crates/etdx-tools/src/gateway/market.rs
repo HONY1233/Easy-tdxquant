@@ -236,6 +236,17 @@ fn diagnostics_json(diagnostics: &etdx::market::MarketDiagnostics) -> Value {
         "retries": diagnostics.retries,
         "consecutive_failures": diagnostics.consecutive_failures,
         "cooldown_remaining_ms": diagnostics.cooldown_remaining_ms,
+        "global_cooldown_remaining_ms": diagnostics.global_cooldown_remaining_ms,
+        "upstream_cooldowns": diagnostics
+            .upstream_cooldowns
+            .iter()
+            .map(|item| {
+                json!({
+                    "upstream": item.upstream,
+                    "remaining_ms": item.remaining_ms,
+                })
+            })
+            .collect::<Vec<_>>(),
         "last_success_at": diagnostics.last_success_at,
         "last_error_at": diagnostics.last_error_at,
         "last_error": diagnostics.last_error,

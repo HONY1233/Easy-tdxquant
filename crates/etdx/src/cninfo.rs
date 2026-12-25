@@ -495,6 +495,7 @@ impl CninfoClient {
             self.api
                 .post_bytes(url.clone(), body.clone(), options)
                 .and_then(|bytes| parse_companies(&bytes, limit))
+                .map_err(|error| error.with_context("request_path", url.path().to_owned()))
         })
     }
 
@@ -542,6 +543,7 @@ impl CninfoClient {
                 .and_then(|bytes| {
                     parse_announcement_page(&bytes, &static_base, query.page, query.page_size)
                 })
+                .map_err(|error| error.with_context("request_path", url.path().to_owned()))
         })
     }
 
@@ -565,6 +567,7 @@ impl CninfoClient {
             self.static_http
                 .get_bytes(url.clone(), options)
                 .and_then(validate_pdf_body)
+                .map_err(|error| error.with_context("request_path", url.path().to_owned()))
         })
     }
 
@@ -601,6 +604,7 @@ impl CninfoClient {
             self.irm_form
                 .post_bytes(url.clone(), Vec::new(), options)
                 .and_then(|bytes| parse_irm_question_page(&bytes, query.page, query.page_size))
+                .map_err(|error| error.with_context("request_path", url.path().to_owned()))
         })
     }
 
@@ -622,6 +626,7 @@ impl CninfoClient {
         let company_bytes = self.rate.run("CNINFO-IRM", || {
             self.irm_form
                 .post_bytes(company_url.clone(), Vec::new(), options)
+                .map_err(|error| error.with_context("request_path", company_url.path().to_owned()))
         })?;
         let company = parse_json_response(&company_bytes, "IRM company")?;
         let intro_url = endpoint_url(
@@ -635,6 +640,7 @@ impl CninfoClient {
         let intro_bytes = self.rate.run("CNINFO-IRM", || {
             self.irm_json
                 .post_bytes(intro_url.clone(), intro_body.clone(), options)
+                .map_err(|error| error.with_context("request_path", intro_url.path().to_owned()))
         })?;
         let introduction = parse_json_response(&intro_bytes, "company introduction")?;
         Ok(parse_company_profile(
@@ -674,6 +680,7 @@ impl CninfoClient {
         let bytes = self.rate.run("CNINFO-IRM", || {
             self.irm_json
                 .post_bytes(url.clone(), payload.clone(), options)
+                .map_err(|error| error.with_context("request_path", url.path().to_owned()))
         })?;
         let root = parse_json_response(&bytes, dataset.label())?;
         parse_data_center_page(&root, dataset)
@@ -689,7 +696,9 @@ impl CninfoClient {
         )?;
         let body = json!({"scode": code}).to_string().into_bytes();
         let bytes = self.rate.run("CNINFO-IRM", || {
-            self.irm_json.post_bytes(url.clone(), body.clone(), options)
+            self.irm_json
+                .post_bytes(url.clone(), body.clone(), options)
+                .map_err(|error| error.with_context("request_path", url.path().to_owned()))
         })?;
         let root = parse_json_response(&bytes, "company info")?;
         root.get("data")

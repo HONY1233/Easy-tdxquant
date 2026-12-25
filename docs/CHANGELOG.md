@@ -4,6 +4,7 @@
 
 ## 本分支未发布（schema v37–v40）
 
+- **公共数据源稳定性修复**：F10/Market/News/CNINFO 共用的 Windows 系统 DNS 路径过滤不可路由的占位 IPv6、未指定作用域 link-local 和无效地址并去重，优先 IPv4 名称服务器，成功解析结果缓存最多 60 秒（最多 64 条）；市场雷达的失败冷却拆分为全源（403/429）与按来源隔离的短冷却（超时/连接失败/5xx 重试耗尽，最长 60 秒），财联社/新浪/巨潮重试耗尽同样使用不超过 60 秒的短冷却；市场状态新增 `global_cooldown_remaining_ms` 与 `upstream_cooldowns`，前端区分“全源冷却”与“部分来源冷却”；板块中心重试耗尽同样使用不超过 60 秒的短冷却；`last_error` 追加来源、请求路径与失败阶段（如 `operation deadline elapsed [levizhang /getCookie phase=connect]`），并在成功请求后清空 `last_error` / `last_error_at`。
 - **界面 P0 骨架**：首页顶部接入只读 G1–G5 阶段门控条与 `GET /api/workbench/gates`（上游未就绪时下游显示禁用与缺口，不伪造通过）；新增 `LayerSplit` 将决策台规则输出与可选解释分层，新增可展开 `ProvenanceTag` 并在个股画像来源展示；保留 `#/stock?code=` 与 `#/data?code=` 深链兼容。
 - **界面 P1 研究增量**：侧栏按「值守 / 研究 / 决策 / 情报 / 数据」重排，新增 `#/stock?code=` 个股工作台，在 `#/data` 全量 F10 投影上增加个股抬头（本地快照现价/涨跌、行情自选态、研究自选快捷加入、F10 较旧与来源诊断）、纯 SVG 本地日/周/月 K 线与分时图（只读 `/api/data/klines`、`/api/data/minutes`，不自动触网、未新增图表依赖、缺失不插值）、六分区跳转导航与 S-D-01~07 只读事实诊断面板（`diagnostic_only`，缺失保持 UNKNOWN）；新增 `#/watchlist` 自选与选股页，研究分组仅存本机 `localStorage`，选股只过滤本地个股投影；实时行情自选池仍由 `/api/watchlist` 独立管理；个股抬头新增所属板块/巨潮公告快捷跳转，决策台在 G3 非就绪时显示门控缺口提示并链接首页 G1–G5；自选筛选表增加本地提示列（F10 较旧、缺财务/估值、PE 高低分位）；市场雷达增加盘前/盘中/盘后时段预设（仅切换页签，不触发自动请求）；已用真实 Edge headless/CDP 验收首页、个股工作台、自选选股、决策台、市场雷达、移动端与浅色主题，并修复周/月 K 线图无障碍标签与自选页搜索框宽度。
 - **F10 个股投影与原始行（schema v37–v39）**：新增 `stock_f10_raw_rows` 保存所有 F10 结果集原始行（按 `query_key` 区分请求参数变体）；新增治理/担保/北向/增发获配/指数变动（v37）、股东结构补充/个股总评（v38）、研报/监管措施/财报点评/公告新闻路演缓存/详情正文（v39）typed 表；`query_key` 由 gateway 实际 `request_body` 生成，缺失保持 `NULL`，未确认分区（digest 等）只写原始行。

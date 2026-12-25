@@ -123,6 +123,8 @@ pub struct ClsTelegraphPage {
     pub next_last_time: Option<i64>,
 }
 
+const TRANSIENT_FAILURE_COOLDOWN_CAP: Duration = Duration::from_secs(60);
+
 /// Runtime rate-limit, retry and cooldown policy. Clones of a client share the
 /// limiter and diagnostic state, so concurrent callers cannot bypass it.
 #[derive(Clone, Copy, Debug)]
@@ -303,6 +305,11 @@ impl NewsRateControl {
                     return Ok(value);
                 }
                 Err(error) => {
+                    let error = if error.context().iter().any(|(key, _)| key == "upstream") {
+                        error
+                    } else {
+                        error.with_context("upstream", label)
+                    };
                     let status = http_status(&error);
                     if status == Some(429) {
                         let delay = retry_after(&error)
@@ -323,8 +330,9 @@ impl NewsRateControl {
                     }
                     self.record_failure(&error)?;
                     if attempt == self.policy.max_retries {
-                        self.start_cooldown(self.policy.cooldown)?;
-                        return Err(with_cooldown_context(error, self.policy.cooldown));
+                        let cooldown = self.policy.cooldown.min(TRANSIENT_FAILURE_COOLDOWN_CAP);
+                        self.start_cooldown(cooldown)?;
+                        return Err(with_cooldown_context(error, cooldown));
                     }
                     self.record_retry()?;
                     let delay =
@@ -400,6 +408,8 @@ impl NewsRateControl {
         state.consecutive_failures = 0;
         state.cooldown_until = None;
         state.last_success_at = unix_now();
+        state.last_error_at = None;
+        state.last_error = None;
         Ok(())
     }
 
@@ -436,6 +446,7 @@ impl ClsClient {
             self.f10
                 .get_bytes(url.clone(), options)
                 .and_then(|body| parse_telegraph_page(&body))
+                .map_err(|error| error.with_context("request_path", url.path().to_owned()))
         })
     }
 
@@ -768,13 +779,28 @@ fn retry_delay(base: Duration, attempt: u32, retry_after: Option<Duration>) -> D
 }
 
 fn describe_error(error: &Error) -> String {
-    if let Some(status) = http_status(error) {
-        return format!("{} (http {status})", error.message());
+    let message = if let Some(status) = http_status(error) {
+        format!("{} (http {status})", error.message())
+    } else if let Some(errno) = cls_errno(error) {
+        format!("{} (errno {errno})", error.message())
+    } else {
+        error.message().to_owned()
+    };
+    let mut details = Vec::new();
+    if let Some(upstream) = error_context(error, "upstream") {
+        details.push(upstream.to_owned());
     }
-    if let Some(errno) = cls_errno(error) {
-        return format!("{} (errno {errno})", error.message());
+    if let Some(path) = error_context(error, "request_path") {
+        details.push(path.to_owned());
     }
-    error.message().to_owned()
+    if let Some(phase) = error_context(error, "phase") {
+        details.push(format!("phase={phase}"));
+    }
+    if details.is_empty() {
+        message
+    } else {
+        format!("{message} [{}]", details.join(" "))
+    }
 }
 
 fn with_cooldown_context(error: Error, duration: Duration) -> Error {
@@ -1220,6 +1246,7 @@ impl SinaClient {
             self.f10
                 .get_bytes(url.clone(), options)
                 .and_then(|body| parse_sina_page(&body))
+                .map_err(|error| error.with_context("request_path", url.path().to_owned()))
         })?;
         if !page.items.is_empty() {
             page.next_page = query.page.checked_add(1);
@@ -1790,6 +1817,8 @@ mod tests {
         assert_eq!(diagnostics.retries, 1);
         assert_eq!(diagnostics.consecutive_failures, 0);
         assert_eq!(diagnostics.cooldown_remaining_ms, 0);
+        assert_eq!(diagnostics.last_error, None);
+        assert_eq!(diagnostics.last_error_at, None);
         server.join().unwrap();
         client.close().unwrap();
     }
@@ -2274,5 +2303,60 @@ mod tests {
             assert!(interval >= Duration::from_millis(100));
             assert!(interval <= Duration::from_millis(120));
         }
+    }
+
+    #[test]
+    fn retry_exhaustion_uses_short_cooldown_and_records_upstream() {
+        let control = NewsRateControl::new(
+            NewsRatePolicy {
+                min_interval: Duration::from_millis(1),
+                jitter_percent: 0,
+                max_retries: 0,
+                retry_base_delay: Duration::from_millis(1),
+                cooldown: Duration::from_secs(900),
+            },
+            RateLimiter::new(Duration::from_millis(1), 0),
+        );
+        let error = control
+            .run("Cailianshe", || {
+                Err::<(), _>(
+                    Error::new(ErrorKind::Connection, "F10 HTTP status failure")
+                        .with_context("http_status", "500")
+                        .with_context("request_path", CLS_TELEGRAPH_PATH),
+                )
+            })
+            .unwrap_err();
+        assert!(error
+            .context()
+            .iter()
+            .any(|(key, value)| key == "upstream" && value == "Cailianshe"));
+        let diagnostics = control.diagnostics().unwrap();
+        assert!(diagnostics.cooldown_remaining_ms > 0);
+        assert!(diagnostics.cooldown_remaining_ms <= 60_000);
+        assert_eq!(diagnostics.cooldown_ms, 900_000);
+        assert_eq!(
+            diagnostics.last_error.as_deref(),
+            Some("F10 HTTP status failure (http 500) [Cailianshe /v1/roll/get_roll_list]")
+        );
+        let blocked = control
+            .run("Cailianshe", || Ok::<_, Error>(()))
+            .unwrap_err();
+        assert!(blocked.message().contains("cooldown"));
+    }
+
+    #[test]
+    fn describe_error_appends_upstream_path_and_failure_phase() {
+        let error = Error::new(ErrorKind::Timeout, "operation deadline elapsed")
+            .with_context("upstream", "Cailianshe")
+            .with_context("request_path", CLS_TELEGRAPH_PATH)
+            .with_context("phase", "resolve");
+        assert_eq!(
+            describe_error(&error),
+            "operation deadline elapsed [Cailianshe /v1/roll/get_roll_list phase=resolve]"
+        );
+        assert_eq!(
+            describe_error(&Error::new(ErrorKind::Timeout, "plain timeout")),
+            "plain timeout"
+        );
     }
 }

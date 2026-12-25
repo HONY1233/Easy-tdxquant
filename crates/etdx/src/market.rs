@@ -9,6 +9,7 @@
 //! The endpoints are undocumented and may change without notice; callers must
 //! treat missing fields as missing rather than guessing values.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -47,6 +48,8 @@ const EM_DEFAULT_INDICES: &[&str] = &[
     "中证500",
 ];
 
+const TRANSIENT_FAILURE_COOLDOWN_CAP: Duration = Duration::from_secs(60);
+
 #[derive(Clone, Copy, Debug)]
 enum Upstream {
     Cls,
@@ -61,6 +64,23 @@ enum Upstream {
     Levizhang,
 }
 
+impl Upstream {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Cls => "cls",
+            Self::ClsApi => "cls_api",
+            Self::Eastmoney => "eastmoney",
+            Self::EastmoneyDelay => "eastmoney_delay",
+            Self::EastmoneyPush2 => "eastmoney_push2",
+            Self::EastmoneyHis => "eastmoney_his",
+            Self::Ths => "ths",
+            Self::KphRealtime => "kph_realtime",
+            Self::KphHistory => "kph_history",
+            Self::Levizhang => "levizhang",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct MarketPolicy {
     min_interval: Duration,
@@ -68,6 +88,12 @@ struct MarketPolicy {
     max_retries: u32,
     retry_base_delay: Duration,
     cooldown: Duration,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpstreamCooldown {
+    pub upstream: String,
+    pub remaining_ms: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,7 +106,12 @@ pub struct MarketDiagnostics {
     pub completed_requests: u64,
     pub retries: u64,
     pub consecutive_failures: u32,
+    /// Maximum of global and per-upstream cooldown remaining (backward compatible).
     pub cooldown_remaining_ms: u64,
+    /// Full cooldown triggered by 403/429; applies to every upstream.
+    pub global_cooldown_remaining_ms: u64,
+    /// Short retry-exhausted cooldowns isolated per upstream.
+    pub upstream_cooldowns: Vec<UpstreamCooldown>,
     pub last_success_at: Option<i64>,
     pub last_error_at: Option<i64>,
     pub last_error: Option<String>,
@@ -91,7 +122,11 @@ struct MarketState {
     completed_requests: u64,
     retries: u64,
     consecutive_failures: u32,
+    /// Full cooldown from rate-limit or permanent failures; applies globally.
     cooldown_until: Option<Instant>,
+    /// Short cooldown after retry-exhausted transport failures. Isolated per
+    /// upstream so one dead host cannot block every radar panel.
+    upstream_cooldowns: HashMap<&'static str, Instant>,
     last_success_at: Option<i64>,
     last_error_at: Option<i64>,
     last_error: Option<String>,
@@ -1383,8 +1418,9 @@ impl MarketClient {
             ("w".to_owned(), query.to_owned()),
         ];
         let url = endpoint_url(wencai.config().base_url(), "/stockpick/load-data", &params)?;
-        let outcome =
-            self.request_json_client(&wencai, |client| client.get_bytes(url.clone(), options));
+        let outcome = self.request_json_client("wencai", url.path(), &wencai, |client| {
+            client.get_bytes(url.clone(), options)
+        });
         let _ = wencai.close();
         let root = outcome?;
         let success = root
@@ -1412,11 +1448,33 @@ impl MarketClient {
     pub fn diagnostics(&self) -> Result<MarketDiagnostics> {
         let state = self.state_lock()?;
         let now = Instant::now();
-        let cooldown_remaining_ms = state
+        let global_cooldown_remaining_ms = state
             .cooldown_until
-            .map(|until| until.saturating_duration_since(now).as_millis())
-            .unwrap_or(0)
-            .min(u128::from(u64::MAX)) as u64;
+            .map(|until| until.saturating_duration_since(now))
+            .map(|remaining| remaining.as_millis().min(u128::from(u64::MAX)) as u64)
+            .unwrap_or(0);
+        let mut upstream_cooldowns: Vec<UpstreamCooldown> = state
+            .upstream_cooldowns
+            .iter()
+            .filter_map(|(upstream, until)| {
+                let remaining = until.saturating_duration_since(now);
+                (!remaining.is_zero()).then(|| UpstreamCooldown {
+                    upstream: (*upstream).to_owned(),
+                    remaining_ms: remaining.as_millis().min(u128::from(u64::MAX)) as u64,
+                })
+            })
+            .collect();
+        upstream_cooldowns.sort_by(|left, right| {
+            right
+                .remaining_ms
+                .cmp(&left.remaining_ms)
+                .then_with(|| left.upstream.cmp(&right.upstream))
+        });
+        let cooldown_remaining_ms = global_cooldown_remaining_ms.max(
+            upstream_cooldowns
+                .first()
+                .map_or(0, |item| item.remaining_ms),
+        );
         Ok(MarketDiagnostics {
             min_interval_ms: u64::try_from(self.policy.min_interval.as_millis())
                 .unwrap_or(u64::MAX),
@@ -1429,6 +1487,8 @@ impl MarketClient {
             retries: state.retries,
             consecutive_failures: state.consecutive_failures,
             cooldown_remaining_ms,
+            global_cooldown_remaining_ms,
+            upstream_cooldowns,
             last_success_at: state.last_success_at,
             last_error_at: state.last_error_at,
             last_error: state.last_error.clone(),
@@ -1472,7 +1532,9 @@ impl MarketClient {
         url: Url,
         options: &OperationOptions,
     ) -> Result<Value> {
-        self.request_json_with(upstream, |client| client.get_bytes(url.clone(), options))
+        self.request_json_with(upstream, &url, |client| {
+            client.get_bytes(url.clone(), options)
+        })
     }
 
     fn request_form_json(
@@ -1483,34 +1545,45 @@ impl MarketClient {
         options: &OperationOptions,
     ) -> Result<Value> {
         let body = form_body(params);
-        self.request_json_with(upstream, |client| {
+        self.request_json_with(upstream, &url, |client| {
             client.post_bytes(url.clone(), body.clone(), options)
         })
     }
 
-    fn request_json_with<F>(&self, upstream: Upstream, call: F) -> Result<Value>
+    fn request_json_with<F>(&self, upstream: Upstream, url: &Url, call: F) -> Result<Value>
     where
         F: FnMut(&F10Client) -> Result<Vec<u8>>,
     {
-        self.request_json_client(self.transport(upstream), call)
+        self.request_json_client(upstream.name(), url.path(), self.transport(upstream), call)
     }
 
-    fn request_json_client<F>(&self, client: &F10Client, mut call: F) -> Result<Value>
+    fn request_json_client<F>(
+        &self,
+        upstream: &'static str,
+        request_path: &str,
+        client: &F10Client,
+        mut call: F,
+    ) -> Result<Value>
     where
         F: FnMut(&F10Client) -> Result<Vec<u8>>,
     {
         for attempt in 0..=self.policy.max_retries {
-            if let Some(remaining) = self.cooldown_remaining()? {
-                return Err(cooldown_error(remaining));
+            if let Some(remaining) = self.cooldown_remaining(upstream)? {
+                return Err(cooldown_error(remaining)
+                    .with_context("upstream", upstream)
+                    .with_context("request_path", request_path));
             }
             self.rate_limit.wait()?;
             let outcome = call(client).and_then(|bytes| parse_json(&bytes));
             match outcome {
                 Ok(value) => {
-                    self.record_success()?;
+                    self.record_success(upstream)?;
                     return Ok(value);
                 }
                 Err(error) => {
+                    let error = error
+                        .with_context("upstream", upstream)
+                        .with_context("request_path", request_path);
                     let status = http_status(&error);
                     if status == Some(429) {
                         let delay = retry_after(&error)
@@ -1532,8 +1605,9 @@ impl MarketClient {
                     }
                     self.record_failure(&error)?;
                     if attempt == self.policy.max_retries {
-                        self.start_cooldown(self.policy.cooldown)?;
-                        return Err(with_cooldown_context(error, self.policy.cooldown));
+                        let cooldown = transient_cooldown(self.policy.cooldown);
+                        self.start_upstream_cooldown(upstream, cooldown)?;
+                        return Err(with_cooldown_context(error, cooldown));
                     }
                     self.record_retry()?;
                     let delay =
@@ -1571,13 +1645,27 @@ impl MarketClient {
             .map_err(|_| Error::new(ErrorKind::Internal, "market diagnostics lock is poisoned"))
     }
 
-    fn cooldown_remaining(&self) -> Result<Option<Duration>> {
-        let state = self.state_lock()?;
-        let Some(until) = state.cooldown_until else {
-            return Ok(None);
-        };
-        let remaining = until.saturating_duration_since(Instant::now());
-        Ok((!remaining.is_zero()).then_some(remaining))
+    fn cooldown_remaining(&self, upstream: &str) -> Result<Option<Duration>> {
+        let mut state = self.state_lock()?;
+        let now = Instant::now();
+        if state.cooldown_until.is_some_and(|until| until <= now) {
+            state.cooldown_until = None;
+        }
+        if state
+            .upstream_cooldowns
+            .get(upstream)
+            .is_some_and(|until| *until <= now)
+        {
+            state.upstream_cooldowns.remove(upstream);
+        }
+        let global = state
+            .cooldown_until
+            .map(|until| until.saturating_duration_since(now));
+        let upstream_until = state
+            .upstream_cooldowns
+            .get(upstream)
+            .map(|until| until.saturating_duration_since(now));
+        Ok(global.into_iter().chain(upstream_until).max())
     }
 
     fn start_cooldown(&self, duration: Duration) -> Result<()> {
@@ -1589,14 +1677,26 @@ impl MarketClient {
         Ok(())
     }
 
-    fn record_success(&self) -> Result<()> {
+    fn start_upstream_cooldown(&self, upstream: &'static str, duration: Duration) -> Result<()> {
+        let until = Instant::now()
+            .checked_add(duration)
+            .ok_or_else(|| invalid("market cooldown duration overflows the monotonic clock"))?;
+        let mut state = self.state_lock()?;
+        state.upstream_cooldowns.insert(upstream, until);
+        Ok(())
+    }
+
+    fn record_success(&self, upstream: &'static str) -> Result<()> {
         let mut state = self.state_lock()?;
         state.completed_requests = state.completed_requests.checked_add(1).ok_or_else(|| {
             Error::new(ErrorKind::LimitExceeded, "market request counter overflow")
         })?;
         state.consecutive_failures = 0;
         state.cooldown_until = None;
+        state.upstream_cooldowns.remove(upstream);
         state.last_success_at = unix_now();
+        state.last_error_at = None;
+        state.last_error = None;
         Ok(())
     }
 
@@ -3146,10 +3246,30 @@ fn retry_delay(base: Duration, attempt: u32, retry_after: Option<Duration>) -> D
 }
 
 fn describe_error(error: &Error) -> String {
-    if let Some(status) = http_status(error) {
-        return format!("{} (http {status})", error.message());
+    let message = if let Some(status) = http_status(error) {
+        format!("{} (http {status})", error.message())
+    } else {
+        error.message().to_owned()
+    };
+    let mut details = Vec::new();
+    if let Some(upstream) = error_context(error, "upstream") {
+        details.push(upstream.to_owned());
     }
-    error.message().to_owned()
+    if let Some(path) = error_context(error, "request_path") {
+        details.push(path.to_owned());
+    }
+    if let Some(phase) = error_context(error, "phase") {
+        details.push(format!("phase={phase}"));
+    }
+    if details.is_empty() {
+        message
+    } else {
+        format!("{message} [{}]", details.join(" "))
+    }
+}
+
+fn transient_cooldown(configured: Duration) -> Duration {
+    configured.min(TRANSIENT_FAILURE_COOLDOWN_CAP)
 }
 
 fn with_cooldown_context(error: Error, duration: Duration) -> Error {
@@ -3913,5 +4033,94 @@ mod tests {
         assert!(lower.contains("hexin-v: test-cookie"));
         assert!(lower.contains("x-requested-with: xmlhttprequest"));
         assert!(requests[1].contains("w=%E5%B8%82%E7%9B%88%E7%8E%87%E5%B0%8F%E4%BA%8E20"));
+    }
+
+    #[test]
+    fn transient_failure_cooldown_is_short_and_isolated_per_upstream() {
+        use std::io::Write as _;
+        use std::net::TcpListener;
+        use std::thread;
+
+        let failing = TcpListener::bind("127.0.0.1:0").unwrap();
+        let failing_address = failing.local_addr().unwrap();
+        let failing_server = thread::spawn(move || {
+            let (mut stream, _) = failing.accept().unwrap();
+            let _ = read_request(&mut stream);
+            let body = "upstream unavailable";
+            let response = format!(
+                "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+
+        let live = TcpListener::bind("127.0.0.1:0").unwrap();
+        let live_address = live.local_addr().unwrap();
+        let live_server = thread::spawn(move || {
+            let (mut stream, _) = live.accept().unwrap();
+            let request = read_request(&mut stream);
+            assert!(request.starts_with("GET /v2/quote/a/plate/plate_heat_list?"));
+            let body = r#"{"code":200,"data":[]}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+
+        let client = MarketClient::builder()
+            .with_cls_base_url(format!("http://{live_address}/"))
+            .with_eastmoney_delay_base_url(format!("http://{failing_address}/"))
+            .with_min_interval(Duration::from_millis(1))
+            .with_jitter_percent(0)
+            .with_max_retries(0)
+            .with_retry_base_delay(Duration::from_millis(1))
+            .with_cooldown(Duration::from_secs(900))
+            .build()
+            .unwrap();
+        let options = OperationOptions::default();
+
+        let error = client.em_index_quotes(false, &options).unwrap_err();
+        assert!(error
+            .context()
+            .iter()
+            .any(|(key, value)| key == "upstream" && value == "eastmoney_delay"));
+        failing_server.join().unwrap();
+        let diagnostics = client.diagnostics().unwrap();
+        assert!(diagnostics.cooldown_remaining_ms > 0);
+        assert!(diagnostics.cooldown_remaining_ms <= 60_000);
+        assert_eq!(diagnostics.global_cooldown_remaining_ms, 0);
+        assert_eq!(diagnostics.upstream_cooldowns.len(), 1);
+        assert_eq!(
+            diagnostics.upstream_cooldowns[0].upstream,
+            "eastmoney_delay"
+        );
+        assert!(diagnostics.upstream_cooldowns[0].remaining_ms <= 60_000);
+        assert_eq!(diagnostics.cooldown_ms, 900_000);
+        assert_eq!(
+            diagnostics.last_error.as_deref(),
+            Some("F10 HTTP status failure (http 500) [eastmoney_delay /api/qt/clist/get phase=response]")
+        );
+
+        // Another upstream remains usable while eastmoney_delay is cooling.
+        let heat = client.sector_heat(&options).unwrap();
+        assert_eq!(heat["items"].as_array().unwrap().len(), 0);
+        live_server.join().unwrap();
+        let recovered = client.diagnostics().unwrap();
+        assert_eq!(recovered.completed_requests, 1);
+        assert_eq!(recovered.last_error, None);
+        assert_eq!(recovered.last_error_at, None);
+        assert_eq!(recovered.upstream_cooldowns.len(), 1);
+
+        let blocked = client.em_index_quotes(false, &options).unwrap_err();
+        assert!(blocked.message().contains("cooldown"));
+        assert!(blocked
+            .context()
+            .iter()
+            .any(|(key, value)| key == "upstream" && value == "eastmoney_delay"));
+        assert!(client.diagnostics().unwrap().cooldown_remaining_ms > 0);
+        client.close().unwrap();
     }
 }

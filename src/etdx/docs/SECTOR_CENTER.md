@@ -150,7 +150,7 @@
 | `sector.jitter_percent` | 20 | 0–50 | 在最小间隔上增加的随机抖动百分比 |
 | `sector.max_retries` | 1 | 0–5 | 超时/连接失败/5xx 的最大重试次数 |
 | `sector.retry_base_delay_ms` | 2000 | 100–60000 | 指数退避基础延迟（毫秒） |
-| `sector.cooldown_seconds` | 1800 | 30–7200 | 403/429 或重试耗尽后的冷却秒数 |
+| `sector.cooldown_seconds` | 1800 | 30–7200 | 403/429 后的冷却秒数；超时/连接失败/5xx 重试耗尽使用 `min(值, 60)` 秒短冷却 |
 | `sector.timeout_ms` | 15000 | 1000–60000 | 单次上游请求总超时（毫秒） |
 | `sector.operation_budget_ms` | 90000 | 10000–300000 | 单次刷新/操作累计预算（毫秒） |
 | `sector.max_sectors_per_run` | 20 | 1–200 | 单次任务/刷新最多处理的板块数 |
@@ -160,7 +160,7 @@
 - 仅约束板块中心自己创建的 F10/Market 客户端与刷新、采集 RPC；**不与市场雷达、F10 个股采集或巨潮共享**
   间隔与冷却状态（市场雷达/F10 个股任务保持原有限流与代理配置）。
 - 进程内串行等待，不允许并发突发；每次实际请求都经过同一节奏控制，重试同样受间隔与预算约束。
-- 403/429 或重试耗尽进入冷却；冷却中刷新接口返回 `429 sector_cooldown`（带 `retry_after_ms` 与
+- 403/429 进入配置的完整冷却，超时/连接失败/5xx 重试耗尽进入 `min(cooldown_seconds, 60)` 秒短冷却；冷却中刷新接口返回 `429 sector_cooldown`（带 `retry_after_ms` 与
   `Retry-After` 响应头），前端不自动重试。
 - F10 历史接口另有一把独立串行限流器：最小间隔 ≥300ms、每个上海自然日最多 200 次，用于 F10
   `board_trading`/`board_flow` 请求；它与 `sector.*` 节奏叠加生效。

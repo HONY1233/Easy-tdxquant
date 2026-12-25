@@ -2,6 +2,7 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 use url::Url;
 
+use super::resolver::ResolverCache;
 use super::EntryName;
 use crate::{Error, ErrorKind, Result};
 
@@ -155,6 +156,8 @@ pub struct F10Config {
     /// Optional shared outbound pacer. `None` keeps the historical behaviour
     /// for callers that configure their own pacing.
     pub(crate) pacer: Option<crate::pacing::SharedPacer>,
+    /// Short-lived in-process DNS results. Clones of one config share it.
+    pub(crate) resolver_cache: ResolverCache,
 }
 impl F10Config {
     pub(crate) fn defaults() -> Result<Self> {
@@ -177,6 +180,7 @@ impl F10Config {
             tls: TlsPolicy::SystemRoots,
             resolver: ResolverPolicy::Bounded,
             pacer: None,
+            resolver_cache: ResolverCache::new(),
         })
     }
     pub fn base_url(&self) -> &str {

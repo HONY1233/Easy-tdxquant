@@ -153,6 +153,11 @@ export interface MarketZtReasons {
   items: MarketZtReasonItem[];
 }
 
+export interface MarketUpstreamCooldown {
+  upstream: string;
+  remaining_ms: number;
+}
+
 export interface MarketStatus {
   min_interval_ms: number;
   jitter_percent: number;
@@ -163,6 +168,8 @@ export interface MarketStatus {
   retries: number;
   consecutive_failures: number;
   cooldown_remaining_ms: number;
+  global_cooldown_remaining_ms?: number;
+  upstream_cooldowns?: MarketUpstreamCooldown[];
   last_success_at: number | null;
   last_error_at: number | null;
   last_error: string | null;
