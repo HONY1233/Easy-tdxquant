@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import tarfile
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -237,97 +240,133 @@ def test_full_native_distribution_only_runs_in_publish_workflow() -> None:
     assert "needs: preflight" in publish.split("  native-dist:", maxsplit=1)[1]
 
 
-def test_windows_build_embeds_the_wails_v3_shell() -> None:
-    script = (ROOT / "scripts/release/build_windows_exe.py").read_text(encoding="utf-8")
-    workflow = (ROOT / ".github/workflows/windows-unified-exe.yml").read_text(
-        encoding="utf-8"
-    )
+def test_ubuntu_console_package_replaces_windows_exe_release() -> None:
     publish = (ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8")
-    go_mod = (ROOT / "crates/etdx-app/wails/go.mod").read_text(encoding="utf-8")
-    shell = (ROOT / "crates/etdx-app/wails/main.go").read_text(encoding="utf-8")
-    rust_gui = (ROOT / "crates/etdx-app/src/unified/gui.rs").read_text(encoding="utf-8")
-    cargo = (ROOT / "crates/etdx-app/Cargo.toml").read_text(encoding="utf-8")
 
-    assert "github.com/wailsapp/wails/v3 v3.1.0" in go_mod
-    assert "WebviewBrowserPath" in shell
-    assert "ETDX_WAILS_SHELL_EXE" in script
-    assert "build_wails_shell" in script
-    go_test = "go test -tags production ./..."
-    go_build = (
-        "go build -tags production -trimpath -buildvcs=false "
-        '-ldflags="-s -w -H windowsgui" -o $out .'
-    )
-    assert go_test in workflow and go_test in publish
-    assert go_build in workflow and go_build in publish
-    assert "go build" in workflow and "go build" in publish
-    assert "go test" in workflow and "go test" in publish
-    assert "payload sha256=" in script and "payload sha256=" in publish
-    assert "Get-Process -Name etdx-wails-shell" in workflow
-    assert "Get-Process -Name etdx-wails-shell" in publish
-    assert "Smoke early window startup and parent watchdog" in workflow
-    assert "Smoke single-instance activation" in workflow
-    assert "GUI_TIMING shell_window_show=" in workflow
-    assert "GUI_TIMING shell_console_ready=" in workflow
-    assert "GUI_TIMING shell_activated=" in workflow
-    assert "GUI_TIMING shell_activated=" in shell
-    assert "singleInstanceOptions" in shell and "instanceID(" in shell
-    assert "SingleInstance: singleInstance" in shell
-    assert "actions/setup-go" in workflow and "actions/setup-go" in publish
-    assert "ETDX_WAILS_SHELL_EXE" in workflow and "ETDX_WAILS_SHELL_EXE" in publish
-    assert "Command::new(&shell)" in rust_gui
-    assert "tao =" not in cargo and "wry =" not in cargo
+    assert not (ROOT / ".github/workflows/windows-unified-exe.yml").exists()
+    assert not (ROOT / "scripts/release/build_windows_exe.py").exists()
+    assert not (ROOT / "scripts/release/sign_windows.ps1").exists()
+    assert "windows-exe:" not in publish
+    assert "windows-x86_64" not in publish
+    assert "WebView2" not in publish
+    assert "actions/setup-go" not in publish
 
-
-def test_windows_signing_and_cache_pipeline() -> None:
-    workflow = (ROOT / ".github/workflows/windows-unified-exe.yml").read_text(
-        encoding="utf-8"
-    )
-    publish = (ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8")
-    signer = (ROOT / "scripts/release/sign_windows.ps1").read_text(encoding="utf-8")
-
-    for text in (workflow, publish):
-        assert "Swatinem/rust-cache@v2" in text
-        assert "cache: true" in text
-        assert "ETDX_WINDOWS_CERTIFICATE_BASE64" in text
-        assert "ETDX_WINDOWS_CERTIFICATE_PASSWORD" in text
-        assert "sign_windows.ps1" in text
-        shell_build = text.index("Build Wails desktop shell")
-        sign_shell = text.index("Sign Wails desktop shell")
-        exe_build = text.index("Build single static EXE")
-        sign_exe = text.index("Sign single static EXE")
-        assert shell_build < sign_shell < exe_build < sign_exe
-
-    assert "startsWith(github.ref, 'refs/tags/v') && 'true'" in publish
-    assert "signtool" in signer
-    assert "Get-AuthenticodeSignature" in signer
-    assert "ETDX_WINDOWS_CERT_THUMBPRINT" in signer
-    assert "ETDX_REQUIRE_WINDOWS_SIGNING" in signer
-    assert "Test Windows signing helper with ephemeral certificate" in workflow
-    assert "New-SelfSignedCertificate" in workflow
-    assert "-AllowUntrusted" in workflow
-
-
-def test_release_publishes_full_and_lite_windows_exes() -> None:
-    publish = (ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8")
-    workflow = (ROOT / ".github/workflows/windows-unified-exe.yml").read_text(
-        encoding="utf-8"
-    )
-    notes = (ROOT / "docs/releases/v3.3.8.md").read_text(encoding="utf-8")
-
-    for step in (
-        "Build Lite EXE using system WebView2",
-        "Sign Lite EXE",
-        "Smoke the Lite EXE with system WebView2",
-        "Package the Lite EXE",
+    console = publish.split("  linux-console:\n", 1)[1].split("  release:\n", 1)[0]
+    for needle in (
+        "runs-on: ubuntu-24.04",
+        "actions/setup-node@v4",
+        "crates/etdx-console/web-src/package-lock.json",
+        "scripts/release/build_console.py",
+        "scripts/release/package_console.py --output-dir dist/linux-console",
+        "sha256sum -c SHA256SUMS-console.txt",
+        "--bind 127.0.0.1",
+        "/api/health",
+        "name: linux-console",
     ):
-        assert step in publish
-    assert "Remove-Item Env:\\ETDX_WEBVIEW2_ZIP" in publish
-    assert "Remove-Item Env:\\ETDX_WEBVIEW2_VERSION" in publish
-    assert "WEBVIEW2_RUNTIME=system" in publish
-    assert "windows-x86_64-lite.exe" in publish
-    assert "SHA256SUMS-windows-exe-lite.txt" in publish
-    assert publish.index("Package the single EXE") < publish.index(
-        "Build Lite EXE using system WebView2"
+        assert needle in console
+
+    release = publish.split("  release:\n", 1)[1]
+    assert "needs: [native-dist, verify-release, linux-console]" in release
+    assert "name: linux-console" in release
+    assert "path: dist/linux-console" in release
+    assert "assets=(dist/packages/* dist/SHA256SUMS dist/linux-console/*)" in release
+
+
+def test_ubuntu_console_package_layout_is_stable(tmp_path: Path) -> None:
+    from scripts.release import package_console
+
+    root = tmp_path / "repo"
+    source = root / "crates" / "etdx-console" / "src"
+    source.mkdir(parents=True)
+    source_file = source / "main.rs"
+    source_file.write_text("fn main() {}\n", encoding="utf-8")
+    old = 1_700_000_000
+    os.utime(source_file, (old, old))
+    (root / "Cargo.toml").write_text(
+        '[workspace.package]\nversion = "9.9.9"\n',
+        encoding="utf-8",
     )
-    assert "windows-x86_64-lite.exe" in workflow
-    assert "windows-x86_64-lite.exe" in notes
+    binary_dir = tmp_path / "bin"
+    binary_dir.mkdir()
+    payloads = {"etdx-console": b"console-binary", "etdx-maintain": b"maintain-binary"}
+    for name, payload in payloads.items():
+        binary = binary_dir / name
+        binary.write_bytes(payload)
+        binary.chmod(0o755)
+        os.utime(binary, (old + 100, old + 100))
+
+    first_dir = tmp_path / "first"
+    second_dir = tmp_path / "second"
+    archive, checksum = package_console.package(
+        first_dir,
+        root=root,
+        binary_dir=binary_dir,
+    )
+    archive_again, checksum_again = package_console.package(
+        second_dir,
+        root=root,
+        binary_dir=binary_dir,
+    )
+
+    assert archive.name == "etdx-console-9.9.9-linux-x86_64.tar.gz"
+    assert archive.read_bytes() == archive_again.read_bytes()
+    assert checksum.name == checksum_again.name == "SHA256SUMS-console.txt"
+    digest = checksum.read_text(encoding="ascii")
+    assert digest == f"{package_console._sha256(archive)}  {archive.name}\n"
+
+    top = "etdx-console-9.9.9-linux-x86_64"
+    with tarfile.open(archive) as tar:
+        members = {member.name: member for member in tar.getmembers()}
+        assert set(members) == {
+            top,
+            f"{top}/RUNNING.txt",
+            f"{top}/etdx-console",
+            f"{top}/etdx-maintain",
+        }
+        assert members[top].isdir()
+        for name, payload in payloads.items():
+            member = members[f"{top}/{name}"]
+            assert member.isfile() and member.mode == 0o755
+            extracted = tar.extractfile(member)
+            assert extracted is not None
+            assert extracted.read() == payload
+        running = tar.extractfile(members[f"{top}/RUNNING.txt"])
+        assert running is not None
+        running_text = running.read().decode("utf-8")
+        assert "--bind 127.0.0.1 --port 8787" in running_text
+        assert "Easy-tdxquant 9.9.9" in running_text
+        assert "linux-x86_64" in running_text
+        assert "glibc 2.34" in running_text
+
+    os.utime(source_file, (old + 200, old + 200))
+    with pytest.raises(ValueError, match="older than"):
+        package_console.check_binaries(root, binary_dir)
+
+
+def test_console_package_rejects_newer_glibc_requirement(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from scripts.release import package_console
+
+    binary_dir = tmp_path / "bin"
+    binary_dir.mkdir()
+    for name in package_console.BINARIES:
+        (binary_dir / name).write_bytes(b"elf")
+
+    def fake_objdump(*args: object, **kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(
+            returncode=0,
+            stdout="GLIBC_2.17 GLIBC_2.34\\n",
+            stderr="",
+        )
+
+    monkeypatch.setattr(package_console.subprocess, "run", fake_objdump)
+    package_console.check_glibc_compatibility(binary_dir)
+
+    def newer_objdump(*args: object, **kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(returncode=0, stdout="GLIBC_2.35\\n", stderr="")
+
+    monkeypatch.setattr(package_console.subprocess, "run", newer_objdump)
+    with pytest.raises(ValueError, match="requires GLIBC 2.35"):
+        package_console.check_glibc_compatibility(binary_dir)

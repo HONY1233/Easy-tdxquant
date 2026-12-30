@@ -87,7 +87,7 @@ Python 期望 ABI 常量与 `_native.ABI_VERSION` 不一致时立即抛 `ImportE
 
 | 层 | crate / 目录 | 职责 |
 | --- | --- | --- |
-| 交付形态 | 单个 Windows exe（内嵌 WebView2 + 单文件 HTML）、wheel、CLI | 三种入口同一份 Rust 核心 |
+| 交付形态 | Linux x86_64 原生控制台压缩包（内嵌单文件 HTML）、Python wheel、Rust 工具 | 各入口同一份 Rust 核心；发布线不再构建 Windows EXE |
 | 前端 | `crates/etdx-console/web-src` | Vite + React，构建产物由 `build.rs` 内嵌进二进制 |
 | 接入层 | `etdx-console/src/server.rs` | axum 路由；只接受回环绑定，不设登录层 |
 | 编排层 | `collect.rs`、`news_collect.rs`、`scheduler.rs`、`retention.rs` | 分片、并发、水位、断点、调度、清理 |

@@ -145,289 +145,88 @@ jobs:
           # files are already present on PyPI.
           skip-existing: true
 
-  windows-exe:
-    name: Build single-file Windows EXE
-    # Tags publish the EXE with the release; a manual dispatch rebuilds it so the
-    # embedded runtime can be verified without cutting a version.
+  linux-console:
+    name: Build Linux x86_64 console package
+    # Tags publish the console with the release; a manual dispatch builds it
+    # on the same runner so packaging can be verified without cutting a tag.
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
       || github.event_name == 'workflow_dispatch'
-    runs-on: windows-2025
-    timeout-minutes: 45
-    env:
-      RUSTFLAGS: "-C target-feature=+crt-static"
-      CARGO_TERM_COLOR: always
-      ETDX_BUILD_COMMIT: ${{ github.sha }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: actions/setup-node@v4
         with:
-          go-version: "1.26.x"
-          cache: true
-          cache-dependency-path: crates/etdx-app/wails/go.sum
-      - name: Install Rust 1.89 with the MSVC target
-        shell: pwsh
-        run: |
-          rustup toolchain install 1.89.0 --profile minimal
-          rustup default 1.89.0
-          rustup target add x86_64-pc-windows-msvc
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: ". -> target"
-          shared-key: etdx-windows-publish
-      - name: Stage the WebView2 runtime for embedding
-        shell: pwsh
-        run: |
-          $roots = @(
-            "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application",
-            "$env:ProgramFiles\Microsoft\EdgeWebView\Application"
-          )
-          $runtime = $null
-          foreach ($root in $roots) {
-            if (-not (Test-Path $root)) { continue }
-            $candidate = Get-ChildItem $root -Directory |
-              Where-Object { Test-Path (Join-Path $_.FullName 'msedgewebview2.exe') } |
-              Sort-Object { [version]$_.Name } -Descending |
-              Select-Object -First 1
-            if ($candidate) { $runtime = $candidate; break }
-          }
-          if (-not $runtime) { throw "No WebView2 runtime found on this runner" }
-
-          # Keep the updater's duplicate copies, ML payloads and the extra UI
-          # languages out, but keep PDF viewing (mspdf.dll + PdfPreview) and the
-          # Widevine CDM: the embedded console has to open local PDF reports and
-          # play protected media without leaning on the system runtime.
-          $staged = Join-Path $env:RUNNER_TEMP 'webview2'
-          if (Test-Path $staged) { Remove-Item $staged -Recurse -Force }
-          Copy-Item $runtime.FullName $staged -Recurse
-          $drop = @(
-            'ResiliencyLinks', 'Installer', 'BHO',
-            'identity_proxy', 'edge_game_assist', 'Extensions', 'edge_feedback',
-            'VisualElements', 'Trust Protection Lists',
-            'AdSelectionAttestationsPreloaded', 'MEIPreload',
-            'onnxruntime.dll', 'notification_helper.exe', 'elevation_service.exe'
-          )
-          foreach ($item in $drop) {
-            $path = Join-Path $staged $item
-            if (Test-Path $path) {
-              Remove-Item $path -Recurse -Force -ErrorAction SilentlyContinue
-            }
-          }
-          Get-ChildItem (Join-Path $staged 'Locales') -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -notin @('en-US.pak', 'zh-CN.pak') } |
-            Remove-Item -Force -ErrorAction SilentlyContinue
-          Get-ChildItem $staged -Recurse -File -Filter *.pdb -ErrorAction SilentlyContinue |
-            Remove-Item -Force -ErrorAction SilentlyContinue
-
-          # A runtime without these still boots, so verify the payload here
-          # instead of discovering the gap from a blank PDF pane at runtime.
-          $required = @(
-            'msedgewebview2.exe',
-            'msedge.dll',
-            'mspdf.dll',
-            'PdfPreview\PdfPreviewHandler.dll',
-            'WidevineCdm\_platform_specific\win_x64\widevinecdm.dll'
-          )
-          foreach ($item in $required) {
-            if (-not (Test-Path (Join-Path $staged $item))) {
-              throw "staged runtime is missing $item"
-            }
-          }
-
-          $zip = Join-Path $env:RUNNER_TEMP 'webview2.zip'
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          [System.IO.Compression.ZipFile]::CreateFromDirectory(
-            $staged, $zip,
-            [System.IO.Compression.CompressionLevel]::Optimal, $false)
-          $raw = [math]::Round((Get-ChildItem $staged -Recurse -File |
-            Measure-Object Length -Sum).Sum / 1MB, 1)
-          $payloadHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "ETDX_WEBVIEW2_ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "ETDX_WEBVIEW2_VERSION=$($runtime.Name)-full" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "staged $($runtime.Name): $raw MB raw -> $([math]::Round((Get-Item $zip).Length/1MB,1)) MB zip"
-          "payload sha256=$payloadHash"
-      - name: Build the console UI
-        shell: pwsh
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/etdx-console/web-src/package-lock.json
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.89.0 --profile minimal
+      - name: Install console web dependencies
         working-directory: crates/etdx-console/web-src
+        run: npm ci --no-audit --no-fund
+      - name: Build embedded console binaries
+        run: python3 scripts/release/build_console.py
+      - name: Package Ubuntu console artifact
+        run: python3 scripts/release/package_console.py --output-dir dist/linux-console
+      - name: Smoke test the packaged console
+        shell: bash
         run: |
-          node --version
-          npm ci --no-audit --no-fund
-          npm run build
-          $html = "dist\index.html"
-          if (-not (Test-Path $html)) { throw "console UI was not built" }
-          # build.rs embeds this file; without it the EXE would silently ship the
-          # legacy page, so fail loudly instead.
-          "console UI: $([math]::Round((Get-Item $html).Length / 1KB, 1)) KB single file"
-      - name: Test Wails desktop shell helpers
-        shell: pwsh
-        working-directory: crates/etdx-app/wails
-        run: |
-          $env:CGO_ENABLED = '0'
-          go test -tags production ./...
-
-      - name: Build Wails desktop shell
-        shell: pwsh
-        working-directory: crates/etdx-app/wails
-        run: |
-          $out = Join-Path $env:GITHUB_WORKSPACE 'target\wails-shell\etdx-wails-shell.exe'
-          New-Item -ItemType Directory -Path (Split-Path $out) -Force | Out-Null
-          $env:GOOS = 'windows'
-          $env:GOARCH = 'amd64'
-          $env:CGO_ENABLED = '0'
-          go build -tags production -trimpath -buildvcs=false -ldflags="-s -w -H windowsgui" -o $out .
-          if (-not (Test-Path $out)) { throw "Wails shell was not built" }
-
-      - name: Sign Wails desktop shell
-        shell: pwsh
-        env:
-          ETDX_WINDOWS_CERTIFICATE_BASE64: ${{ secrets.ETDX_WINDOWS_CERTIFICATE_BASE64 }}
-          ETDX_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.ETDX_WINDOWS_CERTIFICATE_PASSWORD }}
-          ETDX_WINDOWS_CERT_THUMBPRINT: ${{ vars.ETDX_WINDOWS_CERT_THUMBPRINT }}
-          ETDX_REQUIRE_WINDOWS_SIGNING: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
-        run: |
-          & .\scripts\release\sign_windows.ps1 -Paths @("target\wails-shell\etdx-wails-shell.exe")
-
-      - name: Build single static EXE
-        shell: pwsh
-        env:
-          ETDX_WAILS_SHELL_EXE: ${{ github.workspace }}/target/wails-shell/etdx-wails-shell.exe
-        run: cargo build --locked --release --target x86_64-pc-windows-msvc -p etdx-app --bin etdx
-
-      - name: Sign single static EXE
-        shell: pwsh
-        env:
-          ETDX_WINDOWS_CERTIFICATE_BASE64: ${{ secrets.ETDX_WINDOWS_CERTIFICATE_BASE64 }}
-          ETDX_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.ETDX_WINDOWS_CERTIFICATE_PASSWORD }}
-          ETDX_WINDOWS_CERT_THUMBPRINT: ${{ vars.ETDX_WINDOWS_CERT_THUMBPRINT }}
-          ETDX_REQUIRE_WINDOWS_SIGNING: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
-        run: |
-          & .\scripts\release\sign_windows.ps1 -Paths @("target\x86_64-pc-windows-msvc\release\etdx.exe")
-
-      - name: Smoke the embedded console and WebView2
-        shell: pwsh
-        run: |
-          $exe = "target\x86_64-pc-windows-msvc\release\etdx.exe"
-          # Hide the machine-wide runtime so a pass proves the embedded copy is used.
-          $systemRuntime = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView"
-          $hidden = "$systemRuntime.hidden"
-          $moved = $false
-          if (Test-Path $systemRuntime) {
-            try { Rename-Item $systemRuntime $hidden -ErrorAction Stop; $moved = $true }
-            catch { Write-Warning "could not hide the system runtime: $_" }
-          }
-          try {
-            $env:ETDX_GUI_SMOKE = '1'
-            $out = (& $exe 2>&1 | Out-String)
-            Remove-Item Env:\ETDX_GUI_SMOKE
-            if ($LASTEXITCODE -ne 0 -or $out -notmatch 'GUI_SMOKE_OK target=http://') {
-              throw "GUI smoke failed: $out"
-            }
-            if ($out -notmatch 'WEBVIEW2_RUNTIME=[A-Za-z]:\\') {
-              throw "the embedded runtime was not used: $out"
-            }
-            if ($out -notmatch 'WEBVIEW2_COMPONENTS pdf=ok widevine=ok') {
-              throw "the embedded runtime lost the PDF or Widevine payloads: $out"
-            }
-            if ($out -notmatch 'WEBVIEW2_CAPS pdf=1 widevine=1') {
-              throw "the embedded runtime cannot render PDFs or play Widevine media: $out"
-            }
-            if (Get-Process -Name etdx-wails-shell -ErrorAction SilentlyContinue) {
-              throw "Wails shell process was left running after the GUI smoke"
-            }
-            "GUI smoke: $($out.Trim())"
-          }
-          finally {
-            if ($moved) { Rename-Item $hidden $systemRuntime -ErrorAction SilentlyContinue }
-          }
-      - name: Package the single EXE
-        shell: pwsh
-        run: |
-          $manifest = Get-Content Cargo.toml -Raw
-          $match = [regex]::Match($manifest, '(?ms)^\[workspace\.package\]\s*.*?^version\s*=\s*"([^"]+)"')
-          if (-not $match.Success) { throw "Could not read workspace version" }
-          $version = $match.Groups[1].Value
-          New-Item -ItemType Directory -Path dist -Force | Out-Null
-          $asset = "dist\etdx-$version-windows-x86_64.exe"
-          Copy-Item "target\x86_64-pc-windows-msvc\release\etdx.exe" $asset
-          $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  etdx-$version-windows-x86_64.exe" | Set-Content 'dist\SHA256SUMS-windows-exe.txt' -Encoding ascii
-          "packaged $asset ($((Get-Item $asset).Length) bytes)"
-
-      - name: Build Lite EXE using system WebView2
-        shell: pwsh
-        env:
-          ETDX_WAILS_SHELL_EXE: ${{ github.workspace }}/target/wails-shell/etdx-wails-shell.exe
-        run: |
-          # The staged runtime is exported through GITHUB_ENV for the full build;
-          # clear it so build.rs omits RUNTIME_ZIP and the Lite build leans on
-          # the system WebView2 runtime.
-          Remove-Item Env:\ETDX_WEBVIEW2_ZIP -ErrorAction SilentlyContinue
-          Remove-Item Env:\ETDX_WEBVIEW2_VERSION -ErrorAction SilentlyContinue
-          cargo build --locked --release --target x86_64-pc-windows-msvc -p etdx-app --bin etdx
-          $exe = "target\x86_64-pc-windows-msvc\release\etdx.exe"
-          if (-not (Test-Path $exe)) { throw "Lite etdx.exe was not produced" }
-          $size = (Get-Item $exe).Length
-          if ($size -gt 80MB) { throw "Lite EXE is $size bytes; expected the system-WebView2 build" }
-          "Lite EXE: $size bytes (system WebView2)"
-
-      - name: Sign Lite EXE
-        shell: pwsh
-        env:
-          ETDX_WINDOWS_CERTIFICATE_BASE64: ${{ secrets.ETDX_WINDOWS_CERTIFICATE_BASE64 }}
-          ETDX_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.ETDX_WINDOWS_CERTIFICATE_PASSWORD }}
-          ETDX_WINDOWS_CERT_THUMBPRINT: ${{ vars.ETDX_WINDOWS_CERT_THUMBPRINT }}
-          ETDX_REQUIRE_WINDOWS_SIGNING: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
-        run: |
-          & .\scripts\release\sign_windows.ps1 -Paths @("target\x86_64-pc-windows-msvc\release\etdx.exe")
-
-      - name: Smoke the Lite EXE with system WebView2
-        shell: pwsh
-        run: |
-          $exe = "target\x86_64-pc-windows-msvc\release\etdx.exe"
-          $env:ETDX_GUI_SMOKE = '1'
-          $out = (& $exe 2>&1 | Out-String)
-          Remove-Item Env:\ETDX_GUI_SMOKE
-          if ($LASTEXITCODE -ne 0 -or $out -notmatch 'GUI_SMOKE_OK target=http://') {
-            throw "Lite GUI smoke failed: $out"
-          }
-          if ($out -notmatch 'WEBVIEW2_RUNTIME=system') {
-            throw "the Lite build unexpectedly used an embedded runtime: $out"
-          }
-          if ($out -notmatch 'WEBVIEW2_CAPS pdf=1 widevine=1') {
-            throw "the system WebView2 runtime cannot render PDFs or play Widevine media: $out"
-          }
-          if (Get-Process -Name etdx-wails-shell -ErrorAction SilentlyContinue) {
-            throw "Wails shell process was left running after the Lite GUI smoke"
-          }
-          "Lite GUI smoke: $($out.Trim())"
-
-      - name: Package the Lite EXE
-        shell: pwsh
-        run: |
-          $manifest = Get-Content Cargo.toml -Raw
-          $match = [regex]::Match($manifest, '(?ms)^\[workspace\.package\]\s*.*?^version\s*=\s*"([^"]+)"')
-          if (-not $match.Success) { throw "Could not read workspace version" }
-          $version = $match.Groups[1].Value
-          $asset = "dist\etdx-$version-windows-x86_64-lite.exe"
-          Copy-Item "target\x86_64-pc-windows-msvc\release\etdx.exe" $asset
-          $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  etdx-$version-windows-x86_64-lite.exe" | Set-Content 'dist\SHA256SUMS-windows-exe-lite.txt' -Encoding ascii
-          "packaged $asset ($((Get-Item $asset).Length) bytes)"
-
+          set -euo pipefail
+          (cd dist/linux-console && sha256sum -c SHA256SUMS-console.txt)
+          archive=$(find dist/linux-console -maxdepth 1 -name 'etdx-console-*-linux-x86_64.tar.gz' -print -quit)
+          test -n "$archive"
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          test -n "$version"
+          stage=$(mktemp -d)
+          tar -xzf "$archive" -C "$stage"
+          console="$stage/etdx-console-$version-linux-x86_64/etdx-console"
+          port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+          "$console" --bind 127.0.0.1 --port "$port" --db "$stage/console.db" >"$stage/console.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          ready=""
+          for _ in $(seq 1 30); do
+            if curl -fsS "http://127.0.0.1:$port/api/health" >"$stage/health.json"; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$pid" 2>/dev/null; then
+              cat "$stage/console.log"
+              exit 1
+            fi
+            sleep 1
+          done
+          if [ "$ready" != 1 ]; then
+            cat "$stage/console.log"
+            exit 1
+          fi
+          python3 - "$stage/health.json" "$version" <<'PY'
+          import json
+          import sys
+          health = json.load(open(sys.argv[1], encoding="utf-8"))
+          assert health["ok"] is True, health
+          assert health["version"] == sys.argv[2], health
+          assert isinstance(health["schema_version"], int) and health["schema_version"] > 0, health
+          print(f"console health ok: version={health['version']} schema={health['schema_version']}")
+          PY
+          curl -fsS "http://127.0.0.1:$port/" | grep -q 'etdx 数据底座'
+          kill "$pid"
+          wait "$pid" || true
+          trap - EXIT
       - uses: actions/upload-artifact@v7
         with:
-          name: windows-exe
+          name: linux-console
           path: |
-            dist/*.exe
-            dist/SHA256SUMS-windows-exe*.txt
+            dist/linux-console/*.tar.gz
+            dist/linux-console/SHA256SUMS-console.txt
           if-no-files-found: error
 
   release:
     name: Create GitHub Release from exact artifacts
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [native-dist, verify-release, windows-exe]
+    needs: [native-dist, verify-release, linux-console]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -439,8 +238,8 @@ jobs:
           path: dist
       - uses: actions/download-artifact@v8
         with:
-          name: windows-exe
-          path: dist/windows
+          name: linux-console
+          path: dist/linux-console
       - name: Prepare release notes
         env:
           RELEASE_TAG: ${{ github.ref_name }}
@@ -458,7 +257,7 @@ jobs:
           if [[ "$RELEASE_TAG" == *-* ]]; then
             flags+=(--prerelease --latest=false)
           fi
-          assets=(dist/packages/* dist/SHA256SUMS dist/windows/*)
+          assets=(dist/packages/* dist/SHA256SUMS dist/linux-console/*)
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             # Re-running a tag workflow must stay green: refresh the assets in place.
             gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber

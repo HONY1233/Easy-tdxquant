@@ -82,8 +82,8 @@ fn main() -> ExitCode {
         db_path: args.db.clone(),
         pool_size: args.pool_size,
         stream_conns: args.stream_conns,
-        // The standalone binary is a loopback developer tool; browser mode in
-        // the unified EXE is what turns on the token gate and restart loop.
+        // The standalone binary is a loopback tool; optional token-gated
+        // browser/LAN entry points turn on the token gate and restart loop.
         token: None,
         restartable: false,
     };

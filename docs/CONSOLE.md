@@ -17,9 +17,15 @@
 
 ## 启动
 
-直接运行程序即可：自动打开控制台窗口，不需要账号、密码或令牌。
+Linux x86_64 发布包内的 `etdx-console` 启动后只监听本机回环地址，并在终端打印访问地址，不自行打开浏览器窗口；不需要账号、密码或令牌。运行要求为 Linux x86_64 与 glibc 2.34 或更新版本（例如 Ubuntu 22.04+、Debian 12+、RHEL 9+）。推荐把数据库放在用户目录：
 
-开发时直接跑控制台 crate：
+```bash
+mkdir -p ~/.local/share/easy-tdxquant
+./etdx-console --bind 127.0.0.1 --port 8787 \
+  --db ~/.local/share/easy-tdxquant/console.db
+```
+
+然后在本机浏览器打开终端打印的地址（默认 `http://127.0.0.1:8787/`）。开发时直接跑控制台 crate：
 
 ```bash
 cargo build -p etdx-console --release
@@ -40,10 +46,11 @@ cargo build -p etdx-console --release
 界面在 `crates/etdx-console/web-src/`，Vite + React + Tailwind；`npm run build` 由
 `vite-plugin-singlefile` 把所有 JS/CSS 内联成一个 `dist/index.html`。`build.rs` 检测到该文件
 就把内嵌进二进制的页面换成它，没有则回退到 `web/index.html` 旧页面——因此**没有 Node 也能
-`cargo build`**，只是界面停在旧版。发布流水线一定会先跑 `npm ci && npm run build` 再编译
+`cargo build`**，只是界面停在旧版。发布流水线固定通过 `scripts/release/build_console.py` 先运行前端构建，再用一次
+`cargo build --release -p etdx-console --bins` 产出 `etdx-console` 与 `etdx-maintain`，
+并校验两个二进制都新于所有 `.rs` 源文件；前端未构建或二进制过期时直接失败。
 
 桌面控制台采用本地面板（Local Data Desk）布局：左侧按「值守 / 研究 / 决策 / 情报 / 数据」分组导航，底部固定设置与可展开的高级工具，顶栏常驻管线心跳、版本/schema、更新时间与主题切换；按 `Ctrl/⌘+K` 可打开命令面板搜索并跳转页面或工具，也可直达设置的数据、限流、LLM 增强、备份与自检分区。界面支持深色/浅色两套完整 token（选择保存在本机 `localStorage`），窄屏时导航收为抽屉。页面样式延续炭黑底、琥珀强调、A 股红涨绿跌与等宽诊断数值。首页顶部展示只读 G1–G5 阶段门控条（`GET /api/workbench/gates`，由数据集健康、市场事实、规则判定、研判与留痕记录推导；上游未就绪时下游显示禁用与缺口）；决策台今日规则输出使用琥珀实线「P0 规则层」，问答/研判使用虚线弱边「P1 解释层」；个股画像来源使用可展开的来源标签（来源映射、抓取时间、较旧、`raw_only`）；`#/stock?code=...` 直接进入个股工作台，既有 `#/data?code=...` 深链保持可用，`#/watchlist` 提供本机 `localStorage` 自选分组与本地条件筛选。
-EXE，缺少产物时该步骤直接失败。
 
 ```bash
 cd crates/etdx-console/web-src
@@ -52,7 +59,9 @@ npm run build          # 产出 dist/index.html（单文件，约 1.1 MB / gzip 
 ```
 
 控制台没有账号体系：只允许绑定本机回环地址（`--bind` 传非回环地址会拒绝启动），
-浏览器模式每次启动生成一次性令牌，首次打开带令牌的地址后写入 Cookie 即可使用。
+独立 `etdx-console` 默认不设令牌；写请求仍强制同源与回环 Host 校验。通过设置页显式开启
+局域网访问或使用带令牌的浏览器入口时，每次启动生成一次性令牌，首次打开带令牌的地址后
+写入 Cookie 即可使用。
 
 采集页是四分区工作台，Tab 状态写入 URL（`#/collect?tab=runs&run=123` 可直接打开某次运行）：
 
@@ -93,26 +102,28 @@ npm run build          # 产出 dist/index.html（单文件，约 1.1 MB / gzip 
 
 板块中心页路由 `#/sectors`（导航「板块中心」）：本地 SQLite 归档板块目录/成员、交易日快照、板块与成员资金流、观察列表与别名，默认只读本地不访问上游；只有手动刷新按钮、`members?refresh=true`、个股详情「所属板块」的「查询东财板块」与 `sector.*` 采集任务会触发上游请求，同一时间只允许一个刷新在途、禁止自动重试。页面把 `sector`/`category`/`watched`/`q` 写入 URL 查询串，支持 `#/sectors?sector=<id>` 与从市场雷达跳转 `#/sectors?q=<名称>`；包含纯 SVG 7 日图（`综合`/`涨跌幅`/`成交额`/`主力净额`、图表/表格切换、缺失断线不补 0）、资金流面板（板块汇总/成员明细、原始单位提示、`extra` 字段原样展示）、成员表、本地关联新闻、观察/别名管理与 CSV 导出。顶部状态条展示独立 `sector.*` 限流诊断、缓存与六表计数、来源状态（`tdx` 禁用、`em`/`kph` 可用、`cninfo` 未验证）；详情元数据使用可展开来源标签（`ProvenanceTag`）标注序列/资金流来源与较旧状态。我的数据页个股详情增加「所属板块」只读面板（手动查询东财所属板块，缓存 300 秒），决策台研判/问答/简报可勾选「附本地板块事实」以只读 `sector:<id>` 引用本地板块上下文。完整口径、API、限制与未覆盖见 [`SECTOR_CENTER.md`](SECTOR_CENTER.md)。
 
-## Windows 单文件版
+## Linux x86_64 发布包
 
-`etdx.exe` 是单文件程序。无参数启动时，它在本进程内用后台运行时启动控制台服务（监听 `127.0.0.1`，端口从 8787 起取第一个空闲值，数据库落在 `%APPDATA%\etdx\console.db`），前台线程用内嵌 WebView2 打开该页面。窗口里是常用视图（首页、市场雷达、板块中心、决策台、电报、巨潮、采集、我的数据、接出、设置）加 7 个高级视图（运维与日志、行情大屏、MCP、操作审计、接口目录、RPC 控制台、SQL 查询），没有额外的原生工具栏。
+发布页提供 `etdx-console-<版本>-linux-x86_64.tar.gz` 及 `SHA256SUMS-console.txt`。它适用于 glibc 2.34+ 的 Linux x86_64 发行版（如 Ubuntu 22.04+、Debian 12+、RHEL 9+），不绑定特定发行版。包内只有：
 
-不想开窗口时用 `etdx.exe console --no-open --port 8787`：只起服务并打印带令牌的访问地址，自己用浏览器打开；每次启动的令牌只对本次进程有效。
+- `etdx-console`：本地控制台服务，已内嵌单文件前端页面，运行时只需 Linux x86_64 与 glibc 2.34+，不需要 Node、Python 或桌面窗口运行时。
+- `etdx-maintain`：离线维护工具；维护或备份前先停止控制台，再运行 `./etdx-maintain report --db <数据库路径>` 等子命令。
+- `RUNNING.txt`：启动命令与参数说明。
 
-- 便携模式：设置 `ETDX_DATA_DIR=<目录>` 后，数据库、备份与 MCP 数据工具都用该目录下的 `console.db`，整目录拷到另一台机器即可继续使用；未设置时回落到 `%APPDATA%\etdx`，目录不可写时健康检查会报告 `db.writable=false`。
-- 单实例：启动时若 8787 起第一个响应 `/api/health` 且 `db.path` 与本进程相同的控制台已在运行，新窗口只连接到该实例，不再启动第二套采集；端口被其他软件占用则顺延到下一个。
+本地构建与打包：
 
+```bash
+python3 scripts/release/build_console.py
+python3 scripts/release/package_console.py
+```
 
-- 不需要额外文件或目录结构；`etdx cli`、HTTP 网关与 MCP stdio 都在同一个可执行文件内。
-- 发布页直接提供裸 `etdx.exe`，不解压、不附带说明文件：运行说明、许可全文与构建信息都编译在二进制内，用 `etdx usage`、`etdx license`、`etdx about` 查看。
-- WebView2 固定版本运行时也编在 exe 内，首次启动解压到 `%LOCALAPPDATA%\etdx\webview2\<版本>-full` 后使用，目标机器不需要预装 WebView2 或任何 VC 运行库。
-- 内嵌运行时保留 PDF 渲染引擎（`mspdf.dll`、`PdfPreview\`）与 Widevine CDM，研报 PDF 可直接在窗口里打开，受 Widevine 保护的内容也能播放；不依赖系统里安装的 WebView2。
-- 关闭窗口即结束进程，端口随之释放，数据库文件保留。
-- 环境变量 `ETDX_GUI_SMOKE=1` 只用于构建流水线的无头冒烟：它在真实页面里探测 `navigator.pdfViewerEnabled` 与 Widevine 密钥系统，打印 `WEBVIEW2_COMPONENTS pdf=ok widevine=ok`、`WEBVIEW2_CAPS pdf=1 widevine=1` 与 `GUI_SMOKE_OK target=...` 后退出。
+`build_console.py` 先运行前端 `tsc --noEmit` 与 Vite 构建，再编译两个二进制并检查是否落后于 `.rs` 源文件；`package_console.py` 生成确定性的 `dist/etdx-console-<版本>-linux-x86_64.tar.gz` 与 `dist/SHA256SUMS-console.txt`，并用 `objdump -T` 校验两个二进制所需的最高 GLIBC 符号版本不超过 2.34。
+
+控制台启动后只绑定回环地址（`--bind` 非回环会被拒绝），不自动打开浏览器；数据文件、备份和运行记录都留在 `--db` 指定的 SQLite 中，可用 `--pool-size` 与 `--stream-conns` 控制网关连接划分（默认 8 与 0）。发布流水线在 `ubuntu-24.04` 构建 runner 上完成前端构建、两个二进制编译、glibc 上限校验、脱离源码树解包、`/api/health` 与首页标题冒烟后再上传制品；GitHub Release 同时上传该 tarball、校验文件和 Python wheel/sdist。
 
 ## 安全模型
 
-- 无账号：只监听回环地址，不接受非回环绑定；浏览器模式用一次性令牌换 Cookie，令牌随进程结束失效。开启局域网访问时必须在设置页显式打开并持有令牌，仍不要通过反向代理暴露到公网。
+- 无账号：只监听回环地址，不接受非回环绑定；独立 `etdx-console` 默认无令牌，但仍强制同源写请求与回环 Host 校验。带令牌的浏览器/局域网入口用一次性令牌换 Cookie，令牌随进程结束失效；开启局域网访问时必须在设置页显式打开并持有令牌，仍不要通过反向代理暴露到公网。
 - 来源校验与令牌无关：跨站的状态变更请求（`POST`/`PUT`/`DELETE`）和跨站 WebSocket 握手一律 403；无令牌时还要求 `Host` 是回环地址，用于拦截 DNS rebinding。
 - 写接口只接受 `application/json`；关键动作写入 `audit_log`，行为者固定为 `local`。
 - 关键动作审计：任务创建/编辑/删除/启停/运行、取消、保留清理、财报同步、MCP 启停、SQL 查询（仅语句摘要）。

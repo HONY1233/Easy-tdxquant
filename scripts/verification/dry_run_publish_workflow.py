@@ -29,12 +29,18 @@ def inspect_workflow(*, disable_uploads: bool, disable_release: bool) -> dict:
     path = ROOT / ".github" / "workflows" / "publish.yml"
     text = path.read_text(encoding="utf-8")
     native = _job(text, "native-dist")
+    console = _job(text, "linux-console")
     crates = _job(text, "crates-io")
     pypi = _job(text, "pypi")
     release = _job(text, "release")
     checks = {
         "manual_dispatch_present": "workflow_dispatch:" in text,
         "same_run_native_workflow_present": "uses: ./.github/workflows/native-wheels.yml" in native,
+        "linux_console_package_present": (
+            "scripts/release/package_console.py" in console
+            and "dist/linux-console" in console
+        ),
+        "no_windows_exe_job_present": "windows-exe:" not in text,
         "pypi_tag_gate_present": TAG_GATE in pypi,
         "pypi_environment_present": "name: pypi" in pypi,
         "pypi_depends_on_verified_native_artifacts": (
@@ -44,8 +50,8 @@ def inspect_workflow(*, disable_uploads: bool, disable_release: bool) -> dict:
         "crates_depends_on_both_package_checks": "needs: [rust-dist, verify-release]" in crates,
         "pypi_trusted_publish_present": "pypa/gh-action-pypi-publish" in pypi,
         "release_tag_gate_present": TAG_GATE in release,
-        "release_depends_on_both_registries": (
-            "needs: [native-dist, verify-release, crates-io, pypi]" in release
+        "release_depends_on_console_package": (
+            "needs: [native-dist, verify-release, linux-console]" in release
         ),
         "github_release_command_present": "gh release create" in release,
     }

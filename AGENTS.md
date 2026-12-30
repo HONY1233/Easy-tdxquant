@@ -1,6 +1,6 @@
 # AGENTS.md — 项目级规则：easy-tdxquant
 
-> status: active ｜ version: 1.3 ｜ owner: qtt19
+> status: active ｜ version: 1.5 ｜ owner: qtt19
 > 规则正本：本文件；全局补充：~/.agent/AGENTS.md
 
 ## 0. Commands（命令前置，带参数）
@@ -52,7 +52,7 @@ etdx 是通达信行情与数据客户端，Python API 与纯 Rust SDK 共用 Ru
 ## 3. Project structure
 
 - `crates/etdx`：独立 Rust SDK；`crates/etdx-runtime`：连接与运行时；`crates/etdx-protocol`：协议模型。
-- `crates/etdx-python`：PyO3 绑定；`crates/etdx-tools`：CLI、HTTP、MCP 与统一 Windows EXE。
+- `crates/etdx-python`：PyO3 绑定；`crates/etdx-tools`：CLI、HTTP 与 MCP；`crates/etdx-console`：Linux x86_64 本地控制台二进制与 Web 前端。
 - `src/etdx`：Python 公共 API；`tests/contracts`、`tests/integration`、`tests/packaging`：Python 合同与交付验证。
 - `docs/rust-sdk`：跨会话恢复点、统一验证记录和最终验收索引。
 - `data/ outputs/ tmp/ logs/`：软链到 `~/.agent/projects/easy-tdxquant/`，不进 Git。
@@ -96,7 +96,7 @@ Never
 - `crates/etdx-tools/src/bin/cli/extension.rs` 与 `crates/etdx-tools/src/gateway/helpers.rs` 的 `#[cfg(test)] mod tests` 必须位于文件末尾，否则严格 Clippy 会触发 `items_after_test_module`。
 - `tests/contracts/manifests/python_test_groups.json` 必须恰好登记每个 `tests/**/test_*.py` 一次；新增测试文件未登记会让 `round4-local` 的分组契约失败。
 - maturin 会在 sdist 中裁剪非 Python workspace 成员但保留完整 `Cargo.lock`；不要在 `[tool.maturin]` 全局设置 `locked = true`，发布 wheel 的锁定由工作流显式传入 `--locked`。
-- Windows 统一 EXE 的升级冒烟只能在 Windows runner 验证；WSL 静态检查不能替代该工作流。
+- Linux x86_64 控制台发布包由 `scripts/release/package_console.py` 生成，要求 glibc 2.34+（不绑定发行版）；发布工作流在 ubuntu-24.04 构建 runner 上校验 GLIBC 符号上限、SHA-256、解包、`/api/health` 与首页标题冒烟；WSL 静态检查不能替代发布工作流，不再构建或发布 Windows EXE。
 - GitHub Pages 部署 404 通常表示仓库尚未启用 Pages 或构建来源未设为 GitHub Actions，不是 MkDocs 构建失败。
 
 ## 8. 维护
